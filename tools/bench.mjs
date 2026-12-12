@@ -1,3 +1,4 @@
+import { nearby } from '../web/near.js'
 import { performance } from 'node:perf_hooks'
 import { pathToFileURL } from 'node:url'
 import { resolve } from 'node:path'
@@ -63,3 +64,32 @@ assert.ok(
   [...results.candidate].sort((a, b) => a - b)[5] < 500,
   'Track median exceeds provisional 500 ms budget',
 )
+
+const route = range(36000, (i) => (i % 71 ? [Math.sin(i / 400) * 11, i * 0.005] : null))
+const queries = range(150, (i) => [Math.sin(i * 0.6) * 11, i * 1.2])
+const start = performance.now()
+const match = nearby(route, 30)
+const built = performance.now()
+const indexed = queries.map((p, i) => match(p, i))
+const finish = performance.now()
+const scan = queries.map((p, t) => {
+  let j = -1,
+    best = 0.5
+  for (let i = 0; i < route.length; i++) {
+    const q = route[i]
+    if (!q) continue
+    const d = Math.hypot(q[0] - p[0], q[1] - p[1])
+    if (d < best || (d === best && (j === -1 || Math.abs(i / 30 - t) < Math.abs(j / 30 - t)))) {
+      j = i
+      best = d
+    }
+  }
+  return { j, best }
+})
+const end = performance.now()
+assert.deepEqual(scan, indexed)
+console.log(
+  '150 spatial queries including gaps',
+  JSON.stringify({ buildMs: built - start, indexMs: finish - built, scanMs: end - finish }),
+)
+assert.ok(finish - built < 500)

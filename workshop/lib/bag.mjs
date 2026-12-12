@@ -33,8 +33,9 @@ class Cdr {
   i32() { this.al(4); const v = this.b.readInt32LE(this.o); this.o += 4; return v; }
   f64() { this.al(8); const v = this.b.readDoubleLE(this.o); this.o += 8; return v; }
   str() { const n = this.u32(), s = this.b.toString('utf8', this.o, this.o + Math.max(0, n - 1)); this.o += n; return s; }
-  header() { const sec = this.i32(), ns = this.u32(); return { t: sec + ns / 1e9, frame: this.str() }; }
+  header() { const sec = this.i32(), ns = this.u32(); if(ns>=1e9)throw new Error('Invalid ROS timestamp'); return { t: sec + ns / 1e9, frame: this.str() }; }
   pose() { const p = [this.f64(), this.f64(), this.f64()], [x, y, z, w] = [this.f64(), this.f64(), this.f64(), this.f64()];
+    if(!p.every(Number.isFinite)||!(Math.abs(Math.hypot(x,y,z,w)-1)<0.05)) throw new Error('Invalid odometry pose');
     return { x: p[0], y: p[1], z: p[2], yaw: Math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)) * R2D }; }
 }
 
@@ -63,7 +64,7 @@ export async function readBagPoses(file) {
   const db = new sqlite.DatabaseSync(file, { readOnly: true });
   try {
     const topic = name => db.prepare('SELECT id FROM topics WHERE name = ?').get(name)?.id;
-    const rows = id => id === undefined ? [] : db.prepare('SELECT data FROM messages WHERE topic_id = ? ORDER BY timestamp').all(id);
+    const rows = id => id === undefined ? [] : db.prepare('SELECT data FROM messages WHERE topic_id = ? ORDER BY timestamp').iterate(id);
     const samples = []; let bad = 0, source = '/ODOM';
     for (const r of rows(topic('/ODOM'))) {
       try { const d = new Cdr(Buffer.from(r.data)), h = d.header(); d.str();
@@ -81,7 +82,7 @@ export async function readBagPoses(file) {
     }
     samples.sort((a, b) => a.t - b.t);
     // /local_path (nav_msgs/Path) is the robot's planner path. It is published only while the robot navigates its
-    // route: on 8 and it ran from the moment the robot set off to the moment it reached the last route point,
+    // route: it ran from departure until the last route point,
     // and was silent while the robot was driven back afterwards. Its first and last header stamps (robot clock) give
     // the route's start and end when the wizard's navigation log (robot\navstate.jsonl) is missing.
     let planner = null;

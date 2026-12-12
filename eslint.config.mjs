@@ -7,5 +7,5 @@ export default [
     languageOptions: { globals: globals.node },
     rules: { 'no-unused-vars': ['error', { argsIgnorePattern: '^_' }] },
   },
-  { files: ['web/*.js','test/browser.mjs'], languageOptions: { globals: globals.browser } },
+  { files: ['web/*.js', 'test/browser.mjs'], languageOptions: { globals: globals.browser } },
 ]

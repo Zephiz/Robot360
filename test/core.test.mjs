@@ -1,3 +1,6 @@
+import { readBagPoses } from '../workshop/lib/bag.mjs'
+import { DatabaseSync } from 'node:sqlite'
+import { nearby } from '../web/near.js'
 import { plan, stageRaw } from '../core/field.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -257,4 +260,45 @@ test('a damaged issues document cannot silently become an empty site', async (t)
   assert.throws(() => loadIssues(dir))
   await writeFile(join(dir, 'issues.json'), '{"items":"bad"}')
   assert.throws(() => loadIssues(dir))
+})
+
+test('repeat visits respect radius, cell boundaries, no-location and ties', () => {
+  const find = nearby([null, [-0.5, 0], [0.5, 0], [0, 1]], 1)
+  assert.equal(find(null, 2).j, -1)
+  assert.equal(find([0, 0], 2).j, 2)
+  assert.equal(find([0, 0], 1.5).j, 1)
+  assert.equal(find([0, 1.5001], 3).j, -1)
+  assert.equal(find([0.01, 0], 0).j, 2)
+})
+
+test('onboard odometry is read in timestamp order and rejects bad frames and rotations', async (t) => {
+  const file = join(await scratch(t), 'test.db3')
+  const db = new DatabaseSync(file)
+  db.exec(
+    "CREATE TABLE topics(id,name); INSERT INTO topics VALUES (1,'/ODOM'); CREATE TABLE messages(timestamp,topic_id,data)",
+  )
+  const put = db.prepare('INSERT INTO messages VALUES (?,1,?)')
+  for (const sec of [4, 1, 2, 3]) {
+    const buf = Buffer.alloc(4 + 32 + 56)
+    buf[1] = 1
+    buf.writeInt32LE(sec, 4)
+    buf.writeUInt32LE(4, 12)
+    buf.write(sec === 3 ? 'bad' : 'map', 16)
+    buf.writeUInt32LE(10, 20)
+    buf.write('base_link', 24)
+    buf.writeDoubleLE(sec * 2, 36)
+    if (sec !== 2) {
+      buf.writeDoubleLE(Math.SQRT1_2, 76)
+      buf.writeDoubleLE(Math.SQRT1_2, 84)
+    }
+    put.run(sec, buf)
+  }
+  db.close()
+  const result = await readBagPoses(file)
+  assert.deepEqual(
+    result.samples.map((p) => p.x),
+    [2, 8],
+  )
+  assert.ok(Math.abs(result.samples[0].yaw - 90) < 0.001)
+  assert.equal(result.bad, 2)
 })

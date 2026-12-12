@@ -164,7 +164,7 @@ export async function serve(home, inbox, port = 0) {
             folders: await folders(inbox),
             partial: (await readdir(home)).filter((p) => p.startsWith('.partial-')).length,
           })
-        if (/^\/(?:index\.html|style\.css|app\.js|panorama\.js|icon\.svg)?$/.test(path))
+        if (/^\/(?:index\.html|style\.css|app\.js|near\.js|panorama\.js|icon\.svg)?$/.test(path))
           return await stream(req, res, join(assets, path === '/' ? 'index.html' : path.slice(1)))
         if (/^\/api\/findings\/[a-f0-9]{64}$/.test(path))
           return json(await findings(home, path.split('/').pop()))

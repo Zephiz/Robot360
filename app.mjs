@@ -42,7 +42,8 @@ async function run() {
         console.warn(message(err))
       }
     }
-    const { origin } = await serve(home, inbox)
+    const { origin, server } = await serve(home, inbox)
+    server.once('close', close)
     if (input === '--open' && process.platform === 'win32') {
       spawn('rundll32.exe', ['url.dll,FileProtocolHandler', origin], {
         windowsHide: true,
@@ -58,7 +59,10 @@ async function run() {
     else if (action === 'import' && input) console.log((await ingest(home, input)).id)
     else if (['archive', 'restore'].includes(action) && input)
       await archive(home, input, action === 'archive')
-    else throw new Error('Use serve, preview FOLDER, import FOLDER, archive ID or restore ID.')
+    else
+      throw new Error(
+        'Use serve, sample, plan FOLDER, stage FOLDER, cloud FILE, preview FOLDER, import FOLDER, verify ID, archive ID or restore ID.',
+      )
   } finally {
     close()
   }

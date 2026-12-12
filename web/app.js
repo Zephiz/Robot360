@@ -1,3 +1,4 @@
+import { nearby } from './near.js'
 import { panorama } from './panorama.js'
 const $ = (s) => document.querySelector(s)
 const video = $('#primary video'),
@@ -13,6 +14,7 @@ let data,
   base,
   frame = 0,
   otherTrack,
+  nearest,
   otherData,
   marker,
   mapping,
@@ -190,24 +192,7 @@ function update(i = frame) {
   if (otherTrack) match(p, heading)
 }
 function match(p, heading) {
-  let best = 0.5,
-    j = -1
-  if (p)
-    for (let i = 0; i < otherTrack.length; i++) {
-      const q = otherTrack[i]
-      if (!q) continue
-      const dist = Math.hypot(q[0] - p[0], q[1] - p[1])
-      if (
-        dist < best ||
-        (dist === best &&
-          (j === -1 ||
-            Math.abs(i / otherData.fps - frame / data.fps) <
-              Math.abs(j / otherData.fps - frame / data.fps)))
-      ) {
-        best = dist
-        j = i
-      }
-    }
+  const { j, best } = nearest(p, frame / data.fps)
   $('#secondary canvas').hidden = j === -1
   if (j === -1) {
     text('#otherLabel', 'No match within 0.5 m')
@@ -217,11 +202,21 @@ function match(p, heading) {
   Object.assign(alt, { yaw: q[2] + q[3] - heading, pitch: view.pitch, fov: view.fov })
   alt.draw()
   const time = j / otherData.fps
-  if (Math.abs(other.currentTime - time) > 0.4 / otherData.fps) other.currentTime = time
+  if (
+    other.readyState >= 1 &&
+    !other.seeking &&
+    Math.abs(other.currentTime - time) > 0.4 / otherData.fps
+  )
+    other.currentTime = time
+  if (other.seeking) {
+    text('#otherLabel', 'Aligning visit…')
+    return
+  }
   text('#otherLabel', otherData.title + ' · ' + best.toFixed(2) + ' m apart')
 }
 function closeCompare() {
   otherTrack = null
+  nearest = null
   $('#secondary').hidden = true
   other.removeAttribute('src')
   other.load()
@@ -254,6 +249,7 @@ $('#compare').onclick = () => {
         const track = await api('/data/' + c.id + '/track.json')
         otherData = c
         otherTrack = track
+        nearest = nearby(track, c.fps)
         other.src = '/data/' + c.id + '/pano.mp4'
         $('#secondary').hidden = false
         text('#compare', 'End comparison')
@@ -282,6 +278,7 @@ $('#compare').onclick = () => {
 }
 other.onloadeddata = other.onseeked = () => {
   alt?.draw(true)
+  if (otherTrack) update()
 }
 function draw(t = video.currentTime) {
   view?.draw(true)

@@ -175,7 +175,9 @@ try {
   await click('Compare visits')
   await page.locator('#panel button').first().click()
   await page.waitForFunction(() => document.querySelector('#secondary video').readyState >= 2)
-  assert.match(await page.locator('#otherLabel').innerText(), /0.00 m apart/)
+  await page.waitForFunction(() =>
+    document.querySelector('#otherLabel').innerText.includes('0.00 m apart'),
+  )
   await click('End comparison')
   await page.setViewportSize({ width: 390, height: 820 })
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
