@@ -1,0 +1,17 @@
+body {
+  font: 16px system-ui;
+  background: #f5f7fa;
+  color: #19343c;
+  margin: 3vw;
+}
+video {
+  display: block;
+  width: min(100%, 900px);
+}
+button {
+  padding: 12px;
+}
+button img {
+  display: block;
+  width: 180px;
+}
