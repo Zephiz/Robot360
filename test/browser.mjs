@@ -1,0 +1,208 @@
+import { chromium } from 'playwright'
+import { once } from 'node:events'
+import { spawn } from 'node:child_process'
+import { createServer } from 'node:net'
+import { mkdtemp, rm, readFile, writeFile, mkdir, copyFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import assert from 'node:assert/strict'
+import { serve } from '../server.mjs'
+import { lock, library, ingest } from '../core/store.mjs'
+import { fixture } from './fixtures.mjs'
+
+const root = await mkdtemp(join(tmpdir(), 'robot360-browser-')),
+  home = join(root, 'library'),
+  inbox = join(root, 'sessions')
+const release = await lock(home)
+const { server, origin } = await serve(home, inbox)
+const browser = await chromium.launch({
+  channel: process.env.BROWSER_CHANNEL || (process.platform === 'win32' ? 'msedge' : 'chrome'),
+  args: ['--enable-unsafe-swiftshader'],
+})
+const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
+const errors = []
+page.on('pageerror', (e) => {
+  errors.push(e.message)
+  console.error(e.message)
+})
+page.setDefaultTimeout(10000)
+const click = (name) => page.getByRole('button', { name, exact: true }).click()
+const visible = (s) => page.locator(s).waitFor({ state: 'visible' })
+const videoReady = () =>
+  page.waitForFunction(
+    () =>
+      document.querySelector('video').readyState >= 2 && !document.querySelector('video').seeking,
+  )
+async function advanced(file, args, run) {
+  const socket = createServer().listen(0, '127.0.0.1')
+  await once(socket, 'listening')
+  const { port } = socket.address()
+  socket.close()
+  await once(socket, 'close')
+  const child = spawn(process.execPath, [file, '--port', String(port), ...args], {
+    env: { ...process.env, R360_PROJECT: root },
+    windowsHide: true,
+    stdio: ['ignore', 'pipe', 'inherit'],
+  })
+  const exited = once(child, 'exit')
+  try {
+    let log = ''
+    for await (const b of child.stdout) {
+      log += b.toString()
+      if (log.includes('http://127.0.0.1:' + port)) break
+    }
+    assert.ok(log.includes('http://127.0.0.1:' + port), log)
+    await run('http://127.0.0.1:' + port)
+  } finally {
+    child.kill()
+    await exited
+  }
+}
+try {
+  const { dir, media } = await fixture(inbox, 'First', true)
+  await page.goto(origin)
+  await visible('#empty')
+  const request = async (path, opts = {}) => fetch(origin + path, opts)
+  const post = (path, value, from = origin) =>
+    request(path, {
+      method: 'POST',
+      headers: { Origin: from, 'Content-Type': 'application/json' },
+      body: JSON.stringify(value),
+    })
+  assert.equal((await post('/api/import', { name: 'First' }, 'http://example.invalid')).status, 403)
+  assert.equal((await post('/api/import', { name: '..' })).status, 400)
+  assert.equal((await request('/server.mjs')).status, 404)
+  assert.equal((await library(home)).captures.length, 0)
+  const requests = Promise.all([
+    post('/api/import', { name: 'First' }),
+    post('/api/import', { name: 'First' }),
+  ])
+  await page.waitForFunction(async () => (await (await fetch('/api/status')).json()).busy)
+  await post('/api/stop', {})
+  const results = await requests
+  assert.deepEqual(results.map((r) => r.status).sort(), [400, 409])
+  assert.equal((await library(home)).captures.length, 0)
+  await click('＋ Import run')
+  await click('Preview import')
+  await visible('#panel strong')
+  assert.equal((await library(home)).captures.length, 0)
+  await click('Save local copy')
+  await videoReady()
+  await visible('#primary canvas')
+  const {
+    captures: [run],
+  } = await library(home)
+  assert.equal(run.stops, 1)
+  const range = await request('/data/' + run.id + '/pano.mp4', {
+    headers: { range: 'bytes=100-199' },
+  })
+  assert.equal(range.status, 206)
+  assert.deepEqual(
+    Buffer.from(await range.arrayBuffer()),
+    (await readFile(media)).subarray(100, 200),
+  )
+  assert.equal(
+    (await request('/data/' + run.id + '/pano.mp4', { headers: { range: 'bytes=99999999-' } }))
+      .status,
+    416,
+  )
+  await page.locator('.card').click()
+  await page.waitForFunction(() => document.querySelector('#position').textContent.includes('3.00'))
+  await videoReady()
+  const canvas = page.locator('#primary canvas')
+  const initial = await canvas.screenshot()
+  await canvas.press('ArrowRight')
+  assert.notDeepEqual(await canvas.screenshot(), initial)
+  await page.waitForFunction(() => document.querySelector('#bearing').textContent === 'View 350°')
+  await click('＋ Add finding')
+  await page.locator('textarea').fill('Check window <b>label</b>')
+  await click('Save finding')
+  await visible('.finding')
+  assert.equal(await page.locator('.finding b').count(), 0)
+  await click('Resolve')
+  await click('Reopen')
+  await page.reload()
+  await videoReady()
+  await click('Findings (1)')
+  await click('Show view')
+  await page.waitForFunction(() => document.querySelector('#bearing').textContent === 'View 350°')
+  assert.match(await page.locator('.finding').innerText(), /Open/)
+  await click('Play')
+  await page.waitForFunction(() => document.querySelector('video').currentTime > 5.5)
+  await click('Pause')
+  await click('All runs')
+  await click('Archive')
+  await visible('#empty')
+  await click('All runs')
+  await click('Restore')
+  await videoReady()
+  assert.equal(
+    (await post('/api/import', { name: 'First' }).then((r) => r.json())).phase,
+    'Already saved',
+  )
+  assert.equal((await library(home)).captures.length, 1)
+  await fixture(inbox, 'Second')
+  await ingest(home, join(inbox, 'Second'))
+  const gap = join(inbox, 'Gap')
+  await mkdir(gap)
+  await copyFile(media, join(gap, 'pano.mp4'))
+  await writeFile(
+    join(gap, 'poses.json'),
+    JSON.stringify({
+      version: 1,
+      poses: [
+        [2, 3, 1, 0, 0],
+        [3, 4, 1, 0, 0],
+      ],
+    }),
+  )
+  await ingest(home, gap)
+  const samples = []
+  for (let i = 0; i < 5; i++) {
+    const t = performance.now()
+    await page.reload()
+    await videoReady()
+    await visible('#missing')
+    samples.push(Math.round(performance.now() - t))
+  }
+  console.log('Reload to playable frame and gap notice (ms)', samples)
+  await click('Compare visits')
+  await visible('#panel .warn')
+  await click('Close')
+  await page.selectOption('#runs', { label: 'Second' })
+  await page.waitForFunction(() => document.querySelector('#title').textContent === 'Second')
+  await videoReady()
+  await click('Compare visits')
+  await page.locator('#panel button').first().click()
+  await page.waitForFunction(() => document.querySelector('#secondary video').readyState >= 2)
+  assert.match(await page.locator('#otherLabel').innerText(), /0.00 m apart/)
+  await click('End comparison')
+  await page.setViewportSize({ width: 390, height: 820 })
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await page.locator('.card').click()
+  await videoReady()
+  console.log(
+    'Local import, range streaming, projection, notes, rollback, gaps, comparison and phone layout passed',
+  )
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await advanced('workshop/viewer-template/serve.mjs', ['--session', dir], async (url) => {
+    await page.goto(url)
+    await page.waitForFunction(() => window.__viewer?.pv.readyState >= 2 && window.__tools)
+    await visible('#pano')
+    assert.equal((await fetch(url + '/api/notes')).status, 200)
+  })
+  await advanced('workshop/site-viewer/serve.mjs', ['--site', 'training'], async (url) => {
+    await page.goto(url)
+    await page.waitForFunction(() => document.querySelector('#siteFacts').textContent.length > 0)
+    assert.equal((await fetch(url + '/api/site').then((r) => r.json())).runs.length, 2)
+    assert.equal((await fetch(url + '/report/First.html')).status, 200)
+  })
+  assert.deepEqual(errors, [])
+  console.log('Advanced viewer, site and run report passed')
+} finally {
+  await browser.close()
+  server.closeAllConnections()
+  server.close()
+  release()
+  await rm(root, { force: true, recursive: true, maxRetries: 5 })
+}

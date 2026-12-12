@@ -1,0 +1,260 @@
+import { plan, stageRaw } from '../core/field.mjs'
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtemp, writeFile, readFile, mkdir, readdir, rm, truncate, open } from 'node:fs/promises'
+import { spawnSync } from 'node:child_process'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { randomUUID } from 'node:crypto'
+import { fixture } from './fixtures.mjs'
+import { ingest, inspect, library, lock, archive, verify } from '../core/store.mjs'
+import { angle, legacyTour, sampleTrack, summarize } from '../core/track.mjs'
+import { editor, findings } from '../core/findings.mjs'
+import { readPcd } from '../workshop/lib/pcd.mjs'
+import { RobotClient, Deframer, encode } from '../workshop/lib/robotproto.mjs'
+import { findStops, loadIssues } from '../workshop/lib/site.mjs'
+import { buildTrack } from '../workshop/lib/track.mjs'
+import { cutFrames, plannerSpan, navSpan, cutWindow } from '../workshop/lib/cut.mjs'
+
+async function scratch(t) {
+  const root = await mkdtemp(join(tmpdir(), 'r360-'))
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }))
+  return root
+}
+test('legacy payloads are never executed, frame count, drift and nonfinite poses fail closed', () => {
+  const data = { frames: 100, fps: 10, rows: Array(400).fill(0) }
+  const source = 'window.TOUR = ' + JSON.stringify(data) + ';'
+  const video = { ...data, duration: 10 }
+  assert.throws(() => legacyTour(source + 'throw new Error()', video), /assignment/)
+  assert.throws(() => legacyTour(source, { ...video, frames: 99 }), /differ/)
+  assert.throws(() => legacyTour(source, { ...video, fps: 10.1 }), /drift/)
+  assert.throws(() => legacyTour(source.replace('[0,', '[null,'), video), /packed/)
+})
+test('wrap at the seam, ordered seconds and unknown positions across clock gaps', () => {
+  const row = (t) => [t, 1, 1, 179, -179]
+  const track = (poses) => sampleTrack({ version: 1, poses }, { fps: 2, frames: 10 })
+  const result = track([row(0), [1, 3, 3, -179, 179], row(3)])
+  assert.deepEqual(result.points[1], [2, 2, 180, -180])
+  assert.equal(angle(181), -179)
+  assert.deepEqual(summarize(result, 2).gaps, [
+    [3, 5],
+    [7, 9],
+  ])
+  assert.throws(() => track([row(1), row(0)]), /increase/)
+  assert.throws(() => track([row(0), row(0)]), /increase/)
+  assert.throws(() => track([[0, 1, null, 1, 2]]))
+  assert.equal(summarize(track([]), 2).located, 0)
+})
+test('read-only protocol ignores stale ids and handles fragmented frames', () => {
+  const client = new RobotClient()
+  assert.throws(() => client.send(0, 0), /telemetry/)
+  let called = false
+  client.pending.set(1, {
+    type: 1007,
+    command: 2,
+    resolve: () => {
+      called = true
+    },
+  })
+  const bytes = encode(1007, 2, 2, { Yaw: 0, PosX: 2 })
+  const df = new Deframer()
+  assert.deepEqual(df.push(bytes.subarray(0, 9)), [])
+  const [reply] = df.push(bytes.subarray(9))
+  assert.equal(reply.ok, true)
+  client._onFrame(reply, 3)
+  assert.equal(called, false)
+  client._onFrame({ ...reply, id: 1 }, 4)
+  assert.equal(called, true)
+})
+test('map points, calibration input and point layout are checked before fitting', async (t) => {
+  const path = join(await scratch(t), 'cloud.pcd')
+  const header = Buffer.from(
+    'FIELDS y z x intensity\nSIZE 4 4 4 4\nTYPE F F F F\nCOUNT 1 1 1 1\nWIDTH 2\nHEIGHT 1\nPOINTS 2\nDATA binary\n',
+  )
+  const block = Buffer.from(new Float32Array([1, 2, 3, 4, 5, 6, 7, 8]).buffer)
+  const save = () => writeFile(path, Buffer.concat([header, block]))
+  await save()
+  const cloud = readPcd(path)
+  assert.deepEqual([...cloud.xyz], [3, 1, 2, 7, 5, 6])
+  assert.deepEqual(cloud.qa.intensity, [4, 8])
+  assert.deepEqual(readPcd(path, { inspectOnly: true }).qa, cloud.qa)
+  await truncate(path, header.length + 31)
+  assert.throws(() => readPcd(path), /length/)
+  block.writeFloatLE(NaN, 0)
+  await save()
+  assert.throws(() => readPcd(path), /non-finite/)
+  await writeFile(path, header.toString().replace('binary', 'ascii') + '1 2 3 4\n5 6 7 8\n')
+  assert.deepEqual(readPcd(path).qa, cloud.qa)
+})
+test('pose cursor crosses endpoints, heading wraps and bad inputs fail', () => {
+  const args = {
+    imu: { T: [0, 1, 2] },
+    W: [0, 0, 0],
+    k: 1,
+    D: 0,
+    E: -0.5,
+    act: [{ t: 0, sd: 0 }],
+    poses: [
+      { t: 0, x: 0, y: 1, yaw: 179 },
+      { t: 1, x: 1, y: 1, yaw: -179 },
+    ],
+    frames: 5,
+    fps: 2,
+  }
+  const { rows } = buildTrack(args)
+  assert.deepEqual(
+    rows.map((r) => r[0]),
+    [0, 0, 0.5, 1, 1],
+  )
+  assert.equal(rows[2][2], 180)
+  assert.throws(() => buildTrack({ ...args, poses: args.poses.reverse() }), /ordered/)
+  assert.equal(plannerSpan({ start: 9, end: 4 }), null)
+  const cut = cutFrames({ from: 2, to: 8 }, { R: 0, fps: 10, frames: 100 })
+  assert.equal(cut.c0, 20)
+  assert.equal(cut.c1, 80)
+})
+test('kill mid-copy, damage prefix, resume, lose acknowledgement, restart, archive and restore', async (t) => {
+  const root = await scratch(t),
+    home = join(root, 'store')
+  const { dir, t: tour, media } = await fixture(root, 'synthetic', true)
+  const original = await readFile(media)
+  const run = (crash) =>
+    spawnSync(process.execPath, ['test/recovery.mjs', home, dir, crash], {
+      encoding: 'utf8',
+      timeout: 30000,
+    })
+  const die = run('copy')
+  assert.equal(die.status, 33, die.stderr)
+  assert.equal((await library(home)).captures.length, 0)
+  const part = (await readdir(home)).find((s) => s.startsWith('.partial-'))
+  const handle = await open(join(home, part, 'pano.mp4'), 'r+')
+  await handle.write(Buffer.from([255]), 0, 1, 0)
+  await handle.close()
+  const lost = run('reply')
+  assert.equal(lost.status, 35, lost.stderr)
+  const retried = run('')
+  assert.equal(retried.status, 0, retried.stderr)
+  const { id, duplicate, data } = JSON.parse(retried.stdout)
+  assert.ok(duplicate)
+  assert.equal((await library(home)).captures.length, 1)
+  assert.deepEqual(await readFile(media), original)
+  assert.deepEqual(await readFile(join(home, id, 'pano.mp4')), original)
+  assert.deepEqual(
+    data.stops.map((s) => s.frame),
+    findStops(tour).map((s) => s.frame),
+  )
+  assert.equal(data.stops[0].tp, 1)
+  assert.equal(data.stops[0].x, 3)
+  assert.deepEqual(JSON.parse(await readFile(join(home, id, 'stops.json'))), data.stops)
+  assert.equal((await readFile(join(home, id, data.stops[0].still))).readUInt16BE(0), 0xffd8)
+  const edit = editor(home),
+    draft = { id, key: randomUUID(), text: 'Review seal', frame: 2, yaw: 90, pitch: -20 }
+  await edit(draft)
+  await edit(draft)
+  assert.equal((await findings(home, id)).length, 1)
+  await assert.rejects(edit({ ...draft, text: 'changed' }), /already used/)
+  await edit({ ...draft, revision: 1, done: true })
+  await assert.rejects(edit({ ...draft, revision: 1, done: false }), /changed/)
+  await archive(home, id, true)
+  assert.ok((await library(home)).captures[0].archived)
+  await archive(home, id, false)
+  assert.equal((await findings(home, id))[0].done, true)
+  assert.equal((await library(home)).captures[0].archived, false)
+  assert.deepEqual(await readFile(media), original)
+})
+test('a second owner, low disk, cancellation, restart and corruption are explicit', async (t) => {
+  const root = await scratch(t),
+    home = join(root, 'store')
+  const { dir, media } = await fixture(root)
+  const close = await lock(home)
+  await assert.rejects(lock(home), /already in use/)
+  close()
+  await assert.rejects(ingest(home, dir, { space: async () => ({ bsize: 1, bavail: 1 }) }), /space/)
+  assert.equal((await readdir(home)).filter((x) => x.startsWith('.partial')).length, 0)
+  const ctl = new AbortController()
+  await assert.rejects(
+    ingest(home, dir, {
+      signal: ctl.signal,
+      progress: (phase) => {
+        if (phase === 'Extracting stills') ctl.abort()
+      },
+    }),
+    { name: 'AbortError' },
+  )
+  assert.equal((await library(home)).captures.length, 0)
+  const { id, reused, data } = await ingest(home, dir)
+  assert.equal(reused, data.bytes)
+  const path = join(home, id, 'stop-0.jpg')
+  assert.equal((await verify(home, id)).id, id)
+  await writeFile(path, 'damage')
+  await assert.rejects(verify(home, id), /changed/)
+  await assert.rejects(ingest(home, dir), /changed/)
+  await truncate(join(home, id, 'pano.mp4'), 100)
+  assert.deepEqual((await library(home)).damaged, [id])
+  await assert.rejects(ingest(home, dir), /incomplete/)
+  const untracked = join(root, 'video')
+  await mkdir(untracked)
+  await writeFile(join(untracked, 'pano.mp4'), await readFile(media))
+  assert.equal((await inspect(untracked)).data.located, 0)
+  await truncate(join(untracked, 'pano.mp4'), 300)
+  await assert.rejects(ingest(home, untracked))
+})
+
+test('raw copy dry run, integrity receipts, editing isolation and conflict', async (t) => {
+  const root = await scratch(t),
+    session = join(root, 'capture'),
+    sessions = join(root, 'project', 'sessions')
+  await mkdir(join(session, 'x5'), { recursive: true })
+  const file = join(session, 'x5', 'test.insv')
+  await writeFile(file, 'artificial bytes, never a real device file')
+  await writeFile(join(session, 'x5', 'ignored.exe'), 'skipped')
+  const cfg = join(session, 'session.json')
+  await writeFile(cfg, JSON.stringify({ inputs: { insv: '../external' } }))
+  await assert.rejects(plan(session), /relative/)
+  await writeFile(cfg, JSON.stringify({ inputs: { insv: 'x5/test.insv' } }))
+  const preview = await plan(session)
+  assert.ok(preview.warnings.includes('Incomplete map or lidar'))
+  assert.equal(preview.skipped.length, 1)
+  assert.deepEqual(await readdir(root), ['capture'])
+  const { target } = await stageRaw(session, sessions)
+  await writeFile(join(target, 'session.json'), '{}')
+  assert.notEqual(await readFile(cfg, 'utf8'), '{}')
+  assert.equal((await stageRaw(session, sessions)).duplicate, true)
+  await writeFile(file, 'different')
+  await assert.rejects(stageRaw(session, sessions), /different session/)
+  assert.match(await readFile(join(target, 'x5', 'test.insv'), 'utf8'), /artificial/)
+})
+
+test('clock zone, first reached point and finish padding survive route migration', async (t) => {
+  const path = join(await scratch(t), 'navstate.jsonl')
+  const epoch = Date.UTC(2026, 0, 1) / 1000
+  const events = [
+    [2, 1, 3],
+    [5, 1, 4],
+    [8, 2, 3],
+    [12, 2, 4],
+  ].map(([sec, point, status]) =>
+    JSON.stringify({
+      ev: 'nav',
+      point,
+      status,
+      t: epoch + sec + 0.25,
+      rt: '2026-01-01 08:00:' + String(sec).padStart(2, '0'),
+    }),
+  )
+  await writeFile(path, events.join('\n'))
+  const nav = navSpan(path)
+  assert.equal(nav.zone.offset, 8 * 3600)
+  const samples = Array.from({ length: 21 }, (_, i) => ({ t: epoch + i, x: i, y: 0, yaw: 0 }))
+  const window = cutWindow({ samples, nav })
+  assert.equal(window.from, epoch + 4)
+  assert.equal(window.to, epoch + 17)
+})
+test('a damaged issues document cannot silently become an empty site', async (t) => {
+  const dir = await scratch(t)
+  assert.equal(loadIssues(dir).items.length, 0)
+  await writeFile(join(dir, 'issues.json'), '{')
+  assert.throws(() => loadIssues(dir))
+  await writeFile(join(dir, 'issues.json'), '{"items":"bad"}')
+  assert.throws(() => loadIssues(dir))
+})
