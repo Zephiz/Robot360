@@ -3,7 +3,7 @@ Automated Site Inspection Robot
 
 Review a stitched 360° walkthrough, follow the robot’s route, compare visits and leave findings where you saw them. Everything runs on your computer. This is an exploratory release for recorded inspections. The field operator and vendor controller remain responsible for movement and recording.
 
-## See a run in a minute
+## Open the inspection workspace
 
 Install Node.js 24 or 26 and FFmpeg with **ffprobe** and **libx264** on PATH. Use a current Edge or Chrome with H.264 playback. On Windows, double-click **Robot360.cmd**. From a terminal inside this folder you can also run
 
@@ -11,14 +11,34 @@ Install Node.js 24 or 26 and FFmpeg with **ffprobe** and **libx264** on PATH. Us
 npm start
 ```
 
-Open the local address the terminal prints. The first launch builds a synthetic service bay. No account, site data, hardware, network service or package installation is required to review it. Leave the terminal open. Press Ctrl+C when finished.
+Leave the terminal open. The local address is normally http://127.0.0.1:8370/. Press Ctrl+C when finished. A new installation opens **Wizard**. An installation with a connected site opens **Site**.
+
+**First connection** — Drop the trusted Robot360_Data folder on Robot360.cmd, or run the commands below. Replace SITE with the folder name under sites. Omit SITE if there is only one.
+
+```sh
+node app.mjs connect "path/to/Robot360_Data" SITE
+npm start
+```
+
+Robot360 copies processed inspections to `~/.robot360/workshop`. Check that you have space for the playback files and exports. The original recordings and site remain separate. All edits are local. Keep a secure backup.
+
+1. In **Site**, select an inspection time. The map, stop pictures and review count follow that visit. A missed stop can show a labelled image from another visit.
+2. Choose **Open 360**. Drag to look around, press Space to play and use **Stops** to jump. **Both** shows the front and rear cameras. **P** switches between the panorama and point cloud. **D** starts a measurement. Check the mapping date before relying on the surface.
+3. **Review unchecked** opens the inspection list. Select **Next unchecked** to visit the highest severity outstanding items first. Mark what you can see. Closing an issue is a separate named action.
+4. **Compare** opens a shared stop. Select the dates, play linked or independent views, or use **Reveal**. A missing view is a coverage gap.
+5. **Report** can print to PDF or download a self-contained HTML report. It includes private photographs and comments. Review it before sharing.
+6. **Wizard** checks route endpoints, frame timing and QA. Choose **Look for new runs** to copy additional indexed inspections. **Refresh local runs** rebuilds just the local site index. See the [field guide](docs/field.md).
+
+## Training and standalone recordings
+
+Run `node app.mjs review --open` for the separate review library and synthetic training example. This keeps earlier imports and findings usable. The first launch of this command builds a synthetic service bay.
 
 1. Drag the image to look around. Scroll to zoom, or focus the panorama and use arrow keys. **Recenter** faces the robot’s forward direction.
 2. Select **Stop 2**. The dot on the route shows your position and the orange arrow shows the direction you are looking. Select the green or amber status for details.
 3. Choose **Compare visits**, generate a return visit, then select **Service bay**. Look for the red panel beside the far door. Use **End comparison** to return.
 4. Choose **Add finding**. Save a note, refresh, and open **Findings → Show view**. Resolve and reopen it to check your work.
 
-## Bring your own run
+### Import a standalone recording into the review library
 
 Start with a **copy** of a completed session. Open **Import run** for the inbox location. Place the whole copied folder one level inside it, refresh the folder list, select **Preview import**, then **Save local copy**. Leave it in place until verification finishes. Retrying the same input after interruption reuses matching bytes. There is no cloud upload or automatic deletion.
 
@@ -30,9 +50,9 @@ Start with a **copy** of a completed session. Open **Import run** for the inbox 
 
 ## What to expect
 
-The review app accepts upright 2:1 equirectangular H.264 MP4, 8-bit 4:2:0, constant 1–60 fps, up to 4096 pixels wide, 216,000 frames and 240 stops. Keep the full-resolution master separately. Position estimates and nearest-visit matches require field checks. This release cannot drive a robot, start an X5 or publish an inspection. It binds to IPv4 loopback. Run it only on a trusted single-user computer. Any local program with access to the account can read the library.
+The standalone review library accepts upright 2:1 equirectangular H.264 MP4, 8-bit 4:2:0, constant 1–60 fps, up to 4096 pixels wide, 216,000 frames and 240 stops. Keep the full-resolution master separately. Position estimates and nearest-visit matches require field checks. This release cannot drive a robot, start an X5 or publish an inspection. It binds to IPv4 loopback. Run it only on a trusted single-user computer. Any local program with access to the account can read the library.
 
-**Windows** is the primary operator platform. Linux CI uses the synthetic workflows. The mobile layout was checked at phone width in a desktop browser. A phone cannot connect to this loopback server. WebGL 2 enables the interactive sphere and comparison. The flat video fallback allows review without a GPU.
+**Windows** is the primary operator platform. Linux CI uses the synthetic workflows. The mobile layout was checked at phone width in a desktop browser. A phone cannot connect to this loopback server. WebGL 2 enables the interactive sphere and comparison. The standalone library has a flat video fallback. Use a WebGL-capable browser for the full site viewer.
 
 ## When something goes wrong
 

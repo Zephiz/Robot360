@@ -1,5 +1,13 @@
 # Engineering notes
 
+## Site workspace
+
+The default launcher starts the site viewer. It serves one local site with the shared panorama template, comparison and report. The local Wizard reads a saved source connection, accepts one operation at a time, and checks the operation ID on pause. A SHA-256 receipt and staged directory rename separate incomplete transfers from visible runs. The site index is installed last. Local edits take precedence on later visits. The connection and all evidence live outside Git.
+
+Comparison uses the map identifier and grid geometry. Unknown map identity disables cross-run matching. It checks linked route positions against a half-metre tolerance and only loads the selected tracks. Similar geometry is not proof of physical alignment. Keep field checks in the review procedure.
+
+The separate standalone review library and raw processor retain their own storage formats. The following notes describe those boundaries.
+
 ## Boundaries for two maintainers
 
 A laptop receives completed recordings. One operator imports and checks them. A reviewer navigates the route, compares visits and records findings. Only the separate workshop needs to understand vendor formats.

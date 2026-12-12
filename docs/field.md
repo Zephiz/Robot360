@@ -1,6 +1,22 @@
 # Field and workshop guide
 
+## Connect a site
+
+Use `node app.mjs connect "path/to/Robot360_Data" SITE` on a trusted data folder, then launch Robot360. A site needs `sites/SITE/site.json` and the corresponding `sessions/RUN` folders with processed viewer data and media. Wait for the capture station to finish indexing the run and the source to finish syncing first. Make files available offline if necessary.
+
+The first copy preserves the site index, issues and snapshots. It includes viewer data, media, per-run measurements, QA and the referenced relative master export when available. It skips raw capture folders, the capture software and separate map libraries. Reconnecting copies missing runs only. Existing local runs, issue decisions and stop names are left in place. After a command-line reconnect with additions, select **Refresh local runs**. New issue edits from other computers and regenerated versions of existing runs require manual reconciliation.
+
+The Wizard reads the configured source only when asked. A paused transfer can resume on the next copy. If stopped after a run was installed but before the index updated, use **Refresh local runs**. Keep the working folder outside both Git and the source tree. To inspect a fresh copy of changed runs, use a different empty `R360_PROJECT` folder and connect there. Keep your previous folder as a rollback copy.
+
+Open **Wizard → Check timing** before a review. Check that the panorama's frame count matches the route track, then verify motion against known landmarks at the beginning and end. A matched count alone cannot establish correct sync. A route measurement uses the map as it was scanned. Check important dimensions against a physical reference.
+
+**Wizard → Save stop files** creates `stops.json` in the selected local run and full panorama JPEGs in `stop-stills/`. The index includes the zero-based viewer frame, source frame, heading, offset from the stop and image hash. Missed stops have no picture. Use the current index to identify the corresponding files. Previous images can remain after a new export. The files contain private evidence.
+
+Live hardware operations still happen on the private capture station. Start it separately on this PC before using **Open capture station**. No camera credentials are required to view existing inspections.
+
 ## Move safely
+
+For the separate `node app.mjs review` library, use the following commands.
 
 Keep the original project, media and site records together and backed up. Work from a separate local copy. Close the server before running library-writing commands. The sample and CLI use the same import path.
 
@@ -46,8 +62,8 @@ node workshop/process-session.mjs "printed/workshop/session/path" --stitch studi
 ```
 
 4. The workshop writes to its working copy. Supply an untrimmed export for Studio mode. An independently licensed Windows SDK may be used by setting `INSTA360_MEDIASDK` to its trusted directory and selecting `--stitch 4k` or `--stitch 8k`. There is no SDK search on shared drives. An 8K master still needs the 4K playback copy for review. Allow several times the input size for exports, scratch space and the independent verified library copy.
-5. Inspect `qa/report.html` and `qa/cloud.json`. Review sync turns, clock fit, camera height, exposure, map overlay and route endpoints. The route cut affects playback. Keep the full master and use `--no-cut` if uncertain. Use `--redo all` after changes to inputs or calibration. Old workshop caches use file metadata with time tolerance. Only the new import uses full content hashing.
-6. Open **Import run** and select the processed folder. For cloud measurements and advanced annotations, use the workshop viewer directly.
+5. Inspect `qa/report.html` and `qa/cloud.json`. Review sync turns, clock fit, camera height, exposure, map overlay and route endpoints. The route cut affects playback. Keep the full master and use `--no-cut` if uncertain. Use `--redo all` after changes to inputs or calibration. Old workshop caches use file metadata with time tolerance. Site copy and standalone import verify copied content with SHA-256.
+6. For a processed session with a site and start time, launch `node app.mjs serve --site SITE`. Use **Refresh local runs** for an existing site. For an ungrouped session use the single-session command below. **Import run** in the standalone library creates a separate copy.
 
 ## Advanced tools
 
@@ -75,7 +91,7 @@ The Node cloud check accepts float32 XYZ binary and ASCII up to 64 MiB for ASCII
 | `R360_PROJECT` | Separate workshop data root. Defaults to the library’s workshop subdirectory. |
 | `R360_INBOX` | Optional review input directory containing session folders. Defaults to the workshop sessions folder. |
 | `R360_TEMP` | Workshop processing scratch directory. |
-| `R360_NO_SAMPLE=1` | Start with an empty library. |
+| `R360_NO_SAMPLE=1` | Skip automatic training content in the standalone review library. |
 | `INSTA360_MEDIASDK` | Optional directory containing MediaSDKTest.exe. |
 | `FFMPEG_PATH` and `FFPROBE_PATH` | Workshop overrides. Keep FFmpeg and FFprobe on PATH for review. |
 
