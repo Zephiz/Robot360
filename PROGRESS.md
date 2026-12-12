@@ -1,0 +1,20 @@
+# Acceptance status
+
+This is a local review and offline processing release. The current field capture installation remains necessary for physical operations.
+
+| Area | Acceptance check | Evidence or remaining step |
+|---|---|---|
+| Ready locally | Start without a device, visit a stop, see a change between visits | First-launch service bay and return visit exercised in Edge |
+| Ready locally | Copy a processed session without running its scripts | Legacy synthetic rooms, malformed input tests and browser preview |
+| Ready locally | One complete capture after a crash, corruption of partial data and loss of reply | Child process exit, retry, full video comparison, SHA-256 verify, persisted stop index |
+| Ready locally | Missing positions and stale replies cannot claim a current location | Gap display, seam, ordered times, stale ID, interrupted loopback robot and synthetic odometry tests |
+| Ready locally | Notes survive reload, close and reopen, archive and restore | Browser journey and revision conflict tests |
+| Ready locally | Refuse external browser writes and competing imports | Origin, outside-link, path, lock and simultaneous request tests |
+| Ready locally | Validate raw copy, lidar, route cut and track math | File receipts, malformed PCD, LAS readback, clock zone fixture, equivalence benchmark |
+| Partly verified | Advanced viewer, measurement, site reports and IFC | Viewer and site loaded. Synthetic edge, map and comment suites passed. Verify a known physical length and an authorized IFC on the same floor. |
+| Partly verified | Raw X5 through stitch, camera calibration, bags and QA | Individual readers and synthetic cases exercised. Process one complete authorized run including a matched untrimmed export. Review drift, start, end, dropped frames and mount height. |
+| Field check | Freshly recorded M20 Pro and X5 session | Keep the vendor controller and existing capture workflow. Check navigation timestamps, device IDs, disconnects, recording stop acknowledgements and retrieval on the bench. |
+| Field check | Large or long runs on operator hardware | Measure a full shift, low battery, cold disk, GPU frame drops, retention and power interruption with disposable data. Keep original media. |
+| Outside this release | Live camera and robot orchestration, cloud sync, LAN links, public tunnels and autonomous dispatch | No network control surface in the review app. Retain the original environment separately. |
+
+The next acceptance run is a **copied**, authorized raw session. Run `node app.mjs plan PATH` and follow [From raw recordings](docs/field.md#from-raw-recordings). Confirm pose alignment at two known landmarks, stop frames and the last point before any field cutover.

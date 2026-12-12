@@ -1,0 +1,60 @@
+# Engineering notes
+
+## Boundaries for two maintainers
+
+A laptop receives completed recordings. One operator imports and checks them. A reviewer navigates the route, compares visits and records findings. Only the separate workshop needs to understand vendor formats.
+
+| Choice | Reason and trade-off |
+|---|---|
+| Local Node server, browser and FFmpeg | Works without connectivity, a cloud account, an Electron distribution or a build step. The operator installs codecs and has a local copy to protect. |
+| Immutable capture directory and JSON sidecars | Media dominates volume. Directory rename inside a single local filesystem gives a clear commit point. JSON is inspectable and easy to copy. Library enumeration is linear in run count. |
+| One writer with a SQLite transaction as a process lock | The OS releases the owner after a process crash. A second importer receives a conflict and Stop stays available. There is no persistent task queue, daemon or database migration. A large library or many simultaneous editors would justify revisiting this. |
+| Separate workshop | Keeps proven field algorithms, the original measurement UI and file formats. It adds maintenance cost and its own mutable stores. The simple reviewer never serves imported HTML or runs a session’s script. |
+| Explicit identity and limited local access | Browser routes serve known files by 64-digit hex IDs. JSON writes require matching origin. Both servers bind to loopback. There is no account authentication, disk encryption or network sharing service in the app. Use trusted operator-owned OS accounts. |
+
+## Data flow
+
+1. `core/field.mjs` inventories the raw recording folders. The staging path verifies copies against input digests, writes a source receipt and moves the finished copy into workshop sessions.
+2. The optional workshop reads the X5 and robot recording, aligns signals, fits the camera, creates playback and QA outputs, and builds a packed tour. Use the workshop with trusted copied inputs only. Its existing step cache and output updates have different durability from library import.
+3. `core/store.mjs` normalizes a processed tour or simple recording. The library key covers the movie digest, retained metadata, stop summary and normalized track. Staging stays invisible to readers. A retry compares 1 MiB blocks with the source, repairs mismatches and rehashes the destination. FFprobe checks decoded frame timing. FFmpeg writes stop stills with independent attempt names.
+4. Only a complete directory with a track, stop index and integrity manifest enters the library. Repeating an accepted import verifies the existing copy. `verify` reads all immutable artifacts. Findings and archive state are independent, mutable sidecars. A revision protects conflicting edits and a client-generated ID deduplicates a retried creation.
+5. `server.mjs` streams video byte ranges and exposes a small JSON API. The primary routes are GET `/api/library`, `/api/status` and `/api/findings/{id}`, POST `/api/preview`, `/api/import`, `/api/stop`, `/api/sample`, `/api/archive` and `/api/findings`. `/data/{id}/` exposes only the capture record, video, track, stop list and stills. Local metadata and raw folders are outside the static asset list.
+6. `web/panorama.js` projects the video in WebGL 2 on frame events and user input. Map view azimuth equals robot heading plus forward longitude minus image yaw. The comparison renderer preserves map bearing while each run retains its own camera orientation. `web/near.js` uses half-metre cells. The browser holds each selected track in memory and streams the video.
+
+## Engineering practices
+
+The reference study provided failure cases. No reference application code is required.
+
+| Study | Decision | Check |
+|---|---|---|
+| REF-01 and REF-02 | Adopt stable content identity and improve isolation with separate attempts, a complete manifest and a verified replay. | Corrupt a partial copy, lose the success response and count visible captures after restart. |
+| REF-03 and REF-04 | Keep unfinished work out of the library. Reconcile against the actual bytes instead of trusting a progress counter. | Cancel, restart and reuse only verified blocks. No background sender exists. |
+| REF-05 and REF-07 | Bound copies, frames, track bytes and stops. Admit one heavy job. Keep the status and cancellation paths available. | Simultaneous import and stop, range responses and the lookup benchmark. |
+| REF-06 | Abort child processes and check cancellation before the final rename. A committed operation remains successful if Stop arrives too late. | Abort during extraction, kill a copy process and retry. |
+| REF-08 | Restrict authority at the server and protocol boundaries. No movement command, tunnel or browser-controlled filesystem path. | Origin gate, path allowlist, blocked outside writes and telemetry allowlist. |
+| REF-09 | Stage into a separate installation and data root, keep originals and provide archive and restore. | Independent startup, checked input bytes and restored finding state. |
+| REF-10 | Compare output before timing. Keep the paired benchmark, browser journeys and a provisional 500 ms median track budget. | `npm run check` fails on missing measurements, wrong output or a large regression. |
+| REF-11 | Keep power-loss claims open. File flushes and a local rename do not establish controller or disk behavior after power loss. | Physical storage test remains pending. |
+
+## Scorecard
+
+Local measurements used Windows x64, Ryzen 7 4800HS, 16 logical CPUs, approximately 15.4 GiB RAM, Node 26.14, npm 11.21.3, FFmpeg and FFprobe 9.0.2. They cover synthetic inputs. Maxima below are observed maxima, not population percentiles.
+
+| Experiment | Earlier behavior | Result and cost |
+|---|---|---|
+| Track interpolation, 20 minutes at 30 fps, 6,000 poses and 120,000 IMU samples | Restarting the keyframe search every frame took 182.14 ms median, 242.12 ms maximum. | A forward cursor took 19.13 ms median, 28.35 ms maximum across 11 alternating runs. The entire serialized output matched every time. Paired Node peak RSS was 202,080 KiB. Requires ordered times. Retained. |
+| Matching 150 positions against 36,000 frames | A full scan took 111.64 ms in the clean Windows run. | Grid construction took 4.12 ms and queries 2.55 ms. Results matched the scan. One batch only. Extra memory for cell lists and a possible full scan in one crowded cell. Retained for continuous playback. |
+| Capture recovery | Earlier work protected individual file replacements. Site stop detection had no independent import receipt or per-stop image set. | One visible capture after a killed copy, damaged prefix and lost reply. Receipts, stills and a second copy require disk space and extra reads. |
+| New 4K path | No equivalent verified library operation in the original. | 3840×1920 H.264, 300 frames, 67,955,511 bytes, one hold. Five fresh imports took 3,005 ms median and 3,081 ms maximum. Verified duplicates took 177 ms median and 195 ms maximum. Peak importer RSS 121,744 KiB excludes FFmpeg processes. |
+| Browser reload | No matched timing for the former viewer. | Five warm Edge reloads to playable video plus the correct missing-position indicator took 153 ms median, 200 ms maximum on a 512×256, 80-frame fixture. This excludes first sample generation. |
+
+Run `npm run bench` for the generated track and lookup comparison. To compare an authorized earlier build, run `node tools/bench.mjs PATH_TO_TRUSTED_COPY_OF_lib/track.mjs` with that module’s dependencies beside it. The script dynamically imports the supplied code. It warms each implementation, alternates order, hashes results outside timing and reports the process peak. The provisional 500 ms limits are coarse regression alarms. A speedup in geometry does not measure total stitching speed.
+
+To reproduce the 4K probe, create an empty folder and generate `pano.mp4` there.
+
+```sh
+ffmpeg -f lavfi -i testsrc2=size=3840x1920:rate=30:duration=10 -an -g 15 -preset ultrafast -crf 20 -pix_fmt yuv420p -c:v libx264 -movflags +faststart pano.mp4
+node -e "require('node:fs').writeFileSync('poses.json',JSON.stringify({version:1,poses:Array.from({length:101},(_,i)=>[i/10,Math.min(i,60)/10,5,0,0])}))"
+```
+
+Use a fresh `R360_HOME` for each run. Time `ingest` from `core/store.mjs` after acquiring `lock`, call `verify` and repeat `ingest` on the same input. The browser timings are emitted by `npm run test:browser`. Use the numbers as a local cost model. Field laptop playback, variable light, thermal throttling, real lens seams and site accuracy require separate checks.

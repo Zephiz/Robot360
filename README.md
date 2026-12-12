@@ -1,2 +1,57 @@
 # Robot360
 Automated Site Inspection Robot
+
+Review a stitched 360° walkthrough, follow the robot’s route, compare visits and leave findings where you saw them. Everything runs on your computer. This is an exploratory release for recorded inspections. The field operator and vendor controller remain responsible for movement and recording.
+
+## See a run in a minute
+
+Install Node.js 24 or 26 and FFmpeg with **ffprobe** and **libx264** on PATH. Use a current Edge or Chrome with H.264 playback. On Windows, double-click **Robot360.cmd**. From a terminal inside this folder you can also run
+
+```sh
+npm start
+```
+
+Open the local address the terminal prints. The first launch builds a synthetic service bay. No account, site data, hardware, network service or package installation is required to review it. Leave the terminal open. Press Ctrl+C when finished.
+
+1. Drag the image to look around. Scroll to zoom, or focus the panorama and use arrow keys. **Recenter** faces the robot’s forward direction.
+2. Select **Stop 2**. The dot on the route shows your position and the orange arrow shows the direction you are looking. Select the green or amber status for details.
+3. Choose **Compare visits**, generate a return visit, then select **Service bay**. Look for the red panel beside the far door. Use **End comparison** to return.
+4. Choose **Add finding**. Save a note, refresh, and open **Findings → Show view**. Resolve and reopen it to check your work.
+
+## Bring your own run
+
+Start with a **copy** of a completed session. Open **Import run** for the inbox location. Place the whole copied folder one level inside it, refresh the folder list, select **Preview import**, then **Save local copy**. Leave it in place until verification finishes. Retrying the same input after interruption reuses matching bytes. There is no cloud upload or automatic deletion.
+
+- A processed session needs `viewer/media/pano_4k.mp4` and `viewer/data/track.js`. Keep `session.json` for site, floor, map, route and visit metadata. Imported scripts never run in the review workspace.
+- A simple run needs `pano.mp4`. Add `poses.json` for a located track. Video alone stays explicitly unlocated.
+- For X5 originals, robot bags, maps, calibration, reports, point clouds, measurement, site issues and IFC, see [Field and workshop guide](docs/field.md). Keep the existing capture tools for device operations.
+
+**All runs → Archive** hides a run. Restore it from the same list. The original installation remains independent. [Migration and rollback](docs/field.md#move-safely) describes what moves, what stays and how to remove a copy.
+
+## What to expect
+
+The review app accepts upright 2:1 equirectangular H.264 MP4, 8-bit 4:2:0, constant 1–60 fps, up to 4096 pixels wide, 216,000 frames and 240 stops. Keep the full-resolution master separately. Position estimates and nearest-visit matches require field checks. This release cannot drive a robot, start an X5 or publish an inspection. It binds to IPv4 loopback. Run it only on a trusted single-user computer. Any local program with access to the account can read the library.
+
+**Windows** is the primary operator platform. Linux CI uses the synthetic workflows. The mobile layout was checked at phone width in a desktop browser. A phone cannot connect to this loopback server. WebGL 2 enables the interactive sphere and comparison. The flat video fallback allows review without a GPU.
+
+## When something goes wrong
+
+| Symptom | Action |
+|---|---|
+| Tools missing or no demo | Run `node -v`, `ffmpeg -version` and `ffprobe -version` in a fresh terminal. Check `ffmpeg -encoders` for libx264. Then try `node app.mjs sample` with the server closed. |
+| Video rejected | Use the processed playback copy. Check that the video and track belong to the same export. Variable rate, missing frames, nonzero start and drift can invalidate locations. |
+| Unfinished or full disk | Free space on the library drive. Keep the original input unchanged. Retry from Import run. Check both the recording and working volumes for raw processing. |
+| Library in use | Use the original server window or stop it before starting a second writer. Never delete lock files while running. |
+| Damaged record | Stop the server. Preserve the run folder and restore it from a verified backup. A retry refuses to overwrite damage. |
+| No matching visit | Verify site, floor and map identifiers and shared coordinates. A gap or a nearest frame over half a metre away has no match. |
+
+## Development
+
+```sh
+npm ci --ignore-scripts
+npm run check
+```
+
+The check runs a source build, lint, type checks, unit and recovery tests, compatibility suites, browser journeys and a benchmark. Browser tests use installed Edge on Windows and Chrome on Linux. Set `BROWSER_CHANNEL` to an installed Playwright channel if needed. The main app uses Node built-ins. The optional IFC importer uses web-ifc from the lockfile.
+
+See [engineering notes and measurements](docs/engineering.md), [acceptance status](PROGRESS.md) and [source origins](NOTICE.md). To contribute, use synthetic data and a short branch. Include the command that proves the change and what an operator should see. Keep recordings, addresses, device configuration, vendor software, logs and credentials out of Git. Check both ordinary playback and recovery for changes to import or storage.
