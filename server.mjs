@@ -1,3 +1,4 @@
+import { findings, editor } from './core/findings.mjs'
 import { createServer } from 'node:http'
 import { createReadStream } from 'node:fs'
 import { stat, readdir } from 'node:fs/promises'
@@ -70,6 +71,7 @@ export async function serve(home, inbox, port = 0) {
   let job = { phase: 'Idle' },
     abort,
     origin
+  const edit = editor(home)
   const server = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
@@ -97,6 +99,7 @@ export async function serve(home, inbox, port = 0) {
           abort?.abort()
           return json({ stopping: !!abort })
         }
+        if (path === '/api/findings') return json(await edit(input))
         if (path === '/api/archive') {
           check(typeof input.hidden === 'boolean', 'Select archive or restore.')
           await archive(home, input.id, input.hidden)
@@ -147,6 +150,8 @@ export async function serve(home, inbox, port = 0) {
           })
         if (/^\/(?:index\.html|style\.css|app\.js|panorama\.js|icon\.svg)?$/.test(path))
           return await stream(req, res, join(assets, path === '/' ? 'index.html' : path.slice(1)))
+        if (/^\/api\/findings\/[a-f0-9]{64}$/.test(path))
+          return json(await findings(home, path.split('/').pop()))
         const media =
           /^\/data\/([a-f0-9]{64})\/(capture\.json|pano\.mp4|track\.json|stops\.json|stop-\d+\.jpg)$/.exec(
             path,

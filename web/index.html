@@ -1,17 +1,110 @@
 <!doctype html>
 <html lang="en">
-  <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Robot360 · Run review</title
-  ><link rel="stylesheet" href="/style.css" />
-  <header>
-    <strong>Robot360</strong>
-    <select id="runs" aria-label="Run"></select>
-  </header>
-  <main>
-    <h1></h1>
-    <video controls playsinline></video>
-    <p id="position"></p>
-    <div id="stops"></div>
-  </main>
-  <script type="module" src="/app.js"></script>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Robot360 · Run review</title>
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="icon" href="/icon.svg" />
+  </head>
+  <body>
+    <header>
+      <div class="brand"><img src="/icon.svg" alt="" />Robot<span>360</span></div>
+      <div class="spacer"></div>
+      <span class="local"><i></i> Local library</span><button id="library">All runs</button
+      ><button id="import" class="primary">＋ Import run</button>
+    </header>
+    <main>
+      <div id="notice" role="status" hidden></div>
+      <section id="empty" hidden>
+        <h1>No active runs</h1>
+        <p>Import a stitched recording or restore an archived run from All runs.</p>
+      </section>
+      <section id="review" hidden>
+        <div class="top">
+          <div>
+            <div id="crumb"></div>
+            <h1 id="title"></h1>
+          </div>
+          <div class="spacer"></div>
+          <select id="runs" aria-label="Switch run"></select
+          ><button id="compare">Compare visits</button>
+        </div>
+        <div class="layout">
+          <div class="stage">
+            <div class="panes">
+              <div class="screen" id="primary">
+                <video playsinline preload="auto" muted></video
+                ><canvas
+                  tabindex="0"
+                  aria-label="360 view. Drag or use arrow keys to look around."
+                ></canvas>
+                <div class="overlay">
+                  <span id="kind"></span><button id="reset">Recenter</button
+                  ><button id="full" aria-label="Fullscreen" title="Fullscreen">⛶</button>
+                </div>
+                <span id="hint">Drag to look around</span>
+              </div>
+              <div class="screen" id="secondary" hidden>
+                <video playsinline muted></video><canvas aria-label="Aligned visit"></canvas
+                ><span id="otherLabel"></span>
+              </div>
+            </div>
+            <div class="controls">
+              <button id="play" aria-label="Play">▶</button><output id="time"></output
+              ><input
+                id="seek"
+                type="range"
+                min="0"
+                step="1"
+                value="0"
+                aria-label="Video position"
+              /><output id="length"></output>
+              <select id="speed" aria-label="Playback speed">
+                <option>0.5×</option>
+                <option selected>1×</option>
+                <option>1.5×</option>
+                <option>2×</option>
+              </select>
+            </div>
+          </div>
+          <aside>
+            <div class="row">
+              <h2>Route</h2>
+              <span class="spacer"></span><span id="distance"></span>
+            </div>
+            <div class="plan">
+              <svg
+                viewBox="0 0 320 200"
+                id="map"
+                aria-label="Track in map metres, positive y up"
+              ></svg>
+              <div id="missing" hidden>Location unknown</div>
+            </div>
+            <div class="row coords">
+              <span id="position"></span><span class="spacer"></span><span id="bearing"></span>
+            </div>
+            <button id="quality"></button>
+            <button id="add" class="primary">＋ Add finding</button>
+          </aside>
+        </div>
+        <div class="tabs">
+          <button id="showStops" aria-pressed="true">Stops</button
+          ><button id="showNotes" aria-pressed="false">Findings</button><span class="spacer"></span
+          ><a id="download" download>Save stops JSON ↓</a>
+        </div>
+        <div id="stops"></div>
+        <div id="notes" hidden></div>
+      </section>
+    </main>
+    <dialog>
+      <div class="row">
+        <h2 id="heading"></h2>
+        <span class="spacer"></span><button id="close" aria-label="Close">✕</button>
+      </div>
+      <div id="panel"></div>
+      <p id="error" role="alert"></p>
+    </dialog>
+    <script type="module" src="/app.js"></script>
+  </body>
 </html>

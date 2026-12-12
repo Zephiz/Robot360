@@ -78,6 +78,7 @@ export async function inspect(folder, signal) {
   const data = {
     version: 1,
     legacy,
+    sample: metadata.synthetic === true,
     title: label(metadata.name) || basename(root),
     site: label(metadata.site),
     floor: label(metadata.floor),
