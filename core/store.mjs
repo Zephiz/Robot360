@@ -92,7 +92,7 @@ export async function inspect(folder, signal) {
   return { file, info, points, data }
 }
 
-async function digest(file, signal, progress = () => {}) {
+export async function digest(file, signal = undefined, progress = (_n) => {}) {
   const hash = createHash('sha256')
   let bytes = 0
   for await (const chunk of createReadStream(file, { highWaterMark: 1024 * 1024, signal })) {
@@ -102,7 +102,7 @@ async function digest(file, signal, progress = () => {}) {
   return hash.digest('hex')
 }
 
-async function resume(src, dest, size, signal, progress) {
+export async function resume(src, dest, size, signal, progress) {
   const input = await open(src, 'r')
   try {
     const output = await open(dest, existsSync(dest) ? 'r+' : 'w+')
@@ -142,8 +142,31 @@ async function resume(src, dest, size, signal, progress) {
   }
 }
 
+const checksum = (text) => createHash('sha256').update(text).digest('hex')
+
+export async function verify(home, id, signal) {
+  check(validId(id), 'Invalid run.')
+  const folder = join(home, id),
+    data = await load(folder)
+  const manifest = JSON.parse(await readFile(join(folder, 'integrity.json'), 'utf8'))
+  for (const file of ['pano.mp4', 'track.json', 'stops.json', ...data.stops.map((s) => s.still)]) {
+    check(
+      /^(pano\.mp4|track\.json|stops\.json|stop-\d+\.jpg)$/.test(file),
+      'Invalid artifact name.',
+    )
+    check(
+      (await digest(join(folder, file), signal)) === manifest[file],
+      'Saved artifact changed. Restore from backup.',
+    )
+  }
+  return data
+}
+
 async function load(folder) {
-  const data = JSON.parse(await readFile(join(folder, 'capture.json'), 'utf8'))
+  const raw = await readFile(join(folder, 'capture.json'), 'utf8')
+  const manifest = JSON.parse(await readFile(join(folder, 'integrity.json'), 'utf8'))
+  check(checksum(raw) === manifest['capture.json'], 'Run record damaged. Restore from backup.')
+  const data = JSON.parse(raw)
   check(
     data.version === 1 && validId(data.id) && data.id === basename(folder),
     'Damaged capture record.',
@@ -175,6 +198,11 @@ export async function library(home) {
   return { captures: captures.sort((a, b) => b.added.localeCompare(a.added)), damaged }
 }
 
+/**
+ * @param {string} home
+ * @param {string} folder
+ * @param {{signal?:AbortSignal,progress?:(phase:string, fraction:number)=>void,space?:typeof statfs}} [options]
+ */
 export async function ingest(
   home,
   folder,
@@ -193,10 +221,9 @@ export async function ingest(
     stage = join(home, '.partial-' + id),
     media = join(stage, 'pano.mp4')
   if (existsSync(final)) {
-    const existing = await load(final)
+    const existing = await verify(home, id, signal)
     check(
-      (await digest(join(final, 'pano.mp4'), signal)) === hash &&
-        (await readFile(join(final, 'track.json'), 'utf8')) === track,
+      existing.hash === hash && (await readFile(join(final, 'track.json'), 'utf8')) === track,
       'Saved copy is damaged. Restore from backup.',
     )
     return {
@@ -225,17 +252,24 @@ export async function ingest(
   )
   progress('Decoding', 0)
   await verifyVideo(media, data, signal, (n) => progress('Decoding', n))
+  const manifest = { 'pano.mp4': hash, 'track.json': checksum(track) }
   for (const [i, stop] of data.stops.entries()) {
     progress('Extracting stills', i / data.stops.length)
     stop.still = 'stop-' + i + '.jpg'
     const path = join(stage, stop.still)
-    await still(media, stop.t, path, signal)
+    const attempt = join(stage, randomUUID() + '.part.jpg')
+    await still(media, stop.t, attempt, signal)
+    await rename(attempt, path)
+    manifest[stop.still] = await digest(path, signal)
     check((await stat(path)).size > 0, 'Missing still.')
   }
   Object.assign(data, { id, hash, added: new Date().toISOString() })
   await writeFile(join(stage, 'track.json'), track, { flush: true })
   await atomic(join(stage, 'stops.json'), data.stops)
   await atomic(join(stage, 'capture.json'), data)
+  for (const name of ['stops.json', 'capture.json'])
+    manifest[name] = await digest(join(stage, name), signal)
+  await atomic(join(stage, 'integrity.json'), manifest)
   signal?.throwIfAborted()
   await rename(stage, final)
   return { id, reused, data }

@@ -1,0 +1,151 @@
+// nav.js - the Robot360 bar: the same navigation on every page ("standardise it"). Top left, always in
+// this order and with these names:   ‹ Back · Wizard · Site · 360 · Compare · Report
+//  - the page you are on is highlighted; a place that does not apply here is greyed, and its tooltip says why
+//  - ‹ Back returns to the page you came from, at the same moment and looking the same way: every link of the bar
+//    carries ?back=<the page you leave, with its moment>&bk=<which page>; the page you arrive at keeps it for this
+//    browser tab (sessionStorage), so it is still there after a reload or a detour to a page that sends you back
+//  - Wizard only on this PC (127.0.0.1 / localhost): phones, tablets and outside links never see it. Greyed when the
+//    capture wizard is not running (it listens on 127.0.0.1:8377 and opens as localhost:8377).
+//  - narrow screens (phones): ‹ Back stays, the places fold into one "Pages" menu at the same spot
+//  - Feedback (feedback.js): its own small pill right after the bar, on every page (project notes, team
+//    "keep the previous feedback button, just ensure it's in the same place across the pages")
+// Used by the 360 viewer (layout.js), the site viewer's site page, compare page, run reports and run bar
+// (site-viewer/), and the capture wizard. Each page says what its places open:
+//   const nav = R360Nav.mount(hostElement, { page: 'site' | '360' | 'compare' | 'report' | 'wizard', theme: 'dark' | 'light',
+//     links: { site: L, '360': L, compare: L, report: L, wizard: L },   // L = { href, tip } | { go: async () => url, tip } | { off: 'why' } | null (not shown)
+//     here: () => this page's address with its moment (the next page's Back returns there), label: () => 'Run 10:15 · 1:24',
+//     before: () => {} (called just before leaving: e.g. put the moment into this page's address), fold: () => bool, prepend: bool });
+//   nav.update({ compare: {...} })   changes places later (after an API answered)
+(() => {
+'use strict';
+if (window.R360Nav) return;
+const PLACES = [['site', 'Site'], ['360', '360'], ['compare', 'Compare'], ['report', 'Report']];
+const NAME = { wizard: 'capture wizard', site: 'site page', '360': '360 view', compare: 'compare page', report: 'run report' };
+
+const LOCAL = h => /^(127\.\d+\.\d+\.\d+|localhost|\[::1\])$/.test(h);
+const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const KEY = 'robot360.nav.back:' + location.port + location.pathname;
+
+// ---- where this page was opened from ----
+// a back address is only followed to a Robot360 page on this same computer (or this PC's pages when opened here)
+function safe(b) {
+  if (!b) return null;
+  try {
+    const u = new URL(b, location.href);
+    if (!/^https?:$/.test(u.protocol)) return null;
+    return u.hostname === location.hostname || (LOCAL(u.hostname) && LOCAL(location.hostname)) ? u.href : null;
+  } catch { return null; }
+}
+let came = null;
+{
+  const q = new URLSearchParams(location.search), b = safe(q.get('back'));
+  if (b && b.split('#')[0] !== location.href.split('#')[0]) {
+    came = { url: b, bk: q.get('bk') || '', bl: (q.get('bl') || '').slice(0, 80) };
+    try { sessionStorage.setItem(KEY, JSON.stringify(came)); } catch { }
+  } else try { const j = JSON.parse(sessionStorage.getItem(KEY) || 'null'); if (j && safe(j.url)) came = { url: safe(j.url), bk: j.bk || '', bl: j.bl || '' }; } catch { }
+  if (q.has('back') || q.has('bk') || q.has('bl')) {   // tidy the address: the way back is kept for this tab
+    ['back', 'bk', 'bl'].forEach(k => q.delete(k));
+    const s = q.toString(); try { history.replaceState(history.state, '', location.pathname + (s ? '?' + s : '') + location.hash); } catch { }
+  }
+}
+
+function mount(host, cfg) {
+  cfg = Object.assign({ theme: 'dark', links: {} }, cfg || {});
+  const links = Object.assign({}, cfg.links);
+  const nav = mk('div', 'r360nav ' + (cfg.theme === 'light' ? 'light' : 'dark')); nav.id = 'r360nav'; nav.setAttribute('role', 'navigation'); nav.setAttribute('aria-label', 'Robot360 pages');   // a div: pages style their own <nav>
+  const back = mk('a', 'r360-back'); back.id = 'r360Back';
+  const places = mk('span', 'r360-places');
+  const menuBtn = mk('button', 'r360-menu'); menuBtn.type = 'button'; menuBtn.id = 'r360Menu';
+  const drop = mk('div', 'r360-drop'); drop.hidden = true; drop.id = 'r360Drop';
+  const wrapMenu = mk('span', 'r360-menuwrap'); wrapMenu.append(menuBtn, drop);
+  // Feedback sits right after the bar, outside its frame, as its own small pill (project notes, ):
+  // the bar and the pill travel together (r360bar), so it is in the same place on every page. feedback.js replaces
+  // this slot with its button; on a page without feedback.js the empty slot is not shown
+  const fbSlot = mk('span', 'r360-fbslot'); fbSlot.setAttribute('data-feedback-slot', '');
+  nav.append(back, places, wrapMenu);
+  const box = mk('div', 'r360bar'); box.append(nav, fbSlot);
+  if (cfg.prepend) host.prepend(box); else host.append(box);
+
+  const here = () => { try { return cfg.here ? cfg.here() : location.href; } catch { return location.href; } };
+  const withBack = href => {
+    const u = new URL(href, location.href);
+    u.searchParams.set('back', here()); u.searchParams.set('bk', cfg.page);
+    const l = cfg.label ? cfg.label() : ''; if (l) u.searchParams.set('bl', String(l).slice(0, 80)); else u.searchParams.delete('bl');
+    return u.href;
+  };
+  const leave = () => { try { if (cfg.before) cfg.before(); } catch { } };
+
+  function item(key, text) {
+    const L = links[key], cur = key === cfg.page;
+    if (!cur && L === null) return null;
+    const off = !cur && (!L || L.off);
+    const e = mk(cur || off || L.go ? 'button' : 'a', 'r360-i' + (cur ? ' cur' : '') + (off ? ' off' : ''), text);
+    e.dataset.place = key;
+    if (e.tagName === 'BUTTON') e.type = 'button';
+    if (cur) { e.setAttribute('aria-current', 'page'); e.title = `You are on the ${NAME[key]}`; return e; }
+    if (off) { e.setAttribute('aria-disabled', 'true'); e.title = (L && L.off) || `No ${NAME[key]} here`; e.onclick = ev => ev.preventDefault(); return e; }
+    e.title = L.tip || `Open the ${NAME[key]}`;
+    if (L.go) {
+      e.onclick = async () => {
+        if (e.classList.contains('busy')) return; e.classList.add('busy');
+        try { const u = await L.go(); if (u) { leave(); location.href = withBack(u); } } catch (err) { alert(err.message || err); } finally { e.classList.remove('busy'); }
+      };
+    } else {
+      const aim = () => { e.href = withBack(L.href); };
+      e.href = L.href; e.addEventListener('pointerdown', aim); e.addEventListener('focus', aim);
+      e.addEventListener('click', ev => { leave(); aim(); if (ev.button || ev.ctrlKey || ev.metaKey || ev.shiftKey) return; ev.preventDefault(); location.href = e.href; });
+    }
+    return e;
+  }
+  // never redrawn under a finger or a mouse button: a place replaced between press and release would lose the click
+  let holding = false, pending = false;
+  nav.addEventListener('pointerdown', () => { holding = true; }, true);
+  for (const t of ['pointerup', 'pointercancel']) addEventListener(t, () => { if (!holding) return; holding = false; if (pending) { pending = false; setTimeout(render, 0); } }, true);
+  function render() {
+    if (holding) { pending = true; return; }
+    back.hidden = !came;
+    if (came) {
+      back.href = came.url; back.replaceChildren(mk('span', 'r360-arrow', '‹'), mk('span', 'r360-bt', 'Back'));
+      // the page and moment it returns to are in the tooltip only (UI_SYSTEM.md: say a thing once, short labels)
+      back.title = `Back to the ${NAME[came.bk] || 'page you came from'}${came.bl ? ' (' + came.bl + ')' : ''}, where you were`;
+    }
+    const showWizard = cfg.page === 'wizard' || LOCAL(location.hostname);
+    const list = PLACES.filter(([k]) => k !== 'wizard' || showWizard).map(([k, t]) => item(k, t)).filter(Boolean);
+    places.replaceChildren(...list);
+    drop.replaceChildren(...PLACES.filter(([k]) => k !== 'wizard' || showWizard).map(([k, t]) => item(k, t)).filter(Boolean));
+    const curName = (PLACES.find(([k]) => k === cfg.page) || [])[1] || 'Pages';
+    menuBtn.replaceChildren(mk('span', 'r360-mt', curName), mk('span', 'r360-caret', '▾'));
+    menuBtn.title = 'Robot360 pages: wizard, site, 360 view, compare, report';
+    fold();
+  }
+  function fold() {
+    const f = cfg.fold ? !!cfg.fold() : innerWidth < 760;
+    nav.classList.toggle('folded', f); box.classList.toggle('folded', f); if (!f) closeMenu();
+  }
+  const closeMenu = () => { drop.hidden = true; menuBtn.classList.remove('on'); };
+  // the menu is placed on the screen (fixed), so a scrolling rail or a header cannot cut it off: below the button,
+  // else above it (a rail along the bottom), else beside it (a rail down the left)
+  function placeDrop() {
+    // a frosted parent (backdrop-filter) makes "fixed" relative to itself: measure where 0,0 lands first
+    drop.style.left = '0px'; drop.style.top = '0px'; const o = drop.getBoundingClientRect();
+    const r = menuBtn.getBoundingClientRect(), dw = drop.offsetWidth, dh = drop.offsetHeight, M = 8;
+    let left = r.left, top = r.bottom + 6;
+    if (top + dh > innerHeight - M) { top = r.top - dh - 6; if (top < M) { left = r.right + 6; top = Math.max(M, Math.min(r.top, innerHeight - dh - M)); } }
+    drop.style.left = (Math.max(M, Math.min(left, innerWidth - dw - M)) - o.left) + 'px'; drop.style.top = (top - o.top) + 'px';
+  }
+  menuBtn.onclick = ev => { ev.stopPropagation(); drop.hidden = !drop.hidden; menuBtn.classList.toggle('on', !drop.hidden); if (!drop.hidden) placeDrop(); };
+  document.addEventListener('pointerdown', ev => { if (!drop.hidden && !wrapMenu.contains(ev.target)) closeMenu(); }, true);
+  document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && !drop.hidden) closeMenu(); });
+  addEventListener('resize', fold);
+  if (window.matchMedia) matchMedia('(orientation: portrait)').addEventListener?.('change', fold);
+
+  render();
+  // a page may call update often (compare: every 1.5 s); the bar is only redrawn when what it shows changes, so a
+  // click is never lost to a redraw
+  const sig = () => JSON.stringify(Object.entries(links).map(([k, L]) => [k, L && [L.href, L.tip, L.off, !!L.go]]));
+  let last = '';
+  const api = { el: box, nav, update(more) { Object.assign(links, more || {}); const s = sig(); if (s !== last) { last = s; render(); } }, refold: fold, get came() { return came; } };
+  return api;
+}
+window.R360Nav = { mount, get came() { return came; }, safe, LOCAL };
+})();

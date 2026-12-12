@@ -1,0 +1,94 @@
+/* bim.css - BIM compare (bim.js) */
+#bimCv, #bimOv { position: fixed; top: 0; bottom: 0; left: 50%; width: 50%; height: 100%; display: block; }
+#bimCv { background: #1c1f26; cursor: grab; touch-action: none; }
+#bimOv { pointer-events: none; }
+#bimPov { position: fixed; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
+body.bim-split #pano, body.bim-split #ov, body.bim-split #msOv, body.bim-split #bimPov { width: 50%; }
+body.bim-overlay #bimCv, body.bim-overlay #bimOv { left: 0; width: 100%; background: transparent; pointer-events: none; }
+body.bim-cloud #bimCv, body.bim-cloud #bimOv, body.bim-cloud .bim-div, body.bim-cloud .bim-lbl, body.bim-cloud #bimPov, body.bim-cloud .bim-bar, body.bim-cloud .bim-info { display: none !important; }
+body.bim-split #mapPanel { right: 12px; }
+#bimCloudCv { position: fixed; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
+.bim-div { position: fixed; top: 0; bottom: var(--barH, 76px); left: 50%; width: 2px; margin-left: -1px; background: rgba(255,255,255,.55); z-index: 2; pointer-events: none; }
+.bim-lock { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 34px; height: 34px; padding: 0; border-radius: 50%; pointer-events: auto; background: rgba(16,18,24,.85); }
+.bim-lock.on { border-color: var(--acc); }
+.bim-lbl { position: fixed; left: calc(50% + 12px); bottom: calc(var(--barH, 76px) + 6px); z-index: 2; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; font-size: 12px; max-width: calc(50% - 24px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+body.bim-overlay .bim-lbl { left: 50%; transform: translateX(-50%); top: 98px; bottom: auto; max-width: 70%; }
+.bim-warn { color: var(--warm); }
+.bim-dim { color: var(--dim); }
+.bim-bar { left: 50%; transform: translateX(-50%); top: 52px; display: flex; gap: 6px; align-items: center; padding: 5px 7px; z-index: 3; }
+.bim-bar button, .bim-bar select { height: 28px; }
+.bim-bar button.on { background: var(--acc); color: #001522; border-color: var(--acc); }
+.bim-opac input { width: 90px; vertical-align: middle; }
+.bim-chk { display: flex; align-items: center; gap: 4px; color: var(--dim); white-space: nowrap; cursor: pointer; }
+#bimBtn.on { background: #5ff0d2; color: #00201a; border-color: #5ff0d2; }
+.bim-info { right: 70px; bottom: calc(var(--barH, 76px) + 6px); width: 300px; padding: 8px 10px; z-index: 3; }
+.bim-ih { display: flex; justify-content: space-between; align-items: center; font-size: 13px; }
+.bim-iname { margin: 2px 0 6px; color: var(--fg); word-break: break-word; }
+.bim-info table { border-collapse: collapse; font-size: 12px; width: 100%; }
+.bim-info td { padding: 1px 4px 1px 0; vertical-align: top; }
+.bim-info td:first-child { color: var(--dim); white-space: nowrap; width: 70px; }
+.bim-info td:last-child { font-family: Consolas, monospace; font-size: 11px; word-break: break-all; }
+.bim-banner { top: 92px; }
+.bim-align { left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(1240px, 96vw); height: min(720px, 88vh); z-index: 7; display: grid; grid-template-columns: 1fr 260px; grid-template-rows: auto 1fr; box-shadow: 0 10px 40px #000; }
+.bim-align .hdr { grid-column: 1 / 3; padding: 9px 12px; font-size: 13px; }
+.bim-al-body { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 0 8px 8px 12px; min-height: 0; }
+.bim-al-pane { display: flex; flex-direction: column; min-height: 0; }
+.bim-al-pane canvas { flex: 1; width: 100%; min-height: 0; border-radius: 8px; border: 1px solid var(--line); cursor: crosshair; touch-action: none; }
+.bim-al-cap { font-size: 12px; color: var(--dim); padding: 0 0 4px; }
+.bim-al-side { padding: 0 12px 12px 4px; display: flex; flex-direction: column; gap: 6px; overflow: auto; }
+.bim-al-sub { font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: .04em; margin-top: 6px; width: 100%; }
+.bim-al-pairs { display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+.bim-al-pair { display: flex; gap: 8px; align-items: center; }
+.bim-al-pair b { display: inline-flex; width: 18px; height: 18px; border-radius: 50%; background: #ffb347; color: #000; align-items: center; justify-content: center; font-size: 10px; }
+.bim-al-pair span { flex: 1; }
+.bim-al-pend { color: #fff; }
+.bim-al-fit { font-size: 12px; color: #9effa8; }
+.bim-al-fit.bad { color: var(--warm); }
+.bim-al-nudge { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.bim-al-nudge button { height: 28px; min-width: 32px; padding: 0 6px; }
+.bim-al-z { min-width: 54px; text-align: center; font-variant-numeric: tabular-nums; }
+.bim-al-btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; }
+.bim-primary { background: var(--acc) !important; color: #001522; border-color: var(--acc) !important; }
+
+/* ---------- with the ruler (measure.js, PR 44): its bar sits at the top centre, so the BIM bar moves below it.
+   The ruler and the design Measure are never on together (bim.js stops one when the other starts). ---------- */
+body.measuring .bim-bar { top: 100px; }
+body.measuring .bim-lbl { display: none; }
+
+/* tablets and small windows: the centred bar ran under the floor plan (1024 px wide, 8 Dec), so it starts after the rail */
+@media (max-width: 1300px) { body:not(.phone) .bim-bar { left: 84px; transform: none; max-width: calc(100vw - var(--planW, 0px) - 110px); flex-wrap: wrap; } }
+
+/* ---------- phones (mobile.js sets body.phone, phone-p / phone-l), checked 8 Dec ---------- */
+body.phone .bim-bar { transform: none; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 3px 5px; gap: 4px; }
+body.phone .bim-bar::-webkit-scrollbar { display: none; }
+body.phone .bim-bar > * { flex: none; }
+body.phone .bim-bar button, body.phone .bim-bar select { height: 32px; padding: 0 8px; font-size: 12px; }
+body.phone .bim-opac input { width: 70px; }
+body.phone .bim-info { left: calc(6px + var(--safeL)); right: calc(6px + var(--safeR)); width: auto; max-height: 40dvh; overflow-y: auto; }
+body.phone .bim-banner { max-width: calc(100vw - 24px); white-space: normal; text-align: center; }
+/* portrait: 360 photo on top, model below (side by side each half was under 200 px wide); the line between them is
+   the middle of the screen above the play bar */
+body.phone-p { --bimY: calc((100dvh - var(--barH, 60px)) / 2); }
+body.phone-p.bim-split #pano, body.phone-p.bim-split #ov, body.phone-p.bim-split #msOv, body.phone-p.bim-split #bimPov { width: 100%; height: var(--bimY); bottom: auto; }
+body.phone-p.bim-split #bimCv, body.phone-p.bim-split #bimOv { left: 0; width: 100%; top: var(--bimY); height: var(--bimY); bottom: auto; }
+body.phone-p.bim-split .bim-div { left: 0; right: 0; width: auto; top: var(--bimY); bottom: auto; height: 2px; margin: -1px 0 0; }
+body.phone-p .bim-lock { left: auto; right: calc(10px + var(--safeR)); transform: translateY(-50%); }
+body.phone-p .bim-bar { left: calc(6px + var(--safeL)); right: calc(52px + var(--safeR)); top: calc(var(--bimY) + 8px); }   /* the lock is at the right end of the line */
+body.phone-p.bim-overlay .bim-bar { top: calc(58px + var(--safeT) + var(--topH, 0px)); right: calc(var(--planW, 0px) + 14px); }
+body.phone-p .bim-lbl { left: calc(6px + var(--safeL)); bottom: calc(var(--barH, 60px) + 4px); max-width: calc(100vw - 80px); }   /* beside the ruler button, not under it */
+body.phone-p.bim-overlay .bim-lbl { top: auto; transform: none; }
+body.phone-p .bim-info { bottom: var(--barH, 60px); }
+body.phone-p.measuring .bim-bar { display: none; }   /* the ruler's bar is above the timeline: one bar at a time */
+body.phone-p .bim-banner { top: calc(var(--bimY) + 48px); }
+/* landscape: the bar between the rail and the floor plan */
+body.phone-l .bim-bar { left: calc(var(--railW, 52px) + 12px + var(--safeL)); right: calc(var(--planW, 0px) + 18px + var(--safeR)); top: calc(6px + var(--safeT) + var(--topH, 0px)); }
+body.phone-l.measuring .bim-bar { display: none; }   /* the ruler's bar takes that place while measuring */
+body.phone-l .bim-lbl { bottom: calc(var(--barH, 60px) + 4px); max-width: calc(50% - 80px); }
+body.phone-l .bim-banner { top: calc(48px + var(--safeT) + var(--topH, 0px)); }
+body.phone-l .bim-info { left: calc(var(--railW, 52px) + 12px + var(--safeL)); right: calc(60px + var(--safeR)); bottom: var(--barH, 60px); max-height: calc(100dvh - var(--barH, 60px) - 12px); }
+/* the Align panel: full screen, the two plans stacked in portrait */
+body.phone .bim-align { width: calc(100vw - 12px); height: calc(100dvh - 12px); grid-template-columns: 1fr 200px; }
+body.phone-p .bim-align { grid-template-columns: 1fr; grid-template-rows: auto 1fr auto; }
+body.phone-p .bim-align .hdr { grid-column: 1; }
+body.phone-p .bim-al-body { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; padding: 0 8px 4px; }
+body.phone-p .bim-al-side { max-height: 34dvh; padding: 4px 8px 8px; }

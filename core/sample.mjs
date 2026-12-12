@@ -88,7 +88,7 @@ function render(px, py, later) {
   }
   return buf
 }
-export async function sample(home, later = false) {
+export async function sample(home, later = false, signal = undefined) {
   const root = await mkdtemp(join(home, '.sample-'))
   const poses = []
   const ff = spawn(
@@ -136,6 +136,7 @@ export async function sample(home, later = false) {
   try {
     let frame, prev
     for (let i = 0; i < 180; i++) {
+      signal?.throwIfAborted()
       const t = i / fps
       const x =
         2 +
@@ -149,7 +150,7 @@ export async function sample(home, later = false) {
       if (closed || ff.stdin.destroyed)
         throw new Error('Sample encoder stopped. Check FFmpeg and libx264.')
       await new Promise((resolve, reject) =>
-        ff.stdin.write(frame, (err) => (err ? reject(err) : resolve())),
+        ff.stdin.write(frame, (err) => (err ? reject(err) : resolve(true))),
       )
     }
     ff.stdin.end()
@@ -168,9 +169,10 @@ export async function sample(home, later = false) {
         synthetic: true,
       }),
     )
-    return await ingest(home, root)
+    return await ingest(home, root, { signal })
   } finally {
     ff.kill()
+    await finished.catch(() => {})
     await rm(root, { recursive: true, force: true, maxRetries: 3 })
   }
 }

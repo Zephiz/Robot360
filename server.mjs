@@ -105,9 +105,25 @@ export async function serve(home, inbox, port = 0) {
           await archive(home, input.id, input.hidden)
           return json({ ok: true })
         }
+        if (path === '/api/sample') {
+          if (abort) return json({ error: 'Another import is active.' }, 409)
+          abort = new AbortController()
+          job = { phase: 'Rendering return visit', busy: true }
+          try {
+            const { sample } = await import('./core/sample.mjs')
+            const result = await sample(home, true, abort.signal)
+            job = { phase: result.archived ? 'Already archived' : 'Saved', id: result.id }
+            return json(job)
+          } finally {
+            abort = null
+            if (job.busy) job = { phase: 'Sample stopped' }
+          }
+        }
         if (path === '/api/import' || path === '/api/preview') {
           if (abort) return json({ error: 'Another import is active.' }, 409)
-          check((await folders(inbox)).includes(input.name), 'Choose a folder from the inbox.')
+          const names = await folders(inbox)
+          check(names.includes(input.name), 'Choose a folder from the inbox.')
+          if (abort) return json({ error: 'Another import is active.' }, 409)
           const source = join(inbox, input.name)
           abort = new AbortController()
           const { signal } = abort
@@ -165,8 +181,10 @@ export async function serve(home, inbox, port = 0) {
     }
   })
   await new Promise((resolve, reject) =>
-    server.once('error', reject).listen(port, '127.0.0.1', resolve),
+    server.once('error', reject).listen(port, '127.0.0.1', () => resolve(true)),
   )
-  origin = 'http://127.0.0.1:' + server.address().port
+  const address = server.address()
+  if (!address || typeof address === 'string') throw new Error('Local TCP port required.')
+  origin = 'http://127.0.0.1:' + address.port
   return { server, origin }
 }

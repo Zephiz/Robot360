@@ -1,0 +1,389 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Site</title>
+<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="/feedback.css">
+<link rel="stylesheet" href="/nav.css">
+</head>
+<body class="sv-page">
+<header class="sp-top">
+  <span id="navSlot"></span>
+  <div class="sp-title"><h1 id="siteName">Site</h1><span class="dim" id="siteFacts"></span></div>
+  <span class="grow"></span>
+  <button id="rebuild" class="sp-act" title="Look for new or re-processed runs of this site"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8M4 4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16M20 20v-4h-4"/></svg><span class="lab">Look for new runs</span></button>
+
+</header>
+<main class="sp-main">
+  <section class="sp-floor" aria-label="Floor">
+    <div class="sp-floorbar"><div class="floorTabs" id="floorTabs" role="tablist"></div><span class="dim" id="floorHint"></span></div>
+    <div class="sp-card sp-plan">
+      <canvas id="plan"></canvas>
+      <div class="sp-legend" title="Click a stop to compare it across runs; click an issue to open it in the latest run"><span><i class="lg lg-stop"></i>Stop</span><span><i class="lg lg-open"></i>Open issue</span><span><i class="lg lg-prog"></i>In progress</span><span><i class="lg lg-closed"></i>Closed</span><span class="grow"></span><span class="dim">Click a stop to compare it across runs</span></div>
+    </div>
+    <div class="sp-card">
+      <h2>Stops <span class="cnt" id="stopCount"></span></h2>
+      <div class="stops" id="stops"></div>
+    </div>
+    <div class="sp-card">
+      <div class="sp-cardhead">
+        <h2 title="Each run's column shows what a person marked while looking at that run. Only a person closes an issue, and the name is typed every time.">Issues</h2>
+        <div class="seg" id="issueFilters" role="group" aria-label="Show issues"><button data-f="open" class="on">Open <span class="n" id="nOpen"></span></button><button data-f="closed">Closed <span class="n" id="nClosed"></span></button><button data-f="all">All</button></div>
+        <span class="grow"></span>
+        <select id="catFilter" title="Category"><option value="">All categories</option></select>
+      </div>
+      <table class="iss" id="issues"></table>
+    </div>
+  </section>
+  <aside class="sp-side">
+    <div class="sp-card"><h2 title="Newest first. Runs recorded within 4 hours of each other form one inspection.">Inspections</h2><div id="visits"></div></div>
+    <div class="sp-card" id="skipCard" hidden><h2>Not included</h2><div id="skipped" class="dim"></div></div>
+  </aside>
+</main>
+<div class="toast" id="toast"></div>
+
+
+<script src="/nav.js"></script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const dayLabel = s => { const d = new Date(Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10))); return `${DAYS[d.getUTCDay()]} ${+s.slice(8, 10)} ${MON[+s.slice(5, 7) - 1]} ${s.slice(0, 4)}`; };
+const fmtDur = s => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
+const SEV = ['Low', 'Minor', 'Moderate', 'High', 'Critical'];
+const STATE_CLS = { new: 'new', present: 'present', gone: 'gone', 'not visible': 'notvisible', 'not checked': 'notchecked', closed: 'closed' };
+const STATE_LBL = { new: 'new', present: 'still there', gone: 'gone', 'not visible': 'not visible', 'not checked': 'not checked', closed: 'closed' };
+let toastT = 0; const toast = t => { $('toast').textContent = t; $('toast').classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => $('toast').classList.remove('on'), 2800); };
+const post = (url, body) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) }).then(async r => { const j = await r.json(); if (!r.ok) throw new Error(j.error || r.status); return j; });
+
+
+// The Robot360 bar (nav.js, ): ‹ Back · Wizard · Site · 360 · Compare · Report, top left. Its ‹ Back
+// returns to the page that opened this one, at the same moment and direction (a 360 view's "Site" sends where it was).
+// The run you came from (?run=<id>) is marked on its card, and 360 / Compare / Report open that run (else the newest);
+// kept for this tab, so it is still there after Compare and its Back.
+let came = null;
+{ const q = new URLSearchParams(location.search), run = q.get('run');
+  if (run && window.R360Nav && R360Nav.came) { came = { run }; try { sessionStorage.setItem('robot360.site.came', JSON.stringify(came)); } catch { } }
+  else try { const j = JSON.parse(sessionStorage.getItem('robot360.site.came') || 'null'); if (j && j.run) came = { run: j.run }; } catch { } }
+const NAV = window.R360Nav ? R360Nav.mount($('navSlot'), { page: 'site', theme: 'dark',
+  label: () => S ? S.name : '', fold: () => innerWidth < 760,
+  links: { '360': { off: 'Loading the site…' }, compare: { off: 'Loading the site…' }, report: { off: 'Loading the site…' } } }) : null;
+function renderBack() {   // the places of the bar for the run you came from, else the newest run
+  if (!NAV) return;
+  const R = (came && came.run && runById(came.run)) || S.runs.at(-1);
+  if (!R) { const none = { off: 'No processed runs in this site yet' }; NAV.update({ '360': none, compare: none, report: none }); return; }
+  const which = came && came.run === R.id ? 'the run you came from' : 'the newest run';
+  const same = S.runs.filter(r => r.floor === R.floor && r.route === R.route);
+  NAV.update({
+    '360': { href: `run/${encodeURIComponent(R.id)}/`, tip: `${R.label} (${which}) in the 360 view` },
+    compare: same.length > 1 && R.stops.length ? { href: `compare.html?run=${encodeURIComponent(R.id)}&stop=${R.stops[0].n}`, tip: `${R.label} (${which}) side by side with another run, at its first stop` }
+      : { off: `Only one run of ${R.label.replace(/^\S+ /, '')}'s route so far: nothing to compare yet` },
+    report: { href: `report/${encodeURIComponent(R.id)}`, tip: `The printable report of ${R.label} (${which})` },
+  });
+}
+
+let S = null, floor = new URLSearchParams(location.search).get('floor') || localStorage.getItem('robot360.site.floor') || null, issues = { items: [], categories: [] }, ifilter = 'open';
+let openIssueId = null, openIssueTab = 'comments';
+const runById = id => S.runs.find(r => r.id === id);
+const floorOf = id => S.floors.find(f => f.id === id);
+const fmtDate = iso => { try { return new Date(iso).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }); } catch { return iso; } };
+const runText = id => (runById(id) || {}).label || id;
+const sevLabel = v => { const k = Number(v); return k >= 1 && k <= SEV.length ? `${k} ${SEV[k - 1]}` : String(v ?? '—'); };
+function formatHistory(h) {
+  const f = String(h.field || '');
+  if (f === 'created') return 'Created';
+  if (f === 'edited') return 'Edited';
+  if (f === 'raised') return `Raised in ${runText(h.to)}`;
+  if (f === 'imported') return 'Imported from run notes';
+  if (f === 'status') return `Status: ${h.from || '—'} → ${h.to || '—'}`;
+  if (f === 'category') return `Category: ${h.from || '—'} → ${h.to || '—'}`;
+  if (f === 'severity') return `Severity: ${sevLabel(h.from)} → ${sevLabel(h.to)}`;
+  if (f === 'notes') {
+    if (!h.from && h.to) return `Description added: “${String(h.to).slice(0, 60)}${String(h.to).length > 60 ? '…' : ''}”`;
+    if (h.from && !h.to) return 'Description cleared';
+    return h.to ? `Description edited: “${String(h.to).slice(0, 60)}${String(h.to).length > 60 ? '…' : ''}”` : 'Description edited';
+  }
+  if (f === 'author') return `Noted by: ${h.from || 'none'} → ${h.to || 'none'}`;
+  if (f === 'assignee') return `Assigned to: ${h.from || 'none'} → ${h.to || 'none'}`;
+  if (f === 'due') return `Due date: ${h.from || 'none'} → ${h.to || 'none'}`;
+  if (f === 'points') return 'Outline / pin moved';
+  if (f.startsWith('seen in ')) return `Marked ${STATE_LBL[h.to] || h.to} (${runText(f.slice(8))})`;
+  return `${f}: ${h.from ?? '—'} → ${h.to ?? '—'}`;
+}
+function historyRows(it) {
+  const list = Array.isArray(it.history) && it.history.length ? it.history.slice() : (() => {
+    const out = [];
+    if (it.created) out.push({ at: it.created, field: 'created', from: null, to: it.status || 'Open', by: it.author || null });
+    if (it.updated && it.updated !== it.created) out.push({ at: it.updated, field: 'edited', from: null, to: 'updated', by: null });
+    return out;
+  })();
+  return list.reverse();
+}
+
+async function load(rebuild) {
+  S = await (rebuild ? post('/api/build') : fetch('/api/site').then(r => r.json()));
+  if (!floor || !floorOf(floor)) floor = (S.runs.at(-1) || {}).floor || (S.floors[0] || {}).id;
+  document.title = S.name + ' - Robot360 site';
+  $('siteName').textContent = S.name;
+  $('siteFacts').textContent = `${S.runs.length} run${S.runs.length === 1 ? '' : 's'} · ${S.floors.length} floor${S.floors.length === 1 ? '' : 's'}`;
+  // when the site was last built: the tooltip of "Look for new runs" (UI_SYSTEM.md: say a thing once, labels not sentences)
+  $('rebuild').title = 'Look for new or re-processed runs of this site. Last looked ' + new Date(S.built).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  renderBack(); renderVisits(); renderSkipped(); await selectFloor(floor);
+}
+function renderSkipped() {
+  $('skipCard').hidden = !S.skipped.length; $('skipped').innerHTML = '';
+  for (const s of S.skipped) $('skipped').append(mk('div', '', `${s.id}: ${s.reason}`));
+}
+function renderVisits() {   // one card per inspection (runs within 4 h), newest first; each run: when, what, the numbers that matter, then its actions
+  const box = $('visits'); box.innerHTML = '';
+  if (!S.runs.length) { box.append(mk('div', 'empty', 'No processed runs say they belong to this site yet.')); return; }
+  for (const v of [...S.visits].reverse()) {
+    const runsV = v.runs.map(runById), floors = [...new Set(runsV.map(r => floorOf(r.floor).name))];
+    const card = mk('div', 'visit'), h = mk('h3', '', dayLabel(v.start)); h.append(mk('span', 'dim', floors.join(', '))); card.append(h);
+    for (const R of [...runsV].reverse()) {
+      const row = mk('div', 'run'), when = mk('div', 'when', R.start.slice(11, 16));
+      const F = floorOf(R.floor), Rt = F.routes.find(x => x.id === R.route), I = R.issues;
+      const facts = mk('div', 'facts'), l1 = mk('div', 'l1');
+      // the floor is in the inspection's heading; named here only when the inspection covered more than one floor
+      l1.append(mk('b', '', `${R.kind} run`), mk('span', 'dim', ` · ${floors.length > 1 ? F.name + ' · ' : ''}${Rt.name} · ${fmtDur(R.duration)}`));
+      const l2 = mk('div', 'l2'), stat = (txt, cls, tip) => { const c = mk('span', 'chip ' + (cls || ''), txt); if (tip) c.title = tip; l2.append(c); };
+      stat(`Stops ${R.stopsReached}/${R.stopsTotal}`, R.stopsReached < R.stopsTotal ? 'warn' : '', R.stopsReached < R.stopsTotal ? `${R.stopsTotal - R.stopsReached} stop(s) missed` : 'Every stop of the route reached');
+      if (I.new) stat(`${I.new} new`, 'new', 'Issues first noted in this run');
+      if (I.open) stat(`${I.open} open`, 'present', 'Issues from earlier runs still open in this run');
+      if (I.unchecked) stat(`${I.unchecked} not checked`, 'notchecked', 'Open issues nobody has marked for this run yet (Inspection in its 360 view)');
+      if (I.closed) stat(`${I.closed} closed`, 'closed');
+      if (!I.new && !I.open && !I.closed) stat('No issues');
+      if (/synthetic/i.test(R.title + ' ' + (R.verdict || ''))) stat('synthetic test run', 'synth');
+      if (came && came.run === R.id) { row.classList.add('here'); stat('you came from this run', 'here'); }
+      facts.append(l1, l2);
+      const sameRoute = S.runs.filter(r => r.floor === R.floor && r.route === R.route);
+      const acts = mk('div', 'acts');
+      const a = (text, href, title) => { const e = mk('a', 'sv-btn small', text); e.href = href; if (title) e.title = title; return e; };
+      const open = a('Open 360', `run/${R.id}/`, 'Open this run in the 360 viewer, from its start (the run bar at the top switches to another run at the same spot)'); open.classList.add('pri');
+      acts.append(open);
+      if (sameRoute.length > 1 && R.stops.length) acts.append(a('Compare', `compare.html?run=${encodeURIComponent(R.id)}&stop=${R.stops[0].n}`, 'Stand at a stop and compare with another run'));
+      acts.append(a('Report', `report/${R.id}`, 'Printable one-page report of this run'));
+      row.append(when, facts, acts); card.append(row);
+    }
+    box.append(card);
+  }
+}
+
+// ---------------- floor: plan, stops, issues ----------------
+let planImg = null, tour = null, pins = [];
+async function selectFloor(id) {
+  if (floor !== id) openIssueId = null;
+  floor = id; localStorage.setItem('robot360.site.floor', id);
+  const F = floorOf(id); if (!F) return;
+  const tabs = $('floorTabs'); tabs.innerHTML = '';
+  for (const f of S.floors) { const b = mk('button', f.id === id ? 'on' : '', f.name); b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(f.id === id)); if (f.openIssues) { const n = mk('span', 'n', f.openIssues); n.title = `${f.openIssues} open issue${f.openIssues === 1 ? '' : 's'}`; b.append(n); } b.onclick = () => selectFloor(f.id); b.title = `Map ${f.map || '?'}`; tabs.append(b); }
+  const fr = S.runs.filter(r => r.floor === id);
+  $('floorHint').textContent = fr.length === 1 ? 'one run so far: nothing to compare yet' : `${fr.length} runs`;
+  $('floorHint').title = `Map ${F.map || '?'}`;
+  issues = await fetch('/api/issues?floor=' + encodeURIComponent(id)).then(r => r.json());
+  const cats = $('catFilter'), cur = cats.value; cats.innerHTML = '<option value="">All categories</option>';
+  for (const c of issues.categories) { const o = mk('option', '', c.name); o.value = c.name; cats.append(o); } cats.value = cur;
+  const latest = fr.at(-1);
+  tour = null; planImg = null;
+  if (latest) { try { const t = await fetch(`run/${latest.id}/data/track.js`).then(r => r.text()); tour = JSON.parse(t.replace(/^[\s\S]*?window\.TOUR\s*=\s*/, '').replace(/;\s*$/, '')); } catch { } }
+  const img = new Image(); img.onload = () => { planImg = recolor(img); drawPlan(); }; img.src = F.plan.png;
+  renderStops(); renderIssues(); drawPlan();
+}
+function recolor(img) {   // same colours as the 360 viewer's floor plan
+  const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; const x = c.getContext('2d'); x.drawImage(img, 0, 0);
+  const d = x.getImageData(0, 0, c.width, c.height), p = d.data;
+  for (let k = 0; k < p.length; k += 4) { const v = p[k]; if (v >= 250) { p[k] = 44; p[k + 1] = 50; p[k + 2] = 62; p[k + 3] = 255; } else if (v <= 100) { p[k] = 220; p[k + 1] = 226; p[k + 2] = 236; p[k + 3] = 255; } else p[k + 3] = 0; }
+  x.putImageData(d, 0, 0); return c;
+}
+function drawPlan() {
+  const F = floorOf(floor), P = F.plan, cv = $('plan'), ctx = cv.getContext('2d');
+  const stops = F.routes.flatMap(r => r.stops), pts = [...stops.map(s => [s.x, s.y])];
+  if (tour) for (let i = 0; i < tour.frames; i += 15) pts.push([tour.rows[4 * i] / 100, tour.rows[4 * i + 1] / 100]);
+  for (const it of issues.items) { const c = it.world && it.world.c; if (c) pts.push([c[0], c[1]]); }
+  if (!pts.length) pts.push([P.origin[0] + P.w * P.res / 2, P.origin[1] + P.h * P.res / 2]);
+  const gx = x => (x - P.origin[0]) / P.res, gy = y => P.h - (y - P.origin[1]) / P.res, pad = 3 / P.res;
+  let x0 = Math.min(...pts.map(p => gx(p[0]))) - pad, x1 = Math.max(...pts.map(p => gx(p[0]))) + pad, y0 = Math.min(...pts.map(p => gy(p[1]))) - pad, y1 = Math.max(...pts.map(p => gy(p[1]))) + pad;
+  const W = cv.clientWidth, maxH = Math.min(innerHeight * 0.55, 520);
+  let k = W / (x1 - x0); if ((y1 - y0) * k > maxH) { k = maxH / (y1 - y0); const cx = (x0 + x1) / 2, hw = W / k / 2; x0 = cx - hw; x1 = cx + hw; }
+  const H = (y1 - y0) * k, dpr = devicePixelRatio || 1;
+  cv.style.height = H + 'px'; cv.width = W * dpr; cv.height = H * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = '#12151b'; ctx.fillRect(0, 0, W, H);
+  const sx = x => (gx(x) - x0) * k, sy = y => (gy(y) - y0) * k;
+  if (planImg) { ctx.imageSmoothingEnabled = false; ctx.drawImage(planImg, x0, y0, x1 - x0, y1 - y0, 0, 0, W, H); }
+  if (tour) { ctx.beginPath(); for (let i = 0; i < tour.frames; i += 3) { const X = sx(tour.rows[4 * i] / 100), Y = sy(tour.rows[4 * i + 1] / 100); i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); } ctx.strokeStyle = 'rgba(255,179,71,.6)'; ctx.lineWidth = 2; ctx.stroke(); }
+  pins = [];
+  for (const it of issues.items) {
+    const c = it.world && it.world.c ? it.world.c : it.robot ? [it.robot.x, it.robot.y] : null; if (!c) continue;
+    const X = sx(c[0]), Y = sy(c[1]), col = it.closed ? '#7bd88f' : it.status === 'In progress' ? '#4fb3ff' : '#ffb347';
+    ctx.beginPath(); ctx.arc(X, Y, 5, 0, 7); ctx.fillStyle = col; ctx.fill(); ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5; ctx.stroke();
+    pins.push({ X, Y, it });
+  }
+  for (const Rt of F.routes) for (const s of Rt.stops) {
+    const X = sx(s.x), Y = sy(s.y);
+    ctx.beginPath(); ctx.arc(X, Y, 10, 0, 7); ctx.fillStyle = '#4fb3ff'; ctx.fill(); ctx.strokeStyle = '#001522'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = '#001522'; ctx.font = 'bold 11px Segoe UI'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(s.n, X, Y + .5);
+    pins.push({ X, Y, stop: s, route: Rt.id });
+  }
+  const sb = 2 / P.res * k; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(10, H - 14); ctx.lineTo(10, H - 10); ctx.lineTo(10 + sb, H - 10); ctx.lineTo(10 + sb, H - 14); ctx.stroke();
+  ctx.fillStyle = '#fff'; ctx.textAlign = 'left'; ctx.font = '11px Segoe UI'; ctx.fillText('2 m', 14 + sb, H - 12);
+}
+const pinAt = ev => { const r = $('plan').getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top; return [...pins].reverse().find(p => Math.hypot(p.X - x, p.Y - y) < (p.stop ? 11 : 7)); };
+$('plan').addEventListener('mousemove', ev => { const p = pinAt(ev); $('plan').style.cursor = p ? 'pointer' : ''; $('plan').title = p ? (p.stop ? `Stop ${p.stop.n}${p.stop.name ? ': ' + p.stop.name : ''}` : `#${p.it.num} ${p.it.category}: ${p.it.notes || ''}`) : ''; });
+$('plan').addEventListener('click', ev => {
+  const p = pinAt(ev); if (!p) return;
+  const fr = S.runs.filter(r => r.floor === floor && (!p.route || r.route === p.route));
+  if (p.stop) { const R = fr.filter(r => r.stops.some(q => q.n === p.stop.n)).at(-1); if (R) location.href = `compare.html?run=${encodeURIComponent(R.id)}&stop=${p.stop.n}`; }
+  else location.href = `run/${p.it.latestRun}/#note=${p.it.num}`;
+});
+addEventListener('resize', () => { if (S && floor) drawPlan(); });   // (a phone turning before the site has loaded)
+
+function renderStops() {   // a card per stop: the latest run's picture (number and run on it), its name, Open 360 and Compare
+  const F = floorOf(floor), box = $('stops'); box.innerHTML = ''; let n = 0;
+  for (const Rt of F.routes) for (const s of Rt.stops) {
+    n++;
+    const reached = S.runs.filter(r => r.floor === floor && r.route === Rt.id && r.stops.some(q => q.n === s.n)), R = reached.at(-1);
+    const el = mk('div', 'stop'), pic = mk('div', 'pic');
+    pic.append(mk('span', 'num', `${F.routes.length > 1 ? Rt.name + ' ' : ''}${s.n}`));
+    if (R) {
+      const img = mk('img'); img.loading = 'lazy'; img.alt = ''; img.src = `thumb/${R.id}/${R.stops.find(q => q.n === s.n).frame}.jpg`; img.title = `Stop ${s.n} in ${R.label}: click to compare across runs`;
+      img.onclick = () => location.href = `compare.html?run=${encodeURIComponent(R.id)}&stop=${s.n}`; pic.prepend(img);
+      const cap = mk('span', 'cap', R.label); cap.title = 'The run this picture is from (the latest that reached this stop)'; pic.append(cap);
+    } else pic.classList.add('none');
+    el.append(pic);
+    const inp = mk('input', 'name'); inp.type = 'text'; inp.placeholder = 'Name this stop'; inp.value = s.name || ''; inp.title = 'Typed once, shown on every run (for example: plant room door)'; inp.setAttribute('aria-label', `Name of stop ${s.n}`);
+    inp.onchange = async () => { try { await post('/api/stop-name', { floor, route: Rt.id, stop: s.n, name: inp.value }); s.name = inp.value.trim(); toast(`Stop ${s.n} named`); } catch (e) { toast('Could not save: ' + e.message); } };
+    el.append(inp);
+    if (R) {   // open the latest run that reached this stop in the 360 view there, looking where the robot faced; or compare
+      const q = R.stops.find(q => q.n === s.n), acts = mk('div', 'sacts');
+      const o = mk('a', 'sv-btn small pri', 'Open 360'); o.href = `run/${encodeURIComponent(R.id)}/#view=${q.t.toFixed(2)},${q.heading},-5,90,f`; o.title = `Open ${R.label} in the 360 view at stop ${s.n} (the run bar at the top switches to another run at the same spot)`;
+      acts.append(o);
+      if (reached.length > 1) { const c = mk('a', 'sv-btn small', 'Compare'); c.href = `compare.html?run=${encodeURIComponent(R.id)}&stop=${s.n}`; c.title = `Stop ${s.n} side by side with another run`; acts.append(c); }
+      el.append(acts);
+    }
+    box.append(el);
+  }
+  $('stopCount').textContent = n || '';
+  if (!box.children.length) box.append(mk('div', 'empty', 'No stops found yet (the robot never held still for 2 s).'));
+}
+
+function renderIssueDrawer(it) {
+  const row = mk('tr', 'iss-det'), td = mk('td'); td.colSpan = 5;
+  const box = mk('div', 'iss-detbox'), cmts = Array.isArray(it.comments) ? it.comments : [], hist = historyRows(it);
+  const head = mk('div', 'iss-dethead'), tabs = mk('div', 'seg iss-tabs');
+  for (const [k, label] of [['comments', `Comments (${cmts.length})`], ['history', `History (${hist.length})`]]) {
+    const b = mk('button', openIssueTab === k ? 'on' : '', label);
+    b.onclick = () => { openIssueTab = k; renderIssues(); };
+    tabs.append(b);
+  }
+  head.append(tabs); box.append(head);
+  if (openIssueTab === 'comments') {
+    const list = mk('div', 'iss-clist');
+    if (!cmts.length) list.append(mk('div', 'iss-cempty', 'No comments yet.'));
+    for (const c of cmts) {
+      const item = mk('div', 'iss-cmt'), h = mk('div', 'iss-cmt-h');
+      h.append(mk('b', '', c.by || 'Unknown'), mk('span', 'dim', `${fmtDate(c.at)}${c.run ? ' · ' + runText(c.run) : ''}`));
+      item.append(h, mk('div', 'iss-cmt-txt', c.text));
+      list.append(item);
+    }
+    const form = mk('div', 'iss-cform');
+    const name = mk('input', 'iss-cby'); name.type = 'text'; name.placeholder = 'Your name'; name.autocomplete = 'off';
+    const text = mk('input', 'iss-ctxt'); text.type = 'text'; text.placeholder = 'Add a comment…';
+    const postBtn = mk('button', 'small pri', 'Post');
+    name.oninput = () => name.classList.remove('need');
+    const submit = async () => {
+      const by = name.value.trim(), msg = text.value.trim();
+      if (!by) { name.classList.add('need'); name.focus(); toast('Type your name first'); return; }
+      if (!msg) { text.focus(); toast('Write a comment first'); return; }
+      postBtn.disabled = true;
+      try {
+        await post(`/api/issues/${encodeURIComponent(it.id)}/comment`, { run: it.latestRun, by, text: msg });
+        issues = await fetch('/api/issues?floor=' + encodeURIComponent(floor)).then(r => r.json());
+        renderIssues();
+        toast('Comment added');
+      } catch (e) { toast('Could not save comment: ' + e.message); }
+      finally { postBtn.disabled = false; }
+    };
+    postBtn.onclick = submit;
+    text.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); submit(); } };
+    form.append(name, text, postBtn);
+    box.append(list, form);
+  } else {
+    const list = mk('div', 'iss-clist');
+    if (!hist.length) list.append(mk('div', 'iss-cempty', 'No history yet.'));
+    for (const h of hist) {
+      const item = mk('div', 'iss-hist');
+      item.append(mk('div', '', formatHistory(h)));
+      const parts = [fmtDate(h.at)];
+      if (h.by) parts.push('by ' + h.by);
+      if (h.run && !String(h.field || '').startsWith('seen in ')) parts.push(runText(h.run));
+      if (h.note) parts.push('— ' + h.note);
+      item.append(mk('div', 'iss-hist-m dim', parts.join(' · ')));
+      list.append(item);
+    }
+    box.append(list);
+  }
+  row.append(td); td.append(box);
+  return row;
+}
+
+function renderIssues() {
+  const cat = $('catFilter').value;
+  const list = issues.items.filter(it => (ifilter === 'all' || (ifilter === 'open' ? !it.closed : !!it.closed)) && (!cat || it.category === cat)).sort((a, b) => a.num - b.num);
+  $('nOpen').textContent = issues.items.filter(i => !i.closed).length; $('nClosed').textContent = issues.items.filter(i => i.closed).length;
+  const t = $('issues'); t.innerHTML = '';
+  if (!list.length) { t.innerHTML = `<tr><td class="empty">${ifilter === 'open' ? 'No open issues on this floor.' : ifilter === 'closed' ? 'No closed issues on this floor.' : 'No issues on this floor yet.'}</td></tr>`; return; }
+  const head = mk('tr'); for (const h of ['', 'Issue', 'First seen', 'Each run', '']) head.append(mk('th', '', h)); t.append(head);
+  const catCol = n => (issues.categories.find(c => c.name === n) || { color: '#cfd6e2' }).color;
+  for (const it of list) {
+    const tr = mk('tr'), th = mk('td', 'pic');
+    if (it.snapshot) { const img = mk('img'); img.src = `run/${it.firstRun}/${it.snapshot}?v=${it.snapVer || 0}`; img.loading = 'lazy'; img.alt = ''; th.append(img); } else th.append(mk('span', 'noimg'));
+    const d = mk('td', 'what'), top = mk('div', 'h');
+    const a = mk('a', 'num', '#' + it.num); a.href = `run/${it.latestRun}/#note=${it.num}`; a.title = 'Open at this issue in the latest run';
+    const c = mk('span', 'dot'); c.style.background = catCol(it.category);
+    top.append(a, c, mk('b', '', it.category), mk('span', 'dim', ` · ${SEV[(it.severity || 1) - 1] || ''} · ${it.status}`)); d.append(top);
+    if (it.notes) d.append(mk('div', 'txt', it.notes)); if (it.author) d.append(mk('div', 'dim', 'noted by ' + it.author));
+    if (it.closed) d.append(mk('div', 'dim', `closed ${it.closed.by ? 'by ' + it.closed.by : '(no name typed)'}${it.closed.note ? ': ' + it.closed.note : ''}`));
+    const fs = mk('td', 'first', it.firstLabel); if (it.lastSeen && it.lastSeen !== it.firstLabel) fs.append(mk('div', 'dim', 'last seen ' + it.lastSeen));
+    const per = mk('td', 'per'); for (const p of it.perRun) { const ch = mk('span', 'chip ' + (STATE_CLS[p.state] || '')); ch.append(mk('span', 'r', p.label.split(' ').slice(0, 3).join(' ')), STATE_LBL[p.state] || p.state); ch.title = p.by ? `marked by ${p.by}${p.note ? ': ' + p.note : ''}` : ''; per.append(ch); }
+    const act = mk('td', 'act');
+    const cCnt = (it.comments || []).length;
+    const cBtn = mk('button', 'small' + (openIssueId === it.id ? ' on' : ''), cCnt ? `Comments (${cCnt})` : 'Comments');
+    cBtn.title = 'Comments and change history';
+    cBtn.onclick = () => { openIssueId = openIssueId === it.id ? null : it.id; renderIssues(); };
+    const btn = mk('button', 'small', it.closed ? 'Reopen…' : 'Close…'); btn.onclick = () => closeFlow(it, act);
+    act.append(cBtn, btn);
+    tr.append(th, d, fs, per, act); t.append(tr);
+    if (openIssueId === it.id) t.append(renderIssueDrawer(it));
+  }
+}
+function closeFlow(it, cell) {   // name typed every time, never filled in
+  cell.innerHTML = '';
+  const name = mk('input'); name.type = 'text'; name.placeholder = 'Your name'; name.style.width = '110px';
+  const note = mk('input'); note.type = 'text'; note.placeholder = 'Note (optional)'; note.style.width = '130px';
+  const ok = mk('button', 'small', it.closed ? 'Reopen' : 'Close'), no = mk('button', 'small', 'Cancel');
+  const run = it.latestRun;
+  ok.onclick = async () => {
+    if (!name.value.trim()) { name.focus(); toast('Type your name first'); return; }
+    try { await post(`/api/issues/${it.id}/${it.closed ? 'reopen' : 'close'}`, { run, by: name.value, note: note.value }); toast(`#${it.num} ${it.closed ? 'reopened' : 'closed'}`); await load(false); }
+    catch (e) { toast('Could not save: ' + e.message); }
+  };
+  no.onclick = () => renderIssues();
+  cell.classList.add('closing'); cell.append(name, note, ok, no); name.focus();
+}
+document.querySelectorAll('#issueFilters button').forEach(b => b.onclick = () => { ifilter = b.dataset.f; document.querySelectorAll('#issueFilters button').forEach(x => x.classList.toggle('on', x === b)); renderIssues(); });
+$('catFilter').onchange = renderIssues;
+$('rebuild').onclick = async () => {
+  const was = S ? S.runs.length : 0; $('rebuild').disabled = true; $('rebuild').classList.add('busy');
+  try { await load(true); const d = S.runs.length - was; toast(d > 0 ? `${d} new run${d === 1 ? '' : 's'} added` : `Up to date: ${S.runs.length} run${S.runs.length === 1 ? '' : 's'}`); } catch (e) { toast('Could not look for new runs: ' + e.message); }
+  $('rebuild').disabled = false; $('rebuild').classList.remove('busy');
+};
+load(false).catch(e => { document.body.append(mk('pre', '', 'Could not load the site: ' + e.message)); });
+// Feedback (feedback.js): which site and floor
+window.feedbackContext = () => ({ site: S && (S.name || S.id), floor, issueFilter: ifilter, where: `${S ? S.name || S.id : 'site'}${floor ? ' · ' + floor : ''} · site page` });
+</script>
+<script src="/feedback.js"></script>
+</body>
+</html>

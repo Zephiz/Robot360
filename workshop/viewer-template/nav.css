@@ -1,0 +1,43 @@
+/* nav.css - the Robot360 bar (nav.js): the same on every page, top left: ‹ Back · Wizard · Site · 360 · Compare · Report */
+.r360nav { --nbg: rgba(16,18,24,.82); --nline: rgba(255,255,255,.14); --nfg: #e8eaef; --ndim: #9aa1ad; --nacc: #4fb3ff; --nacc-ink: #001522; --nhov: rgba(255,255,255,.12);
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px; border-radius: 10px; border: 1px solid var(--nline); background: var(--nbg);
+  backdrop-filter: blur(8px); font: 13px/1 "Segoe UI", system-ui, sans-serif; color: var(--nfg); white-space: nowrap; flex: none; position: relative; }
+.r360nav.light { --nbg: #fff; --nline: #dde2de; --nfg: #1d2320; --ndim: #5d6762; --nacc: #1f7a52; --nacc-ink: #fff; --nhov: #eef3f0; backdrop-filter: none; }
+.r360nav * { box-sizing: border-box; }
+.r360nav a, .r360nav button { font: inherit; color: inherit; text-decoration: none; background: none; border: 0; margin: 0; cursor: pointer; }
+.r360-back { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px 0 7px; border-radius: 7px; border: 1px solid var(--nline); color: var(--nacc) !important; }
+.r360-back[hidden] { display: none; }
+.r360-back:hover { background: var(--nhov); text-decoration: none !important; }
+.r360-back .r360-arrow { font-size: 17px; line-height: 0; margin-top: -2px; }
+.r360-back .r360-sub { color: var(--ndim); font-size: 11.5px; max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
+.r360-places { display: inline-flex; align-items: center; gap: 2px; }
+.r360-i { display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border-radius: 7px; color: var(--nfg) !important; }
+.r360-i:hover { background: var(--nhov); text-decoration: none !important; }
+.r360-i.cur { background: var(--nacc); color: var(--nacc-ink) !important; font-weight: 600; cursor: default; }
+.r360-i.off { opacity: .38; cursor: not-allowed; }
+.r360-i.off:hover { background: none; }
+.r360-i.busy { opacity: .6; cursor: progress; }
+.r360-menuwrap { position: relative; display: none; }
+.r360-menu { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 7px; background: var(--nacc) !important; color: var(--nacc-ink) !important; font-weight: 600 !important; }
+.r360-menu .r360-caret { font-size: 11px; opacity: .8; }
+.r360-drop { position: fixed; left: 0; top: 0; min-width: 170px; display: flex; flex-direction: column; gap: 2px; padding: 5px; border-radius: 10px;
+  border: 1px solid var(--nline); background: var(--nbg); box-shadow: 0 8px 24px #0006; z-index: 60; }
+.r360nav.dark .r360-drop { background: #151820; }
+.r360-drop[hidden] { display: none; }
+.r360-drop .r360-i { height: 34px; justify-content: flex-start; }
+/* folded (narrow screens): Back stays, the places go into the Pages menu */
+.r360nav.folded .r360-places { display: none; }
+.r360nav.folded .r360-menuwrap { display: inline-flex; }
+.r360nav.folded .r360-back .r360-sub { display: none; }
+body.touch .r360-back, body.touch .r360-i, body.touch .r360-menu { height: 34px; }
+@media print { .r360nav { display: none !important; } }
+/* the bar and, right after it, the Feedback pill (feedback.js): together, in the same place on every page (UI_SYSTEM.md) */
+.r360bar { display: inline-flex; align-items: center; gap: 8px; flex: none; }
+.r360-fbslot { display: none; }
+.r360bar.folded .fb-btn-lab { display: none; }
+.r360bar.folded .fb-quiet.fb-inline { padding: 0 7px; }
+@media print { .r360bar .fb-quiet { display: none !important; } }
+/* ‹ Back: a plain accent link, then a divider before the places */
+.r360-back { border: 0 !important; margin-right: 5px; position: relative; }
+.r360-back::after { content: ''; position: absolute; right: -6px; top: 6px; bottom: 6px; width: 1px; background: var(--nline); }
+.r360-back .r360-sub { display: none; }

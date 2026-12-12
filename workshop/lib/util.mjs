@@ -1,0 +1,181 @@
+// Shared helpers for the Robot360 pipeline: ffmpeg/ffprobe, logging, step cache, small maths.
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, writeFileSync, statSync, appendFileSync, mkdirSync, unlinkSync, readdirSync, rmSync } from 'node:fs';
+import { join, dirname, basename } from 'node:path';
+import os from 'node:os';
+
+export const D2R = Math.PI / 180;
+export const wrap180 = a => ((a % 360) + 540) % 360 - 180;
+
+// FFMPEG_PATH / FFPROBE_PATH, else the PATH ("where" on Windows, "which" elsewhere, so cloud and Linux runs work),
+// else where winget or a manual Windows install puts it.
+export const IS_WIN = process.platform === 'win32';
+function findTool(name) {
+  const env = process.env[name.toUpperCase() + '_PATH'];
+  if (env && existsSync(env)) return env;
+  const r = spawnSync(IS_WIN ? 'where' : 'which', [name], { encoding: 'utf8', windowsHide: true });
+  if (r.status === 0) { const p = r.stdout.split(/\r?\n/).map(s => s.trim()).find(s => s); if (p) return p; }
+  const known = IS_WIN ? [join(os.homedir(), 'AppData/Local/Microsoft/WinGet/Links', name + '.exe'), `C:/ffmpeg/bin/${name}.exe`]
+    : [`/usr/bin/${name}`, `/usr/local/bin/${name}`, `/opt/homebrew/bin/${name}`];
+  for (const p of known) if (existsSync(p)) return p;
+  return null;
+}
+export const FFMPEG = findTool('ffmpeg'), FFPROBE = findTool('ffprobe');
+
+// ---------- logging ----------
+let LOG = null;
+export function setLog(file) { LOG = file; mkdirSync(dirname(file), { recursive: true }); appendFileSync(file, `\n==== ${new Date().toISOString()} ====\n`); }
+export function log(...a) { const s = a.join(' '); console.log(s); if (LOG) appendFileSync(LOG, s + '\n'); }
+export function warn(...a) { log('  ! ' + a.join(' ')); }
+export function progress(label, frac) { process.stdout.write(`\r  ${label} ${Math.min(100, frac * 100).toFixed(0)}%   `); if (frac >= 1) process.stdout.write('\n'); }
+
+// ---------- json / files ----------
+export const readJson = f => JSON.parse(readFileSync(f, 'utf8'));
+export const writeJson = (f, o) => { mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, JSON.stringify(o, null, 1)); };
+// A file's identity for the step cache: name, size and time, not its folder, so moving a session or opening it
+// on another PC (Google Drive keeps the times) doesn't redo the slow steps.
+export function fileSig(f) { const s = statSync(f); return `${basename(f)}|${s.size}|${Math.round(s.mtimeMs)}`; }
+
+// Two step keys match when every part is the same, except file times (ms since 1970) may differ by up to 2 s:
+// Google Drive can shift a file's time by a few ms after sync (X5 file of example_aisle, +8 ms), which
+// would otherwise redo a 20-minute stitch and everything after it. Names, sizes and settings must still be equal.
+export function sameStepKey(a, b) {
+  if (a === b) return true;
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const A = a.split('|'), B = b.split('|');
+  return A.length === B.length && A.every((p, i) => p === B[i] ||
+    (/^\d{12,14}$/.test(p) && /^\d{12,14}$/.test(B[i]) && Math.abs(Number(p) - Number(B[i])) <= 2000));
+}
+
+// Remembers which heavy steps are done, keyed by their inputs, so a re-run skips them.
+export class Steps {
+  constructor(file) { this.file = file; this.s = existsSync(file) ? readJson(file) : {}; }
+  ok(name, key, outputs = []) { const e = this.s[name]; return !!e && sameStepKey(e.key, key) && outputs.every(o => existsSync(o) && statSync(o).size > 0); }
+  mark(name, key, info = {}) { this.s[name] = { key, at: new Date().toISOString(), ...info }; writeJson(this.file, this.s); }
+  info(name) { return this.s[name] || {}; }
+}
+
+// ---------- maths ----------
+export function interp(X, V, x) {
+  const m = X.length; if (x <= X[0]) return V[0]; if (x >= X[m - 1]) return V[m - 1];
+  let lo = 0, hi = m - 1; while (hi - lo > 1) { const md = (lo + hi) >> 1; if (X[md] <= x) lo = md; else hi = md; }
+  const d = X[hi] - X[lo]; return d > 0 ? V[lo] + (V[hi] - V[lo]) * (x - X[lo]) / d : V[lo];
+}
+
+// ---------- ffprobe / ffmpeg ----------
+export function probe(file) {
+  const r = spawnSync(FFPROBE, ['-v', 'error', '-show_format', '-show_streams', '-of', 'json', file], { encoding: 'utf8', windowsHide: true, maxBuffer: 1e8 });
+  if (r.status !== 0) throw new Error(`Could not read ${file}: ${r.stderr.trim()}`);
+  const j = JSON.parse(r.stdout);
+  const v = j.streams.find(s => s.codec_type === 'video'), a = j.streams.find(s => s.codec_type === 'audio');
+  const rate = v ? (v.avg_frame_rate && v.avg_frame_rate !== '0/0' ? v.avg_frame_rate : v.r_frame_rate) : '0/1';
+  const [rn, rd] = rate.split('/').map(Number);
+  return { file, duration: Number(j.format.duration), size: Number(j.format.size),
+    video: v ? { codec: v.codec_name, width: v.width, height: v.height, fps: rd ? rn / rd : 0, rate, frames: Number(v.nb_frames) || 0, range: v.color_range || 'unknown' } : null, audio: !!a };
+}
+
+// Runs ffmpeg; shows a percentage when `total` (seconds of output) and `label` are given.
+// `stdout(stream)` receives ffmpeg's stdout when the output is '-'.
+export function ffmpeg(args, { total = 0, label = '', stdout = null } = {}) {
+  return new Promise((resolve, reject) => {
+    const p = spawn(FFMPEG, ['-hide_banner', '-nostats', '-v', 'error', '-progress', 'pipe:2', ...args],
+      { windowsHide: true, stdio: ['ignore', stdout ? 'pipe' : 'ignore', 'pipe'] });
+    let err = '', last = -1, buf = '';
+    p.stderr.on('data', d => {
+      buf += d; let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+        const m = /^out_time_us=(\d+)/.exec(line);
+        if (m) { if (total && label) { const pct = Math.min(100, Math.floor(Number(m[1]) / 1e4 / total)); if (pct >= last + 5) { last = pct; process.stdout.write(`\r  ${label} ${pct}%   `); } } }
+        else if (line && !/^[a-z_0-9.]+=/.test(line)) err += line + '\n';
+      }
+    });
+    if (stdout) stdout(p.stdout);
+    p.on('error', reject);
+    p.on('close', code => {
+      if (total && label) process.stdout.write(`\r  ${label} done      \n`);
+      code === 0 ? resolve(err) : reject(new Error(`ffmpeg failed (${code}): ${err.slice(-1500)}`));
+    });
+  });
+}
+
+// Decodes every frame of a video and reports decoder errors. A damaged mp4 once passed silently (test capture's
+// controller.mp4 had two moov boxes after ffmpeg's +faststart rewrite inside the Google Drive folder), so every
+// encode is checked before it is used. The null muxer's "non monotonically increasing dts" lines come from some
+// cameras' timestamps, not from damage, so they don't count.
+export function decodeCheck(file) {
+  return new Promise((resolve, reject) => {
+    const p = spawn(FFMPEG, ['-hide_banner', '-nostats', '-v', 'error', '-i', file, '-map', '0:v:0', '-f', 'null', '-'], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+    let err = ''; p.stderr.on('data', d => { err += d; });
+    p.on('error', reject);
+    p.on('close', code => {
+      // "Last message repeated N times" follows those dts lines (robot camera .mkv files, ), so it is not damage either
+      const lines = err.split(/\r?\n/).filter(l => l.trim() && !/non monotonically increasing dts|Last message repeated \d+ times/.test(l));
+      resolve({ ok: code === 0 && lines.length === 0, errors: lines.length, first: lines[0] || (code ? `ffmpeg exit code ${code}` : '') });
+    });
+  });
+}
+
+// Decodes a video to small gray frames and hands each frame (a Buffer, valid only during the call) to onFrame.
+export async function grayFrames(input, w, h, onFrame, { pre = [], vf = '', total = 0, label = '', fps = '30000/1001' } = {}) {
+  const F = w * h; let pending = Buffer.alloc(0), n = 0;
+  const filter = `${vf ? vf + ',' : ''}fps=${fps},scale=${w}:${h}:flags=area,format=gray`;
+  await ffmpeg([...pre, '-i', input, '-map', '0:v:0', '-vf', filter, '-f', 'rawvideo', '-'], { total, label, stdout: s => s.on('data', c => {
+    pending = pending.length ? Buffer.concat([pending, c]) : c;
+    let off = 0; while (pending.length - off >= F) { onFrame(pending.subarray(off, off + F), n++); off += F; }
+    pending = Buffer.from(pending.subarray(off));
+  }) });
+  return n;
+}
+
+// Mean absolute difference between consecutive frames (a motion signal for lining videos up).
+export async function motionSignal(input, w, h, opts = {}) {
+  const m = []; let prev = null;
+  await grayFrames(input, w, h, (f) => {
+    let s = 0; if (prev) for (let i = 0; i < f.length; i++) s += Math.abs(f[i] - prev[i]);
+    m.push(prev ? s / f.length : 0); prev = Buffer.from(f);
+  }, opts);
+  return m;
+}
+
+// Mono 8 kHz float audio from a file (start ss, duration dur seconds).
+export async function audioClip(file, ss, dur) {
+  const chunks = [];
+  await ffmpeg(['-ss', String(ss), '-t', String(dur), '-i', file, '-map', '0:a:0', '-ac', '1', '-ar', '8000', '-f', 'f32le', '-'], { stdout: s => s.on('data', c => chunks.push(c)) });
+  const b = Buffer.concat(chunks); return new Float32Array(b.buffer, b.byteOffset, Math.floor(b.length / 4));
+}
+
+// Writes an RGB (3 channels) or gray (1 channel) image as PNG/JPG through ffmpeg.
+export function saveImage(file, w, h, data, channels = 3) {
+  const tmp = file + (channels === 3 ? '.tmp.ppm' : '.tmp.pgm');
+  writeFileSync(tmp, Buffer.concat([Buffer.from(`${channels === 3 ? 'P6' : 'P5'}\n${w} ${h}\n255\n`), Buffer.from(data.buffer, data.byteOffset, data.byteLength)]));
+  const r = spawnSync(FFMPEG, ['-v', 'error', '-y', '-i', tmp, ...(file.endsWith('.jpg') ? ['-q:v', '3'] : []), file], { windowsHide: true, encoding: 'utf8' });
+  try { unlinkSync(tmp); } catch { }
+  if (r.status !== 0) throw new Error('image write failed: ' + r.stderr);
+}
+// ffmpeg writing raw output to stdout; returns it as a Buffer
+export function ffBuffer(args) {
+  const r = spawnSync(FFMPEG, ['-hide_banner', '-v', 'error', ...args, '-'], { windowsHide: true, maxBuffer: 2e9 });
+  if (r.status !== 0) throw new Error('ffmpeg failed: ' + String(r.stderr || '').slice(-1500));
+  return r.stdout;
+}
+export function ffSync(args) {
+  const r = spawnSync(FFMPEG, ['-hide_banner', '-v', 'error', '-y', ...args], { windowsHide: true, encoding: 'utf8', maxBuffer: 1e9 });
+  if (r.status !== 0) throw new Error('ffmpeg failed: ' + (r.stderr || '').slice(-1500));
+  return r;
+}
+
+// Floor-plan hover previews: one small 360 frame per second of the video (outDir/00000.jpg = 0 s, 00001.jpg = 1 s ...).
+// Every file is read back (a JPEG that does not end in FFD9 or has no size is cut off) -> { fps, w, h, n, dir }.
+export async function writeThumbs(video, outDir, { duration = 0, w = 768, fps = 1, label = 'hover previews' } = {}) {
+  rmSync(outDir, { recursive: true, force: true }); mkdirSync(outDir, { recursive: true });
+  await ffmpeg(['-y', '-i', video, '-map', '0:v:0', '-vf', `fps=${fps}:round=near,scale=${w}:${w / 2}:flags=area`, '-q:v', '5', '-start_number', '0', join(outDir, '%05d.jpg')], { total: duration, label });
+  const files = readdirSync(outDir).filter(n => /^\d{5}\.jpg$/.test(n)).sort();
+  for (const [k, n] of files.entries()) {
+    if (n !== `${String(k).padStart(5, '0')}.jpg`) throw new Error(`hover previews: ${n} out of order`);
+    const b = readFileSync(join(outDir, n));
+    if (b.length < 1000 || b[0] !== 0xff || b[1] !== 0xd8 || b[b.length - 2] !== 0xff || b[b.length - 1] !== 0xd9) throw new Error(`hover previews: ${n} is damaged`);
+  }
+  if (!files.length || (duration && files.length < Math.floor(duration * fps))) throw new Error(`hover previews: ${files.length} pictures for ${duration.toFixed(1)} s`);
+  return { fps, w, h: w / 2, n: files.length };
+}

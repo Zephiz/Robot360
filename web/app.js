@@ -83,6 +83,7 @@ const mb = (n) => (n / 1048576).toFixed(1) + ' MiB'
 const angle = (v) => ((v % 360) + 360) % 360
 
 function route() {
+  $('#map').onclick = null
   const svg = $('#map')
   svg.replaceChildren()
   marker = null
@@ -260,7 +261,23 @@ $('#compare').onclick = () => {
         update()
       }),
     )
-  if (!choices.length)
+  if (
+    !choices.length &&
+    data.sample &&
+    data.map === 'synthetic-bay' &&
+    data.title === 'Service bay'
+  ) {
+    panel.append(
+      button(
+        'Generate a return visit',
+        async () => {
+          await transfer('', false, true)
+          if (!dialog.open) $('#compare').click()
+        },
+        'primary',
+      ),
+    )
+  } else if (!choices.length)
     panel.append(node('p', 'No other active visit shares these identifiers.', 'warn'))
 }
 other.onloadeddata = other.onseeked = () => {
@@ -503,7 +520,7 @@ let busy = false
 dialog.oncancel = (e) => {
   if (busy) e.preventDefault()
 }
-async function transfer(name, preview) {
+async function transfer(name, preview, sample = false) {
   busy = true
   $('#close').disabled = true
   const line = node('p', 'Inspecting…'),
@@ -517,11 +534,11 @@ async function transfer(name, preview) {
     const job = await api('/api/status')
     if (job.busy) {
       line.textContent = job.phase
-      progress.value = job.fraction
+      if (Number.isFinite(job.fraction)) progress.value = job.fraction
     }
   }, 450)
   try {
-    const r = await api(preview ? '/api/preview' : '/api/import', { name })
+    const r = await api(sample ? '/api/sample' : preview ? '/api/preview' : '/api/import', { name })
     if (preview) {
       panel.replaceChildren(
         node('strong', r.title),
@@ -539,7 +556,7 @@ async function transfer(name, preview) {
   } catch (err) {
     panel.replaceChildren(
       node('p', err.message),
-      button('Retry', () => transfer(name, preview)),
+      button('Retry', () => transfer(name, preview, sample)),
     )
   } finally {
     clearInterval(timer)

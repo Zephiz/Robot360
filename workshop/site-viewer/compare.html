@@ -1,0 +1,621 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Compare runs</title>
+<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="/feedback.css">
+<link rel="stylesheet" href="/nav.css">
+</head>
+<body class="sv-page cp-body">
+<header class="cp-top">
+  <span id="navSlot"></span>
+  <span class="ttl" id="ttl"></span>
+  <span class="cp-stepper" role="group" aria-label="Stop">
+    <button id="prevStop" title="Previous stop ([)" aria-label="Previous stop">‹</button>
+    <select id="stopSel" title="Stop"></select>
+    <button id="nextStop" title="Next stop (])" aria-label="Next stop">›</button>
+  </span>
+  <span class="grow"></span>
+  <span class="seg" role="group" aria-label="View">
+    <button id="mSplit" class="on" title="Two runs side by side (S)">Split view</button>
+    <button id="mReveal" title="One view with a slider between the two runs (V)">Reveal</button>
+  </span>
+  <button id="ahead" class="cp-icobtn" title="Look the way the robot faces here (R)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg><span class="lab">Look ahead</span></button>
+</header>
+<div class="cp-stage" id="stage">
+  <canvas id="cv"></canvas>
+  <button id="lockBtn" class="on" title="Linked: both sides stay at the same place and look the same way in the building (L)">🔒 Linked</button>
+  <div id="revealBar" hidden></div>
+  <div class="pane-msg" id="msgA"></div><div class="pane-msg" id="msgB"></div>
+  <div class="pane-lbl" id="lblA"></div><div class="pane-lbl" id="lblB"></div>
+</div>
+<div class="cp-transport" id="transport">
+  <div class="tp-main">
+    <button id="playAll" class="cp-play-btn" title="Play (Space): with Linked on, the other side follows to the same place">▶ Play</button>
+    <select id="speed" title="Playback speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+  </div>
+  <div class="tp" id="tpA"></div><div class="tp" id="tpB"></div>
+  <div class="tp-end"><button id="helpBtn" class="cp-icobtn" title="Help (H)" aria-label="Help"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7M12 17h.01"/></svg></button></div>
+</div>
+<div class="sheet" id="sheet"></div>
+<div id="help" class="sp-card cp-help" hidden>
+  <h2>Compare two runs</h2>
+  <div style="font-size:12px;line-height:1.7">
+  Each side shows one run. Pick its date in the box at the bottom of that side (or <b>‹ ›</b> beside it).<br>
+  <b>▶ Play</b> and the speed are at the left of the bar at the bottom; each side also has its own <b>▶</b> and timeline.<br>
+  <b>▶</b> plays a side. With <b>🔒 Linked</b> the other side follows: it shows its own run at the same place on the
+  floor, so you walk the route on two dates at once. Drag either timeline to move both; the dots on a timeline are the stops.
+  Unlink to play, turn and zoom each side on its own.<br>
+  Drag the picture to look around, wheel or pinch to zoom. Both sides look the same way <i>in the building</i>, and turn
+  with the robot while it plays.<br>
+  <b>Reveal</b>: one view, drag the white bar to wipe between the two runs.<br>
+  The strip at the bottom shows the chosen stop in every run: click a picture to show that run on the right; Shift-click for the left.<br>
+  Keys: <b>Space</b> play / pause, <b>← →</b> 2 s back / on, <b>[ ]</b> stop, <b>PageUp / PageDown</b> right-hand run,
+  <b>S</b> split, <b>V</b> reveal, <b>L</b> link, <b>R</b> look ahead.<br>
+  Paused at a stop, a side shows the full-size still (8K export when there is one); while playing it shows the run's video.
+  </div>
+  <p style="text-align:right;margin:10px 0 0"><button id="helpClose">Close</button></p>
+</div>
+<div class="toast" id="toast"></div>
+<script src="/nav.js"></script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const D2R = Math.PI / 180, wrap180 = a => ((a % 360) + 540) % 360 - 180, clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+let toastT = 0; const toast = t => { $('toast').textContent = t; $('toast').classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => $('toast').classList.remove('on'), 2800); };
+const fmtT = s => { s = Math.max(0, s); const m = Math.floor(s / 60); return `${m}:${String(Math.floor(s - 60 * m)).padStart(2, '0')}`; };
+const Q = new URLSearchParams(location.search);
+const NOT_HERE_M = 2.0;   // a run whose path never came this close to the other side's place "was not here"
+
+// ---------------- WebGL: one canvas, two panes ----------------
+const cv = $('cv'), gl = cv.getContext('webgl2', { antialias: false });
+if (!gl) document.body.innerHTML = '<p style="padding:40px">This browser has no WebGL2 - try a current Chrome, Edge or Safari.</p>';
+const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+const sh = (t, src) => { const s = gl.createShader(t); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+const prog = gl.createProgram();
+gl.attachShader(prog, sh(gl.VERTEX_SHADER, `#version 300 es
+in vec2 p; void main(){ gl_Position = vec4(p, 0., 1.); }`));
+gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, `#version 300 es
+precision highp float;
+uniform sampler2D u_tex; uniform vec4 u_vp; uniform float u_yaw, u_pitch, u_tanx, u_ready;
+out vec4 o;
+void main(){   // same projection as the 360 viewer (index.html)
+  vec2 p = ((gl_FragCoord.xy - u_vp.xy) / u_vp.zw) * 2.0 - 1.0;
+  vec3 d = normalize(vec3(p.x * u_tanx, p.y * u_tanx * u_vp.w / u_vp.z, 1.0));
+  float cp = cos(u_pitch), sp = sin(u_pitch);
+  d = vec3(d.x, d.y * cp + d.z * sp, -d.y * sp + d.z * cp);
+  float cy = cos(u_yaw), sy = sin(u_yaw);
+  d = vec3(d.x * cy + d.z * sy, d.y, -d.x * sy + d.z * cy);
+  float lon = atan(d.x, d.z), lat = asin(clamp(d.y, -1.0, 1.0));
+  vec2 uv = vec2(lon / 6.28318531 + 0.5, 0.5 - lat / 3.14159265);
+  o = u_ready > 0.5 ? texture(u_tex, uv) : vec4(0.05, 0.06, 0.08, 1.0);
+}`));
+gl.linkProgram(prog); gl.useProgram(prog);
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+const aLoc = gl.getAttribLocation(prog, 'p'); gl.enableVertexAttribArray(aLoc); gl.vertexAttribPointer(aLoc, 2, gl.FLOAT, false, 0, 0);
+const U = n => gl.getUniformLocation(prog, n), uVp = U('u_vp'), uYaw = U('u_yaw'), uPitch = U('u_pitch'), uTan = U('u_tanx'), uReady = U('u_ready');
+function newTex() {
+  const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  return t;
+}
+
+// ---------------- state ----------------
+// view: world azimuth az (deg, CCW from map +x, the same convention as the viewer's "lock to building"), pitch, fov.
+// A pane at frame f of a run shows image longitude K - az, where K = robot forward longitude + heading (+ mount yaw).
+// where: 'stop' (both sides at the chosen stop's still), 'spot' (a map position from the URL) or 'route' (played or
+// dragged away from it). leader: the side that was last played or dragged; with Linked on, the other side follows it.
+const view = { az: 0, pitch: -5, fov: 90, mode: Q.get('mode') === 'reveal' ? 'reveal' : 'split', locked: Q.get('link') !== '0', reveal: 0.5, dazB: 0, b: null,
+  dirty: true, where: 'stop', leader: 1, speed: 1, stack: false };
+const panes = [{ key: 'A' }, { key: 'B' }].map(p => ({ ...p, run: null, frame: -1, K: 0, d: null, miss: '', loading: false,
+  tex: null, ready: false, src: '', stillRun: null, stillFrame: -1, stillWanted: -1,     // full-size still
+  video: null, vtex: null, vRun: null, vFrame: -1, vW: 0, pendingSeek: null, hFrame: -1, rateT: 0, hist: [], away: null }));
+let S = null, floor = null, route = null, stop = null, spot = null, runsHere = [];
+const runById = id => S.runs.find(r => r.id === id);
+const tracks = new Map();   // run id -> { fps, frames, rows, dyaw, video }
+async function track(id) {
+  if (!tracks.has(id)) tracks.set(id, fetch(`/api/track?run=${encodeURIComponent(id)}`).then(r => r.ok ? r.json() : null).catch(() => null));
+  return tracks.get(id);
+}
+const trk = p => { const t = tracks.get(p.run); return t && !(t instanceof Promise) ? t : (p._t && p._t.run === p.run ? p._t : null); };
+const Kof = (t, f) => t.rows[4 * f + 3] / 10 + t.rows[4 * f + 2] / 10 + (t.dyaw || 0);
+const headOf = (t, f) => t.rows[4 * f + 2] / 10;
+const posAt = (t, f) => [t.rows[4 * f] / 100, t.rows[4 * f + 1] / 100];
+// frame of run t nearest to (x, y): look near the frame it shows now first (a route can pass the same place twice),
+// a tiny penalty per second away keeps it from jumping between equally near frames (a stop's hold)
+function matchFrame(t, x, y, near) {
+  const R = t.rows, N = t.frames, pen = 0.01 / t.fps;
+  const scan = (a, b, usePen) => { let best = -1, bs = Infinity, bd = Infinity; for (let i = a; i <= b; i++) { const d = Math.hypot(R[4 * i] / 100 - x, R[4 * i + 1] / 100 - y), s = d + (usePen ? pen * Math.abs(i - near) : 0); if (s < bs) { bs = s; bd = d; best = i; } } return { frame: best, d: bd }; };
+  if (near >= 0) { const w = Math.round(30 * t.fps), m = scan(Math.max(0, near - w), Math.min(N - 1, near + w), true); if (m.d <= 1.0) return m; }
+  return scan(0, N - 1, false);
+}
+
+async function init() {
+  S = await fetch('/api/site').then(r => r.json());
+  const B = runById(Q.get('run') || Q.get('b')) || S.runs.at(-1); if (!B) { toast('No runs in this site'); return; }
+  floor = B.floor; route = B.route;
+  if (Q.get('x') && Q.get('y')) { spot = { x: +Q.get('x'), y: +Q.get('y') }; view.where = 'spot'; }
+  else stop = +(Q.get('stop') || (B.stops[0] || {}).n || 1);
+  runsHere = S.runs.filter(r => r.floor === floor && (spot || r.route === route));
+  const has = r => spot ? true : r.stops.some(q => q.n === stop);
+  const bIdx = runsHere.indexOf(B);
+  const A = runById(Q.get('a')) || [...runsHere.slice(0, bIdx)].reverse().find(has) || runsHere.slice(bIdx + 1).find(has) || B;
+  panes[0].run = A.id; panes[1].run = B.id;
+  navLinks();   // 360 and Report work as soon as the two runs are known, not after every run's track and video loaded (they stayed grey)
+  if (Q.get('az')) view.az = +Q.get('az'); if (Q.get('pitch')) view.pitch = +Q.get('pitch'); if (Q.get('fov')) view.fov = +Q.get('fov');
+  if (Q.get('speed')) { view.speed = +Q.get('speed') || 1; $('speed').value = String(view.speed); }
+  const F = S.floors.find(f => f.id === floor), Rt = F.routes.find(x => x.id === route);
+  $('ttl').textContent = `${F.name} · ${spot ? 'same spot' : Rt.name}`;
+  const sel = $('stopSel');
+  for (const s of Rt.stops) { const o = mk('option', '', `Stop ${s.n}${s.name ? ' · ' + s.name : ''}`); o.value = s.n; sel.append(o); }
+  const along = mk('option', '', 'Along the route'); along.value = 'route'; along.hidden = true; sel.append(along);
+  if (spot) { const o = mk('option', '', `Spot x ${spot.x.toFixed(1)}, y ${spot.y.toFixed(1)}`); o.value = 'spot'; sel.prepend(o); sel.value = 'spot'; } else sel.value = stop;
+  for (const p of panes) makeVideo(p);
+  setLock(view.locked);
+  await Promise.all(runsHere.map(r => track(r.id)));
+  for (const r of runsHere) { const t = await track(r.id); tracks.set(r.id, t); }
+  await setTarget(!Q.get('az'));
+  // reopened along the route (fa / fb in the link): put each side back where it was
+  if (Q.get('fa') || Q.get('fb')) {
+    view.where = 'route'; showAlong();
+    panes.forEach((p, i) => { const f = +Q.get(i ? 'fb' : 'fa'), t = trk(p); if (t && Number.isFinite(f) && Q.get(i ? 'fb' : 'fa') !== null) { p.miss = ''; seekPane(p, clamp(f, 0, t.frames - 1)); p.hFrame = p.frame; } });
+  }
+  setMode(view.mode);
+  if (runsHere.length < 2) toast('Only one run on this floor so far: nothing to compare yet');
+}
+async function setTarget(lookAhead) {   // frames of every run at the current stop / spot
+  let spotFrames = null;
+  if (spot) spotFrames = (await fetch(`/api/spot?floor=${encodeURIComponent(floor)}&x=${spot.x}&y=${spot.y}`).then(r => r.json())).items;
+  for (const r of runsHere) {
+    if (spot) { const s = spotFrames.find(q => q.run === r.id); r._at = s && s.frame >= 0 ? { frame: s.frame, K: s.K, d: s.dist, heading: s.heading } : null; }
+    else { const q = r.stops.find(q => q.n === stop); r._at = q ? { frame: q.frame, K: q.K, d: q.d, heading: q.heading, from: q.from, to: q.to } : null; }
+  }
+  for (const p of panes) await assign(p, p.run, { toStop: true });
+  if (lookAhead) { const at = runById(panes[1].run)._at || runById(panes[0].run)._at; if (at) view.az = at.heading; }
+  renderSheet(); updateUrl(); view.dirty = true;
+}
+// show run runId on pane p: at the stop (toStop, or while both sides are at a stop), else at the place the other side
+// shows (Linked) or the place this side showed
+async function assign(p, runId, { toStop = false } = {}) {
+  const r = runById(runId), other = panes[1 - panes.indexOf(p)];
+  const from = trk(p) && p.frame >= 0 ? posAt(trk(p), p.frame) : null;
+  p.run = runId; const t = await track(runId); tracks.set(runId, t); p._t = t;
+  if (p.run !== runId) return;
+  pausePane(p);
+  if (toStop || view.where !== 'route') {
+    const at = r._at;
+    p.miss = at ? '' : spot ? 'This run never came within 0.5 m of this spot' : `Stop ${stop} was missed in this run`;
+    if (!at) { p.frame = -1; p.ready = false; labels(); view.dirty = true; return; }
+    p.K = at.K; p.d = at.d; p.away = null;
+    seekPane(p, at.frame); p.hFrame = at.frame;
+    if (p.stillRun !== runId || p.stillFrame !== at.frame) loadStill(p, at.frame);
+  } else {
+    const ref = view.locked && other.frame >= 0 && trk(other) ? posAt(trk(other), other.frame) : from;
+    if (!t || !ref) return;
+    const m = matchFrame(t, ref[0], ref[1], -1);
+    p.miss = ''; p.d = null; seekPane(p, m.frame); p.hFrame = m.frame;
+  }
+  labels(); view.dirty = true;
+}
+async function loadStill(p, f) {
+  const run = p.run, r = runById(run); p.loading = true; p.stillWanted = f; labels();
+  try {
+    const res = await fetch(`run/${run}/still?f=${f}`); if (!res.ok) throw new Error(await res.text());
+    const blob = await res.blob(); let bmp = await createImageBitmap(blob, { imageOrientation: 'none', premultiplyAlpha: 'none' });
+    if (bmp.width > maxTex) { bmp.close(); bmp = await createImageBitmap(blob, { imageOrientation: 'none', premultiplyAlpha: 'none', resizeWidth: maxTex, resizeHeight: maxTex / 2, resizeQuality: 'high' }); }
+    if (p.run !== run || p.stillWanted !== f) { bmp.close(); return; }
+    if (!p.tex) p.tex = newTex(); gl.bindTexture(gl.TEXTURE_2D, p.tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bmp);
+    p.src = r.still === '8K export' ? `8K still${bmp.width < 7680 ? ' (shown at ' + bmp.width + ' px)' : ''}` : `video still, ${bmp.width} px`;
+    p.stillRun = run; p.stillFrame = f; p.ready = true; bmp.close();
+  } catch (e) { if (p.run === run) p.miss = 'Could not load this still: ' + e.message; }
+  if (p.stillWanted === f) p.loading = false; labels(); view.dirty = true;
+}
+
+// ---------------- video: each side plays its own run ----------------
+function makeVideo(p) {
+  const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.preload = 'auto'; v.crossOrigin = 'anonymous';
+  v.setAttribute('playsinline', ''); v.style.display = 'none'; document.body.append(v); p.video = v;
+  const upload = () => {
+    if (v.readyState < 2 || !v.videoWidth) return;
+    if (!p.vtex || p.vW !== v.videoWidth) { if (p.vtex) gl.deleteTexture(p.vtex); p.vtex = newTex(); p.vW = v.videoWidth; gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, v.videoWidth, v.videoHeight, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); }
+    gl.bindTexture(gl.TEXTURE_2D, p.vtex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, v);
+    p.vRun = p.run; view.dirty = true;
+  };
+  const onFrame = (time, isPts) => {
+    const t = trk(p); if (!t) return;
+    p.vFrame = clamp(isPts ? Math.round(time * t.fps) : Math.floor(time * t.fps + 1e-3), 0, t.frames - 1);
+    if (!v.paused && !v.seeking && p.pendingSeek === null) p.frame = p.vFrame;
+    upload(); p.ready = p.ready || p.vRun === p.run;
+  };
+  p.upload = upload; p.onFrame = onFrame; p.rvfc = 'requestVideoFrameCallback' in HTMLVideoElement.prototype;
+  if (p.rvfc) { const cb = (now, meta) => { p.lastVFC = performance.now(); onFrame(meta.mediaTime, true); v.requestVideoFrameCallback(cb); }; v.requestVideoFrameCallback(cb); }
+  v.addEventListener('loadedmetadata', () => { if (p.pendingSeek !== null) { const f = p.pendingSeek; p.pendingSeek = null; seekPane(p, f); } });
+  v.addEventListener('loadeddata', () => onFrame(v.currentTime));
+  v.addEventListener('seeked', () => {
+    if (p.pendingSeek !== null) { const f = p.pendingSeek; p.pendingSeek = null; seekPane(p, f); return; }
+    if (!p.rvfc || performance.now() - (p.lastVFC || 0) > 250) onFrame(v.currentTime); else { const t = trk(p); if (t) p.vFrame = clamp(Math.floor(v.currentTime * t.fps + 1e-3), 0, t.frames - 1); }
+  });
+  v.addEventListener('play', transport); v.addEventListener('pause', transport);
+  v.addEventListener('ended', () => { transport(); });
+  v.addEventListener('error', () => { p.miss = 'Could not load this run\'s video'; labels(); });
+}
+// put pane p at frame f (paused or playing); a seek asked for while one runs waits for it, only the newest is kept
+function seekPane(p, f) {
+  const t = trk(p); if (!t) return;
+  f = clamp(Math.round(f), 0, t.frames - 1); p.frame = f; view.dirty = true;
+  const want = t.video; if (!want) return;
+  if (p.video.dataset.src !== want) { p.video.dataset.src = want; p.video.src = want; p.vRun = null; p.vFrame = -1; p.ready = p.stillRun === p.run; p.pendingSeek = f; p.video.load(); return; }
+  if (p.video.readyState < 1 || p.video.seeking) { p.pendingSeek = f; return; }
+  if (p.vFrame !== f || Math.abs(p.video.currentTime - (f + 0.5) / t.fps) > 0.5 / t.fps) p.video.currentTime = (f + 0.5) / t.fps;
+}
+const playing = p => p.video && !p.video.paused && !p.video.ended;
+function playPane(p) {
+  const t = trk(p); if (!t || p.frame < 0) return;
+  if (p.frame >= t.frames - 2) seekPane(p, 0);
+  if (view.locked) view.leader = panes.indexOf(p);
+  p.video.playbackRate = view.speed; p.hFrame = p.frame;
+  if (view.where !== 'route') { view.where = 'route'; showAlong(); }
+  p.video.play().catch(e => toast('Could not play: ' + e.message));
+}
+function pausePane(p) { if (p.video && !p.video.paused) p.video.pause(); }
+function togglePane(p) {
+  if (playing(p)) { pausePane(p); if (view.locked) pausePane(panes[1 - panes.indexOf(p)]); }
+  else playPane(p);
+}
+function togglePlay() {   // top button / Space: the leading side (Linked) or both sides
+  const L = panes[view.leader];
+  if (view.locked) return togglePane(L);
+  if (panes.some(playing)) panes.forEach(pausePane); else panes.forEach(p => p.miss ? 0 : playPane(p));
+}
+
+// every frame: follow the leader, turn with the robot, keep the stop picker and the transport in step
+let lastUi = 0;
+function tick(now) {
+  // turn with the robot while a side moves along its path (played or dragged), so the view keeps facing the same way
+  // relative to the robot; with Linked on only the leader turns the view
+  panes.forEach((p, i) => {
+    const t = trk(p); if (!t || p.frame < 0) return;
+    if (p.hFrame >= 0 && p.hFrame !== p.frame && !drag && (!view.locked || i === view.leader)) {
+      const dh = wrap180(headOf(t, p.frame) - headOf(t, p.hFrame));
+      if (Math.abs(p.frame - p.hFrame) < 5 * t.fps) {
+        const L = lookTarget(i); L.az = wrap180(L.az + dh);
+      }
+    }
+    p.hFrame = p.frame;
+  });
+  if (view.locked && view.where === 'route') follow(now);
+  if (panes.some(playing)) view.dirty = true;
+  // a paused side away from a stop gets the full-size still after a moment when the run has an 8K export
+  for (const p of panes) {
+    const r = p.run && runById(p.run);
+    if (!r || playing(p) || p.frame < 0 || p.loading || (p.stillRun === p.run && p.stillFrame === p.frame)) { p.restT = now; continue; }
+    if (r.still === '8K export' && now - (p.restT || now) > 700 && p.stillWanted !== p.frame) loadStill(p, p.frame);
+  }
+  if (now - lastUi > 120) { lastUi = now; transport(); whereNow(); if (panes.some(playing)) labels(); }
+}
+// Linked: the follower shows its own run at the leader's place. While the leader plays, the follower plays too, at a
+// rate that keeps it there (its robot may have driven faster or slower); a big gap is closed with a jump.
+function follow(now) {
+  const L = panes[view.leader], F = panes[1 - view.leader], tl = trk(L), tf = trk(F);
+  if (!tl || !tf || L.frame < 0) return;
+  const [x, y] = posAt(tl, L.frame), m = matchFrame(tf, x, y, F.frame >= 0 ? F.frame : -1);
+  F.away = m.d > 0.5 ? m.d : null;
+  // along the route a stop missed by this run doesn't matter any more: only whether its path came by here
+  const notHere = m.d > NOT_HERE_M, msg = notHere ? `This run was not here (its path comes ${m.d.toFixed(1)} m away at the nearest)` : '';
+  if (F.miss !== msg) { F.miss = msg; labels(); }
+  if (notHere) { pausePane(F); return; }
+  if (playing(L)) {
+    if (now - F.rateT < 100) return; F.rateT = now;
+    // slope: follower frames per leader frame over the last second; a jump in the match (the other robot waited, or
+    // held a stop longer) starts it again, so the jump is closed by the error term and not taken as a speed
+    const last = F.hist.at(-1); if (last && Math.abs(m.frame - last.tf) > 0.5 * tf.fps + Math.abs(L.frame - last.lf) * 3) F.hist = [];
+    F.hist.push({ now, lf: L.frame, tf: m.frame }); while (F.hist.length > 2 && now - F.hist[0].now > 1200) F.hist.shift();
+    const h0 = F.hist[0], slope = L.frame !== h0.lf ? clamp((m.frame - h0.tf) / (L.frame - h0.lf), 0, 4) : 0;
+    const cur = playing(F) ? F.vFrame : F.frame, err = (m.frame - cur) / tf.fps;
+    if (Math.abs(err) > 1.5 || F.video.readyState < 2) { F.hist = []; seekPane(F, m.frame); if (!playing(F) && F.video.readyState >= 2) F.video.play().catch(() => { }); return; }
+    const rate = slope * L.video.playbackRate * tl.fps / tf.fps + 1.5 * err;
+    if (rate < 0.12) { pausePane(F); if (Math.abs(err) * tf.fps >= 1) seekPane(F, m.frame); }
+    else { F.video.playbackRate = clamp(rate, 0.25, 4); if (F.video.paused) F.video.play().catch(() => { }); }
+  } else {
+    F.hist = [];
+    if (playing(F)) pausePane(F);
+    if (m.frame !== F.frame) seekPane(F, m.frame);
+  }
+}
+// which stop the leading side is at (its robot holding still there): else "Along the route"
+function whereNow() {
+  if (view.where !== 'route' || spot) return;
+  const L = panes[view.locked ? view.leader : 1], r = L.run && runById(L.run), t = trk(L); if (!r || !t || L.frame < 0) return;
+  const sec = L.frame / t.fps, q = r.stops.find(q => sec >= q.from - 0.2 && sec <= q.to + 0.2);
+  const v = q ? String(q.n) : 'route';
+  if ($('stopSel').value !== v) { $('stopSel').value = v; if (q && q.n !== stop) { stop = q.n; for (const rr of runsHere) { const s = rr.stops.find(s => s.n === stop); rr._at = s ? { frame: s.frame, K: s.K, d: s.d, heading: s.heading, from: s.from, to: s.to } : null; } renderSheet(); } }
+}
+function showAlong() { const o = [...$('stopSel').options].find(o => o.value === 'route'); if (o) o.hidden = false; }
+
+// ---------------- layout, labels, transport ----------------
+function rects() {
+  const W = cv.clientWidth, H = cv.clientHeight;
+  if (view.mode !== 'split') return [{ x: 0, y: 0, w: W, h: H }, { x: 0, y: 0, w: W, h: H }];
+  return view.stack ? [{ x: 0, y: 0, w: W, h: H / 2 }, { x: 0, y: H / 2, w: W, h: H / 2 }] : [{ x: 0, y: 0, w: W / 2, h: H }, { x: W / 2, y: 0, w: W / 2, h: H }];
+}
+const shownPos = (p, r) => { const t = trk(p); if (t && p.frame >= 0) return posAt(t, p.frame); const q = spot ? null : r.stops.find(q => q.n === stop); return q ? [q.x, q.y] : spot ? [spot.x, spot.y] : [0, 0]; };
+function labels() {
+  if (!S) return;
+  const R = rects();
+  panes.forEach((p, i) => {
+    const el = $('lbl' + p.key), r = runById(p.run); if (!r) return;
+    if (!el.dataset.built) {   // built once: tag, ‹ run picker ›, what is shown, 360 link
+      el.dataset.built = 1;
+      const tag = mk('span', 'chip', p.key); tag.style.background = p.key === 'A' ? 'var(--warm)' : 'var(--acc)'; tag.style.color = '#001522'; tag.style.fontWeight = '700';
+      const prev = mk('button', 'prev', '‹'), next = mk('button', 'next', '›'), sel = mk('select', 'runSel'); prev.title = 'Earlier run'; next.title = 'Later run'; sel.title = 'Which run (date) this side shows';
+      const step = d => { const idx = runsHere.findIndex(x => x.id === p.run), n = runsHere[idx + d]; if (n) pick(p, n.id); };
+      prev.onclick = () => step(-1); next.onclick = () => step(1); sel.onchange = () => pick(p, sel.value);
+      const open = mk('a', 'sv-btn small open', '360'); open.title = 'Open this run in the 360 viewer here, looking the same way';
+      el.append(tag, prev, sel, next, mk('span', 's'), open);
+    }
+    const sel = el.querySelector('.runSel'), idx = runsHere.findIndex(x => x.id === p.run);
+    if (sel.options.length !== runsHere.length) { sel.innerHTML = ''; for (const x of runsHere) { const o = mk('option', '', x.label); o.value = x.id; sel.append(o); } }
+    for (const o of sel.options) { const x = runById(o.value); o.textContent = x.label + (view.where !== 'route' && !x._at ? ' (missed)' : ''); }
+    sel.value = p.run; el.querySelector('.prev').disabled = idx <= 0; el.querySelector('.next').disabled = idx >= runsHere.length - 1;
+    const showStill = p.stillRun === p.run && p.stillFrame === p.frame && !playing(p);
+    const src = showStill ? p.src : p.vRun === p.run && p.video.videoWidth ? `video, ${p.video.videoWidth} px` : '';
+    const far = view.where === 'route' ? (view.locked && i !== view.leader && p.away ? ` · ${p.away.toFixed(1)} m from ${panes[view.leader].key}'s place` : '') : p.d != null ? ` · ${(p.d * 100).toFixed(0)} cm from the ${spot ? 'spot' : 'stop'}` : '';
+    // the label says how far from the stop; where the picture comes from (still or video, its size) is its tooltip
+    const sEl = el.querySelector('.s'), sTxt = p.loading && view.where !== 'route' ? 'loading still…' : p.miss ? '' : far.replace(/^ · /, '');
+    if (sEl.textContent !== sTxt) sEl.textContent = sTxt;
+    sEl.title = src ? `Shown: ${src}` : ''; sEl.hidden = !sTxt;
+    const pos = shownPos(p, r), lk = lookOf(i);
+    el.querySelector('.open').href = `run/${r.id}/#at=${pos.map(v => v.toFixed(3)).join(',')},${lk.az.toFixed(1)},${lk.pitch.toFixed(1)},${lk.fov.toFixed(0)}`;
+    const rr = view.mode === 'split' ? R[i] : { x: i ? cv.clientWidth / 2 : 0, y: 0, w: cv.clientWidth / 2, h: cv.clientHeight };
+    el.style.left = (rr.x + 10) + 'px'; el.style.maxWidth = (rr.w - 20) + 'px'; el.style.top = Math.max(rr.y + 6, rr.y + rr.h - el.offsetHeight - 10) + 'px';
+    const m = $('msg' + p.key); m.textContent = p.miss;
+    if (view.mode === 'split') { m.style.left = R[i].x + 'px'; m.style.width = R[i].w + 'px'; m.style.top = (R[i].y + R[i].h * 0.42) + 'px'; }
+    else { m.style.left = (i ? cv.clientWidth * view.reveal : 0) + 'px'; m.style.width = (i ? cv.clientWidth * (1 - view.reveal) : cv.clientWidth * view.reveal) + 'px'; m.style.top = '42%'; }
+  });
+  const lb = $('lockBtn'); lb.hidden = view.mode !== 'split';
+  if (view.stack) { lb.style.left = (cv.clientWidth / 2) + 'px'; lb.style.top = (cv.clientHeight / 2) + 'px'; lb.style.transform = 'translate(-50%,-50%)'; }
+  else { lb.style.left = (cv.clientWidth / 2) + 'px'; lb.style.top = '12px'; lb.style.transform = 'translateX(-50%)'; }
+}
+async function pick(p, runId) {   // a side's run picker
+  if (!runById(runId)) return;
+  const wasPlaying = playing(p) || (view.locked && panes.some(playing));
+  await assign(p, runId); renderSheet(); updateUrl(); transport();
+  if (wasPlaying && view.where === 'route') { if (view.locked) playPane(panes[view.leader]); else playPane(p); }
+}
+// a timeline per side: play button, time, the run's stops as dots, drag to move
+function transport() {
+  if (!S) return;
+  panes.forEach((p, i) => {
+    const box = $('tp' + p.key), t = trk(p), r = p.run && runById(p.run);
+    if (!box.dataset.built) {
+      box.dataset.built = 1;
+      const tag = mk('span', 'chip', p.key); tag.style.background = p.key === 'A' ? 'var(--warm)' : 'var(--acc)'; tag.style.color = '#001522'; tag.style.fontWeight = '700';
+      const btn = mk('button', 'pp', '▶'); btn.title = 'Play / pause this side';
+      btn.onclick = () => togglePane(p);
+      const tl = mk('div', 'tl'); tl.append(mk('div', 'fill'), mk('div', 'tstops'), mk('div', 'head'));
+      tl.title = 'Drag to move along this run';
+      const at = ev => { const b = tl.getBoundingClientRect(), tt = trk(p); return tt ? clamp((ev.clientX - b.left) / b.width, 0, 1) * (tt.frames - 1) : 0; };
+      let scrub = false, wasP = false;
+      tl.addEventListener('pointerdown', ev => {
+        if (!trk(p) || p.frame < 0 && p.miss && !view.locked) return;
+        scrub = true; wasP = playing(p); tl.setPointerCapture(ev.pointerId); pausePane(p); if (view.locked) { panes.forEach(pausePane); view.leader = i; }
+        if (view.where !== 'route') { view.where = 'route'; showAlong(); }
+        if (p.miss && p.frame < 0) p.miss = '';
+        seekPane(p, at(ev)); transport();
+      });
+      tl.addEventListener('pointermove', ev => { if (scrub) { seekPane(p, at(ev)); transport(); } });
+      const end = () => { if (!scrub) return; scrub = false; updateUrl(); if (wasP) playPane(p); };
+      tl.addEventListener('pointerup', end); tl.addEventListener('pointercancel', end);
+      box.append(tag, btn, mk('span', 'tm'), tl, mk('span', 'dur'));
+    }
+    const btn = box.querySelector('.pp'); btn.textContent = playing(p) ? '❚❚' : '▶';
+    btn.classList.toggle('lead', view.locked && i === view.leader && view.where === 'route');
+    if (!t || !r) return;
+    const stopsEl = box.querySelector('.tstops');
+    if (stopsEl.dataset.run !== r.id) {
+      stopsEl.dataset.run = r.id; stopsEl.innerHTML = '';
+      for (const q of r.stops) { const d = mk('span', 'sd'); d.style.left = (100 * q.frame / Math.max(1, t.frames - 1)) + '%'; d.title = `Stop ${q.n}`; d.dataset.n = q.n; stopsEl.append(d); }
+    }
+    for (const d of stopsEl.children) d.classList.toggle('on', +d.dataset.n === stop);
+    const f = Math.max(0, p.frame), pc = 100 * f / Math.max(1, t.frames - 1);
+    box.querySelector('.fill').style.width = pc + '%'; box.querySelector('.head').style.left = pc + '%';
+    box.querySelector('.tm').textContent = fmtT(f / t.fps); box.querySelector('.dur').textContent = fmtT(t.frames / t.fps);
+    box.classList.toggle('follow', view.locked && i !== view.leader && view.where === 'route');
+  });
+  $('playAll').textContent = (view.locked ? playing(panes[view.leader]) : panes.some(playing)) ? '❚❚ Pause' : '▶ Play';
+}
+function renderSheet() {
+  const box = $('sheet'); box.innerHTML = '';
+  // what the strip shows, said once at its start (not "stop 3" on every picture)
+  const cap = mk('div', 'sheet-h'); cap.append(mk('b', '', spot ? 'This spot' : `Stop ${stop}`), mk('span', 'dim', 'in every run')); box.append(cap);
+  for (const r of runsHere) {
+    const el = mk('div', 'th'), at = r._at;
+    if (r.id === panes[0].run) el.classList.add('a'); if (r.id === panes[1].run) el.classList.add('b');
+    el.append(mk('span', 'tag ta', 'A'), mk('span', 'tag tb', 'B'));
+    if (at) { const img = mk('img'); img.loading = 'lazy'; img.src = `thumb/${r.id}/${at.frame}.jpg`; el.append(img); } else { el.classList.add('miss'); el.append(mk('div', '', '')).style.height = '72px'; }
+    const l = mk('div', 'l'); l.append(mk('span', '', r.label)); if (!at) l.append(mk('span', 'dim', 'missed')); el.append(l);
+    el.title = (at ? 'Click: show on the right (B). Shift-click: show on the left (A).' : (spot ? 'Never within 0.5 m of this spot' : 'Stop missed in this run')) + (view.where === 'route' ? ' It opens at the place the other side shows.' : '');
+    el.onclick = ev => { if (!at && view.where !== 'route') return; pick(panes[ev.shiftKey ? 0 : 1], r.id); };
+    box.append(el);
+  }
+}
+function updateUrl() {
+  const q = new URLSearchParams({ run: panes[1].run, a: panes[0].run });
+  if (spot) { q.set('x', spot.x); q.set('y', spot.y); } else q.set('stop', stop);
+  q.set('az', view.az.toFixed(1)); if (view.mode === 'reveal') q.set('mode', 'reveal');
+  if (view.where === 'route') { panes.forEach((p, i) => { if (p.frame >= 0) q.set(i ? 'fb' : 'fa', p.frame); }); }
+  if (!view.locked) q.set('link', '0'); if (view.speed !== 1) q.set('speed', view.speed);
+  history.replaceState(null, '', 'compare.html?' + q);
+}
+
+// where each side looks. Linked (and in Reveal) both use view; Unlinked the right-hand side B has its own look (view.b):
+// turning, tilting or zooming one side leaves the other alone. dazB: an extra turn of B (kept for older checks).
+const ownLook = i => i === 1 && !view.locked && view.mode === 'split' && view.b;
+const lookOf = i => ownLook(i) ? { az: view.b.az + view.dazB, pitch: view.b.pitch, fov: view.b.fov } : view;
+const lookTarget = i => ownLook(i) ? view.b : view;
+
+// ---------------- draw ----------------
+function resize() {
+  const dpr = Math.min(devicePixelRatio || 1, 1.5), w = Math.round(cv.clientWidth * dpr), h = Math.round(cv.clientHeight * dpr);
+  const stack = cv.clientHeight > cv.clientWidth * 0.667;   // upright phone / tablet: one run above the other (panes nearer 3:2)
+  if (stack !== view.stack) { view.stack = stack; document.body.classList.toggle('cp-stack', stack); labels(); }
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; labels(); }
+  return dpr;
+}
+// what a pane shows: the full-size still when paused on its frame, else the video frame (with that frame's heading)
+function shown(p) {
+  const t = trk(p);
+  if (p.frame < 0 || (p.miss && !p.miss.startsWith('This run was not here'))) return null;
+  if (p.stillRun === p.run && p.tex && (p.stillFrame === p.frame || p.vRun !== p.run) && !playing(p)) return { tex: p.tex, K: t ? Kof(t, p.stillFrame) : p.K };
+  if (p.vRun === p.run && p.vtex && p.vFrame >= 0 && t) return { tex: p.vtex, K: Kof(t, p.vFrame) };
+  return null;
+}
+function draw() {
+  const dpr = resize(), R = rects(), H = cv.height;
+  gl.disable(gl.SCISSOR_TEST); gl.viewport(0, 0, cv.width, cv.height); gl.clearColor(.05, .06, .08, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+  panes.forEach((p, i) => {
+    const r = R[i], vx = r.x * dpr, vw = r.w * dpr, vh = r.h * dpr, vy = H - (r.y + r.h) * dpr;
+    gl.viewport(vx, vy, vw, vh); gl.uniform4f(uVp, vx, vy, vw, vh);
+    gl.enable(gl.SCISSOR_TEST);
+    if (view.mode === 'reveal') { const sx = cv.width * view.reveal; i === 0 ? gl.scissor(0, 0, sx, cv.height) : gl.scissor(sx, 0, cv.width - sx, cv.height); }
+    else gl.scissor(vx, vy, vw, vh);
+    const lk = lookOf(i), az = lk.az, s = shown(p);
+    if (s) { p.K = s.K; gl.bindTexture(gl.TEXTURE_2D, s.tex); }
+    gl.uniform1f(uReady, s ? 1 : 0);
+    gl.uniform1f(uYaw, wrap180(p.K - az) * D2R); gl.uniform1f(uPitch, lk.pitch * D2R); gl.uniform1f(uTan, Math.tan(lk.fov * D2R / 2));
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  });
+  if (view.mode === 'reveal') $('revealBar').style.left = (cv.clientWidth * view.reveal) + 'px';
+}
+function loop(now) {
+  tick(now);
+  for (const p of panes) if (!p.rvfc && playing(p)) p.onFrame(p.video.currentTime);   // browsers without frame callbacks
+  if (view.dirty) { view.dirty = false; draw(); }
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+addEventListener('resize', () => { view.dirty = true; labels(); });
+
+// ---------------- interaction ----------------
+let drag = null; const touches = new Map();
+const paneAt = ev => { if (view.mode !== 'split') return 0; const b = cv.getBoundingClientRect(); return view.stack ? (ev.clientY - b.top > b.height / 2 ? 1 : 0) : (ev.clientX - b.left > b.width / 2 ? 1 : 0); };
+cv.addEventListener('pointerdown', ev => {
+  touches.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+  if (touches.size === 2) { const [a, b] = [...touches.values()], pane = drag ? drag.pane : paneAt(ev); drag = { pane, pinch: Math.hypot(a.x - b.x, a.y - b.y), fov: lookTarget(pane).fov }; }
+  else drag = { x: ev.clientX, y: ev.clientY, pane: paneAt(ev) };
+  cv.setPointerCapture(ev.pointerId); cv.classList.add('drag');
+});
+cv.addEventListener('pointermove', ev => {
+  if (!drag) return;
+  if (touches.has(ev.pointerId)) touches.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+  if (drag.pinch) { const [a, b] = [...touches.values()]; if (a && b) { lookTarget(drag.pane).fov = clamp(drag.fov * drag.pinch / Math.max(10, Math.hypot(a.x - b.x, a.y - b.y)), 25, 120); view.dirty = true; } return; }
+  const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y; drag.x = ev.clientX; drag.y = ev.clientY;
+  const R = rects()[drag.pane], L = lookTarget(drag.pane), k = L.fov / R.w;   // Unlinked: only the side dragged turns
+  L.az = wrap180(L.az + dx * k);   // drag right = turn left = azimuth grows (CCW)
+  L.pitch = clamp(L.pitch + dy * k, -85, 85); view.dirty = true;
+});
+const pointerEnd = ev => { touches.delete(ev.pointerId); if (touches.size === 0) { drag = null; cv.classList.remove('drag'); updateUrl(); labels(); } else if (drag && drag.pinch) drag = null; };
+cv.addEventListener('pointerup', pointerEnd); cv.addEventListener('pointercancel', pointerEnd);
+cv.addEventListener('wheel', ev => { ev.preventDefault(); const L = lookTarget(paneAt(ev)); L.fov = clamp(L.fov * (ev.deltaY > 0 ? 1.08 : 1 / 1.08), 25, 120); view.dirty = true; }, { passive: false });
+let rdrag = false;
+$('revealBar').addEventListener('pointerdown', ev => { rdrag = true; $('revealBar').setPointerCapture(ev.pointerId); });
+$('revealBar').addEventListener('pointermove', ev => { if (!rdrag) return; const r = cv.getBoundingClientRect(); view.reveal = clamp((ev.clientX - r.left) / r.width, 0.02, 0.98); view.dirty = true; labels(); });
+$('revealBar').addEventListener('pointerup', () => { rdrag = false; });
+function setMode(m) {
+  view.mode = m; $('mSplit').classList.toggle('on', m === 'split'); $('mReveal').classList.toggle('on', m === 'reveal');
+  $('revealBar').hidden = m !== 'reveal'; document.body.classList.toggle('cp-reveal', m === 'reveal');
+  if (m === 'reveal' && !view.locked) setLock(true);   // one view: both runs must be at the same place, looking the same way
+  view.dirty = true; labels(); transport(); updateUrl();
+}
+function setLock(on) {
+  view.locked = on; view.dazB = 0;
+  if (!on) view.b = { az: view.az, pitch: view.pitch, fov: view.fov };   // B starts where it was, then turns on its own
+  const b = $('lockBtn'); b.classList.toggle('on', on); b.textContent = on ? '🔒 Linked' : '🔓 Unlinked';
+  b.title = on ? 'Linked: both sides stay at the same place and look the same way in the building (L)' : 'Unlinked: play, drag and turn each side on its own (L)';
+  if (on && view.where === 'route') { const L = panes[view.leader], F = panes[1 - view.leader]; if (playing(F) && !playing(L)) view.leader = 1 - view.leader; }
+  view.dirty = true; labels(); transport(); updateUrl();
+}
+$('mSplit').onclick = () => setMode('split'); $('mReveal').onclick = () => setMode('reveal');
+$('lockBtn').onclick = () => setLock(!view.locked);
+$('playAll').onclick = togglePlay;
+$('speed').onchange = () => { view.speed = +$('speed').value || 1; const L = panes[view.leader]; for (const p of view.locked ? [L] : panes) p.video.playbackRate = view.speed; updateUrl(); };
+const lookAhead = () => {
+  const L = panes[view.where === 'route' && view.locked ? view.leader : 1], t = trk(L);
+  if (view.where === 'route' && t && L.frame >= 0) view.az = headOf(t, L.frame);
+  else { const at = runById(panes[1].run)._at || runById(panes[0].run)._at; if (!at) return; view.az = at.heading; }
+  view.pitch = -5; view.dazB = 0;
+  if (view.b) { const tb = trk(panes[1]); view.b.az = view.where === 'route' && tb && panes[1].frame >= 0 ? headOf(tb, panes[1].frame) : view.az; view.b.pitch = -5; }
+  view.dirty = true; updateUrl(); labels();
+};
+$('ahead').onclick = lookAhead;
+async function goStop(v) {
+  if (v === 'spot' || v === 'route') return; spot = null; stop = +v; $('stopSel').value = stop;
+  panes.forEach(pausePane); view.where = 'stop';
+  runsHere = S.runs.filter(r => r.floor === floor && r.route === route);
+  await setTarget(false); transport();
+}
+$('stopSel').onchange = () => goStop($('stopSel').value);
+const stepStop = d => { const o = [...$('stopSel').options].filter(o => o.value !== 'spot' && o.value !== 'route'), i = o.findIndex(x => +x.value === stop); const n = o[clamp(i < 0 ? 0 : i + d, 0, o.length - 1)]; if (n) goStop(n.value); };
+$('prevStop').onclick = () => stepStop(-1); $('nextStop').onclick = () => stepStop(1);
+const help = on => $('help').hidden = !on; $('helpBtn').onclick = () => help($('help').hidden); $('helpClose').onclick = () => help(false);
+function nudge(sec) {   // arrow keys: the leading side 2 s back / on (the other follows when Linked)
+  const p = panes[view.locked ? view.leader : 1], t = trk(p); if (!t || p.frame < 0) return;
+  if (view.where !== 'route') { view.where = 'route'; showAlong(); }
+  seekPane(p, p.frame + sec * t.fps); updateUrl();
+}
+addEventListener('keydown', ev => {
+  if (ev.target.tagName === 'SELECT' || ev.target.tagName === 'INPUT') return;
+  const k = ev.key;
+  if (k === ' ') { ev.preventDefault(); togglePlay(); }
+  else if (k === 'ArrowLeft' || k === 'ArrowRight') { ev.preventDefault(); nudge(k === 'ArrowLeft' ? -2 : 2); }
+  else if (k === '[' || k === ']') stepStop(k === '[' ? -1 : 1);
+  else if (k === 'PageUp' || k === 'PageDown') { ev.preventDefault(); const i = runsHere.findIndex(r => r.id === panes[1].run), n = runsHere[i + (k === 'PageUp' ? -1 : 1)]; if (n) pick(panes[1], n.id); }
+  else if (k === 's' || k === 'S') setMode('split'); else if (k === 'v' || k === 'V') setMode('reveal');
+  else if (k === 'l' || k === 'L') setLock(!view.locked); else if (k === 'r' || k === 'R') lookAhead();
+  else if (k === 'h' || k === 'H' || k === '?') help($('help').hidden); else if (k === 'Escape') help(false);
+  else if (k === '+' || k === '=' || k === '-') { for (const L of view.b && !view.locked ? [view, view.b] : [view]) L.fov = clamp(k === '-' ? L.fov * 1.15 : L.fov / 1.15, 25, 120); view.dirty = true; }
+});
+window.__compare = { view, panes, draw, get runsHere() { return runsHere; }, setMode, setLock, goStop, assign, pick, playPane, pausePane, togglePlay, seekPane,
+  state: () => ({ where: view.where, leader: view.leader, locked: view.locked, az: view.az, stop, looks: [0, 1].map(i => { const l = lookOf(i); return { az: l.az, pitch: l.pitch, fov: l.fov }; }), panes: panes.map(p => { const t = trk(p); return { run: p.run, frame: p.frame, vFrame: p.vFrame, playing: playing(p), rate: p.video.playbackRate, miss: p.miss, pos: t && p.frame >= 0 ? posAt(t, p.frame) : null, heading: t && p.frame >= 0 ? headOf(t, p.frame) : null, still: p.stillRun === p.run && p.stillFrame === p.frame }; }) }) };
+// The Robot360 bar (nav.js, ): ‹ Back · Wizard · Site · 360 · Compare · Report. 360 and Report are for the
+// side you last played or dragged, at its moment and looking the same way; Back to this page returns to these two
+// runs at this stop or spot, looking the same way.
+const lead = () => panes[view.leader] || panes[1];
+function compareHere() {
+  const u = new URL(location.pathname, location.href), q = u.searchParams, L = lead(), t = trk(L);
+  if (panes[0].run) q.set('a', panes[0].run); if (panes[1].run) q.set('run', panes[1].run);
+  if (view.where === 'stop' && stop) q.set('stop', stop);
+  else if (t && L.frame >= 0) { const [x, y] = posAt(t, L.frame); q.set('x', x.toFixed(3)); q.set('y', y.toFixed(3)); }
+  else if (spot) { q.set('x', spot.x); q.set('y', spot.y); }
+  q.set('az', view.az.toFixed(1)); q.set('pitch', view.pitch.toFixed(1)); q.set('fov', view.fov.toFixed(0));
+  if (view.mode === 'reveal') q.set('mode', 'reveal'); if (!view.locked) q.set('link', '0');
+  return u.href;
+}
+const NAV = window.R360Nav ? R360Nav.mount($('navSlot'), { page: 'compare', theme: 'dark', here: compareHere,
+  label: () => { const a = runById(panes[0].run), b = runById(panes[1].run); return a && b ? `${a.label} | ${b.label}` : ''; },
+  fold: () => innerWidth < 900,
+  links: { site: { href: './', tip: 'The site page: every run, the stops, issues across runs' }, '360': { off: 'Finding the runs…' }, report: { off: 'Finding the runs…' } } }) : null;
+function navLinks() {
+  if (!NAV || !S) return; const L = lead(), R = runById(L.run); if (!R) return;
+  NAV.update({
+    site: { href: `./?floor=${encodeURIComponent(R.floor)}&run=${encodeURIComponent(R.id)}`, tip: 'The site page: every run, the stops, issues across runs' },
+    '360': { go: () => { const t = trk(L); let h = ''; if (t && L.frame >= 0) { const [x, y] = posAt(t, L.frame); h = `#at=${x.toFixed(3)},${y.toFixed(3)},${view.az.toFixed(1)},${view.pitch.toFixed(1)},${view.fov.toFixed(0)}`; } return `run/${encodeURIComponent(R.id)}/${h}`; },
+      tip: `${R.label} in the 360 view, at this place, looking the same way (the ${L === panes[0] ? 'left' : 'right'}-hand side, the one you last played or dragged)` },
+    report: { href: `report/${encodeURIComponent(R.id)}`, tip: `The printable report of ${R.label}` },
+  });
+}
+setInterval(navLinks, 1500);   // follows the side you last played or dragged; works while the videos are still loading
+init().then(navLinks).catch(e => toast('Could not load: ' + e.message));
+// Feedback (feedback.js): the two runs, the stop and how they are shown; the WebGL view is redrawn for its picture
+window.feedbackDraw = () => draw();
+window.feedbackContext = () => { const c = window.__compare.state(); return { site: S && (S.name || S.id), floor, route, compare: c,
+  where: `compare ${c.panes.map(p => p.run).join(' | ')}${stop != null ? ' · stop ' + stop : ''}` }; };
+</script>
+<script src="/feedback.js"></script>
+</body>
+</html>

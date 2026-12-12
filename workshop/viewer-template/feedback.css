@@ -1,0 +1,216 @@
+/* feedback.css - the Feedback button and its box (feedback.js). Its own colours, so it looks the same on the dark
+   viewer and the light wizard and site pages. */
+.fb-ov { position: fixed; inset: 0; z-index: 2147483000; font: 14px/1.4 "Segoe UI", system-ui, sans-serif; color: #e8eaef; -webkit-user-select: none; user-select: none; }
+.fb-ov *, .fb-ov *::before { box-sizing: border-box; }
+.fb-choose { background: #000; }
+.fb-ov [hidden] { display: none !important; }
+.fb-ov .fb-stage { position: absolute; inset: 0; cursor: crosshair; touch-action: none; }
+.fb-ov .fb-shot { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.fb-ov .fb-dim { position: absolute; inset: 0; background: rgba(0,0,0,.32); pointer-events: none; }
+.fb-ov .fb-dim.cut { background: transparent; }
+.fb-ov .fb-sel { position: absolute; border: 2px solid #ffe14d; border-radius: 3px; box-shadow: 0 0 0 100vmax rgba(0,0,0,.45); pointer-events: none; }
+/* the marking bar (team 9 Dec): icons in the style of the Robot360 bar (nav.css), after a snipping tool */
+.fb-ov .fb-bartop { position: absolute; left: 50%; top: calc(8px + env(safe-area-inset-top, 0px)); transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 5px;
+  max-width: calc(100vw - 16px); cursor: default; transition: opacity .15s; }
+.fb-ov .fb-bartop.away { opacity: 0; pointer-events: none; }
+.fb-ov .fb-bar { display: inline-flex; align-items: center; gap: 2px; padding: 3px; border-radius: 10px; border: 1px solid rgba(255,255,255,.14); background: rgba(16,18,24,.9);
+  box-shadow: 0 6px 20px rgba(0,0,0,.45); }
+.fb-ov .fb-ib { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 30px; min-width: 34px; padding: 0 8px; border-radius: 7px; border: 0;
+  background: none; color: #e8eaef; font: 600 12.5px/1 "Segoe UI", system-ui, sans-serif; cursor: pointer; touch-action: manipulation; }
+.fb-ov .fb-ib:hover { background: rgba(255,255,255,.12); }
+.fb-ov .fb-ib.cur { background: #4fb3ff; color: #001522; }
+.fb-ov .fb-ib svg { display: block; flex: none; }
+.fb-ov .fb-ib.fb-notego { background: #ffe14d; color: #1d1a00; }
+.fb-ov .fb-ib.fb-notego:hover { background: #ffeb85; }
+.fb-ov .fb-ib.fb-earlier { color: #8fcbff; }
+.fb-ov .fb-ib[hidden] { display: none; }
+.fb-ov .fb-sep { width: 1px; height: 20px; background: rgba(255,255,255,.16); margin: 0 3px; }
+.fb-ov .fb-badge { position: absolute; top: -5px; right: -5px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: #ffe14d; color: #1d1a00; font: 700 11px/17px "Segoe UI", system-ui, sans-serif; text-align: center; }
+.fb-ov .fb-ib.flash { animation: fbflash .5s; }
+@keyframes fbflash { 0% { transform: scale(1); } 40% { transform: scale(1.25); background: #ffe14d; color: #1d1a00; } 100% { transform: scale(1); } }
+.fb-ov .fb-hint { padding: 3px 10px; border-radius: 7px; background: rgba(16,18,24,.78); color: #cfd4dc; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.fb-ov .fb-hint.err { color: #ffb347; }
+.fb-ov .fb-tray { display: flex; gap: 8px; padding: 6px 8px 4px; border-radius: 8px; background: rgba(16,18,24,.78); max-width: 100%; overflow-x: auto; }
+.fb-ov .fb-tray[hidden] { display: none; }
+.fb-ov .fb-kept { position: relative; line-height: 0; flex: none; }
+.fb-ov .fb-kept { display: flex; flex-direction: column; gap: 4px; }
+.fb-ov .fb-kept img { width: 150px; height: 84px; object-fit: cover; border-radius: 5px; border: 1px solid rgba(255,255,255,.25); background: #000; }
+.fb-ov .fb-kept .fb-extra-x { width: 18px; height: 18px; top: -5px; right: -5px; font-size: 13px; }
+body.touch .fb-ov .fb-ib { height: 38px; min-width: 42px; }
+#fbBtn { position: relative; }
+#fbBtn .fb-btnbadge { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: #ffe14d; color: #1d1a00; font: 700 10.5px/16px "Segoe UI", system-ui, sans-serif; text-align: center; }
+#fbBtn.ly-btn .fb-btnbadge { position: absolute; top: 2px; right: 2px; }
+.fb-ov .fb-b { height: 34px; padding: 0 14px; border-radius: 8px; border: 1px solid rgba(255,255,255,.18); background: rgba(255,255,255,.08); color: #e8eaef; font: inherit; cursor: pointer; white-space: nowrap; touch-action: manipulation; }
+.fb-ov .fb-b:hover { background: rgba(255,255,255,.16); }
+.fb-ov .fb-b:disabled { opacity: .55; cursor: default; }
+.fb-ov .fb-prim { background: #4fb3ff; border-color: #4fb3ff; color: #001522; font-weight: 600; }
+.fb-ov .fb-prim:hover { background: #7cc6ff; }
+.fb-ov .fb-link { background: transparent; border-color: transparent; color: #8fcbff; padding: 0 6px; }
+.fb-ov .fb-link.on { color: #fff; text-decoration: underline; }
+/* the note */
+.fb-formwrap { background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; padding: 12px; -webkit-user-select: text; user-select: text; }
+.fb-ov .fb-card { width: min(560px, 100%); max-height: calc(100dvh - 24px); overflow-y: auto; background: #151922; border: 1px solid rgba(255,255,255,.16); border-radius: 14px; box-shadow: 0 12px 40px rgba(0,0,0,.5); }
+.fb-ov .fb-head { display: flex; align-items: center; gap: 10px; padding: 10px 8px 6px 16px; }
+.fb-ov .fb-head b { font-size: 15px; }
+.fb-ov .fb-where { flex: 1; min-width: 0; color: #9aa1ad; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fb-ov .fb-x { width: 34px; height: 34px; border: none; background: transparent; color: #9aa1ad; font-size: 22px; line-height: 1; border-radius: 8px; cursor: pointer; }
+.fb-ov .fb-x:hover { background: rgba(255,255,255,.1); color: #fff; }
+/* Hide: keep the note and use the page (feedback.js hide / resume) */
+.fb-ov .fb-hide { height: 30px; padding: 0 12px; border: 1px solid rgba(255,255,255,.16); background: transparent; color: #cfd4dc; font: 13px "Segoe UI", system-ui, sans-serif; border-radius: 8px; cursor: pointer; }
+.fb-ov .fb-hide:hover, .fb-ov .fb-hide:focus-visible { background: rgba(255,255,255,.1); color: #fff; }
+#fbBtn.fb-draft { opacity: 1; }
+#fbBtn.fb-draft::after { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #ffb347; flex: none; }   /* a note is waiting */
+.fb-toast { position: fixed; left: 50%; top: 64px; transform: translateX(-50%); z-index: 2147483000; padding: 8px 14px; border-radius: 10px; background: rgba(16,18,24,.92); border: 1px solid rgba(255,255,255,.14); color: #e8eaef; font: 13px "Segoe UI", system-ui, sans-serif; box-shadow: 0 6px 20px #0006; pointer-events: none; transition: opacity .5s; }
+.fb-toast.out { opacity: 0; }
+.fb-ov .fb-body { padding: 4px 16px 8px; display: flex; flex-direction: column; gap: 10px; }
+.fb-ov .fb-inkwrap { display: flex; flex-direction: column; gap: 4px; }
+.fb-ov .fb-prevbox { position: relative; align-self: center; max-width: 100%; line-height: 0; }
+.fb-ov .fb-prev { display: block; max-width: 100%; max-height: 34vh; border-radius: 8px; border: 1px solid rgba(255,255,255,.18); background: #000; -webkit-user-select: none; user-select: none; }
+.fb-ov .fb-ink { position: absolute; left: 0; top: 0; cursor: crosshair; touch-action: none; border-radius: 8px; }
+.fb-ov .fb-inktools { display: flex; align-items: center; gap: 6px; }
+.fb-ov .fb-inktools .fb-pen { width: 22px; height: 22px; min-width: 0; min-height: 0; padding: 0; border-radius: 50%; border: 2px solid rgba(255,255,255,.25); flex: none; cursor: pointer; touch-action: manipulation; }
+.fb-ov .fb-inktools .fb-pen.on { border-color: #fff; box-shadow: 0 0 0 2px rgba(255,255,255,.25); }
+body.touch .fb-ov .fb-inktools .fb-pen { width: 30px; height: 30px; }
+.fb-ov .fb-inktools { flex-wrap: wrap; }
+@media (max-width: 520px) { .fb-ov .fb-inktools .fb-dimtext:not(.fb-inkhint) { flex-basis: 100%; order: -1; } }   /* the hint on its own line above the pens */
+.fb-ov .fb-b.fb-small { height: 26px; padding: 0 10px; font-size: 12px; }
+body.touch .fb-ov .fb-b.fb-small { height: 32px; }
+.fb-ov .fb-noshot { color: #ffb347; font-size: 12.5px; }
+.fb-ov .fb-kinds { display: flex; gap: 6px; flex-wrap: wrap; }
+.fb-ov .fb-kind { height: 32px; padding: 0 12px; border-radius: 16px; border: 1px solid rgba(255,255,255,.2); background: transparent; color: #cfd4dc; font: inherit; font-size: 13px; cursor: pointer; touch-action: manipulation; }
+.fb-ov .fb-kind.on { background: #ffe14d; border-color: #ffe14d; color: #1d1a00; font-weight: 600; }
+.fb-ov textarea.fb-note, .fb-ov .fb-card input.fb-name[type=text] { width: 100%; border-radius: 8px; border: 1px solid rgba(255,255,255,.2); background: #0d1016; color: #e8eaef; font: inherit; font-size: 16px; padding: 8px 10px; height: auto; }   /* 16 px: no zoom-in on iPhone */
+.fb-ov .fb-note { resize: vertical; min-height: 92px; }
+.fb-ov textarea.fb-note:focus, .fb-ov .fb-card input.fb-name[type=text]:focus { outline: 2px solid #4fb3ff; outline-offset: -1px; }
+.fb-ov .fb-msg { font-size: 12.5px; min-height: 0; }
+.fb-ov .fb-msg.err { color: #ff8a80; }
+.fb-ov .fb-foot { display: flex; align-items: center; gap: 8px; padding: 6px 16px 14px; flex-wrap: wrap; }
+.fb-ov .fb-grow { flex: 1; }
+.fb-ov .fb-thanks { font-size: 16px; font-weight: 600; color: #9effa8; padding: 8px 0 0; }
+.fb-ov .fb-dimtext { color: #9aa1ad; font-size: 12px; }
+/* sent earlier */
+.fb-ov .fb-list { border-top: 1px solid rgba(255,255,255,.12); padding: 10px 16px 14px; display: flex; flex-direction: column; gap: 8px; }
+.fb-ov .fb-item { display: flex; gap: 10px; align-items: flex-start; padding: 8px; border-radius: 8px; background: rgba(255,255,255,.04); }
+.fb-ov .fb-item.answered { background: rgba(79,179,255,.08); }
+.fb-ov .fb-thumb { width: 84px; height: 56px; object-fit: cover; border-radius: 5px; flex: none; background: #000; }
+.fb-ov .fb-itx { min-width: 0; flex: 1; }
+.fb-ov .fb-itop { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.fb-ov .fb-inote { white-space: pre-wrap; word-break: break-word; font-size: 13px; margin-top: 2px; }
+.fb-ov .fb-answer { margin-top: 5px; padding: 5px 8px; border-left: 3px solid #4fb3ff; background: rgba(79,179,255,.08); border-radius: 0 6px 6px 0; font-size: 13px; white-space: pre-wrap; }
+.fb-ov .fb-st { font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 9px; background: #3a3f4a; color: #e8eaef; text-transform: uppercase; letter-spacing: .03em; }
+.fb-ov .fb-st.st-open { background: #ffb347; color: #2a1800; }
+.fb-ov .fb-st.st-fixed, .fb-ov .fb-st.st-improved { background: #3fbf6f; color: #00210d; }
+.fb-ov .fb-st.st-explained, .fb-ov .fb-st.st-duplicate, .fb-ov .fb-st.st-hard-to-find { background: #4fb3ff; color: #001522; }
+.fb-ov .fb-st.st-minimal, .fb-ov .fb-st.st-too-big { background: #b9a3ff; color: #160d33; }
+/* the button: small and quiet, away from the controls (feedback.js mount) */
+#fbBtn.on { opacity: .6; }
+.fb-quiet { position: fixed; z-index: 4; display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px 0 7px; border-radius: 13px;
+  border: 1px solid rgba(255,255,255,.12); background: rgba(16,18,24,.55); color: #cfd4dc; font: 12px "Segoe UI", system-ui, sans-serif; opacity: .7; cursor: pointer; }
+.fb-quiet:hover, .fb-quiet:focus-visible { opacity: 1; background: rgba(16,18,24,.85); }
+.fb-quiet svg { width: 15px; height: 15px; }
+body.touch button.fb-quiet { height: 32px; border-radius: 16px; }   /* finger-sized on touch screens, still small */
+.fb-quiet.fb-bl { left: calc(12px + env(safe-area-inset-left, 0px)); bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
+.fb-quiet.fb-light { background: rgba(255,255,255,.85); border-color: #d5dae0; color: #5b6470; }
+.fb-quiet.fb-light:hover { background: #fff; color: #222; }
+/* right after the Robot360 bar (nav.js r360bar), the same pill on every page; the light one on the wizard and run report */
+.fb-quiet.fb-inline { position: static; flex: none; margin: 0; }
+/* the same pill whatever the page's own button style (the site and compare pages style every button) */
+.r360bar > button.fb-quiet { height: 26px; padding: 0 9px 0 7px; border-radius: 13px; border: 1px solid rgba(255,255,255,.12); background: rgba(16,18,24,.55); color: #cfd4dc; font: 12px "Segoe UI", system-ui, sans-serif; }
+.r360bar > button.fb-quiet:hover, .r360bar > button.fb-quiet:focus-visible { opacity: 1; background: rgba(16,18,24,.85); color: #e8eaef; }
+.r360bar > button.fb-quiet.fb-light { background: rgba(255,255,255,.85); border-color: #d5dae0; color: #5b6470; }
+.r360bar > button.fb-quiet.fb-light:hover, .r360bar > button.fb-quiet.fb-light:focus-visible { background: #fff; color: #222; }
+@media (pointer: coarse) { .r360bar > button.fb-quiet { height: 32px; border-radius: 16px; } }   /* finger-sized, still small, on every touch page */
+@media (max-width: 520px) {
+  .fb-formwrap { align-items: flex-end; padding: 0; }
+  .fb-ov .fb-card { width: 100%; border-radius: 14px 14px 0 0; max-height: 92dvh; padding-bottom: env(safe-area-inset-bottom, 0px); }
+  .fb-ov .fb-b { padding: 0 10px; }
+  .fb-ov .fb-ib { padding: 0 6px; min-width: 32px; }
+  .fb-ov .fb-ib .fb-iblab { display: none; }   /* Note shows its count on the + badge */
+  .fb-ov .fb-hint { white-space: normal; text-align: center; }
+}
+/* pictures attached to the note (team 9 Dec): Attach image, thumbnails with x */
+.fb-ov .fb-more { display: flex; gap: 6px; flex-wrap: wrap; }
+.fb-ov .fb-extras { display: flex; gap: 8px; flex-wrap: wrap; }
+.fb-ov .fb-extra { position: relative; line-height: 0; }
+.fb-ov .fb-extra { display: flex; flex-direction: column; gap: 4px; width: 160px; }
+.fb-ov .fb-extra img { width: 160px; height: 92px; object-fit: cover; border-radius: 6px; border: 1px solid rgba(255,255,255,.18); background: #000; }
+.fb-ov .fb-extra-x { position: absolute; top: -7px; right: -7px; width: 22px; height: 22px; border-radius: 50%; border: 1px solid rgba(255,255,255,.3); background: #151922; color: #e8eaef; font-size: 15px; line-height: 1; padding: 0; cursor: pointer; }
+.fb-ov .fb-extra-x:hover { background: #2a3040; }
+.fb-ov .fb-earliercard .fb-list { border-top: none; max-height: 60dvh; overflow-y: auto; }
+/* sent earlier: cut long notes and answers in the list; an opened item; a picture large (team 9 Dec) */
+.fb-ov .fb-item { cursor: pointer; }
+.fb-ov .fb-item:hover, .fb-ov .fb-item:focus-visible { outline: 1px solid rgba(79,179,255,.6); }
+.fb-ov .fb-thumb { cursor: zoom-in; }
+.fb-ov .fb-clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.fb-ov .fb-openhint { color: #8fcbff; font-size: 12px; white-space: nowrap; }
+.fb-ov .fb-allsent { align-self: flex-start; padding-left: 0; }
+.fb-ov .fb-detail { display: flex; flex-direction: column; gap: 8px; }
+.fb-ov .fb-dnote { white-space: pre-wrap; word-break: break-word; font-size: 14px; line-height: 1.45; }
+.fb-ov .fb-dpics { display: flex; flex-wrap: wrap; gap: 8px; }
+.fb-ov .fb-dpic { height: 92px; max-width: 160px; object-fit: cover; border-radius: 6px; border: 1px solid rgba(255,255,255,.16); background: #000; cursor: zoom-in; }
+.fb-ov .fb-dpic.fb-dmain { width: 100%; max-width: 100%; height: auto; max-height: 40dvh; object-fit: contain; }
+.fb-ov .fb-danswer { font-size: 14px; line-height: 1.45; }
+.fb-ov .fb-did { font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
+.fb-lb { position: fixed; inset: 0; z-index: 2147483647; background: rgba(5,7,10,.92); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 16px; box-sizing: border-box; cursor: zoom-out; }
+.fb-lb-img { max-width: 100%; max-height: calc(100dvh - 70px); object-fit: contain; border-radius: 6px; box-shadow: 0 8px 40px #000; cursor: default; background: #000; }
+.fb-lb-cap { color: #cfd4dc; font: 13px "Segoe UI", system-ui, sans-serif; }
+.fb-lb-b { position: absolute; width: 44px; height: 44px; border-radius: 22px; border: 1px solid rgba(255,255,255,.3); background: rgba(20,24,32,.85); color: #fff; font-size: 26px; line-height: 1; cursor: pointer; }
+.fb-lb-b:hover { background: rgba(79,179,255,.3); }
+.fb-lb-prev { left: 14px; top: 50%; transform: translateY(-50%); }
+.fb-lb-next { right: 14px; top: 50%; transform: translateY(-50%); }
+.fb-lb-x { right: 14px; top: 14px; font-size: 22px; }
+.fb-ov .fb-answer.fb-clamp { padding-bottom: 0; border-bottom: 5px solid transparent; }   /* the padding would show the cut line */
+/* kept snips and edits in the note box and Sent earlier (team 9 Dec) */
+.fb-ov .fb-extra-from { position: absolute; left: 3px; bottom: 3px; max-width: 90px; padding: 1px 5px; border-radius: 4px; background: rgba(0,0,0,.7); color: #ffe14d; font-size: 10px; line-height: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fb-ov .fb-extra.fb-off img { opacity: .3; filter: grayscale(1); }
+.fb-ov .fb-extra.fb-off .fb-extra-x { background: #3fbf6f; color: #00210d; }
+.fb-ov .fb-acts { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.fb-ov .fb-ask { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 6px 8px; border-radius: 8px; background: rgba(255,90,80,.12); font-size: 13px; }
+.fb-ov .fb-b.fb-delyes, .fb-ov .fb-b.fb-del:hover { border-color: #ff6b5e; color: #ff8a80; }
+.fb-ov .fb-gone { color: #9effa8; }
+.fb-ov .fb-editing .fb-note { min-height: 110px; }
+
+/* captions under pictures (team 10 Dec): one line each, in the tray, the note box, Edit; shown under them in Sent earlier */
+.fb-ov .fb-cap { width: 100%; box-sizing: border-box; height: 26px; padding: 0 7px; border-radius: 6px; border: 1px solid rgba(255,255,255,.16); background: rgba(0,0,0,.35); color: #e8eaef; font: 12px "Segoe UI", system-ui, sans-serif; line-height: normal; }
+.fb-ov .fb-cap::placeholder { color: #7d8592; }
+.fb-ov .fb-cap:focus { outline: none; border-color: #4fb3ff; }
+.fb-ov .fb-maincap { margin: 6px 0 2px; height: 30px; font-size: 13px; }
+.fb-ov .fb-maincap[hidden] { display: none; }
+.fb-ov .fb-dfig { margin: 0; display: flex; flex-direction: column; gap: 3px; max-width: 220px; }
+.fb-ov .fb-dcap { color: #cfd4dc; font-size: 12px; line-height: 1.3; word-break: break-word; }
+.fb-ov .fb-dfig.fb-dmainfig { max-width: 100%; width: 100%; }
+.fb-ov .fb-extra .fb-extra-from { bottom: auto; top: 71px; }   /* on the picture, not on its caption */
+/* + Snip in the note box header: another part of the screen for this note (team 10 Dec) */
+.fb-ov .fb-plus { height: 30px; padding: 0 12px; border: 1px solid rgba(90,170,255,.45); background: rgba(90,170,255,.12); color: #cfe4ff; font: 13px "Segoe UI", system-ui, sans-serif; border-radius: 8px; cursor: pointer; flex: none; }
+.fb-ov .fb-plus:hover, .fb-ov .fb-plus:focus-visible { background: rgba(90,170,255,.25); color: #fff; }
+.fb-ov .fb-plus:disabled { opacity: .45; cursor: default; }
+/* shapes beside the pen colours */
+.fb-ov .fb-inksep { width: 1px; height: 20px; background: rgba(255,255,255,.18); margin: 0 2px; flex: none; }
+.fb-ov .fb-inktools .fb-shape { width: 28px; height: 26px; min-width: 0; min-height: 0; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 6px; border: 1px solid transparent; background: transparent; color: #aab1bc; cursor: pointer; flex: none; touch-action: manipulation; }
+.fb-ov .fb-inktools .fb-shape:hover { background: rgba(255,255,255,.08); color: #fff; }
+.fb-ov .fb-inktools .fb-shape.on { border-color: rgba(255,255,255,.35); background: rgba(255,255,255,.12); color: #fff; }
+body.touch .fb-ov .fb-inktools .fb-shape { width: 34px; height: 32px; }
+/* paste or drop pictures */
+.fb-ov .fb-pastehint { font-size: 12px; }
+.fb-ov .fb-dropping { outline: 2px dashed #5aaaff; outline-offset: -6px; }
+/* the Feedback button over the open box, where the button is: feedback on the box itself */
+#fbBtnBox.fb-float { position: fixed; z-index: 2147483001; margin: 0; box-sizing: border-box; }
+#fbBtnBox[hidden] { display: none !important; }   /* under a large picture */
+#fbBtnBox.fb-float-free { width: auto; height: 26px; }
+.fb-ov .fb-inktools .fb-inkhint { flex-basis: 100%; order: 5; font-size: 12px; }   /* the hint on its own line under the pens and shapes */
+/* the copied picture, straight in (feedback d662): a pill under the bar with its preview */
+.fb-ov .fb-clippill { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 14px 0 4px; border-radius: 20px; border: 1px solid rgba(110,240,160,.5); background: rgba(16,18,24,.88); color: #c9ffe0; font: 600 13px "Segoe UI", system-ui, sans-serif; cursor: pointer; box-shadow: 0 4px 14px #0006; }
+.fb-ov .fb-clippill:hover, .fb-ov .fb-clippill:focus-visible { background: rgba(30,60,45,.95); color: #fff; }
+.fb-ov .fb-clippill.fb-maybe { height: 32px; padding: 0 12px; border-color: rgba(255,255,255,.2); color: #cfd4dc; font-weight: 400; }
+.fb-ov .fb-clippill .fb-clipthumb { height: 32px; max-width: 56px; object-fit: cover; border-radius: 16px 6px 6px 16px; }
+/* picture buttons where they act (team 10 Dec): Retake area / Remove area under the marked picture; one Add pictures row */
+.fb-ov .fb-picacts { position: absolute; top: -9px; right: -9px; display: flex; gap: 6px; z-index: 2; line-height: 0; }
+.fb-ov .fb-picicon, .fb-ov .fb-extra-re { width: 24px; height: 24px; border-radius: 50%; border: 1px solid rgba(255,255,255,.3); background: #151922; color: #e8eaef; font-size: 16px; line-height: 1; padding: 0; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; touch-action: manipulation; }
+.fb-ov .fb-picicon:hover, .fb-ov .fb-extra-re:hover { background: #2a3040; }
+.fb-ov .fb-extra-re { position: absolute; top: -7px; right: 21px; width: 22px; height: 22px; }
+.fb-ov .fb-picicon, .fb-ov .fb-extra-re { min-width: 0; min-height: 0; flex: none; box-sizing: border-box; }
+body.touch .fb-ov .fb-picicon { width: 30px; height: 30px; min-width: 30px; max-width: 30px; }
+.fb-ov .fb-more { align-items: center; }
+.fb-ov .fb-morelab { font-size: 12px; font-weight: 600; color: #9aa1ad; text-transform: uppercase; letter-spacing: .04em; margin-right: 2px; }
+.fb-ov .fb-more .fb-plus { height: 26px; padding: 0 10px; font-size: 12px; }
+body.touch .fb-ov .fb-more .fb-plus { height: 32px; }

@@ -1,0 +1,147 @@
+/* layout.js: the viewer's layout (docs/design/UI_SYSTEM.md): Robot360 bar and run box top left, the view rail under
+   them, Note / Measure / zoom bottom right, the player along the bottom */
+body.ly { --railW: 64px; }
+.ly-rail { left: 10px; top: 50%; transform: translateY(-50%); width: 56px; padding: 6px 4px; display: flex; flex-direction: column; gap: 4px; z-index: 6; max-height: calc(100vh - var(--barH, 76px) - 80px); }
+.ly-grp { display: flex; flex-direction: column; gap: 3px; }
+.ly-grp + .ly-grp { border-top: 1px solid var(--line); padding-top: 5px; margin-top: 2px; }
+.ly-btn { position: relative; width: 48px !important; height: auto !important; min-height: 46px; padding: 5px 0 3px !important; display: flex; flex-direction: column; align-items: center; gap: 1px; border: none !important; background: transparent; border-radius: 9px !important; color: var(--fg); }
+.ly-btn:hover { background: rgba(255,255,255,.12); }
+.ly-btn.on { background: var(--acc) !important; color: #001522 !important; }
+.ly-btn svg { display: block; }
+.ly-lab { font-size: 10px; line-height: 1.1; color: inherit; opacity: .85; white-space: nowrap; }
+.ly-rail .tl-wrap { position: relative; }
+body.ly .ly-rail .tl-menu { left: calc(100% + 12px); right: auto; top: -6px; bottom: auto; }   /* body.ly: also over body.touch .tl-menu (tablets) */
+body.ly:not(.phone) .ly-rail.menu-open { overflow: visible; }   /* a menu open beside the rail is not clipped by it (tools.js placeMenu) */
+.ly-strip .ly-btn, .ly-strip button { min-height: 40px; width: 40px !important; }
+.ly-strip { right: 10px; bottom: calc(var(--barH, 76px) + 0px); padding: 4px; display: flex; flex-direction: column; gap: 3px; z-index: 5; }
+.ly-strip .ly-lab:empty { display: none; }
+#measureBtn.ly-btn.on { background: #ffe14d !important; color: #1d1a00 !important; }
+.ly-pill { left: 10px; bottom: calc(var(--barH, 76px) + 0px); display: flex; align-items: center; gap: 2px; padding: 3px; border-radius: 24px; z-index: 5; max-width: min(520px, 60vw); }
+.ly-pill .ly-arrow { width: 30px; height: 30px; padding: 0; border-radius: 50%; border: none; background: transparent; font-size: 18px; line-height: 1; }
+.ly-pill .ly-arrow:hover:not(:disabled) { background: rgba(255,255,255,.14); }
+.ly-pill .ly-arrow:disabled { opacity: .25; cursor: default; }
+.ly-pill.one .ly-arrow { display: none; }
+.ly-pill.one { padding: 4px 8px; }
+.ly-pt { padding: 1px 6px; min-width: 0; }
+.ly-pt1 { font-weight: 600; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ly-pt2 { color: var(--dim); font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ly-hidden { display: none !important; }
+/* the bar: one slim row */
+body.ly #bar { padding: 4px 8px; gap: 0; }
+body.ly #barTop { gap: 6px; }
+body.ly #barTop button { height: 32px; }
+body.ly #time { min-width: 110px; font-size: 12.5px; }
+body.ly #timeline { height: 46px; }   /* room under the track for the note marks */
+/* panels move clear of the rail */
+body.ly #hud.ly-hud { position: static; min-width: 0; padding: 5px 0 1px; margin-top: 4px; border-top: 1px solid var(--line); font-size: 11.5px; line-height: 1.45; cursor: pointer; }
+body.ly #hud.ly-hud .title { display: none; }   /* the pill's first line already says it */
+body.ly #hud.ly-hud .row { white-space: nowrap; }
+.ly-pt { cursor: pointer; }
+.ly-pill.open { border-radius: 14px; align-items: flex-end; }
+.ly-pill.open .ly-arrow { margin-bottom: 4px; }
+body.ly #notesPanel { left: calc(var(--railW) + 16px) !important; }
+body.ly #camPanel { left: calc(var(--railW) + 16px); bottom: calc(var(--barH, 76px) + var(--pillH, 42px) + 8px); width: 260px; }   /* phones: sits on the run box, open or not */
+body.ly:not(.phone) #camPanel { bottom: var(--barH, 76px); }   /* the run box is top left: the camera sits on the bar */
+body.ly #msPanel { right: 62px; bottom: var(--barH, 76px); }
+body.ly #rpPanel { right: 62px; }
+/* hide the controls: only a thin timeline (Tab) */
+body.ui-folded .ly-rail, body.ui-folded .ly-strip, body.ui-folded .ly-pill, body.ui-folded #hud, body.ui-folded #camPanel { display: none !important; }
+body.ui-folded #bar { left: 30%; right: 30%; padding: 2px 6px; opacity: .85; }
+body.ui-folded #time, body.ui-folded #speedWrap, body.ui-folded #mute { display: none; }
+body.ui-folded #barTop button { height: 26px; }
+body.ui-folded #timeline { height: 34px; }
+/* tablets */
+body.touch.ly #barTop button { height: 40px; }
+body.touch.ly .ly-btn { min-height: 52px; width: 50px !important; }
+body.touch.ly .ly-rail { width: 58px; }
+body.touch.ly .ly-strip button { min-height: 46px; width: 46px !important; }
+@media (max-height: 700px) { .ly-lab { display: none; } .ly-btn { min-height: 38px; } }
+a.ly-btn { text-decoration: none; cursor: pointer; box-sizing: border-box; }
+/* 360 | Cloud switch and each mode's own tools (layout.js) */
+.ly-sw { display: flex; flex-direction: column; gap: 2px; padding: 2px; border-radius: 11px; background: rgba(0,0,0,.3); border: 1px solid var(--line); }
+.ly-sw .ly-btn { min-height: 40px; }
+body.ly:not(.phone-p) .ly-rail .ly-sw .ly-btn { width: 100% !important; }   /* inside the frame (team 9 Dec: the 46 px buttons stuck out of it) */
+.ly-sw .ly-btn.on { font-weight: 600; }
+body.cloud-on .ly-360only, body:not(.cloud-on) .ly-cloudonly { display: none !important; }
+.ly-btn.wrap .ly-lab { white-space: normal; text-align: center; font-size: 9.5px; line-height: 1.05; max-width: 48px; }
+body.cloud-on .ly-rail .ly-btn { min-height: 42px; }
+#hud .cloud-row { display: none; }
+body.cloud-on #hud .cloud-row { display: block; }
+body.cloud-on #hud .cloud-free-row:empty { display: none; }
+/* the rail sits in the space above the bar; the run box is top left now; it scrolls if it must */
+body.ly .ly-rail { top: var(--railTop, 110px); transform: none; max-height: calc(100vh - var(--railTop, 110px) - var(--barH, 76px) - 2px); overflow-y: auto; scrollbar-width: none; }   /* under the top-left rows, down to the player (UI_SYSTEM.md) */
+@media (max-height: 820px) { body.cloud-on .ly-rail .ly-btn { min-height: 36px; padding-top: 3px !important; } body.cloud-on .ly-sw .ly-btn { min-height: 34px; } }
+/* top left (team 9 Dec): "‹ Site" back to the site, its name, Feedback; beside the rail, which reaches the top on a tablet */
+.ly-topl { position: fixed; left: calc(10px + env(safe-area-inset-left, 0px)); top: 10px; z-index: 6; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; max-width: calc(100vw - var(--planW, 0px) - 40px); }
+/* under the Robot360 bar: what you look at (the site's run bar, the run box) */
+.ly-ctx { display: flex; align-items: flex-start; gap: 6px; max-width: 100%; pointer-events: none; }
+.ly-ctx:empty { display: none; }
+.ly-ctx > * { pointer-events: auto; }
+.ly-ctx > .ly-pill { position: static; max-width: min(460px, 40vw); }
+body.ly .ly-ctx > #rpBar { position: static; transform: none; max-width: none; min-width: 0; flex-wrap: nowrap; justify-content: flex-start; padding: 4px; border-radius: 10px; }
+body.ly-site .ly-ctx > .ly-pill .ly-arrow { display: none; }   /* the run bar's chips do it (PageUp / PageDown too) */
+body.ly-site .ly-ctx > .ly-pill.one { padding: 4px 8px; }
+body.ly-site .ly-ctx > .ly-pill:not(.open) { align-self: stretch; align-items: center; }
+.ly-topl > * { pointer-events: auto; }
+.ly-topl:empty { display: none; }
+.ly-sitebar { display: flex; align-items: center; gap: 8px; padding: 3px 12px 3px 3px; border-radius: 9px; border: 1px solid var(--line); background: var(--bg); backdrop-filter: blur(8px); }
+.ly-back { display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border-radius: 7px; border: 1px solid var(--line); background: rgba(255,255,255,.07); color: var(--acc); text-decoration: none; font-size: 13px; }
+.ly-back:hover { background: rgba(255,255,255,.14); }
+.ly-back.on { background: var(--acc); color: #001522; }
+.ly-sitename { font-weight: 600; font-size: 13px; color: var(--fg); white-space: nowrap; max-width: 30vw; overflow: hidden; text-overflow: ellipsis; }
+body.touch .ly-back { height: 36px; }
+body:not(.phone) .ly-phoneonly { display: none !important; }
+body.phone .ly-topl .ly-sitebar { display: none; }
+/* on a phone the Robot360 bar is the rail's first group: ‹ Back and the Pages menu, without its own frame */
+.ly-rail .r360nav { border: 0; background: none; padding: 0; backdrop-filter: none; flex-direction: column; gap: 4px; }
+.ly-rail .r360bar { flex-direction: column; gap: 4px; }   /* the bar, then the Feedback pill (icon only), as on every page */
+body.ly.phone-p .ly-rail .r360bar { flex-direction: row; align-self: center; }
+.ly-rail .r360nav .r360-back, .ly-rail .r360nav .r360-menu { justify-content: center; padding: 0 6px; }
+body.ly.phone-p .ly-rail .r360nav { flex-direction: row; align-self: center; }
+body.ly.phone-l .ly-rail .r360nav .r360-bt, body.ly.phone-l .ly-rail .r360nav .r360-caret { display: none; }
+body.ly.phone-l .ly-rail .r360nav .r360-back, body.ly.phone-l .ly-rail .r360nav .r360-menu { width: 40px; padding: 0; font-size: 12px; }
+body.ui-folded .ly-topl { display: none; }
+body:not(.phone) .ly-phoneonly + .ly-grp { border-top: none; padding-top: 0; margin-top: 0; }
+/* the cloud's View and Show menus in the rail (feedback field report): the chosen one is marked */
+.ly-rail .tl-menu .tl-item.on { color: var(--acc); font-weight: 600; }
+.ly-rail .tl-menu .tl-item.on::after { content: '✓'; margin-left: auto; padding-left: 8px; }
+.ly-rail .tl-menu .tl-item.on kbd { order: 2; }
+.ly-rail .tl-wrap.ly-cloudonly .tl-menu { min-width: 210px; }
+a.tl-item { color: var(--fg); text-decoration: none; box-sizing: border-box; }
+a.tl-item.ly-hidden { display: none; }
+
+/* ---- one set of sizes and the player (docs/design/UI_SYSTEM.md, 9 Dec) ---- */
+body.ly .panel { border-radius: 12px; }
+body.ly button, body.ly select { border-radius: 8px; }
+/* segmented controls (a note's Status, Severity; feedback e394): one joined row, rounded at the two ends only, one
+   line between buttons, labels on one line. The rule above rounded every button, so a middle one looked like a pill */
+body.ly .seg > button, body.ly .ms-seg > button { border-radius: 0; }
+body.ly .seg > button + button { border-left: none; }
+body.ly .seg > button:first-child, body.ly .ms-seg > button:first-child { border-radius: 8px 0 0 8px; }
+body.ly .seg > button:last-child, body.ly .ms-seg > button:last-child { border-radius: 0 8px 8px 0; }
+body.ly .seg > button:only-child, body.ly .ms-seg > button:only-child { border-radius: 8px; }
+/* the measuring bar's Free / Level / Vertical (feedback a131): the same joined row; the borders overlap (measure.css),
+   so the chosen one's outline shows whole, and it sits above its neighbours */
+body.ly .ms-seg > button { white-space: nowrap; position: relative; }
+body.ly .ms-seg > button.on { z-index: 1; }
+/* Note and Measure above zoom, bottom right: the ruler is in the same place in 360 and Cloud */
+.ly-ssep { height: 1px; background: var(--line); margin: 3px 4px; flex: none; }
+body.cloud-on .ly-strip #lyNote { display: none !important; }
+.ly-strip #lyNote.on { background: var(--acc) !important; color: #001522 !important; }
+/* the player: quality beside the time; full screen and help at the right end, the same size as its other buttons */
+#barTop #badge.ly-q { position: static; transform: none; flex: none; padding: 1px 6px; border-radius: 5px; font-size: 11px; line-height: 16px; background: rgba(255,255,255,.06); border: 1px solid var(--line); color: var(--dim); white-space: nowrap; }
+#barTop #badge.ly-q.hi { color: #9effa8; border-color: rgba(158,255,168,.35); }
+#barTop #badge.ly-q:empty { display: none; }
+body.ui-folded #barTop #badge, body.ui-folded #barTop #fsBtn, body.ui-folded #barTop #helpBtn { display: none; }
+#barTop > .ly-btn { width: 36px !important; min-height: 0 !important; height: 32px !important; padding: 0 !important; flex: none; flex-direction: row; justify-content: center;
+  background: rgba(255,255,255,.07); border: 1px solid var(--line) !important; border-radius: 8px !important; }
+#barTop > .ly-btn:hover { background: rgba(255,255,255,.14); }
+#barTop > .ly-btn .ly-lab { display: none; }
+#barTop > .ly-btn svg { width: 18px; height: 18px; }
+#barTop > #fsBtn.on { background: var(--acc) !important; color: #001522 !important; }
+body.touch.ly #barTop > .ly-btn { height: 40px !important; width: 42px !important; }
+body.ly .ly-pill { border-radius: 12px; }
+/* Native drop-down lists (team 10 Dec: the stop list opened white with pale grey text): dark, readable, like the page */
+:root { color-scheme: dark; }
+select option, select optgroup { background-color: #1b1f27; color: #e8eaef; }
+select option:disabled { color: #7d8592; }

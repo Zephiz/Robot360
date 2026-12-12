@@ -1,0 +1,820 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes">
+<title>360 viewer</title>
+
+<style>
+  :root { --bg: rgba(16,18,24,.78); --line: rgba(255,255,255,.12); --fg: #e8eaef; --dim: #9aa1ad; --acc: #4fb3ff; --warm: #ffb347; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #000; color: var(--fg); font: 13px/1.4 "Segoe UI", system-ui, sans-serif; overflow: hidden; user-select: none; }
+  #pano { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+  #ov { position: fixed; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
+  #pano.drag { cursor: grabbing; }
+  .panel { position: fixed; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; backdrop-filter: blur(8px); }
+  .hdr { font-weight: 600; font-size: 12px; letter-spacing: .02em; padding: 7px 10px 5px; display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+  .hint { color: var(--dim); font-weight: 400; }
+  #hud { top: 12px; left: 12px; padding: 9px 12px; min-width: 300px; }
+  #hud .title { font-weight: 600; margin-bottom: 4px; }
+  #hud .row { color: var(--dim); white-space: nowrap; }
+  #hud .row b { color: var(--fg); font-weight: 500; font-variant-numeric: tabular-nums; }
+  #mapPanel { top: 12px; right: 12px; overflow: hidden; }
+  #mapPanel .hdr { align-items: center; }
+  #map { display: block; cursor: crosshair; }
+  #map { touch-action: none; }
+  #mapTip { position: fixed; z-index: 8; pointer-events: none; background: #000d; padding: 3px 7px; border-radius: 6px; font-size: 12px; display: none; white-space: nowrap; }
+  #mapTip img, #mapTip canvas { display: block; width: 240px; height: 135px; object-fit: cover; border-radius: 4px; margin: 2px 0 4px; background: #111; }
+  .mapBtns { display: flex; gap: 3px; }
+  .mapBtns button { height: 22px; min-width: 24px; padding: 0 5px; font-size: 12px; line-height: 1; }
+  .mapBtns button.on { background: var(--acc); color: #001522; }
+  .mapBtns button:disabled { opacity: .35; cursor: default; }
+  #camPanel { left: 12px; bottom: var(--barH, 76px); width: 300px; overflow: hidden; }
+  #ctrl, #rearVid { display: block; width: 100%; aspect-ratio: 4 / 3; background: #000; }
+  .camNote { position: absolute; left: 0; right: 0; top: 50%; text-align: center; color: var(--dim); font-size: 12px; }
+  #camPanel .hdr { display: flex; align-items: center; gap: 6px; padding: 4px 6px 4px 10px; min-height: 30px; box-sizing: border-box; }   /* one slim row: which camera, then the buttons */
+  #camTitle { flex: 1; min-width: 0; font-weight: 600; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #camBtns { margin-left: auto; flex: none; }
+  #bar { left: 12px; right: 12px; bottom: 12px; display: flex; flex-direction: column; gap: 4px; padding: 6px 10px; transition: opacity .25s; }
+  #barTop { display: flex; align-items: center; gap: 8px; }
+  #barBtns { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; row-gap: 4px; }
+  #barBtns .grp { display: flex; align-items: center; gap: 6px; }
+  #barBtns .grp + .grp, #barBtns .grow + .grp { padding-left: 8px; border-left: 1px solid var(--line); }
+  #barBtns .grow { flex: 1; }
+  #bar.folded #barBtns { display: none; }
+  #barFold { width: 32px; padding: 0; }
+  #bar.folded #barFold { transform: rotate(180deg); }
+  body.idle #bar { opacity: .35; }
+  body.idle #bar:hover { opacity: 1; }
+  button, select { background: rgba(255,255,255,.07); color: var(--fg); border: 1px solid var(--line); border-radius: 7px; height: 32px; padding: 0 10px; font: inherit; cursor: pointer; }
+  button:hover, select:hover { background: rgba(255,255,255,.14); }
+  #play { width: 40px; font-size: 15px; padding: 0; }
+  #time { font-variant-numeric: tabular-nums; min-width: 120px; text-align: center; color: var(--dim); }
+  #time b { color: var(--fg); font-weight: 500; }
+  #timeline { flex: 1; height: 48px; cursor: pointer; min-width: 100px; touch-action: none; }
+  #speedWrap { position: relative; }
+  #speedBtn { min-width: 62px; }
+  #speedMenu { position: absolute; bottom: 40px; left: 0; display: flex; flex-direction: column; gap: 3px; padding: 5px; min-width: 76px; z-index: 6; }
+  #speedMenu.hidden { display: none; }
+  #speedMenu button { height: 28px; border: none; background: transparent; text-align: left; }
+  #speedMenu button:hover { background: rgba(255,255,255,.14); }
+  #speedMenu button.on { background: var(--acc); color: #001522; }
+  .seg { display: flex; }
+  .seg button { border-radius: 0; }
+  .seg button:first-child { border-radius: 7px 0 0 7px; }
+  .seg button:last-child { border-radius: 0 7px 7px 0; border-left: none; }
+  .seg button.on { background: var(--acc); color: #001522; border-color: var(--acc); }
+  #badge { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); padding: 3px 10px; border-radius: 20px; background: var(--bg); border: 1px solid var(--line); font-size: 12px; color: var(--dim); pointer-events: none; }
+  #badge.hi { color: #9effa8; }
+  #tlTip { position: fixed; bottom: calc(var(--barH, 76px) - 4px); z-index: 8; background: #000d; padding: 4px; border-radius: 8px; font-size: 12px; pointer-events: none; display: none; white-space: nowrap; text-align: center; border: 1px solid var(--line); }
+  #tlTip img, #tlTip canvas { display: block; width: 256px; height: 144px; object-fit: cover; border-radius: 5px; margin-bottom: 3px; background: #111; }
+  #tlTip b { font-variant-numeric: tabular-nums; font-size: 13px; }
+  #tlTip .sub { color: var(--dim); max-width: 256px; overflow: hidden; text-overflow: ellipsis; }
+  #helpBox { left: 50%; top: 50%; transform: translate(-50%,-50%); padding: 16px 20px; width: min(600px, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow-y: auto; box-sizing: border-box; z-index: 5; }
+  #helpBox h3 { margin: 0 0 8px; font-size: 15px; }
+  #helpBox table { border-collapse: collapse; width: 100%; }
+  #helpBox td { padding: 3px 6px; vertical-align: top; }
+  #helpBox td:first-child { color: var(--warm); white-space: nowrap; font-family: Consolas, monospace; }
+  #helpBox p { color: var(--dim); margin: 10px 0 0; }
+  .hidden { display: none !important; }
+  #msg { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 40px; font-size: 15px; color: var(--dim); pointer-events: none; }
+  #pv { position: fixed; left: 0; bottom: 0; width: 2px; height: 1px; opacity: 0; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="pano"></canvas>
+<canvas id="ov"></canvas>
+<video id="pv" playsinline preload="auto"></video>
+
+<div id="hud" class="panel">
+  <div class="title" id="title"></div>
+  <div class="row">Video <b id="hT"></b> &nbsp;·&nbsp; frame <b id="hF"></b></div>
+  <div class="row"><span id="hMk">Mapping</span> <b id="hM"></b> &nbsp;·&nbsp; keyframe <b id="hK"></b></div>
+  <div class="row">Robot <b id="hP"></b> &nbsp;·&nbsp; heading <b id="hH"></b></div>
+  <div class="row">View <b id="hV"></b> &nbsp;·&nbsp; FOV <b id="hFov"></b></div>
+</div>
+
+<div id="mapPanel" class="panel">
+  <div class="hdr"><span class="mapTitle"><span class="hint" id="mapHint"></span></span>
+    <span class="mapBtns" id="mapBtns"><button id="mapIn" title="Zoom in (or the mouse wheel, or pinch)">＋</button><button id="mapOut" title="Zoom out">−</button><button id="mapReset" title="Whole route">⟲</button><button id="mapBig" title="Enlarge the plan">⤢</button></span></div>
+  <canvas id="map"></canvas>
+</div>
+<div id="mapTip"></div>
+
+<div id="camPanel" class="panel">
+  <div class="hdr" title="Robot cameras, in step with the 360 video · C hides them"><span id="camTitle">Robot front camera</span>
+    <span class="mapBtns" id="camBtns" style="display:none"><button data-cam="front" title="Front camera">Front</button><button data-cam="rear" title="Rear camera">Rear</button><button data-cam="both" title="Both, one above the other">Both</button></span></div>
+  <div id="ctrlBox" style="position:relative"><video id="ctrl" muted playsinline preload="auto"></video><div id="camNote" class="camNote"></div></div>
+  <div id="rearBox" style="position:relative;display:none"><video id="rearVid" class="camVid" muted playsinline preload="auto"></video><div id="rearNote" class="camNote"></div></div>
+</div>
+
+<div id="bar" class="panel">
+ <div id="barTop">
+  <button id="play" title="Play / pause (Space)">▶</button>
+  <span id="time"></span>
+  <canvas id="timeline"></canvas>
+  <button id="barFold" title="Hide the buttons: only the timeline stays (Tab)">▾</button>
+ </div>
+ <div id="barBtns">
+  <div class="grp" id="gPlay">
+  <div id="speedWrap">
+    <button id="speedBtn" title="Playback speed">1× ▾</button>
+    <div id="speedMenu" class="panel hidden">
+      <button data-s="0.25">0.25×</button><button data-s="0.5">0.5×</button><button data-s="1" class="on">1×</button><button data-s="2">2×</button>
+    </div>
+  </div>
+  </div>
+  <div class="grp" id="gView">
+  <div class="seg" title="How the view moves when the robot turns">
+    <button data-mode="follow" class="on" title="View turns with the robot (F)">Follow robot</button>
+    <button data-mode="world" title="View stays pointed the same way in the building (B)">Lock to building</button>
+  </div>
+  <button id="ahead" title="Look straight ahead of the robot (R)">Look ahead</button>
+  </div>
+  <div class="grp" id="gTools">
+  <button id="addNote" title="Add a note: click around the object on the view (N)">＋ Note</button>
+  <button id="notesBtn" title="Show / hide the notes list (L)">Notes</button>
+  </div>
+  <span class="grow"></span>
+  <div class="grp" id="gOut">
+  <button id="mute" title="Sound on / off">🔇</button>
+  <button id="helpBtn" title="Help (H)">?</button>
+  </div>
+ </div>
+</div>
+<div id="tlTip"></div>
+<div id="badge"></div>
+
+<div id="helpBox" class="panel hidden">
+  <h3>360 viewer</h3>
+  <table>
+    <tr><td>drag</td><td>look around (works while paused)</td></tr>
+    <tr><td>wheel, + / −</td><td>zoom in / out</td></tr>
+    <tr><td>click, Space</td><td>play / pause</td></tr>
+    <tr><td>← / →</td><td>back / forward 1 s (Shift: 5 s)</td></tr>
+    <tr><td>, / .</td><td>previous / next video frame</td></tr>
+    <tr><td>[ / ]</td><td>previous / next map keyframe</td></tr>
+    <tr><td>F / B</td><td>follow the robot / lock view to the building</td></tr>
+    <tr><td>R</td><td>look straight ahead of the robot</td></tr>
+    <tr><td>Tab</td><td>fold the control bar to the timeline (or ▾); hover the timeline to preview a moment</td></tr>
+    <tr><td>M / C</td><td>show / hide floor plan, front camera (also in the Display menu)</td></tr>
+    <tr><td>N</td><td>new note: click around the object, double-click or Enter to finish (one click + Enter = pin); Ctrl+Enter saves the card</td></tr>
+    <tr><td>Note card</td><td>drag its header to move it; ✥ Edit points, then drag the white points on the view (Done saves, Cancel puts them back, Esc stops)</td></tr>
+    <tr><td>L</td><td>show / hide the notes list (click a note's time to jump to it)</td></tr>
+    <tr><td>D</td><td>measure (the ruler, bottom right above zoom, in the 360 view and the cloud): click two points on the 360 view or the cloud. The bar at the top shows the live distance; Level / Vertical put the second end level with or straight above the first (or hold Shift), Snap to ends joins measurements at a corner; Backspace redoes the first point, Esc stops</td></tr>
+    <tr><td>Measurements</td><td>click one (on any view, the plan or the list) to select it. Drag an end onto another surface (360 view, cloud; Shift keeps it level / vertical), or flat on the floor plan; drag the middle up / down (flat on the plan). Delete removes the selected one, Clear in the list header removes them all (click twice), Ctrl+Z undoes; "Reset ends" in the list puts the clicked ends back. A selected measurement stays in view when you switch 360 / Cloud</td></tr>
+    <tr><td>P</td><td>switch between the 360 view and the point cloud (the 360 | Cloud switch on the left). Switching keeps the place you were looking at</td></tr>
+    <tr><td>Cloud</td><td>V robot view (moves with the robot, drag looks around) · F free view (click the floor plan to stand there, drag to look, wheel or ↑ ↓ to walk, ← → sideways, Q / E down / up, Shift faster) · T top view (drag turns, right-drag moves) · K what is drawn (no ceiling, no ceiling or floor, everything, slice) · G go to robot · double-click a point: centre there (free: stand there) · click the path: jump the 360 view there</td></tr>
+    <tr><td>Rooms</td><td>on the plan's header: click the corners, double-click or Enter, type the name (Backspace removes a corner)</td></tr>
+    <tr><td>Feedback</td><td>(the small pill right after the Robot360 bar, top left, on every page) tell us about something on the screen: drag a box around it, draw on it with the highlighter if you like, write what you see and what you expected, Send. "Sent earlier" shows our answers</td></tr>
+    <tr><td>Esc</td><td>close this help, a menu, or stop drawing / measuring</td></tr>
+  </table>
+  <p>The floor plan is the robot's own occupancy map. The blue wedge shows where you are looking. Click anywhere on the path to jump to the moment the robot was there. When paused, the frame is reloaded from the full-size export (8K) when it is there.</p>
+  <p style="text-align:right;margin-top:12px"><button id="helpClose">Close</button></p>
+</div>
+<div id="msg">Loading…</div>
+
+<script src="data/track.js"></script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const msg = $('msg');
+const fail = text => { msg.textContent = text; msg.classList.remove('hidden'); throw new Error(text); };
+if (location.protocol === 'file:') fail('Open this viewer with "Open 360 Viewer.cmd" in this folder - it needs the small local server to stream the video.');
+const T = window.TOUR; if (!T) fail('data/track.js is missing.');
+
+const N = T.frames, FPS = T.fps, R = T.rows, D2R = Math.PI / 180;
+const fx = i => R[4 * i] / 100, fy = i => R[4 * i + 1] / 100, fh = i => R[4 * i + 2] / 10, ffwd = i => R[4 * i + 3] / 10;
+const clampF = i => Math.max(0, Math.min(N - 1, i));
+const fmt = s => { s = Math.max(0, s); const m = Math.floor(s / 60); const r = s - 60 * m; return `${m}:${r.toFixed(2).padStart(5, '0')}`; };
+const wrap180 = a => ((a % 360) + 540) % 360 - 180;
+$('title').textContent = T.title; document.title = T.title + ' - 360 viewer';
+
+// ---------------- state ----------------
+const LS_STEADY = 'robot360.steadyView';
+const st = { frame: 0, mode: 'follow', rel: 0, M: 0, pitch: -5, fov: 90, dirty: true, still: null, stillWanted: -1, mapOn: true, camOn: true,
+  steady: (() => { try { return localStorage.getItem(LS_STEADY) !== '0'; } catch { return true; } })() };
+// Steady view (on by default; Display menu). Turning the view with the robot's nose every frame shook it with
+// every step (indoor run: 0.59 deg sideways at the walking rhythm, 2.3 deg rms on turns), and the track's camera
+// direction (heading + robot-forward) wobbles about 0.7 deg per step where the picture itself moves 0.18 deg. Steady view
+// follows the robot's heading smoothed over 1.5 s and a camera direction smoothed over 2 s: 0.22 deg and 0.8 deg.
+// Stitches differ: the SDK stitch of the new mast holds the picture still in the building when the robot turns, test capture's
+// Studio stitch turned it with the robot (its picture direction lags the turns in ways the heading doesn't show).
+// turnShare (0..1, measured per run from the turns) says which: under 0.5 the picture holds still and the camera direction
+// is smoothed; otherwise the exact camera direction is kept and only the robot's heading is smoothed.
+// Only where the view points changes: clicks, notes and measuring still go through the exact per-frame camera (camAt).
+const unwrapDeg = f => { const u = new Float64Array(N); let prev = f(0); u[0] = prev; for (let i = 1; i < N; i++) { const v = f(i); u[i] = u[i - 1] + wrap180(v - prev); prev = v; } return u; };
+const gauss = (u, sig) => {
+  const r = Math.ceil(3 * sig), w = []; for (let k = -r; k <= r; k++) w.push(Math.exp(-0.5 * (k / sig) ** 2));
+  const out = new Float64Array(N);
+  for (let i = 0; i < N; i++) { let s = 0, t = 0; for (let k = Math.max(-r, -i); k <= Math.min(r, N - 1 - i); k++) { s += w[k + r] * u[i + k]; t += w[k + r]; } out[i] = s / t; }
+  return out;
+};
+const steadyTrack = (() => {
+  const hU = unwrapDeg(fh), kU = unwrapDeg(i => fh(i) + ffwd(i)), h2 = gauss(hU, 2 * FPS), k2 = gauss(kU, 2 * FPS);
+  let sxy = 0, sxx = 0; for (let i = 1; i < N; i++) { const dh = h2[i] - h2[i - 1], dk = k2[i] - k2[i - 1]; sxy += dh * dk; sxx += dh * dh; }
+  const turnShare = sxx > 1e-9 ? Math.max(0, Math.min(1, sxy / sxx)) : 0;
+  return { turnShare, K: Float32Array.from(turnShare < 0.5 ? k2 : kU), head: Float32Array.from(gauss(hU, 1.5 * FPS)) };
+})();
+const at = i => clampF(Math.round(i));
+const baseF = i => st.steady ? steadyTrack.K[at(i)] - steadyTrack.head[at(i)] : ffwd(i);   // picture longitude of "ahead" (follow robot)
+const baseW = i => st.steady ? steadyTrack.K[at(i)] : fh(i) + ffwd(i);                     // picture longitude of the plan's +x (locked)
+const viewLon = (i = st.frame) => wrap180(st.mode === 'follow' ? baseF(i) + st.rel : baseW(i) - st.M);
+const viewMapHeading = (i = st.frame) => wrap180(fh(i) + ffwd(i) - viewLon(i));   // CCW from map +x (exact camera of frame i)
+const relToRobot = (i = st.frame) => wrap180(viewLon(i) - ffwd(i));          // + = right of the robot's nose
+const hooks = {};   // extension points used by notes.js (annotations)
+
+// ---------------- WebGL panorama ----------------
+const cv = $('pano');
+const gl = cv.getContext('webgl2', { antialias: false, preserveDrawingBuffer: false });
+if (!gl) fail('This browser has no WebGL2 - try a current Chrome or Edge.');
+const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) fail(gl.getShaderInfoLog(s)); return s; };
+const prog = gl.createProgram();
+gl.attachShader(prog, sh(gl.VERTEX_SHADER, `#version 300 es
+in vec2 p; void main(){ gl_Position = vec4(p, 0., 1.); }`));
+gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, `#version 300 es
+precision highp float;
+uniform sampler2D u_tex, u_logo; uniform vec2 u_res; uniform float u_yaw, u_pitch, u_tanx, u_ready, u_gain, u_gamma, u_cap, u_capRot;
+out vec4 o;
+void main(){
+  vec2 p = (gl_FragCoord.xy / u_res) * 2.0 - 1.0;
+  vec3 d = normalize(vec3(p.x * u_tanx, p.y * u_tanx * u_res.y / u_res.x, 1.0));
+  float cp = cos(u_pitch), sp = sin(u_pitch);
+  d = vec3(d.x, d.y * cp + d.z * sp, -d.y * sp + d.z * cp);
+  float cy = cos(u_yaw), sy = sin(u_yaw);
+  d = vec3(d.x * cy + d.z * sy, d.y, -d.x * sy + d.z * cy);
+  float lon = atan(d.x, d.z), lat = asin(clamp(d.y, -1.0, 1.0));
+  vec2 uv = vec2(lon / 6.28318531 + 0.5, 0.5 - lat / 3.14159265);
+  o = u_ready > 0.5 ? texture(u_tex, uv) : vec4(0.05, 0.06, 0.08, 1.0);
+  o.rgb = clamp(pow(o.rgb, vec3(u_gamma)) * u_gain, 0.0, 1.0);   // brightness (tools.js); 1, 1 = unchanged
+  if (u_cap > 0.0) {   // robot cover: a disc around the nadir with the logo, turned with the robot (tools.js)
+    float L = max(length(d.xz), 1e-7), a = atan(L, -d.y);   // angle from straight down (atan: exact near the nadir, unlike acos)
+    if (a < u_cap) {
+      float r = a / u_cap, cr = cos(u_capRot), sr = sin(u_capRot);
+      vec2 q = vec2(d.x * cr - d.z * sr, d.z * cr + d.x * sr) / L;   // direction around the nadir, robot front = +y (no atan seam)
+      vec4 l = texture(u_logo, vec2(0.5 + 0.5 * r * q.x, 0.5 - 0.5 * r * q.y));
+      o.rgb = mix(o.rgb, l.rgb, l.a);
+    }
+  }
+}`));
+gl.linkProgram(prog); if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) fail(gl.getProgramInfoLog(prog));
+gl.useProgram(prog);
+const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+const loc = gl.getAttribLocation(prog, 'p'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+const U = n => gl.getUniformLocation(prog, n);
+const uRes = U('u_res'), uYaw = U('u_yaw'), uPitch = U('u_pitch'), uTan = U('u_tanx'), uReady = U('u_ready');
+const uGain = U('u_gain'), uGamma = U('u_gamma'), uCap = U('u_cap'), uCapRot = U('u_capRot');
+gl.uniform1i(U('u_tex'), 0); gl.uniform1i(U('u_logo'), 1);
+// look settings changed by tools.js: brightness (gain, gamma) and the robot cover (cap radius from the nadir in deg, 0 = off)
+const look = { gain: 1, gamma: 1, cap: 0, logo: null };
+function makeTex(w, h) {
+  const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  return t;
+}
+let vidTex = null, vidReady = false, stillTex = null, stillTexFrame = -1;
+const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+  const w = Math.round(cv.clientWidth * dpr), h = Math.round(cv.clientHeight * dpr);
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; st.dirty = true; }
+}
+function draw() {
+  resize();
+  gl.viewport(0, 0, cv.width, cv.height);
+  const useStill = stillTex && stillTexFrame === st.frame && pv.paused && !pv.seeking;
+  gl.bindTexture(gl.TEXTURE_2D, useStill ? stillTex : vidTex);
+  gl.uniform2f(uRes, cv.width, cv.height);
+  gl.uniform1f(uYaw, viewLon() * D2R);
+  gl.uniform1f(uPitch, st.pitch * D2R);
+  gl.uniform1f(uTan, Math.tan(st.fov * D2R / 2));
+  gl.uniform1f(uReady, (useStill || vidReady) ? 1 : 0);
+  gl.uniform1f(uGain, look.gain); gl.uniform1f(uGamma, look.gamma);
+  gl.uniform1f(uCap, look.cap && look.logo ? look.cap * D2R : 0); gl.uniform1f(uCapRot, ffwd(st.frame) * D2R);
+  if (look.logo) { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, look.logo); gl.activeTexture(gl.TEXTURE0); }
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  if (hooks.afterDraw) hooks.afterDraw();
+  const b = $('badge');
+  // the picture quality, beside the time in the player (layout.js): the full-size still when paused, else the video
+  const bq = b.classList.contains('ly-q') ? ' ly-q' : '';
+  if (useStill) { b.textContent = `${kLabel(stillW)} still`; b.className = 'hi' + bq; b.title = 'Paused: the full-size still of this frame from the export'; }
+  else if (pv.paused && stillAvail && st.stillWanted === st.frame) { b.textContent = `${kLabel(stillW)}…`; b.className = bq.trim(); b.title = 'Loading the full-size still of this frame'; }
+  else { b.textContent = kLabel(pv.videoWidth); b.className = bq.trim(); b.title = `${kLabel(pv.videoWidth)} video${pv.paused && stillAvail ? '; the full-size still loads when you stay paused' : ''}`; }
+}
+
+// ---------------- video ----------------
+const pv = $('pv'), ctrl = $('ctrl');
+pv.src = T.video; pv.muted = true;
+// robot cameras: front (T.controller, front_t = video_t + T.ctrlOffset) and rear (T.rear, rear_t = video_t + T.rearOffset)
+const rearV = $('rearVid'), CAMS = [];
+if (T.controller) { ctrl.src = T.controller; CAMS.push({ name: 'front', el: ctrl, off: () => T.ctrlOffset, note: $('camNote'), box: $('ctrlBox') }); }
+if (T.rear) { rearV.src = T.rear; CAMS.push({ name: 'rear', el: rearV, off: () => T.rearOffset, note: $('rearNote'), box: $('rearBox') }); }
+st.camShow = T.controller ? 'front' : 'rear';
+function showCams() {
+  for (const c of CAMS) c.box.style.display = st.camShow === 'both' || st.camShow === c.name ? '' : 'none';
+  $('camTitle').textContent = st.camShow === 'both' ? (CAMS.length === 2 ? 'Front + rear cameras' : 'Robot cameras') : CAMS.length === 2 ? `${st.camShow === 'front' ? 'Front' : 'Rear'} camera` : `Robot ${st.camShow} camera`;
+  for (const b of document.querySelectorAll('#camBtns button')) b.classList.toggle('on', b.dataset.cam === st.camShow);
+  for (const c of CAMS) if (c.box.style.display === 'none' && !c.el.paused) c.el.pause();
+}
+if (!CAMS.length) { st.camOn = false; $('camPanel').classList.add('hidden'); }   // no robot-camera video in this session
+else {
+  if (CAMS.length === 2) $('camBtns').style.display = '';
+  for (const b of document.querySelectorAll('#camBtns button')) b.onclick = () => { st.camShow = b.dataset.cam; showCams(); syncCtrl(); };
+  showCams();
+}
+let lastVFC = 0, useRAFUpload = false;
+function uploadVideo() {
+  if (pv.readyState < 2) return;
+  if (!vidTex) vidTex = makeTex(pv.videoWidth, pv.videoHeight);
+  gl.bindTexture(gl.TEXTURE_2D, vidTex);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, pv);
+  vidReady = true; msg.classList.add('hidden');
+}
+function onFrame(t, isPts) {
+  // isPts: t is the shown frame's own timestamp (requestVideoFrameCallback). Otherwise t is the playhead, which a seek
+  // puts mid-frame ((f + 0.5) / FPS): round() there gave the next frame, a third of a second late at 3 fps
+  const f = clampF(isPts ? Math.round(t * FPS) : Math.floor(t * FPS + 1e-3));
+  if (f !== st.frame) { st.frame = f; }
+  uploadVideo(); st.dirty = true; syncCtrl(); updateHud();
+}
+if ('requestVideoFrameCallback' in HTMLVideoElement.prototype) {
+  const cb = (now, meta) => { lastVFC = performance.now(); onFrame(meta.mediaTime, true); pv.requestVideoFrameCallback(cb); };
+  pv.requestVideoFrameCallback(cb);
+} else useRAFUpload = true;
+pv.addEventListener('loadeddata', () => onFrame(pv.currentTime));
+pv.addEventListener('seeked', () => { if (useRAFUpload || performance.now() - lastVFC > 250) onFrame(pv.currentTime); schedStill(); });
+pv.addEventListener('play', () => { $('play').textContent = '❚❚'; st.stillWanted = -1; syncCtrl(); st.dirty = true; });
+pv.addEventListener('pause', () => { $('play').textContent = '▶'; syncCtrl(); schedStill(); st.dirty = true; });
+pv.addEventListener('ended', () => { $('play').textContent = '▶'; });
+pv.addEventListener('error', () => fail('Could not load ' + T.video));
+
+function togglePlay() { if (pv.paused) pv.play().catch(() => { }); else pv.pause(); }
+function seekFrame(f) { f = clampF(f); st.frame = f; pv.currentTime = (f + 0.5) / FPS; st.dirty = true; updateHud(); syncCtrl(); }
+function seekTime(t) { seekFrame(Math.round(t * FPS)); }
+
+// front camera
+function syncCtrl() {
+  if (!st.camOn) return;
+  for (const c of CAMS) if (st.camShow === 'both' || st.camShow === c.name) syncCam(c);
+}
+function syncCam({ name, el, off, note }) {
+  const ct = st.frame / FPS + off(), dur = el.duration || 1e9, ok = ct >= 0 && ct <= dur;
+  note.textContent = ok ? '' : `no ${name}-camera footage at this moment`;
+  el.style.visibility = ok ? 'visible' : 'hidden';
+  if (!ok) { if (!el.paused) el.pause(); return; }
+  el.playbackRate = pv.playbackRate;
+  if (!pv.paused) {
+    if (el.paused) el.play().catch(() => { });
+    if (Math.abs(el.currentTime - ct) > 0.15) el.currentTime = ct;
+  } else {
+    if (!el.paused) el.pause();
+    if (Math.abs(el.currentTime - ct) > 0.02) el.currentTime = ct;
+  }
+}
+
+// full-size stills while paused (8K on our runs)
+let stillAvail = false, stillTimer = 0, stillAbort = null, stillW = 7680;
+const kLabel = w => w ? `${Math.round(w / 960)}K` : '360';   // 7680 -> 8K, 3840 -> 4K, 2880 -> 3K
+fetch('still/info').then(r => r.json()).then(j => { stillW = j.width; stillAvail = j.available && maxTex >= j.width; if (stillAvail) stillTex = makeTex(j.width, j.height); schedStill(); }).catch(() => { });
+function schedStill() {
+  clearTimeout(stillTimer);
+  if (!stillAvail || !pv.paused) return;
+  stillTimer = setTimeout(loadStill, 450);
+}
+async function loadStill() {
+  if (!pv.paused || pv.seeking) return;
+  const f = st.frame; if (stillTexFrame === f) { st.dirty = true; return; }
+  st.stillWanted = f; st.dirty = true;
+  if (stillAbort) stillAbort.abort(); stillAbort = new AbortController();
+  try {
+    const r = await fetch('still?f=' + f, { signal: stillAbort.signal }); if (!r.ok) throw new Error(r.status);
+    const bmp = await createImageBitmap(await r.blob(), { imageOrientation: 'none', premultiplyAlpha: 'none' });
+    if (st.frame !== f || !pv.paused) { bmp.close(); return; }
+    gl.bindTexture(gl.TEXTURE_2D, stillTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, bmp); bmp.close();
+    stillTexFrame = f; st.dirty = true;
+  } catch (e) { if (e.name !== 'AbortError') console.warn('still failed', e); }
+  finally { if (st.stillWanted === f) st.stillWanted = -1; st.dirty = true; }
+}
+
+// ---------------- HUD ----------------
+const kfs = T.keyframes;
+function nearestKf(t) { let b = 0; for (let k = 0; k < kfs.length; k++) if (Math.abs(kfs[k].t - t) < Math.abs(kfs[b].t - t)) b = k; return b; }
+function updateHud() {
+  const i = st.frame, t = i / FPS, mt = t + T.robotOffset;
+  $('hT').textContent = fmt(t); $('hF').textContent = i;
+  if (T.kind) $('hMk').textContent = T.kind;
+  $('hM').textContent = mt < 0 ? 'not started' : mt > kfs[kfs.length - 1].t + T.robotOffset + 0.5 ? 'finished' : mt.toFixed(1) + ' s';
+  $('hK').textContent = `${kfs[nearestKf(t)].k} / ${kfs.length - 1}`;
+  $('hP').textContent = `x ${fx(i).toFixed(2)} m, y ${fy(i).toFixed(2)} m`;
+  $('hH').textContent = `${wrap180(fh(i)).toFixed(0)}°`;
+  const rel = relToRobot(i);
+  $('hV').textContent = Math.abs(rel) < 2 ? 'straight ahead' : Math.abs(rel) > 178 ? 'straight behind' : `${Math.abs(rel).toFixed(0)}° ${rel > 0 ? 'right' : 'left'} of robot`;
+  $('hFov').textContent = st.fov.toFixed(0) + '°';
+  $('time').innerHTML = `<b>${fmt(t)}</b> / ${fmt(T.duration)}`;
+  drawMap(); drawTimeline();
+}
+
+// ---------------- floor plan ----------------
+const mapCv = $('map'), mctx = mapCv.getContext('2d');
+const MP = T.map; let mapImg = null, crop = null, mScale = 1, occRaw = null;   // occRaw: grid values (0 wall, 254 free, 205 unknown)
+let bx0 = 1e9, by0 = 1e9, bx1 = -1e9, by1 = -1e9;
+for (let i = 0; i < N; i++) { bx0 = Math.min(bx0, fx(i)); bx1 = Math.max(bx1, fx(i)); by0 = Math.min(by0, fy(i)); by1 = Math.max(by1, fy(i)); }
+const gx = x => (x - MP.origin[0]) / MP.res, gy = y => MP.h - (y - MP.origin[1]) / MP.res;  // grid px
+{
+  const pad = 3 / MP.res;
+  crop = { x0: Math.max(0, gx(bx0) - pad), x1: Math.min(MP.w, gx(bx1) + pad), y0: Math.max(0, gy(by1) - pad), y1: Math.min(MP.h, gy(by0) + pad) };
+  const img = new Image(); img.src = MP.png;
+  img.onload = () => {
+    const c = document.createElement('canvas'); c.width = MP.w; c.height = MP.h; const x = c.getContext('2d'); x.drawImage(img, 0, 0);
+    const d = x.getImageData(0, 0, MP.w, MP.h); const p = d.data;
+    occRaw = new Uint8Array(MP.w * MP.h); for (let k = 0; k < occRaw.length; k++) occRaw[k] = p[4 * k];
+    for (let k = 0; k < p.length; k += 4) {
+      const v = p[k]; let r, g, b, a = 255;
+      if (v >= 250) { r = 44; g = 50; b = 62; }            // free
+      else if (v <= 100) { r = 220; g = 226; b = 236; }    // occupied
+      else { r = 0; g = 0; b = 0; a = 0; }                  // unknown
+      p[k] = r; p[k + 1] = g; p[k + 2] = b; p[k + 3] = a;
+    }
+    x.putImageData(d, 0, 0); mapImg = c; sizeMap(); drawMap();
+  };
+}
+// zoom and pan: mv.z (1 = whole route) and an offset in CSS px; "big" enlarges the panel
+const mv = { z: 1, ox: 0, oy: 0, big: false, follow: true };   // follow: keep the robot in view while zoomed in (off after a pan by hand)
+function mapBox() {   // room for the plan: normal (top right) or enlarged
+  const small = innerWidth < 900, W = innerWidth, H = innerHeight;
+  if (Math.min(W, H) < 520) return mv.big ? { w: W - 20, h: H * (H > W ? 0.62 : 0.74) } : H > W ? { w: W * 0.4, h: H * 0.26 } : { w: W * 0.26, h: H * 0.36 };   // phones (mobile.js)
+  return mv.big ? { w: Math.min(innerWidth * (small ? 0.92 : 0.5), 760), h: innerHeight * (small ? 0.6 : 0.72) } : { w: small ? Math.min(220, innerWidth * 0.34) : 260, h: innerHeight * (small ? 0.38 : 0.5) };
+}
+function sizeMap() {
+  const cw = crop.x1 - crop.x0, ch = crop.y1 - crop.y0, box = mapBox();
+  mScale = Math.min(box.w / cw, box.h / ch);
+  const dpr = window.devicePixelRatio || 1;
+  mapCv.style.width = (cw * mScale) + 'px'; mapCv.style.height = (ch * mScale) + 'px';
+  mapCv.width = Math.round(cw * mScale * dpr); mapCv.height = Math.round(ch * mScale * dpr);
+  mctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  clampPan();
+}
+const msx = x => (gx(x) - crop.x0) * mScale * mv.z + mv.ox, msy = y => (gy(y) - crop.y0) * mScale * mv.z + mv.oy;
+const mapToWorld = (px, py) => ({ x: ((px - mv.ox) / (mScale * mv.z) + crop.x0) * MP.res + MP.origin[0], y: (MP.h - ((py - mv.oy) / (mScale * mv.z) + crop.y0)) * MP.res + MP.origin[1] });
+function clampPan() {   // keep at least a third of the plan in the panel
+  const W = (crop.x1 - crop.x0) * mScale, H = (crop.y1 - crop.y0) * mScale;
+  if (mv.z <= 1) { mv.z = 1; mv.ox = 0; mv.oy = 0; return; }
+  mv.ox = Math.min(W * 0.66, Math.max(W * 0.34 - W * mv.z, mv.ox)); mv.oy = Math.min(H * 0.66, Math.max(H * 0.34 - H * mv.z, mv.oy));
+}
+function zoomMap(k, px, py) {   // zoom by k around a point of the panel (CSS px); default: the robot
+  if (px === undefined) { px = msx(fx(st.frame)); py = msy(fy(st.frame)); }
+  const z = Math.max(1, Math.min(16, mv.z * k)); if (z === mv.z) return;
+  mv.ox = px - (px - mv.ox) * z / mv.z; mv.oy = py - (py - mv.oy) * z / mv.z; mv.z = z; clampPan(); drawMap(); updateMapBtns();
+}
+function resetMap() { mv.z = 1; mv.follow = true; clampPan(); drawMap(); updateMapBtns(); }
+function enlargeMap(on = !mv.big) { const r = mv.z; mv.big = on; sizeMap(); mv.z = 1; mv.ox = mv.oy = 0; if (r > 1) zoomMap(r); drawMap(); updateMapBtns(); if (hooks.resize) hooks.resize(); }
+function updateMapBtns() { const b = $('mapBig'); if (b) { b.classList.toggle('on', mv.big); b.title = mv.big ? 'Make the plan small again' : 'Enlarge the plan'; } const r = $('mapReset'); if (r) r.disabled = mv.z <= 1; }
+// While zoomed in, follow the robot when it walks off the visible part. A pan by hand stops that (the plan
+// snapped back to the robot as soon as it was let go), until the plan is reset (⟲), zoomed all the way out, or the
+// robot is sent somewhere else (a click on the path, the timeline).
+function keepRobotInView() {
+  if (mv.z <= 1) mv.follow = true;
+  if (mv.z <= 1 || !mv.follow || mapPtrs.size || mapDrag) return;
+  const X = msx(fx(st.frame)), Y = msy(fy(st.frame)), W = mapCv.clientWidth, H = mapCv.clientHeight, m = 24;
+  if (X < m || Y < m || X > W - m || Y > H - m) { mv.ox += W / 2 - X; mv.oy += H / 2 - Y; clampPan(); }
+}
+let mapHover = -1;
+function drawMap() {
+  if (!mapImg || !st.mapOn) return;
+  const W = mapCv.width, H = mapCv.height;
+  mctx.save(); mctx.setTransform(1, 0, 0, 1, 0, 0); mctx.fillStyle = '#12151b'; mctx.fillRect(0, 0, W, H); mctx.restore();
+  mctx.imageSmoothingEnabled = false;
+  keepRobotInView();
+  const S = mScale * mv.z; mctx.drawImage(mapImg, mv.ox - crop.x0 * S, mv.oy - crop.y0 * S, MP.w * S, MP.h * S);
+  if (hooks.beforePath) hooks.beforePath(mctx);
+  const cur = st.frame;
+  const path = (a, b, color, w) => { mctx.beginPath(); for (let i = a; i <= b; i += 3) { const X = msx(fx(i)), Y = msy(fy(i)); i === a ? mctx.moveTo(X, Y) : mctx.lineTo(X, Y); } mctx.strokeStyle = color; mctx.lineWidth = w; mctx.lineJoin = 'round'; mctx.stroke(); };
+  path(0, N - 1, 'rgba(255,179,71,.35)', 2);
+  path(0, cur, 'rgba(255,179,71,.95)', 2.5);
+  mctx.fillStyle = 'rgba(255,255,255,.55)';
+  for (const k of kfs) { mctx.beginPath(); mctx.arc(msx(k.x), msy(k.y), 1.6, 0, 7); mctx.fill(); }
+  // view cone
+  const X = msx(fx(cur)), Y = msy(fy(cur)), vh = viewMapHeading(cur) * D2R, half = st.fov * D2R / 2, Lc = Math.max(28, Math.min(90, 2.6 / MP.res * mScale * mv.z));
+  const g = mctx.createRadialGradient(X, Y, 0, X, Y, Lc); g.addColorStop(0, 'rgba(79,179,255,.55)'); g.addColorStop(1, 'rgba(79,179,255,0)');
+  mctx.beginPath(); mctx.moveTo(X, Y); mctx.arc(X, Y, Lc, -vh - half, -vh + half); mctx.closePath(); mctx.fillStyle = g; mctx.fill();
+  // robot
+  const hh = fh(cur) * D2R, s = 7;
+  mctx.save(); mctx.translate(X, Y); mctx.rotate(-hh);
+  mctx.beginPath(); mctx.moveTo(s * 1.4, 0); mctx.lineTo(-s, s * 0.85); mctx.lineTo(-s * 0.5, 0); mctx.lineTo(-s, -s * 0.85); mctx.closePath();
+  mctx.fillStyle = '#4fb3ff'; mctx.strokeStyle = '#001522'; mctx.lineWidth = 1.5; mctx.fill(); mctx.stroke(); mctx.restore();
+  if (mapHover >= 0) {   // the hovered moment: a dot and the view it would show (the picture sits beside the plan)
+    const hx = msx(fx(mapHover)), hy = msy(fy(mapHover)), hv = viewMapHeading(mapHover) * D2R;
+    mctx.beginPath(); mctx.moveTo(hx, hy); mctx.arc(hx, hy, Lc * 0.8, -hv - half, -hv + half); mctx.closePath();
+    mctx.fillStyle = 'rgba(255,255,255,.28)'; mctx.fill(); mctx.strokeStyle = 'rgba(255,255,255,.7)'; mctx.lineWidth = 1; mctx.stroke();
+    mctx.beginPath(); mctx.arc(hx, hy, 5, 0, 7); mctx.fillStyle = '#fff'; mctx.fill(); mctx.strokeStyle = '#001522'; mctx.lineWidth = 1.5; mctx.stroke();
+  }
+  // scale bar (2 m)
+  const sm = [1, 2, 5, 10, 20].find(m => m / MP.res * mScale * mv.z >= 30) || 50, sb = sm / MP.res * mScale * mv.z, sx = 10, sy = (crop.y1 - crop.y0) * mScale - 10;
+  mctx.strokeStyle = '#fff'; mctx.lineWidth = 2; mctx.beginPath(); mctx.moveTo(sx, sy - 4); mctx.lineTo(sx, sy); mctx.lineTo(sx + sb, sy); mctx.lineTo(sx + sb, sy - 4); mctx.stroke();
+  mctx.fillStyle = '#fff'; mctx.font = '11px Segoe UI'; mctx.fillText(sm + ' m', sx + sb + 5, sy);
+  if (hooks.afterMap) hooks.afterMap(mctx);
+}
+function pickPath(ev) {
+  const r = mapCv.getBoundingClientRect(), { x: mx, y: my } = mapToWorld(ev.clientX - r.left, ev.clientY - r.top);
+  let d0 = 1e9; const d = new Float32Array(N);
+  for (let i = 0; i < N; i++) { d[i] = Math.hypot(fx(i) - mx, fy(i) - my); if (d[i] < d0) d0 = d[i]; }
+  if (d0 > Math.min(1.2, Math.max(0.4, 24 / (mScale * mv.z) * MP.res))) return -1;   // within 24 px of the path (0.4 to 1.2 m)
+  let best = -1, bt = 1e9;   // the path passes some places twice: prefer the pass closest in time to now
+  for (let i = 0; i < N; i++) if (d[i] <= d0 + 0.25) { const dt = Math.abs(i - st.frame); if (dt < bt) { bt = dt; best = i; } }
+  return best;
+}
+// hover: a note pin's tip (with its picture) or the moment on the path (with a preview picture, tools.js)
+const mapTip = $('mapTip');
+function showMapTip(ev, tip) {
+  if (!tip) { mapTip.style.display = 'none'; return; }
+  if (typeof tip === 'string') tip = { text: tip };
+  mapTip.innerHTML = ''; mapTip.style.display = 'block';
+  if (tip.img) { const im = document.createElement('img'); im.src = tip.img; im.alt = ''; mapTip.append(im); }
+  if (tip.canvas) mapTip.append(tip.canvas);
+  const t = document.createElement('div'); t.textContent = tip.text; mapTip.append(t);
+  // docked beside the plan, never over it: left of the panel (at the cursor's height), else under it, else top left
+  const w = mapTip.offsetWidth, h = mapTip.offsetHeight, r = $('mapPanel').getBoundingClientRect(), bottom = innerHeight - barH() - 8;
+  let x, y;
+  if (r.left - w - 10 >= 8) { x = r.left - w - 10; y = Math.max(r.top, Math.min(bottom - h, ev.clientY - h / 2)); }
+  else if (bottom - r.bottom >= h + 8) { x = Math.max(8, r.right - w); y = r.bottom + 8; }
+  else { x = 8; y = 8; }
+  mapTip.style.left = x + 'px'; mapTip.style.top = Math.max(8, y) + 'px';
+}
+function mapHoverAt(ev) {
+  const grabTip = hooks.mapGrab ? hooks.mapGrab(ev, true) : null;   // something on the plan that can be dragged (measure.js: a measurement's end or middle)
+  if (grabTip) { mapHover = -1; mapCv.style.cursor = 'move'; showMapTip(ev, grabTip); drawMap(); return; }
+  const noteTip = hooks.mapTip ? hooks.mapTip(ev) : null;
+  const f = noteTip ? -1 : pickPath(ev); mapHover = f;
+  mapCv.style.cursor = noteTip || f >= 0 ? 'pointer' : mv.z > 1 ? 'grab' : '';
+  if (noteTip) showMapTip(ev, noteTip);
+  else if (f < 0) showMapTip(ev, null);
+  else showMapTip(ev, { text: `${fmt(f / FPS)} · keyframe ${kfs[nearestKf(f / FPS)].k}${hooks.roomAt ? hooks.roomAt(fx(f), fy(f), ' · ') : ''}`, canvas: hooks.pathPreview ? hooks.pathPreview(f) : null });
+  drawMap();
+}
+// pointers on the plan: click jumps, drag pans (when zoomed in), wheel / pinch zooms;
+// hooks.mapGrab(ev) can take a press instead (it returns { move(ev), end(ev, done) }: measure.js drags a measurement's end or middle)
+const mapPtrs = new Map(); let mapGesture = null, mapDrag = null;
+mapCv.addEventListener('pointerdown', ev => {
+  if (mapDrag) return;
+  if (!mapPtrs.size && hooks.mapGrab) {
+    const d = hooks.mapGrab(ev, false);
+    if (d) { mapDrag = { id: ev.pointerId, ...d }; try { mapCv.setPointerCapture(ev.pointerId); } catch { } showMapTip(ev, null); mapCv.style.cursor = 'grabbing'; return; }
+  }
+  mapPtrs.set(ev.pointerId, { x: ev.clientX, y: ev.clientY }); try { mapCv.setPointerCapture(ev.pointerId); } catch { }
+  if (mapPtrs.size === 1) mapGesture = { moved: 0, x: ev.clientX, y: ev.clientY };
+  else { const [a, b] = [...mapPtrs.values()]; mapGesture = { pinch: Math.hypot(a.x - b.x, a.y - b.y), moved: 99 }; }
+});
+mapCv.addEventListener('pointermove', ev => {
+  if (mapDrag) { if (ev.pointerId === mapDrag.id) mapDrag.move(ev); return; }
+  const p = mapPtrs.get(ev.pointerId);
+  if (!p) { if (ev.pointerType === 'mouse') mapHoverAt(ev); return; }
+  const dx = ev.clientX - p.x, dy = ev.clientY - p.y; p.x = ev.clientX; p.y = ev.clientY;
+  if (mapPtrs.size >= 2 && mapGesture && mapGesture.pinch) {
+    const [a, b] = [...mapPtrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y), r = mapCv.getBoundingClientRect();
+    zoomMap(d / mapGesture.pinch, (a.x + b.x) / 2 - r.left, (a.y + b.y) / 2 - r.top); mapGesture.pinch = d; return;
+  }
+  if (!mapGesture) return;
+  mapGesture.moved += Math.abs(dx) + Math.abs(dy);
+  if (mapGesture.moved > 5 && mv.z > 1) { mv.follow = false; mv.ox += dx; mv.oy += dy; clampPan(); mapCv.style.cursor = 'grabbing'; showMapTip(ev, null); drawMap(); }
+});
+const mapUp = ev => {
+  if (mapDrag && ev.pointerId === mapDrag.id) { const d = mapDrag; mapDrag = null; mapCv.style.cursor = ''; d.end(ev, ev.type === 'pointerup'); return; }
+  const g = mapGesture; mapPtrs.delete(ev.pointerId);
+  if (!mapPtrs.size) mapGesture = null;
+  if (ev.type !== 'pointerup' || !g || g.moved > 5 || mapPtrs.size) return;
+  if (hooks.mapClick && hooks.mapClick(ev)) return;
+  const f = pickPath(ev); if (f >= 0) { pv.pause(); mv.follow = true; seekFrame(f); if (ev.pointerType !== 'mouse') showMapTip(ev, null); }
+};
+mapCv.addEventListener('pointerup', mapUp); mapCv.addEventListener('pointercancel', mapUp);
+mapCv.addEventListener('pointerleave', ev => { if (ev.pointerType === 'mouse' && !mapPtrs.size && !mapDrag) { mapHover = -1; showMapTip(ev, null); drawMap(); } });
+mapCv.addEventListener('wheel', ev => { ev.preventDefault(); const r = mapCv.getBoundingClientRect(); zoomMap(ev.deltaY > 0 ? 1 / 1.2 : 1.2, ev.clientX - r.left, ev.clientY - r.top); }, { passive: false });
+mapCv.addEventListener('dblclick', ev => { if (hooks.mapDblClick && hooks.mapDblClick(ev)) return; });
+$('mapIn').onclick = () => zoomMap(1.5); $('mapOut').onclick = () => zoomMap(1 / 1.5); $('mapReset').onclick = resetMap; $('mapBig').onclick = () => enlargeMap();
+updateMapBtns();
+
+// ---------------- timeline ----------------
+const tl = $('timeline'), tctx = tl.getContext('2d');
+function sizeTl() { const dpr = window.devicePixelRatio || 1; tl.width = Math.round(tl.clientWidth * dpr); tl.height = Math.round(tl.clientHeight * dpr); tctx.setTransform(dpr, 0, 0, dpr, 0, 0); }
+const tlX = t => 6 + (tl.clientWidth - 12) * t / T.duration, tlT = x => Math.max(0, Math.min(T.duration, (x - 6) / (tl.clientWidth - 12) * T.duration));
+function drawTimeline() {
+  const w = tl.clientWidth, h = tl.clientHeight, y = h / 2 + 4;
+  tctx.clearRect(0, 0, w, h);
+  tctx.fillStyle = 'rgba(255,255,255,.12)'; tctx.fillRect(6, y - 3, w - 12, 6);
+  tctx.fillStyle = 'rgba(255,179,71,.18)'; tctx.fillRect(tlX(kfs[0].t), y - 3, tlX(kfs[kfs.length - 1].t) - tlX(kfs[0].t), 6);
+  tctx.fillStyle = '#4fb3ff'; tctx.fillRect(6, y - 3, tlX(st.frame / FPS) - 6, 6);
+  tctx.fillStyle = 'rgba(255,255,255,.45)'; for (const k of kfs) tctx.fillRect(Math.round(tlX(k.t)), y + 5, 1, 4);
+  tctx.fillStyle = '#ffb347';
+  for (const e of T.events) { const X = tlX(e.t); tctx.beginPath(); tctx.moveTo(X - 4, y - 11); tctx.lineTo(X + 4, y - 11); tctx.lineTo(X, y - 5); tctx.closePath(); tctx.fill(); }
+  if (hooks.afterTimeline) hooks.afterTimeline(tctx, y);
+  const X = tlX(st.frame / FPS); tctx.fillStyle = '#fff'; tctx.beginPath(); tctx.arc(X, y, 6, 0, 7); tctx.fill();
+}
+let tlDrag = false, wasPlaying = false;
+tl.addEventListener('pointerdown', ev => { if (hooks.timelineDown && hooks.timelineDown(ev)) return; mv.follow = true; tlDrag = true; wasPlaying = !pv.paused; pv.pause(); tl.setPointerCapture(ev.pointerId); seekTime(tlT(ev.offsetX)); });
+// hover: a preview picture of that moment above the cursor (like a video site's seek preview), with the time, the
+// event or note there; the floor plan marks where the robot was then
+const tlTip = $('tlTip');
+function showTlTip(x, tip) {
+  if (!tip) { tlTip.style.display = 'none'; return; }
+  tlTip.innerHTML = ''; tlTip.style.display = 'block';
+  if (tip.img) { const im = document.createElement('img'); im.src = tip.img; im.alt = ''; tlTip.append(im); }
+  else if (tip.canvas) tlTip.append(tip.canvas);
+  const t = document.createElement('div'); t.className = 'tt'; t.innerHTML = '<b></b>'; t.firstChild.textContent = tip.time || ''; tlTip.append(t);
+  if (tip.sub) { const u = document.createElement('div'); u.className = 'sub'; u.textContent = tip.sub; tlTip.append(u); }
+  const w = tlTip.offsetWidth; tlTip.style.left = Math.max(6, Math.min(innerWidth - w - 6, x - w / 2)) + 'px';
+}
+tl.addEventListener('pointermove', ev => {
+  const t = tlT(ev.offsetX), r = tl.getBoundingClientRect();
+  const ev2 = T.events.find(e => Math.abs(tlX(e.t) - ev.offsetX) < 6);
+  const noteTip = hooks.timelineTip ? hooks.timelineTip(ev) : null;
+  tl.style.cursor = noteTip ? 'pointer' : '';
+  if (tlDrag && !pv.seeking) seekTime(t); else if (tlDrag) pendingSeek = t;
+  if (ev.pointerType !== 'mouse' && !tlDrag) return;
+  const f = clampF(Math.round(t * FPS));
+  if (noteTip) showTlTip(r.left + ev.offsetX, typeof noteTip === 'string' ? { time: noteTip } : noteTip);
+  else showTlTip(r.left + ev.offsetX, { time: fmt(t), sub: [ev2 ? ev2.label : '', hooks.roomAt ? hooks.roomAt(fx(f), fy(f), '') : ''].filter(Boolean).join(' · '), canvas: hooks.pathPreview ? hooks.pathPreview(f) : null });
+  if (mapHover !== f) { mapHover = f; drawMap(); }
+});
+let pendingSeek = null;
+pv.addEventListener('seeked', () => { if (pendingSeek !== null) { const t = pendingSeek; pendingSeek = null; seekTime(t); } });
+tl.addEventListener('pointerup', ev => { tlDrag = false; if (wasPlaying) pv.play(); if (ev.pointerType !== 'mouse') { showTlTip(0, null); mapHover = -1; drawMap(); } });
+tl.addEventListener('pointerleave', () => { if (tlDrag) return; showTlTip(0, null); if (mapHover >= 0) { mapHover = -1; drawMap(); } });
+
+// ---------------- look around ----------------
+// one finger / the mouse turns the view, two fingers pinch to zoom; a tap plays / pauses; a double tap goes to that
+// spot on the floor (hooks.panoDoubleTap, tools.js); hooks.panoGrab(ev) can take a press instead (it returns
+// { move(ev), end(ev, done) }: measure.js drags a measurement's end or middle up and down)
+let drag = null, lastTap = null, panoGrab = null;
+const panoPtrs = new Map();
+cv.addEventListener('pointerdown', ev => {
+  if (panoGrab) return;
+  if (!panoPtrs.size && hooks.panoGrab) {
+    const g = hooks.panoGrab(ev);
+    if (g) { panoGrab = { id: ev.pointerId, ...g }; try { cv.setPointerCapture(ev.pointerId); } catch { } return; }
+  }
+  panoPtrs.set(ev.pointerId, { x: ev.clientX, y: ev.clientY }); try { cv.setPointerCapture(ev.pointerId); } catch { }
+  if (panoPtrs.size === 1) { drag = { x: ev.clientX, y: ev.clientY, moved: 0 }; cv.classList.add('drag'); }
+  else { const [a, b] = [...panoPtrs.values()]; drag = { pinch: Math.hypot(a.x - b.x, a.y - b.y), fov: st.fov, moved: 99 }; }
+});
+cv.addEventListener('pointermove', ev => {
+  if (panoGrab) { if (ev.pointerId === panoGrab.id) panoGrab.move(ev); return; }
+  const p = panoPtrs.get(ev.pointerId); if (!p || !drag) return;
+  const dx = ev.clientX - p.x, dy = ev.clientY - p.y; p.x = ev.clientX; p.y = ev.clientY;
+  if (drag.pinch) {
+    if (panoPtrs.size < 2) return;
+    const [a, b] = [...panoPtrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y);
+    st.fov = Math.max(30, Math.min(120, drag.fov * drag.pinch / Math.max(10, d))); st.dirty = true; updateHud(); return;
+  }
+  drag.moved += Math.abs(dx) + Math.abs(dy);
+  const k = st.fov / cv.clientWidth;
+  turn(-dx * k); st.pitch = Math.max(-85, Math.min(85, st.pitch + dy * k));
+  st.dirty = true; updateHud();
+});
+const panoUp = ev => {
+  if (panoGrab && ev.pointerId === panoGrab.id) { const g = panoGrab; panoGrab = null; g.end(ev, ev.type === 'pointerup'); return; }
+  if (!panoPtrs.delete(ev.pointerId)) return;
+  const d = drag;
+  if (panoPtrs.size) { if (d && d.pinch) drag = { pinch: 0, moved: 99 }; return; }   // one finger of a pinch lifted: no tap, no turn
+  drag = null; cv.classList.remove('drag');
+  if (ev.type !== 'pointerup' || !d || d.moved >= (ev.pointerType === 'mouse' ? 4 : 10)) return;
+  if (hooks.panoClick && hooks.panoClick(ev)) { lastTap = null; return; }
+  const now = performance.now();
+  if (lastTap && now - lastTap.t < 380 && Math.hypot(ev.clientX - lastTap.x, ev.clientY - lastTap.y) < 30 && hooks.panoDoubleTap && hooks.panoDoubleTap(ev, lastTap)) { lastTap = null; return; }
+  lastTap = { t: now, x: ev.clientX, y: ev.clientY, frame: st.frame, playing: !pv.paused };
+  togglePlay();
+};
+cv.addEventListener('pointerup', panoUp); cv.addEventListener('pointercancel', panoUp);
+cv.addEventListener('wheel', ev => { ev.preventDefault(); zoom(ev.deltaY > 0 ? 1.08 : 1 / 1.08); }, { passive: false });
+function turn(dv) { if (st.mode === 'follow') st.rel = wrap180(st.rel + dv); else st.M = wrap180(st.M - dv); }
+function zoom(k) { st.fov = Math.max(30, Math.min(120, st.fov * k)); st.dirty = true; updateHud(); }
+function aimAt(lon, i = st.frame) { if (st.mode === 'follow') st.rel = wrap180(lon - baseF(i)); else st.M = wrap180(baseW(i) - lon); }
+function setMode(m) {
+  if (m === st.mode) return;
+  const lon = viewLon(); st.mode = m; aimAt(lon);
+  document.querySelectorAll('.seg button').forEach(b => b.classList.toggle('on', b.dataset.mode === m)); st.dirty = true; updateHud();
+}
+function setSteady(on) {   // keeps looking where it looks now
+  if (on === st.steady) return;
+  const lon = viewLon(); st.steady = on; aimAt(lon);
+  try { localStorage.setItem(LS_STEADY, on ? '1' : '0'); } catch { }
+  st.dirty = true; updateHud();
+}
+function setView(lon, pitch, fov) {   // point the view at an equirect longitude / pitch (deg) in the current frame
+  aimAt(lon);
+  if (pitch !== undefined) st.pitch = Math.max(-85, Math.min(85, pitch)); if (fov !== undefined) st.fov = Math.max(30, Math.min(120, fov));
+  st.dirty = true; updateHud();
+}
+function lookAz(az, i = st.frame) {   // look towards a direction in the building (deg CCW from map +x), whatever the mode
+  aimAt(fh(i) + ffwd(i) - az, i);   // the exact camera of that frame puts direction az at this longitude
+  st.dirty = true; updateHud();
+}
+function setLogo(canvas) {   // texture for the robot cover (tools.js)
+  const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas); gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.activeTexture(gl.TEXTURE0); look.logo = t; st.dirty = true;
+}
+function lookAhead() { aimAt(baseF(st.frame)); st.pitch = -5; st.dirty = true; updateHud(); }
+document.querySelectorAll('.seg button').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
+$('ahead').onclick = lookAhead;
+$('play').onclick = togglePlay;
+function setSpeed(s) {
+  pv.playbackRate = s; $('speedBtn').textContent = `${s}× ▾`;
+  document.querySelectorAll('#speedMenu button').forEach(b => b.classList.toggle('on', +b.dataset.s === s));
+  $('speedMenu').classList.add('hidden'); syncCtrl();
+}
+$('speedBtn').onclick = ev => { ev.stopPropagation(); $('speedMenu').classList.toggle('hidden'); };
+document.querySelectorAll('#speedMenu button').forEach(b => b.onclick = ev => { ev.stopPropagation(); setSpeed(+b.dataset.s); });
+document.addEventListener('pointerdown', ev => { if (!$('speedWrap').contains(ev.target)) $('speedMenu').classList.add('hidden'); });
+// the bar folds to the timeline (button or Tab, remembered); while playing it fades after 3 s without the mouse moving
+function foldBar(on = !$('bar').classList.contains('folded')) { $('bar').classList.toggle('folded', on); document.body.classList.toggle('ui-folded', on); $('barFold').title = on ? 'Show the controls (Tab)' : 'Hide the controls: only the timeline stays (Tab)'; try { localStorage.setItem('robot360.barFolded', on ? '1' : '0'); } catch { } }
+$('barFold').onclick = () => { $('barFold').blur(); foldBar(); };
+if (localStorage.getItem('robot360.barFolded') === '1') foldBar(true);
+let idleT = 0;
+const wake = () => { document.body.classList.remove('idle'); clearTimeout(idleT); idleT = setTimeout(() => { if (!pv.paused) document.body.classList.add('idle'); }, 3000); };
+for (const e of ['pointermove', 'pointerdown', 'keydown']) addEventListener(e, wake, true);
+pv.addEventListener('pause', () => document.body.classList.remove('idle')); pv.addEventListener('play', wake);
+$('mute').onclick = () => { pv.muted = !pv.muted; $('mute').textContent = pv.muted ? '🔇' : '🔊'; };
+const help = on => $('helpBox').classList.toggle('hidden', !on);
+$('helpBtn').onclick = () => help($('helpBox').classList.contains('hidden')); $('helpClose').onclick = () => help(false);
+function toggleMap() { st.mapOn = !st.mapOn; $('mapPanel').classList.toggle('hidden', !st.mapOn); drawMap(); }
+function toggleCam() { if (!CAMS.length) return; st.camOn = !st.camOn; $('camPanel').classList.toggle('hidden', !st.camOn); if (!st.camOn) CAMS.forEach(c => c.el.pause()); else syncCtrl(); }
+
+document.addEventListener('keydown', ev => {
+  const tg = ev.target.tagName; if (tg === 'SELECT' || tg === 'INPUT' || tg === 'TEXTAREA' || ev.target.isContentEditable) return;
+  if (hooks.keydown && hooks.keydown(ev)) return;
+  const k = ev.key;
+  if (k === ' ') { ev.preventDefault(); togglePlay(); }
+  else if (k === 'ArrowLeft' || k === 'ArrowRight') { ev.preventDefault(); const s = (ev.shiftKey ? 5 : 1) * (k === 'ArrowLeft' ? -1 : 1); seekFrame(st.frame + Math.round(s * FPS)); }
+  else if (k === ',' || k === '.') { pv.pause(); seekFrame(st.frame + (k === ',' ? -1 : 1)); }
+  else if (k === '[' || k === ']') { const t = st.frame / FPS; const list = kfs.map(q => q.t); const next = k === ']' ? list.find(x => x > t + 0.05) : [...list].reverse().find(x => x < t - 0.05); if (next !== undefined) { pv.pause(); seekTime(next); } }
+  else if (k === 'f' || k === 'F') setMode('follow');
+  else if (k === 'b' || k === 'B') setMode('world');
+  else if (k === 'r' || k === 'R') lookAhead();
+  else if (k === 'm' || k === 'M') toggleMap();
+  else if (k === 'c' || k === 'C') toggleCam();
+  else if (k === 'h' || k === 'H' || k === '?') help($('helpBox').classList.contains('hidden'));
+  else if (k === 'Escape') help(false);
+  else if ((k === 'n' || k === 'N') && hooks.newNote) hooks.newNote();
+  else if ((k === 'l' || k === 'L') && hooks.toggleList) hooks.toggleList();
+  else if (k === 'Tab') { ev.preventDefault(); foldBar(); }
+  else if (k === '+' || k === '=') zoom(1 / 1.15);
+  else if (k === '-' || k === '_') zoom(1.15);
+});
+
+// height taken by the control bar (it wraps onto two rows on narrow screens and tablets): panels sit above it
+const barTop = () => Math.round(innerHeight - $('bar').getBoundingClientRect().top + 10);
+// room the panels leave at the bottom: the bar, and the run pill when it is above the bar (layout.js, phone on its side)
+const barH = () => { const p = $('lyPill'), r = p && p.getClientRects().length ? p.getBoundingClientRect() : null;   // the pill counts only where it sits low (phone on its side)
+  return Math.max(barTop(), r && r.top + r.height / 2 > innerHeight / 2 ? Math.round(innerHeight - r.top + 8) : 0); };
+let lastBarH = 0;
+new ResizeObserver(() => { const h = barTop(); if (h === lastBarH) return; lastBarH = h; document.documentElement.style.setProperty('--barH', h + 'px'); sizeTl(); drawTimeline(); if (hooks.resize) hooks.resize(); }).observe($('bar'));
+window.addEventListener('resize', () => { sizeTl(); if (crop) sizeMap(); st.dirty = true; updateHud(); if (hooks.resize) hooks.resize(); });
+
+// ---------------- loop ----------------
+function loop() {
+  if (!pv.paused && (useRAFUpload || performance.now() - lastVFC > 300)) onFrame(pv.currentTime); // fallback if frame callbacks do not fire
+  if (st.dirty) { st.dirty = false; draw(); }
+  requestAnimationFrame(loop);
+}
+sizeTl(); updateHud(); requestAnimationFrame(loop);
+// hooks for tests and scripted demos: page coordinates of a moment on the floor plan / timeline
+const mapXY = t => { const i = clampF(Math.round(t * FPS)), r = mapCv.getBoundingClientRect(); return { x: r.left + msx(fx(i)), y: r.top + msy(fy(i)) }; };
+const timelineXY = t => { const r = tl.getBoundingClientRect(); return { x: r.left + tlX(t), y: r.top + tl.clientHeight / 2 + 4 }; };
+window.__viewer = { st, pv, ctrl, rearV, seekTime, setMode, setSteady, steadyTrack, setSpeed, mapXY, timelineXY, get stillAvail() { return stillAvail; }, get stillTexFrame() { return stillTexFrame; }, viewLon, viewMapHeading,
+  // used by notes.js
+  T, N, FPS, D2R, fx, fy, fh, ffwd, fmt, wrap180, clampF, hooks, cv, mapCv, tl, msx, msy, tlX, kfs, nearestKf,
+  get mScale() { return mScale; }, get occRaw() { return occRaw; }, get crop() { return crop; },
+  seekFrame, setView, togglePlay, updateHud, draw, drawMap, drawTimeline, toggleCam, help,
+  // used by tools.js and rooms.js
+  look, setLogo, barH, foldBar, lookAz, relToRobot, mv, zoomMap, resetMap, enlargeMap, mapToWorld, pickPath, sizeMap, gx, gy, get mapImg() { return mapImg; }, toggleMap, lookAhead, zoom };
+</script>
+<link rel="stylesheet" href="notes.css">
+<link rel="stylesheet" href="measure.css">
+<link rel="stylesheet" href="tools.css">
+<link rel="stylesheet" href="bim.css">
+<script src="notes.js"></script>
+<script src="cloudview.js"></script>
+<script src="edges-core.js"></script>
+<script src="edges.js"></script>
+<script src="measure.js"></script>
+<script src="rooms.js"></script>
+
+<script src="tools.js"></script>
+<script src="tapecheck.js"></script>
+<script src="bim.js"></script>
+<link rel="stylesheet" href="nav.css">
+<script src="nav.js"></script>
+<link rel="stylesheet" href="layout.css">
+<script src="layout.js"></script>
+<link rel="stylesheet" href="mobile.css">
+<script src="mobile.js"></script>
+<link rel="stylesheet" href="feedback.css">
+<script src="feedback.js"></script>
+</body>
+</html>
