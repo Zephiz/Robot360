@@ -39,11 +39,15 @@ async function advanced(file, args, run) {
   const { port } = socket.address()
   socket.close()
   await once(socket, 'close')
-  const child = spawn(process.execPath, [file, '--port', String(port), ...args], {
-    env: { ...process.env, R360_PROJECT: root },
-    windowsHide: true,
-    stdio: ['ignore', 'pipe', 'inherit'],
-  })
+  const child = spawn(
+    process.execPath,
+    [file, ...(file === 'app.mjs' ? ['serve'] : []), '--port', String(port), ...args],
+    {
+      env: { ...process.env, R360_PROJECT: root },
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'inherit'],
+    },
+  )
   const exited = once(child, 'exit')
   try {
     let log = ''
@@ -193,10 +197,65 @@ try {
     await visible('#pano')
     assert.equal((await fetch(url + '/api/notes')).status, 200)
   })
-  await advanced('workshop/site-viewer/serve.mjs', ['--site', 'training'], async (url) => {
+  await advanced('app.mjs', ['--site', 'training'], async (url) => {
     await page.goto(url)
     await page.waitForFunction(() => document.querySelector('#siteFacts').textContent.length > 0)
     assert.equal((await fetch(url + '/api/site').then((r) => r.json())).runs.length, 2)
+    await visible('#focus .on')
+    await page.click('#focus .on')
+    await page.waitForFunction(() => window.__viewer?.pv.readyState >= 2 && window.__runPanel?.run)
+    const run = await page.evaluate(() => window.__runPanel.run)
+    assert.equal(run.stops.length, 1)
+    await page.selectOption('#rpStops', '1')
+    await page.waitForFunction((frame) => window.__viewer.st.frame === frame, run.stops[0].frame)
+    await page.goto(url + '/compare.html?run=Second&stop=1')
+    await page.waitForFunction(() => window.__compare?.state().panes.every((p) => p.still))
+    await page.click('#mReveal')
+    await visible('#revealBar')
+    await page.goto(url + '/wizard.html')
+    await page.waitForFunction(() => document.querySelectorAll('#ready .station-run').length === 2)
+    await page.getByText('Check timing', { exact: true }).first().click()
+    await visible('text=Aligned frame counts')
+    await page.getByText('Save stop files', { exact: true }).first().click()
+    await visible('text=1 picture')
+    const firstRun = await page
+      .locator('#ready .station-run')
+      .first()
+      .locator('a')
+      .first()
+      .getAttribute('href')
+    const folder = join(inbox, firstRun.split('/')[2])
+    const index = JSON.parse(await readFile(join(folder, 'stops.json'), 'utf8'))
+    assert.equal(index.stops.length, 1)
+    assert.equal(index.stops[0].reached, true)
+    assert.ok((await readFile(join(folder, index.stops[0].image))).length > 100)
+    const measurements = url + '/run/First/api/measurements'
+    const revision = (await fetch(measurements)).headers.get('etag')
+    assert.ok(revision)
+    const save = () =>
+      fetch(measurements, {
+        method: 'PUT',
+        headers: { 'If-Match': revision, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          items: [{ num: 1, a: [0, 0, 0], b: [0, 0, 2], ea: 0.03, eb: 0.04 }],
+        }),
+      })
+    assert.equal((await save()).status, 200)
+    assert.equal((await save()).status, 412)
+    const html = await (await fetch(url + '/report/First.html?offline=1')).text()
+    assert.match(html, /data:image\/jpeg;base64,/)
+    assert.match(html, /2\.00 m/)
+    assert.match(html, /±5 cm/)
+    assert.doesNotMatch(html, /src="\/|href=/)
+    assert.equal(
+      (
+        await fetch(url + '/api/station', {
+          method: 'POST',
+          headers: { origin: 'https://example.invalid' },
+        })
+      ).status,
+      403,
+    )
     assert.equal((await fetch(url + '/report/First.html')).status, 200)
   })
   assert.deepEqual(errors, [])

@@ -15,9 +15,17 @@ import { angle, legacyTour, sampleTrack, summarize } from '../core/track.mjs'
 import { editor, findings } from '../core/findings.mjs'
 import { readPcd } from '../workshop/lib/pcd.mjs'
 import { RobotClient, Deframer, encode } from '../workshop/lib/robotproto.mjs'
-import { findStops, loadIssues } from '../workshop/lib/site.mjs'
+import { bringSite, scanSite } from '../core/inspections.mjs'
+import { buildSite, findStops, loadIssues } from '../workshop/lib/site.mjs'
 import { buildTrack } from '../workshop/lib/track.mjs'
-import { cutFrames, plannerSpan, navSpan, cutWindow } from '../workshop/lib/cut.mjs'
+import {
+  clipFilter,
+  cutInputArgs,
+  cutFrames,
+  plannerSpan,
+  navSpan,
+  cutWindow,
+} from '../workshop/lib/cut.mjs'
 
 async function scratch(t) {
   const root = await mkdtemp(join(tmpdir(), 'r360-'))
@@ -301,4 +309,86 @@ test('onboard odometry is read in timestamp order and rejects bad frames and rot
   )
   assert.ok(Math.abs(result.samples[0].yaw - 90) < 0.001)
   assert.equal(result.bad, 2)
+})
+
+test('a paused site copy resumes, respects local edits and ignores viewer programs', async (t) => {
+  const root = await scratch(t)
+  const source = join(root, 'source'),
+    work = join(root, 'local')
+  const sessionsDir = join(source, 'sessions'),
+    sitesDir = join(source, 'sites')
+  const { dir } = await fixture(sessionsDir)
+  await writeFile(join(dir, 'viewer/data/helper.js'), 'throw new Error()')
+  const site = buildSite('training', { sessionsDir, sitesDir, log: () => {} })
+  assert.equal(site.runs.length, 1)
+  const controller = new AbortController()
+  await assert.rejects(
+    bringSite(source, work, 'training', () => controller.abort(), controller.signal),
+    { name: 'AbortError' },
+  )
+  assert.equal((await scanSite(source, work, 'training')).runs[0].state, 'available')
+  assert.equal((await bringSite(source, work, 'training')).added, 1)
+  const local = join(work, 'sites/training/site.json')
+  const saved = JSON.parse(await readFile(local, 'utf8'))
+  const imported = join(root, 'local/sessions/visit/session.json')
+  const meta = JSON.parse(await readFile(imported, 'utf8'))
+  meta.start = '2026-01-01T01:00:00'
+  await writeFile(imported, JSON.stringify(meta))
+  const rebuilt = buildSite('training', {
+    sessionsDir: join(work, 'sessions'),
+    sitesDir: join(work, 'sites'),
+    log: () => {},
+  })
+  assert.equal(rebuilt.runs[0].start, saved.runs[0].start)
+  saved.name = 'Local changes'
+  await writeFile(local, JSON.stringify(saved))
+  assert.equal((await bringSite(source, work, 'training')).kept, 1)
+  assert.equal(JSON.parse(await readFile(local, 'utf8')).name, saved.name)
+  assert.notEqual(
+    JSON.parse(await readFile(join(sitesDir, 'training/site.json'), 'utf8')).name,
+    saved.name,
+  )
+  await assert.rejects(readFile(join(work, 'sessions/visit/viewer/data/helper.js')), {
+    code: 'ENOENT',
+  })
+  await assert.rejects(bringSite(source, source, 'training'), /separate/)
+  await assert.rejects(scanSite(source, work, '..'), /valid site/)
+})
+
+test('cut video and motion samples share a zero-based clock and exclusive end frame', async (t) => {
+  const root = await scratch(t)
+  const { media } = await fixture(root)
+  const cut = { c0: 13, c1: 64 }
+  const result = join(root, 'cut.mp4'),
+    raw = join(root, 'motion.gray')
+  const run = (name, args) => {
+    const r = spawnSync(name, ['-v', 'error', ...args], { windowsHide: true, encoding: 'utf8' })
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(r.stderr, '')
+    return r.stdout
+  }
+  run('ffmpeg', [
+    ...cutInputArgs(cut, 10),
+    '-i',
+    media,
+    '-filter_complex',
+    '[0:v]' + clipFilter(cut) + 'split=2[v][m];[m]scale=64:32,format=gray[g]',
+    '-map',
+    '[v]',
+    '-c:v',
+    'libx264',
+    result,
+    '-map',
+    '[g]',
+    '-threads',
+    '1',
+    '-f',
+    'rawvideo',
+    raw,
+  ])
+  run('ffmpeg', ['-xerror', '-i', result, '-f', 'null', '-'])
+  const video = JSON.parse(run('ffprobe', ['-show_streams', '-of', 'json', result])).streams[0]
+  assert.equal(Number(video.start_time), 0)
+  assert.equal(Number(video.nb_frames), 51)
+  assert.equal((await readFile(raw)).length, 51 * 64 * 32)
 })
