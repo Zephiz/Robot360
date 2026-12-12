@@ -25,7 +25,7 @@ import { writeReport } from './lib/qa.mjs';
 import { writeLas, checkLas, mapTime } from './lib/las.mjs';
 import { findEdges, edgesDoc, readCloudBin } from './lib/edges.mjs';
 import { edgeYaw, edgeOverlay, edgeAlignSummary, EDGE_MIN_SHARP } from './lib/edgealign.mjs';
-import { cutWindow, cutFrames, cutInputArgs, navSpan, plannerSpan } from './lib/cut.mjs';
+import { cutWindow, cutFrames, cutInputArgs, clipFilter, navSpan, plannerSpan } from './lib/cut.mjs';
 import { STITCH_SIZES, DEFAULT_STITCH, STITCH_VERSION, EXE, sdkExportName, sdkExportSize, findStitcher, stitch, sdkSearched } from './lib/stitch.mjs';
 
 const VERSION = 1;
@@ -385,16 +385,20 @@ async function main() {
   // ---------------------------------------------------------------- 5. 4K copy + motion + robot-body band (one pass)
   head('Making the 4K playback copy');
   const pano = join(viewer, 'media', 'pano_4k.mp4'), motRaw = join(work, 'motion_192x96.gray'), bandRaw = join(work, 'band_960x120.gray');
-  const tcKey = `${VERSION}|${fileSig(inp.export)}${cut ? `|cut ${cut.c0}-${cut.c1}` : ''}`;
+  const tcKey = `${VERSION}|${fileSig(inp.export)}${cut ? `|cut-v2 ${cut.c0}-${cut.c1}` : ''}`;
   await videoStep('transcode', tcKey, [pano, motRaw, bandRaw], async () => {
     const range = pe.video.range === 'tv' ? 'tv' : 'full';
     await ffmpeg(['-y', '-threads', String(os.cpus().length), ...(cut ? cutInputArgs(cut, fps) : []), '-i', inp.export, '-filter_complex',
-      `[0:v]split=3[a][b][c];[a]scale=3840:1920:flags=bicubic:in_range=${range}:out_range=tv,format=yuv420p[v4k];[b]scale=192:96:flags=area,format=gray[m];[c]crop=iw:ih/4:0:ih*3/4,scale=960:120:flags=area,format=gray[band]`,
+      `[0:v]${clipFilter(cut)}split=3[a][b][c];[a]scale=3840:1920:flags=bicubic:in_range=${range}:out_range=tv,format=yuv420p[v4k];[b]scale=192:96:flags=area,format=gray[m];[c]crop=iw:ih/4:0:ih*3/4,scale=960:120:flags=area,format=gray[band]`,
       '-map', '[v4k]', '-map', '0:a:0?', '-c:v', 'libx264', '-preset', 'faster', '-crf', '20', '-profile:v', 'high', '-level', '5.1', '-g', '15', '-keyint_min', '15', '-sc_threshold', '0',
       '-c:a', 'copy', '-movflags', '+faststart', '-color_range', 'tv', part(pano),
       '-map', '[m]', '-f', 'rawvideo', part(motRaw), '-map', '[band]', '-f', 'rawvideo', part(bandRaw)], { total: cut ? cut.to - cut.from : pe.duration, label: 'making the 4K copy' });
   });
   const N = Math.floor(statSync(bandRaw).size / (960 * 120));
+  const videoFrames = probe(pano).video?.frames;
+  if (cut && (N !== cut.c1 - cut.c0 || videoFrames !== N || statSync(motRaw).size !== N * 192 * 96)) {
+    throw new Error('The route cut produced inconsistent frame counts. Check export timing and retry with --redo transcode.');
+  }
   log(`  ${N} frames (${(N / fps).toFixed(2)} s); 4K copy ${mb(statSync(pano).size)}`);
 
   // ---------------------------------------------------------------- 6. export timing (was the start trimmed?)

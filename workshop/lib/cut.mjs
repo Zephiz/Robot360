@@ -108,3 +108,7 @@ export function cutFrames({ from, to }, { R, fps, frames, minSaved = 1 }) {
 // ffmpeg input options that read export frames c0 .. c1-1 (put them before -i). With a re-encode the seek is frame
 // exact: frames earlier than the -ss time are decoded and dropped, so the half-frame margin picks frame c0.
 export const cutInputArgs = ({ c0, c1 }, fps) => ['-ss', Math.max(0, (c0 - 0.5) / fps).toFixed(6), '-t', ((c1 - c0) / fps).toFixed(6)];
+
+// A half-frame input seek can leave a positive first timestamp. Reset it before splitting,
+// otherwise the raw motion streams can acquire a duplicate first frame during rate conversion.
+export const clipFilter = cut => cut ? 'trim=end_frame=' + (cut.c1-cut.c0) + ',setpts=PTS-STARTPTS,' : '';
