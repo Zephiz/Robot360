@@ -1,8 +1,6 @@
 // Site viewer: every run of a site, by floor and start time, compared at its stops, with issues that persist
 // across runs and a printable report per run (project notes).
-//   robot360 view --site <site> [--port N] [--open] [--no-build] [--local-only (this PC only; by default
-//   phones, tablets and laptops on the same network can open it too: the console shows the link and a QR code)]
-// Serves on http://127.0.0.1:8370 (or the next free port):
+//   node app.mjs serve [--site NAME] [--port N] [--open] on this PC only.
 //   /                       site page (site.html)            /compare.html  two runs side by side (or reveal), both can play
 //   /run/<run>/             that run's 360 viewer (the viewer template, with the session's data and media; its notes
 //                           are the site's issues, see lib/site.mjs notesForRun / applyNotesFromRun)
@@ -11,8 +9,14 @@
 //   /api/feedback           the Feedback button on every page (viewer-template/feedback.js): <data folder>/feedback
 
 // Videos and stills are read from each run's own session folder: nothing large is copied.
+import { command } from '../../core/media.mjs';
+import { saveStops } from './stops.mjs';
+import { station, connection } from './station.mjs';
+import { validName } from '../../core/inspections.mjs';
+import { pipeline } from 'node:stream';
 import http from 'node:http';
 import { createReadStream, statSync, existsSync, mkdirSync, readdirSync, unlinkSync, renameSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { join, extname, normalize, dirname, sep } from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
@@ -28,27 +32,36 @@ import { buildSite, listSites, loadIssues, readTour, stillSource, notesForRun, a
 const HERE = dirname(fileURLToPath(import.meta.url)), TEMPLATE = join(HERE, '..', 'viewer-template');
 const arg = n => { const i = process.argv.indexOf(n), v = i > 0 ? process.argv[i + 1] : undefined; return v && !v.startsWith('--') ? v : undefined; };
 const sites = listSites(SESSIONS, SITES);
-const SITE = arg('--site') || process.env.ROBOT360_SITE || (sites.length === 1 ? sites[0] : null);
-if (!SITE) { console.log(sites.length ? `Which site? robot360 view --site <name>   (${sites.join(', ')})` : 'No sites yet. Add "site": "<name>" to the session.json of processed runs, then robot360 view --site <name>.'); process.exit(1); }
-const SDIR = join(SITES, SITE), PORT = Number(arg('--port') || process.env.PORT || 8370);
+const SITE = arg('--site') || process.env.ROBOT360_SITE || connection?.site || (sites.length === 1 ? sites[0] : null);
+if (SITE && !validName(SITE)) throw new Error('Invalid site name.');
+const SDIR = SITE ? join(SITES, SITE) : SITES, PORT = Number(arg('--port') || process.env.PORT || 8370);
 const HOST = '127.0.0.1';
 
 // ---------------------------------------------------------------- state
 let site = null, runs = new Map();   // run id -> { R, dir, viewer, T, src }
 function load(build = true) {
+  if (!SITE) return;
+  const previous = site, previousRuns = runs;
+  try {
   if (build || !existsSync(join(SDIR, 'site.json'))) site = buildSite(SITE, { sessionsDir: SESSIONS, sitesDir: SITES });
   else site = JSON.parse(readFileSync(join(SDIR, 'site.json'), 'utf8'));
   runs = new Map();
   for (const R of site.runs) {
+    if (!validName(R.id)) throw new Error('Invalid run id.');
     const dir = join(SESSIONS, R.id); let sess = {}; try { sess = JSON.parse(readFileSync(join(dir, 'session.json'), 'utf8')); } catch { }
-    const viewer = join(dir, (sess.processed && sess.processed.viewer) || 'viewer'), T = readTour(viewer);
+    const viewer = join(dir, 'viewer'), T = readTour(viewer);
+    if (!T) throw new Error('Missing track for ' + R.id);
     let vj = {}; try { vj = JSON.parse(readFileSync(join(viewer, 'data', 'viewer.json'), 'utf8')); } catch { }
-    runs.set(R.id, { R, dir, viewer, T, vj, src: stillSource(viewer, vj, T) });
+    const src = stillSource(viewer, vj, T);
+    for (const path of [src.master, src.video]) if (path && !path.startsWith(dir + sep)) throw new Error('Expected video inside the run.');
+    runs.set(R.id, { R, dir, viewer, T, vj, src });
   }
+  } catch (error) { site = previous; runs = previousRuns; throw error; }
 }
-load(!process.argv.includes('--no-build'));
+load(false);
+const wizard = station(SITE,load);
 const issuesFile = join(SDIR, 'issues.json'), SNAPS = join(SDIR, 'snapshots');
-mkdirSync(SNAPS, { recursive: true });
+mkdirSync(SITE ? SNAPS : SITES, { recursive: true });
 let saving = Promise.resolve();
 function withIssues(fn) {   // one change at a time; atomic write with the previous version kept as issues.bak.json
   const p = saving.then(() => { const doc = loadIssues(SDIR); const out = fn(doc); writeJsonAtomic(issuesFile, doc, { backup: true }); return out; });
@@ -60,7 +73,7 @@ function saveSite() { writeJsonAtomic(join(SDIR, 'site.json'), site); }
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css', '.json': 'application/json',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.mp4': 'video/mp4', '.svg': 'image/svg+xml', '.txt': 'text/plain; charset=utf-8', '.bin': 'application/octet-stream', '.las': 'application/vnd.las' };
 function sendFile(req, res, file, type) {
-  let size; try { size = statSync(file).size; } catch { res.writeHead(404); return res.end('not found'); }
+  let size; try { const entry = statSync(file); if (!entry.isFile()) throw new Error(); size = entry.size; } catch { res.writeHead(404); return res.end('not found'); }
   const headers = { 'Content-Type': type || TYPES[extname(file).toLowerCase()] || 'application/octet-stream', 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-cache' };
   const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
   if (m && (m[1] || m[2])) {
@@ -68,11 +81,12 @@ function sendFile(req, res, file, type) {
     if (start < 0) start = 0; if (end >= size) end = size - 1;
     if (start > end) { res.writeHead(416, { 'Content-Range': `bytes */${size}` }); return res.end(); }
     res.writeHead(206, { ...headers, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': end - start + 1 });
-    return createReadStream(file, { start, end }).pipe(res);
+    if (req.method === 'HEAD') return res.end();
+    return pipeline(createReadStream(file, { start, end }), res, () => {});
   }
   res.writeHead(200, { ...headers, 'Content-Length': size });
   if (req.method === 'HEAD') return res.end();
-  createReadStream(file).pipe(res);
+  pipeline(createReadStream(file), res, () => {});
 }
 const json = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
 const html = (res, code, text) => { res.writeHead(code, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(text); };
@@ -94,19 +108,23 @@ function extract(run, f, w) {   // -> Promise<file>; at most 2 ffmpeg at a time,
   const r = runs.get(run), src = r.src.master || r.src.video;
   if (!src) return Promise.reject(new Error('no export or video for ' + run));
   const F0 = src === r.src.master ? (r.vj.masterFrame0 || 0) : 0;   // a run cut to its route: viewer frame f = export frame f + F0
-  const key = `${createHash('sha1').update(`${src}|${statSync(src).size}`).digest('hex').slice(0, 10)}_${f + F0}_${w || 'full'}`, out = join(CACHE, key + '.jpg');
+  if (w && (!Number.isSafeInteger(w) || w < 1 || w > 7680)) return Promise.reject(new Error('Invalid still width'));
+  const key = `${createHash('sha1').update(`${src}|${statSync(src).size}|${statSync(src).mtimeMs}`).digest('hex').slice(0, 10)}_${f + F0}_${w || 'full'}`, out = join(CACHE, key + '.jpg');
   if (existsSync(out)) return Promise.resolve(out);
   if (jobs.has(key)) return jobs.get(key);
+  if (queue.length >= 12) return Promise.reject(new Error('Still queue full. Try again.'));
   const fps = (r.vj.fps || r.T.fps), ss = Math.max(0, (f + F0 - 0.3) / fps).toFixed(4);
   const vf = (w ? `scale=${w}:-2,` : '') + 'scale=in_color_matrix=bt709:out_color_matrix=bt601:in_range=full:out_range=full,format=yuvj420p';
   const p = new Promise((resolve, reject) => {
     const go = () => {
       running++; const tmp = out + '.part.jpg';
       const proc = spawn('ffmpeg', ['-v', 'error', '-y', '-ss', ss, '-i', src, '-frames:v', '1', '-vf', vf, '-q:v', w ? '5' : '3', tmp], { windowsHide: true });
+      proc.stderr.resume();
+      proc.once('error', reject);
       proc.on('close', code => {
         running--; jobs.delete(key); if (queue.length) queue.shift()();
         if (code !== 0 || !existsSync(tmp)) return reject(new Error('decode failed'));
-        try { renameSync(tmp, out); } catch { } prune(); resolve(out);
+        try { renameSync(tmp, out); prune(); resolve(out); } catch (e) { reject(e); }
       });
     };
     running < 2 ? go() : queue.push(go);
@@ -119,11 +137,30 @@ function prune() {
 }
 
 // ---------------------------------------------------------------- the site's data for the pages
+function alignmentOf({R,T}) {
+  const grid = T.map || {};
+  const mapId = T.cloudInfo?.map || T.mapId || R.map;
+  return mapId ? JSON.stringify([mapId,grid.res,grid.origin,grid.w,grid.h]) : 'unknown:'+R.id;
+}
+function evidence({src,T,vj,viewer,R}) {
+  const file = join(viewer, 'data', 'measurements.json');
+  const measurements = existsSync(file) ? JSON.parse(readFileSync(file,'utf8')) : {items:[]};
+  const scale = measurements.calib?.on && Number.isFinite(measurements.calib.scale) ? measurements.calib.scale : 1;
+  const lengths = measurements.items.filter(m => [m.a,m.b].every(p=>Array.isArray(p) && p.length===3 && p.every(Number.isFinite))).map(m => ({
+    num: m.num, label: m.label, frame: m.frame, length: (Math.hypot(...m.a.map((x,i)=>x-m.b[i]))*scale).toFixed(2),
+    error: Number.isFinite(m.ea) && Number.isFinite(m.eb) ? Math.round(100*Math.max(T.cloudInfo?.grid || 0.03,Math.hypot(m.ea,m.eb))) : null
+  }));
+  const alignment = alignmentOf({R,T});
+  return {alignment, still: src.master ? (vj.width ? Math.round(vj.width/960)+'K export' : 'export') : src.video ? 'video' : null,
+    masterWidth:src.master ? vj.width || null : null, hasMaster:!!src.master, lengths, mapSource:T.cloudInfo?.map, mapped:T.cloudInfo?.mapped,
+    hasCloud: !!T.cloud && existsSync(join(viewer,'data/cloud.bin')), las:existsSync(join(viewer,'data/cloud_full.las')),
+    cut: T.cut, front:!!T.controller && existsSync(join(viewer,T.controller)), rear:!!T.rear && existsSync(join(viewer,T.rear)) };
+}
 function siteView() {
   const doc = loadIssues(SDIR);
   return { ...site, categories: doc.categories,
     runs: site.runs.map(R => ({ ...R, stops: R.stops.map(q => ({ ...q, K: +camAt(runs.get(R.id).T, q.frame).K.toFixed(2) })), issues: issueSummary(site, doc.items, R), video: runs.get(R.id).T.video, fps: runs.get(R.id).T.fps,
-      frames: runs.get(R.id).T.frames, still: runs.get(R.id).src.master ? '8K export' : runs.get(R.id).src.video ? 'video' : null, camera: runs.get(R.id).T.camera || null })),
+      frames: runs.get(R.id).T.frames, ...evidence(runs.get(R.id)), camera: runs.get(R.id).T.camera || null })),
     floors: site.floors.map(F => ({ ...F, openIssues: doc.items.filter(it => it.floor === F.id && !it.closed).length })) };
 }
 function issuesView(floor) {
@@ -144,6 +181,12 @@ async function api(req, res, url) {
   const p = url.pathname, M = req.method;
 
   if (await feedbackApi(req, res, url, { dir: FEEDBACK, server: () => ({ app: 'site viewer', site: SITE, code: CODE }) })) return;
+  if (p === '/api/station' && M === 'GET') return json(res, 200, await wizard.status());
+  if (p === '/api/station' && M === 'POST') {
+    try { return json(res, 202, wizard.start(await bodyJson(req))); }
+    catch(e) { return json(res, 409, {error:e.message}); }
+  }
+  if (!site) return json(res, 404, {error:'Connect a site in Wizard.'});
   if (p === '/api/site' && M === 'GET') return json(res, 200, siteView());
 
   if (p === '/api/build' && M === 'POST') { load(true); return json(res, 200, siteView()); }
@@ -203,6 +246,21 @@ async function runRoute(req, res, url, id, rest) {
     const page = readFileSync(join(TEMPLATE, 'index.html'), 'utf8').replace('</body>', RUN_PANEL + '\n</body>');
     return html(res, 200, page);
   }
+  if (rest === 'api/stops' && req.method === 'POST') {
+    if (!r.savingStops) r.savingStops = saveStops(site,r,extract).finally(()=>{r.savingStops=null;});
+    return json(res,200,await r.savingStops);
+  }
+  if (rest === 'api/timing' && req.method === 'GET') {
+    if(!r.src.video)return json(res,404,{error:'Panorama missing.'});
+    if(!r.timing)r.timing=command('ffprobe',['-v','error','-protocol_whitelist','file','-f','mov','-select_streams','v:0','-show_entries','stream=nb_frames,start_time','-of','json',r.src.video],AbortSignal.timeout(10000),undefined)
+      .then(text=>{
+        const stream=JSON.parse(text).streams[0];
+        const encoded=Number(stream.nb_frames), start=Number(stream.start_time);
+        return {encoded,start,track:r.T.frames,expected:r.T.cut ? r.T.cut.c1-r.T.cut.c0 : r.T.frames,
+          consistent:encoded===r.T.frames && Math.abs(start)*r.T.fps<0.5 && (!r.T.cut || r.T.cut.c1-r.T.cut.c0===encoded)};
+      }).catch(e=>{r.timing=null;throw e;});
+    return json(res,200,await r.timing);
+  }
   if (rest === 'api/notes' && req.method === 'GET') return json(res, 200, notesForRun(site, loadIssues(SDIR), r.R, r.T));
   if (rest === 'api/notes' && req.method === 'PUT') {
     const body = await bodyJson(req); if (!body || !Array.isArray(body.items)) return json(res, 400, { error: 'expected {items: [...]}' });
@@ -221,10 +279,17 @@ async function runRoute(req, res, url, id, rest) {
   }
   if (rest === 'api/measurements') {   // measurements stay with their run (viewer/data/measurements.json), as in a single-run viewer
     const F = join(r.viewer, 'data', 'measurements.json');
-    if (req.method === 'GET') return existsSync(F) ? sendFile(req, res, F, 'application/json') : json(res, 200, { version: 1, items: [] });
+    const etag = () => '"' + createHash('sha256').update(existsSync(F) ? readFileSync(F) : '').digest('hex') + '"';
+    if (req.method === 'GET') {
+      res.setHeader('ETag',etag());
+      return existsSync(F) ? sendFile(req, res, F, 'application/json') : json(res, 200, { version: 1, items: [] });
+    }
     if (req.method === 'PUT') {
       const data = await bodyJson(req); if (!data || !Array.isArray(data.items)) return json(res, 400, { error: 'expected {items: [...]}' });
-      writeJsonAtomic(F, data, { backup: true }); return json(res, 200, { ok: true, count: data.items.length });
+      if (req.headers['if-match'] && req.headers['if-match'] !== etag()) return json(res,412,{error:'Measurements changed in another tab.'});
+      writeJsonAtomic(F, data, { backup: true });
+      res.setHeader('ETag',etag());
+      return json(res, 200, { ok: true, count: data.items.length });
     }
   }
   if (rest === 'api/camera') {   // camera height set by hand in the run's viewer (Display menu): viewer/data/camera.json
@@ -264,7 +329,10 @@ async function runRoute(req, res, url, id, rest) {
   }
   if (rest === 'thumb') {   // floor-plan hover preview for runs processed before data/thumbs existed: one frame per second
     const s = Math.max(0, Math.floor(+url.searchParams.get('s') || 0)), f = Math.min(r.T.frames - 1, Math.round(s * r.T.fps));
-    try { return sendFile(req, res, await extract(id, f, 768), 'image/jpeg'); } catch (e) { res.writeHead(500); return res.end(String(e.message)); }
+    const k = Math.min((r.T.thumbs?.n || 1)-1,Math.round(s*(r.T.thumbs?.fps||1)));
+    const preview = join(r.viewer,'data/thumbs',String(k).padStart(5,'0')+'.jpg');
+    if (r.T.thumbs && existsSync(preview)) return sendFile(req,res,preview);
+    try { return sendFile(req, res, await extract(id, f, 768), 'image/jpeg'); } catch (e) { if (res.headersSent || res.destroyed) return res.destroy(); res.writeHead(500); return res.end(String(e.message)); }
   }
   let m = /^api\/snapshot\/([A-Za-z0-9_-]{1,64})\.jpg$/.exec(rest);
   if (m && req.method === 'PUT') { writeFileSync(join(SNAPS, m[1] + '.jpg'), await readBody(req, 8e6)); return json(res, 200, { ok: true }); }
@@ -275,32 +343,56 @@ async function runRoute(req, res, url, id, rest) {
   if (rest === 'still') {
     const f = Math.max(0, Math.min(r.T.frames - 1, Math.floor(Number(url.searchParams.get('f')) || 0)));
     try { return sendFile(req, res, await extract(id, f, url.searchParams.get('w') ? Math.min(7680, +url.searchParams.get('w')) : 0), 'image/jpeg'); }
-    catch (e) { res.writeHead(500); return res.end(String(e.message)); }
+    catch (e) { if (res.headersSent || res.destroyed) return res.destroy(); res.writeHead(500); return res.end(String(e.message)); }
   }
   if (rest === 'viewer/id') return json(res, 200, { root: SDIR, title: r.T.title });
+  if (rest === 'data/track.js') {
+    res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8','Cache-Control':'no-store'});
+    return res.end('window.TOUR = '+JSON.stringify(r.T)+';');
+  }
+  if (/^(data|media)\/.*\.(?:html?|m?js|svg)$/i.test(rest)) return json(res,403,{error:'Unsupported data file.'});
   if (/^(data|media)\//.test(rest)) { const f = inside(r.viewer, rest); if (!f) { res.writeHead(403); return res.end(); } return sendFile(req, res, f); }
-  if (rest.startsWith('session/qa/')) { const f = inside(r.dir, rest.slice(8)); if (!f) { res.writeHead(403); return res.end(); } return sendFile(req, res, f); }
+  if (rest.startsWith('session/qa/')) { res.setHeader('Content-Security-Policy',"sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'"); const f = inside(r.dir, rest.slice(8)); if (!f) { res.writeHead(403); return res.end(); } return sendFile(req, res, f); }
   const f = inside(TEMPLATE, rest); if (!f || !/\.(js|css|png|svg)$/.test(f)) { res.writeHead(404); return res.end('not found'); }
   return sendFile(req, res, f);
 }
 
 // The Robot360 bar (viewer-template/nav.js) on a served run report: ‹ Back · Wizard · Site · 360 · Compare · Report,
 // top left like every other page. The saved copy in sites\<site>\reports keeps its own row of links instead.
+// The downloaded report must work after this server closes. Only embed images the report owns.
+async function portable(page, id) {
+  let bytes = 0;
+  page = page.replace(/<div class="bar">.*?<\/div>/g,'').replace(/<\/?a(?:\s[^>]*)?>/g,'');
+  const urls = new Set([...page.matchAll(/<img [^>]*src="([^"]+)"/g)].map(m => m[1]));
+  for (const url of urls) {
+    const thumb = /^\/thumb\/([^/]+)\/(\d+)\.jpg$/.exec(url);
+    const snap = /^\/run\/([^/]+)\/data\/snapshots\/([\w-]{1,64}\.jpg)$/.exec(url);
+    const file = thumb?.[1] === id ? await extract(id, +thumb[2], 480) : snap?.[1] === id ? join(SNAPS,snap[2]) : null;
+    if (!file || !existsSync(file)) throw new Error('Missing evidence. Restore the snapshot and retry.');
+    bytes += statSync(file).size;
+    if (bytes > 24*1024*1024) throw new Error('Report exceeds 24 MB of evidence. Print it to PDF instead.');
+    page = page.replaceAll('src="'+url+'"','src="data:image/jpeg;base64,'+(await readFile(file)).toString('base64')+'"');
+  }
+  return page.replace('<head>', '<head><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'">');
+}
 function withNav(page, id) {
   const R = site.runs.find(r => r.id === id); if (!R) return page;
-  const same = site.runs.filter(r => r.floor === R.floor && r.route === R.route), e = encodeURIComponent;
+  const aligned = alignmentOf(runs.get(id));
+  const same = site.runs.filter(r => r.floor === R.floor && r.route === R.route && alignmentOf(runs.get(r.id))===aligned), e = encodeURIComponent;
+  const shared = R.stops.find(q=>same.some(r=>r!==R && r.stops.some(p=>p.n===q.n))) || R.stops[0];
   const links = {
     site: { href: `/?floor=${e(R.floor)}&run=${e(R.id)}`, tip: `${site.name}: every run, compare at the stops, issues across runs` },
     '360': { href: `/run/${e(R.id)}/`, tip: `${R.label} in the 360 view` },
-    compare: same.length > 1 && R.stops.length ? { href: `/compare.html?run=${e(R.id)}&stop=${R.stops[0].n}`, tip: `${R.label} side by side with another run, at its first stop` } : { off: 'Only one run of this route so far: nothing to compare yet' },
+    compare: same.length > 1 && R.stops.length ? { href: `/compare.html?run=${e(R.id)}&stop=${shared.n}`, tip: `${R.label} side by side with another run, at a common stop when possible` } : { off: 'Only one run of this route so far: nothing to compare yet' },
   };
   // a white bar across the top like the wizard's: the Robot360 bar on the left, Print on the right (the report's own
   // Print link, moved there); the report's other links are the bar's places, so they are hidden
+  page = page.replace('<div class="bar">','<div class="bar"><a class="download" href="/report/'+e(id)+'.html?offline=1" title="Includes inspection photos and comments. Share only with authorized recipients.">Download offline report</a>');
   const js = `<script src="/nav.js"></script><script>(() => { if (!window.R360Nav) return; const top = document.createElement('header'); top.className = 'navrow'; document.body.prepend(top);
-  R360Nav.mount(top, { page: 'report', theme: 'light', label: () => ${JSON.stringify(R.label)}, links: ${JSON.stringify(links).replace(/</g, '\\u003c')} });
+  R360Nav.mount(top, { page: 'report', theme: 'light', label: () => ${JSON.stringify(R.label).replace(/</g, '\\u003c')}, links: ${JSON.stringify(links).replace(/</g, '\\u003c')} });
   const bar = document.querySelector('.bar'); if (bar) { const g = document.createElement('span'); g.className = 'grow'; top.append(g, bar); } document.body.classList.add('has-nav'); })();
   window.feedbackContext = () => (${JSON.stringify({ site: site.name, run: R.id, where: R.label + ' · run report' }).replace(/</g, '\\u003c')});</script><script src="/feedback.js"></script>`;
-  const css = '<link rel="stylesheet" href="/feedback.css"><link rel="stylesheet" href="/nav.css"><style>.navrow { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 12px; margin: -32px calc(50% - 50vw) 24px; padding: 10px 14px; background: #fff; border-bottom: 1px solid #dde1e8; } .navrow .grow { flex: 1; } .navrow .bar { margin: 0; } .navrow .bar a[href^="javascript"] { background: #1f7a52; border-color: #1f7a52; color: #fff; font-weight: 600; } .navrow .bar a[href^="javascript"]:hover { background: #196644; } .has-nav .bar a:not([href^="javascript"]) { display: none; } @media (max-width: 640px) { .navrow { margin-top: -16px; padding: 8px 14px; } } @media print { .navrow { display: none; } }</style>';
+  const css = '<link rel="stylesheet" href="/feedback.css"><link rel="stylesheet" href="/nav.css"><style>.navrow { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 12px; margin: -32px calc(50% - 50vw) 24px; padding: 10px 14px; background: #fff; border-bottom: 1px solid #dde1e8; } .navrow .grow { flex: 1; } .navrow .bar { margin: 0; } .navrow .bar a[href^="javascript"] { background: #1f7a52; border-color: #1f7a52; color: #fff; font-weight: 600; } .navrow .bar a[href^="javascript"]:hover { background: #196644; } .has-nav .bar a:not([href^="javascript"]):not(.download) { display: none; } .navrow .bar a.download { color:#185573; font-weight:600; } .navrow { flex-wrap:wrap; } @media (max-width: 640px) { .navrow { margin-top: -16px; padding: 8px 14px; } } @media print { .navrow { display: none; } }</style>';
   return page.replace('</head>', css + '</head>').replace('</body>', js + '</body>');
 }
 
@@ -309,38 +401,56 @@ const server = http.createServer(async (req, res) => {
   if (req.headers['x-robot360-outside'] || 'http://' + req.headers.host !== origin || (req.headers.origin && req.headers.origin !== origin) || (req.headers['sec-fetch-site'] && !['none','same-origin'].includes(req.headers['sec-fetch-site']))) {
     res.writeHead(403); res.end(); return;
   }
-  const url = new URL(req.url, 'http://x');
+  res.setHeader('X-Content-Type-Options','nosniff');
+  res.setHeader('Referrer-Policy','no-referrer');
+  res.setHeader('Cross-Origin-Resource-Policy','same-origin');
   try {
+    const url = new URL(req.url, 'http://x');
     const p = decodeURIComponent(url.pathname);
     if (p.startsWith('/api/')) return await api(req, res, url);
     let m = /^\/run\/([^/]+)\/?(.*)$/.exec(p);
     if (m) { if (!p.endsWith('/') && m[2] === '') { res.writeHead(302, { Location: p + '/' + url.search + url.hash }); return res.end(); } return await runRoute(req, res, url, m[1], m[2]); }
     m = /^\/report\/([^/]+?)(?:\.html)?$/.exec(p);
-    if (m) { const page = renderReport(site, loadIssues(SDIR), m[1]); return page ? html(res, 200, withNav(page, m[1])) : html(res, 404, 'unknown run'); }
+    if (m) {
+      const run = runs.get(m[1]);
+      if (!run) return html(res,404,'Unknown run');
+      const page = renderReport(site,loadIssues(SDIR),m[1],{evidence:evidence(run)});
+      if (url.searchParams.has('offline')) {
+        const report = await portable(page,m[1]);
+        res.setHeader('Content-Disposition','attachment; filename="'+m[1]+'-report.html"');
+        return html(res,200,report);
+      }
+      return html(res,200,withNav(page,m[1]));
+    }
     m = /^\/thumb\/([^/]+)\/(\d+)\.jpg$/.exec(p);
-    if (m && runs.has(m[1])) { try { return sendFile(req, res, await extract(m[1], Math.min(+m[2], runs.get(m[1]).T.frames - 1), 480), 'image/jpeg'); } catch (e) { res.writeHead(500); return res.end(String(e.message)); } }
-    if (p === '/viewer/id') return json(res, 200, { root: SDIR, title: site.name });
+    if (m && runs.has(m[1])) { try { return sendFile(req, res, await extract(m[1], Math.min(+m[2], runs.get(m[1]).T.frames - 1), 480), 'image/jpeg'); } catch (e) { if (res.headersSent || res.destroyed) return res.destroy(); res.writeHead(500); return res.end(String(e.message)); } }
+    if (p === '/viewer/id') return json(res, 200, { root: SDIR, title: site?.name || "Robot360" });
 
     if (['/feedback.js', '/feedback.css', '/nav.js', '/nav.css'].includes(p)) return sendFile(req, res, join(TEMPLATE, p.slice(1)));   // the Feedback button, the Robot360 bar
-    const rel = p === '/' ? 'site.html' : p.slice(1), f = inside(HERE, rel);
+    const rel = p === '/' ? site?.runs.length ? 'site.html' : 'wizard.html' : p.slice(1), f = inside(HERE, rel);
     if (!f || f.endsWith('.mjs')) { res.writeHead(404); return res.end('not found'); }
     return sendFile(req, res, f);
-  } catch (e) { return json(res, e.code === 404 ? 404 : e.code === 400 ? 400 : 500, { error: String(e.message || e) }); }
+  } catch (e) {
+    if (res.headersSent || res.destroyed) {
+      if (process.env.R360_DEBUG) console.warn(req.url,e);
+      res.destroy(); return;
+    }
+    return json(res, e.code === 404 ? 404 : e.code === 400 ? 400 : 500, { error: String(e.message || e) }); }
 });
-const openUrl = u => { if (process.argv.includes('--open')) spawn(process.platform === 'win32' ? 'cmd' : 'xdg-open', process.platform === 'win32' ? ['/c', 'start', '', u] : [u], { windowsHide: true, detached: true, stdio: 'ignore' }).unref(); };
+const openUrl = u => { if (process.argv.includes('--open')) spawn(process.platform === 'win32' ? 'rundll32.exe' : 'xdg-open', process.platform === 'win32' ? ['url.dll,FileProtocolHandler', u] : [u], { windowsHide: true, detached: true, stdio: 'ignore' }).on('error',()=>console.warn('Open the address above.')).unref(); };
 let port = PORT;
 server.on('error', async err => {
-  if (err.code !== 'EADDRINUSE') throw err;
+  if (!('code' in err) || err.code !== 'EADDRINUSE') throw err;
   const u = `http://127.0.0.1:${port}/`;
-  let same = false; try { const r = await fetch(u + 'viewer/id'); same = r.ok && (await r.json()).root === SDIR; } catch { }
+  let same = false; try { const r = await fetch(u + 'viewer/id', {signal:AbortSignal.timeout(1000),redirect:'error'}); same = r.ok && (await r.json()).root === SDIR; } catch { }
   if (same) { console.log(`This site is already open at ${u}`); openUrl(u); setTimeout(() => process.exit(0), 1500); return; }
   if (port >= PORT + 9) { console.log(`Ports ${PORT}-${port} are all in use.`); process.exit(1); }
   port++; server.listen(port, HOST);
 });
 server.on('listening', () => {
   const u = `http://127.0.0.1:${port}/`;
-  console.log(`${site.name}: ${u}`);
-  console.log(`  ${site.runs.length} runs on ${site.floors.length} floor(s); data ${SDIR}`);
+  console.log(`${site?.name || "Robot360"}: ${u}`);
+  if (site) console.log(`  ${site.runs.length} runs on ${site.floors.length} floor(s); data ${SDIR}`);
 
   console.log('Close this window to stop the viewer.');
   openUrl(u);

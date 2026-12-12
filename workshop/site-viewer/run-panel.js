@@ -43,6 +43,26 @@ function renderBar() {
   }
   bar.append(mk('span', 'sep'));
   const ins = mk('button', '', 'Inspection'); ins.id = 'rpInsBtn'; ins.title = 'Issues on this floor as of this run: mark each one, close with your name (I)'; ins.onclick = () => togglePanel();
+  const route=F.routes.find(t=>t.id===R.route);
+  if(route?.stops.length) {
+    const pick=mk('select'); pick.id='rpStops';
+    pick.setAttribute('aria-label','Jump to inspection stop');
+    pick.append(mk('option','',`Stops ${R.stopsReached}/${route.stops.length}`));
+    for(const stop of route.stops){
+      const match=R.stops.find(s=>s.n===stop.n);
+      const label=stop.name||'Stop '+stop.n;
+      const option=mk('option','',label+(match?' · '+Math.floor(match.t/60)+':'+String(Math.floor(match.t%60)).padStart(2,'0'):' · missed'));
+      option.value=String(stop.n);option.disabled=!match;pick.append(option);
+    }
+    pick.onchange=()=>{
+      const stop=R.stops.find(s=>s.n===Number(pick.value));pick.selectedIndex=0;pick.blur();
+      if(!stop)return;
+      V.pv.pause(); V.seekFrame(stop.frame); V.setMode('world'); V.st.M=V.wrap180(stop.heading);
+      V.st.pitch=-5; V.st.fov=90; V.st.dirty=true; V.updateHud();
+      say(`Stop ${stop.n} · ${Math.round(stop.d*100)} cm from target`,2400);
+    };
+    bar.append(pick);
+  }
   bar.append(ins);
   updateFar();
 }
@@ -66,9 +86,10 @@ function goRun(r) { const h = here(); location.href = `/run/${encodeURIComponent
 let farCache = { frame: -1 };
 async function updateFar() {   // grey out runs that never passed within 0.5 m of where we are now
   if (floorRuns.length < 2 || farCache.frame === V.st.frame) return; farCache.frame = V.st.frame;
-  const h = here();
+  const h = here(), request=farCache.frame;
   try {
     const j = await fetch(`/api/spot?floor=${encodeURIComponent(R.floor)}&x=${h.x}&y=${h.y}`).then(r => r.json());
+    if(request!==farCache.frame)return;
     for (const b of bar.querySelectorAll('.runchip')) { const s = j.items.find(q => q.run === b.dataset.run); b.classList.toggle('far', !!s && s.frame < 0 && b.dataset.run !== R.id); if (s && s.frame < 0 && b.dataset.run !== R.id) b.title = 'Never within 0.5 m of this spot'; }
   } catch { }
 }
@@ -100,31 +121,50 @@ function arrive() {
 
 // ---------------- inspection panel ----------------
 const panel = mk('div', 'panel hidden'); panel.id = 'rpPanel';
-panel.innerHTML = `<div class="hdr">Inspection of this run <span class="hint">I hides</span></div>
+panel.innerHTML = `<div class="hdr"><span id="rpProgress">Inspection</span><button type="button" id="rpNext">Next unchecked</button><button type="button" aria-label="Close inspection" id="rpDone">×</button></div>
 <div class="rp-name" id="rpName"><input type="text" id="rpWho" placeholder="Your name (typed by you, needed to mark or close)" autocomplete="off">
 <div class="why">Mark what you see in <b>this</b> run. "Gone" does not close an issue; closing is separate.</div></div>
 <div style="display:flex;gap:4px;padding:0 10px 6px" id="rpFilt"><button data-f="todo" class="on">Needs a look</button><button data-f="open">Open</button><button data-f="all">All</button></div>
 <div id="rpList"></div>`;
 document.body.append(panel);
-let pfilter = 'todo';
+let pfilter = 'todo', cursor=null;
+const pending = () => issues.filter(it=>stateHere(it)==='not checked' && it.closed?.run!==R.id).sort((a,b)=>b.severity-a.severity || a.num-b.num);
+$('rpDone').onclick=()=>togglePanel(false);
+function inspect(it) {
+  const note=window.__notes?.doc.items.find(n=>n.id===it.id);
+  if(!note){say('This issue has no matching location in this visit.');return;}
+  if(window.__cloud?.on)window.__cloud.show(false);
+  window.__notes.jumpTo(note,false);
+  cursor=it.id; renderPanel();
+  $('rpList').querySelector('.reviewing')?.scrollIntoView({block:'nearest'});
+}
+$('rpNext').onclick=()=>{
+  const todo=pending();
+  if(!todo.length)return;
+  $('rpFilt').querySelector('[data-f="todo"]').click();
+  inspect(todo[(todo.findIndex(it=>it.id===cursor)+1)%todo.length]);
+};
 panel.querySelectorAll('#rpFilt button').forEach(b => b.onclick = () => { pfilter = b.dataset.f; panel.querySelectorAll('#rpFilt button').forEach(x => x.classList.toggle('on', x === b)); renderPanel(); });
 function placePanel() {
   const mp = $('mapPanel'), top = mp && !mp.classList.contains('hidden') ? mp.getBoundingClientRect().bottom + 10 : 12;
   const bh = V.barH ? V.barH() : 76;
   panel.style.top = (innerHeight - top - bh < 240 ? 12 : top) + 'px'; panel.style.bottom = bh + 'px';
 }
-function togglePanel(on) { const show = on ?? panel.classList.contains('hidden'); panel.classList.toggle('hidden', !show); $('rpInsBtn') && $('rpInsBtn').classList.toggle('on', show); if (show) { placePanel(); loadIssues(); } }
+function togglePanel(on) { const show = on ?? panel.classList.contains('hidden'); panel.classList.toggle('hidden', !show); document.body.classList.toggle('inspecting',show); $('rpInsBtn') && $('rpInsBtn').classList.toggle('on', show); if (show) { placePanel(); loadIssues(); } }
 async function loadIssues() { const j = await fetch(`/api/issues?floor=${encodeURIComponent(R.floor)}`).then(r => r.json()); issues = j.items; renderPanel(); }
 const stateHere = it => (it.perRun.find(p => p.run === R.id) || {}).state;
 function renderPanel() {
   const list = $('rpList'); list.innerHTML = '';
-  const vis = issues.filter(it => stateHere(it)).filter(it => { const s = stateHere(it); return pfilter === 'all' || (pfilter === 'open' ? s !== 'closed' && !(it.closed && it.closed.run === R.id) : s === 'not checked'); }).sort((a, b) => a.num - b.num);
+  const left=pending().length; $('rpProgress').textContent=left ? left+' unchecked' : 'All checked'; $('rpNext').disabled=!left;
+  const vis = issues.filter(it => stateHere(it)).filter(it => { const s = stateHere(it); return pfilter === 'all' || (pfilter === 'open' ? s !== 'closed' && !(it.closed && it.closed.run === R.id) : s === 'not checked' && it.closed?.run!==R.id); }).sort((a, b) => (pfilter==='todo' ? b.severity-a.severity:0) || a.num - b.num);
   if (!vis.length) list.append(mk('div', 'dim', pfilter === 'todo' ? 'Nothing left to check in this run.' : 'No issues on this floor as of this run.'));
   for (const it of vis) {
     const s = stateHere(it), el = mk('div', 'rp-it'), h = mk('div', 'h');
     h.append(mk('b', '', '#' + it.num), mk('span', '', it.category), mk('span', 'chip ' + (STATE_CLS[s] || ''), STATE_LBL[s] || s));
     if (it.closed) h.append(mk('span', 'chip closed', it.closed.run === R.id ? 'closed here' : 'closed'));
-    h.title = 'Show it in this run'; h.onclick = () => { location.hash = ''; location.hash = 'note=' + it.num; };
+    el.classList.toggle('reviewing',cursor===it.id);
+    h.title = 'Show it in this run'; h.tabIndex=0; h.setAttribute('role','button');
+    h.onclick=()=>inspect(it); h.onkeydown=e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault();inspect(it); } };
     const cCnt = (it.comments || []).length;
     el.append(h, mk('div', 'txt', `${it.notes || ''}${it.firstRun !== R.id ? ` · since ${it.firstLabel}` : ''}${cCnt ? ` · ${cCnt} comment${cCnt === 1 ? '' : 's'}` : ''}`));
     const acts = mk('div', 'acts');
@@ -191,9 +231,10 @@ function drawStops(ctx) {   // the route's stops on the viewer's floor plan
 }
 async function start() {
   S = await fetch('/api/site').then(r => r.json()); R = S.runs.find(r => r.id === RUN); if (!R) return;
-  floorRuns = S.runs.filter(r => r.floor === R.floor);
+  floorRuns = S.runs.filter(r => r.floor === R.floor && r.alignment===R.alignment);
   document.title = `${R.label} · ${S.floors.find(f => f.id === R.floor).name} - ${S.name}`;
   renderBar(); V.drawMap();
+  if (new URLSearchParams(location.search).get('inspect') === '1') togglePanel(true);
   if (V.pv.readyState >= 1) arrive(); else V.pv.addEventListener('loadedmetadata', arrive, { once: true });
 }
 window.__runPanel = { get site() { return S; }, get run() { return R; }, togglePanel, goRun, compareHere, loadIssues };

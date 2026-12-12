@@ -42,7 +42,7 @@ export function runStart(sess, dir) {
   if (sess.start) return String(sess.start).slice(0, 19);
   const names = [sess.inputs && sess.inputs.insv, ...(existsSync(join(dir, 'x5')) ? readdirSync(join(dir, 'x5')) : [])].filter(Boolean);
   for (const n of names) { const m = /(?:VID|LRV)_(\d{4})(\d\d)(\d\d)_(\d\d)(\d\d)(\d\d)/.exec(basename(String(n))); if (m) return `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}`; }
-  if (sess.created) { const d = new Date(sess.created); if (!isNaN(d)) { const p = v => String(v).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; } }
+  if (sess.created) { const d = new Date(sess.created); if (Number.isFinite(d.getTime())) { const p = v => String(v).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; } }
   return null;
 }
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -108,7 +108,7 @@ const mapId = (sess, T) => sess.map || (sess.inputs && sess.inputs.map ? basenam
 export const floorName = id => /^L(-?\d+)$/i.test(id) ? `Level ${id.slice(1)}` : /^G$/i.test(id) ? 'Ground floor' : id;
 
 // ---------------------------------------------------------------- build
-export function buildSite(siteId, { sessionsDir, sitesDir, log = console.log } = {}) {
+export function buildSite(siteId, { sessionsDir = undefined, sitesDir = undefined, log = console.log } = {}) {
   if(!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(siteId))throw new Error('Invalid site name.');
   const dir = join(sitesDir, siteId), old = readJson(join(dir, 'site.json'), {});
   const site = { version: 1, id: siteId, name: old.name || siteId, built: new Date().toISOString(), floors: [], runs: [], visits: [], skipped: [] };
@@ -118,7 +118,12 @@ export function buildSite(siteId, { sessionsDir, sitesDir, log = console.log } =
   for (const { id, dir: sdir, sess } of sessions) {
     const viewer = join(sdir, (sess.processed && sess.processed.viewer) || 'viewer'), T = readTour(viewer);
     if (!T) { site.skipped.push({ id, reason: 'not processed yet (no viewer/data/track.js)' }); continue; }
-    const s0 = runStart(sess, sdir), start = s0 && T.cut && T.cut.from ? addSeconds(s0, T.cut.from) : s0; if (!start) { site.skipped.push({ id, reason: 'no start time (session.json "start" or the X5 file name)' }); continue; }
+    // A processed-only copy lacks the camera filename. Its indexed start already includes the cut.
+    const receipt = readJson(join(sdir, '.inspection.json'), null);
+    const indexed = receipt && (receipt.start || old.runs?.find(r => r.id === id)?.start);
+    const s0 = indexed || runStart(sess, sdir);
+    const start = !indexed && s0 && T.cut?.from ? addSeconds(s0, T.cut.from) : s0;
+    if (!start) { site.skipped.push({ id, reason: 'no start time (session.json "start" or the X5 file name)' }); continue; }
     const map = mapId(sess, T), floor = sess.floor || map || 'main';
     runs.push({ id, dir: sdir, viewer, T, start, map, floor, route: sess.route || 'main', sess });
   }
@@ -168,7 +173,9 @@ export function buildSite(siteId, { sessionsDir, sitesDir, log = console.log } =
     else site.visits.push({ start: R.start, end: R.end, runs: [R.id] });
   }
   if (old.name) site.name = old.name;
-  writeJsonAtomic(join(dir, 'site.json'), site);
+  const removed = (old.runs || []).filter(before => !site.runs.some(run => run.id === before.id));
+  if (removed.length) throw new Error('Local runs are missing or incompatible. Restore them before refreshing: ' + removed.map(run => run.id).join(', '));
+  writeJsonAtomic(join(dir, 'site.json'), site, { backup: true });
   const imp = importNotes(dir, site, kept, log);
   log(`Site ${siteId}: ${site.runs.length} run${site.runs.length === 1 ? '' : 's'} on ${site.floors.length} floor${site.floors.length === 1 ? '' : 's'}` +
     (site.skipped.length ? `, ${site.skipped.length} skipped` : '') + (imp ? `, ${imp} note${imp === 1 ? '' : 's'} imported as issues` : ''));
@@ -356,10 +363,10 @@ export function stillSource(viewerDir, vj, T) {
 
 // ---------------------------------------------------------------- run report (printable HTML)
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const fmtDur = s => `${Math.floor(s / 60)} min ${String(Math.round(s % 60)).padStart(2, '0')} s`;
+const fmtDur = s => `${Math.floor(Math.round(s) / 60)} min ${String(Math.round(s) % 60).padStart(2, '0')} s`;
 const fmtT = s => { const m = Math.floor(s / 60); return `${m}:${(s - 60 * m).toFixed(1).padStart(4, '0')}`; };
 const SEV = ['Low', 'Minor', 'Moderate', 'High', 'Critical'];
-export function renderReport(site, doc, runId, { base = '/' } = {}) {
+export function renderReport(site, doc, runId, { base = '/', evidence = null } = {}) {
   const R = runOf(site, runId); if (!R) return null;
   const F = site.floors.find(f => f.id === R.floor), Rt = F.routes.find(x => x.id === R.route);
   const rows = doc.items.map(it => ({ it, v: issueInRun(site, it, R) })).filter(x => x.v);
@@ -375,11 +382,16 @@ export function renderReport(site, doc, runId, { base = '/' } = {}) {
     <td>${esc(it.notes || '')}${it.author ? `<div class="dim">noted by ${esc(it.author)}</div>` : ''}${cmtHtml}</td>${extra(it, v)}</tr>`;
   };
   const table = (title, list, head, extra, empty) => `<h2>${title} <span class="n">${list.length}</span></h2>` + (list.length ? `<table class="iss"><tr><th></th><th>#</th><th>Category</th><th>Note</th>${head}</tr>${list.map(x => issueRow(x, extra)).join('')}</table>` : `<p class="dim">${empty}</p>`);
+  const pending = open.filter(x => x.v.state === 'not checked').length;
+  const missing = Rt.stops.filter(s => !R.stops.some(q => q.n === s.n)).map(s => s.name || 'Stop '+s.n);
+  const checks = [missing.length ? 'Missed · '+missing.join(', ') : '', pending ? pending+' open issues still need a check' : '', R.verdict && /warn|fail/i.test(R.verdict) ? 'Review processing checks' : ''].filter(Boolean);
   const stopRows = Rt.stops.map(s => { const m = R.stops.find(q => q.n === s.n);
     return `<tr class="${m ? '' : 'miss'}"><td>${s.n}</td><td>${s.name ? esc(s.name) : '<span class="dim">not named</span>'}</td><td>${m ? 'reached' : '<b>missed</b>'}</td><td>${m ? fmtT(m.t) : ''}</td><td>${m ? (m.d * 100).toFixed(0) + ' cm' : ''}</td>
       <td>${m ? `<a href="${base}compare.html?run=${esc(R.id)}&stop=${s.n}"><img class="th" src="${base}thumb/${esc(R.id)}/${m.frame}.jpg" alt=""></a>` : ''}</td></tr>`; }).join('');
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(site.name)} · ${esc(F.name)} · ${esc(R.label)} - run report</title>
 <style>
+ .review { margin:16px 0; border-left:3px solid #ce8721; padding:8px 12px; background:#fff7e7; color:#754307; }
+ .review strong { margin-right:12px; }
  body { font: 13px/1.5 "Segoe UI", system-ui, sans-serif; color: #1b1f27; margin: 32px auto; max-width: 960px; padding: 0 24px; background: #fff; }
  .eyebrow { font-size: 12px; color: #687080; letter-spacing: .02em; } h1 { font-size: 22px; margin: 2px 0 0; font-weight: 600; line-height: 1.3; }
  .when { color: #3c4350; font-size: 14px; margin-top: 2px; }
@@ -408,13 +420,19 @@ export function renderReport(site, doc, runId, { base = '/' } = {}) {
 <div class="tile${open.some(x => x.v.state === 'not checked') ? ' warn' : ''}"><div class="k">Still open</div><div class="v">${open.length}</div></div>
 <div class="tile"><div class="k">Closed this run</div><div class="v">${closed.length}</div></div>
 </div>
+${checks.length ? `<div class="review"><strong>Follow up</strong> ${checks.map(esc).join(' &nbsp; / &nbsp; ')}</div>` : ''}
 <h2>Run</h2><table class="facts">
 <tr><td>Start - end</td><td>${esc(R.start.replace('T', ' '))} - ${esc(R.end.slice(11, 16))} (${fmtDur(R.duration)})</td></tr>
 <tr><td>Kind</td><td>${esc(R.kind)} run${prev ? `, previous run on this route ${esc(prev.label)}` : ', first run on this route'}</td></tr>
-<tr><td>Map</td><td>${esc(R.map || '?')}</td></tr>
+<tr><td>Map</td><td>${esc(R.map || evidence?.mapSource || 'Unconfirmed')}</td></tr>
+${evidence ? `<tr><td>Source</td><td>${esc(evidence.still || 'Unavailable')}${evidence.front ? ' · front camera' : ''}${evidence.rear ? ' · rear camera' : ''}${evidence.cut ? ' · clip '+Number(evidence.cut.from).toFixed(2)+'–'+Number(evidence.cut.to).toFixed(2)+' s' : ''}</td></tr>` : ''}
 <tr><td>Processing check</td><td>${R.verdict ? esc(R.verdict) : 'not recorded'}${R.report ? ` · <a href="${base}run/${esc(R.id)}/session/${esc(R.report)}">QA report</a>` : ''}</td></tr>
-<tr><td>Point cloud</td><td>From the mapping run of map ${esc(R.map || '?')}${R.kind === 'Route' ? ' (not re-scanned on this run: measurements describe the mapping day)' : ''}</td></tr>
+<tr><td>Point cloud</td><td>${evidence && !evidence.hasCloud ? 'Unavailable' : 'Mapping run · '+esc(evidence?.mapped?.slice(0,10) || R.map || 'date unknown') + (R.kind === 'Route' ? '. Measurements describe the mapping day. Changes since then may be absent.' : '')}</td></tr>
 </table>
+${evidence?.lengths?.length ? `<h2>Saved measurements <span class="n">${evidence.lengths.length}</span></h2>
+<table><tr><th>Ruler</th><th>Label</th><th>Distance</th><th>Estimated precision</th></tr>
+${evidence.lengths.map(m=>`<tr><td>#${esc(m.num)}</td><td>${esc(m.label || '—')}</td><td>${esc(m.length)} m</td><td>${m.error === null ? 'Unknown' : '±'+esc(m.error)+' cm'}</td></tr>`).join('')}</table>
+<p class="dim">Estimates exclude map error. Verify critical dimensions on site.</p>` : ''}
 <h2>Stops <span class="n">${R.stopsReached} / ${R.stopsTotal}</span></h2>
 ${Rt.stops.length ? `<table class="stops"><tr><th>Stop</th><th>Name</th><th>Status</th><th>Video time</th><th>From the stop</th><th>Still</th></tr>${stopRows}</table>` : '<p class="dim">No stops on this route yet.</p>'}
 ${table('New this run', fresh, '<th>Status</th>', it => `<td>${esc(it.status)}</td>`, 'No new issues raised in this run.')}

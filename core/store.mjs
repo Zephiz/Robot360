@@ -93,6 +93,7 @@ export async function inspect(folder, signal) {
 }
 
 export async function digest(file, signal = undefined, progress = (_n) => {}) {
+  signal?.throwIfAborted()
   const hash = createHash('sha256')
   let bytes = 0
   for await (const chunk of createReadStream(file, { highWaterMark: 1024 * 1024, signal })) {

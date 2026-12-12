@@ -54,7 +54,7 @@
   The strip at the bottom shows the chosen stop in every run: click a picture to show that run on the right; Shift-click for the left.<br>
   Keys: <b>Space</b> play / pause, <b>← →</b> 2 s back / on, <b>[ ]</b> stop, <b>PageUp / PageDown</b> right-hand run,
   <b>S</b> split, <b>V</b> reveal, <b>L</b> link, <b>R</b> look ahead.<br>
-  Paused at a stop, a side shows the full-size still (8K export when there is one); while playing it shows the run's video.
+  Paused at a stop, a side shows the full-size still from the original export when available; while playing it shows the run's video.
   </div>
   <p style="text-align:right;margin:10px 0 0"><button id="helpClose">Close</button></p>
 </div>
@@ -68,7 +68,7 @@ const D2R = Math.PI / 180, wrap180 = a => ((a % 360) + 540) % 360 - 180, clamp =
 let toastT = 0; const toast = t => { $('toast').textContent = t; $('toast').classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => $('toast').classList.remove('on'), 2800); };
 const fmtT = s => { s = Math.max(0, s); const m = Math.floor(s / 60); return `${m}:${String(Math.floor(s - 60 * m)).padStart(2, '0')}`; };
 const Q = new URLSearchParams(location.search);
-const NOT_HERE_M = 2.0;   // a run whose path never came this close to the other side's place "was not here"
+const NOT_HERE_M = 0.5; // Same tolerance as run switching and stop matching.
 
 // ---------------- WebGL: one canvas, two panes ----------------
 const cv = $('cv'), gl = cv.getContext('webgl2', { antialias: false });
@@ -114,10 +114,11 @@ const view = { az: 0, pitch: -5, fov: 90, mode: Q.get('mode') === 'reveal' ? 're
 const panes = [{ key: 'A' }, { key: 'B' }].map(p => ({ ...p, run: null, frame: -1, K: 0, d: null, miss: '', loading: false,
   tex: null, ready: false, src: '', stillRun: null, stillFrame: -1, stillWanted: -1,     // full-size still
   video: null, vtex: null, vRun: null, vFrame: -1, vW: 0, pendingSeek: null, hFrame: -1, rateT: 0, hist: [], away: null }));
-let S = null, floor = null, route = null, stop = null, spot = null, runsHere = [];
+let alignment, selection=0, S = null, floor = null, route = null, stop = null, spot = null, runsHere = [];
 const runById = id => S.runs.find(r => r.id === id);
 const tracks = new Map();   // run id -> { fps, frames, rows, dyaw, video }
 async function track(id) {
+  for(const key of tracks.keys()) if(tracks.size>=4 && !panes.some(p=>p.run===key))tracks.delete(key);
   if (!tracks.has(id)) tracks.set(id, fetch(`/api/track?run=${encodeURIComponent(id)}`).then(r => r.ok ? r.json() : null).catch(() => null));
   return tracks.get(id);
 }
@@ -130,20 +131,26 @@ const posAt = (t, f) => [t.rows[4 * f] / 100, t.rows[4 * f + 1] / 100];
 function matchFrame(t, x, y, near) {
   const R = t.rows, N = t.frames, pen = 0.01 / t.fps;
   const scan = (a, b, usePen) => { let best = -1, bs = Infinity, bd = Infinity; for (let i = a; i <= b; i++) { const d = Math.hypot(R[4 * i] / 100 - x, R[4 * i + 1] / 100 - y), s = d + (usePen ? pen * Math.abs(i - near) : 0); if (s < bs) { bs = s; bd = d; best = i; } } return { frame: best, d: bd }; };
-  if (near >= 0) { const w = Math.round(30 * t.fps), m = scan(Math.max(0, near - w), Math.min(N - 1, near + w), true); if (m.d <= 1.0) return m; }
+  if (near >= 0) { const w = Math.round(30 * t.fps), m = scan(Math.max(0, near - w), Math.min(N - 1, near + w), true); if (m.d <= NOT_HERE_M) return m; }
   return scan(0, N - 1, false);
 }
 
 async function init() {
   S = await fetch('/api/site').then(r => r.json());
   const B = runById(Q.get('run') || Q.get('b')) || S.runs.at(-1); if (!B) { toast('No runs in this site'); return; }
-  floor = B.floor; route = B.route;
+  alignment=B.alignment; floor = B.floor; route = B.route;
   if (Q.get('x') && Q.get('y')) { spot = { x: +Q.get('x'), y: +Q.get('y') }; view.where = 'spot'; }
   else stop = +(Q.get('stop') || (B.stops[0] || {}).n || 1);
-  runsHere = S.runs.filter(r => r.floor === floor && (spot || r.route === route));
+  runsHere = S.runs.filter(r => r.alignment === alignment && r.floor === floor && (spot || r.route === route));
   const has = r => spot ? true : r.stops.some(q => q.n === stop);
   const bIdx = runsHere.indexOf(B);
-  const A = runById(Q.get('a')) || [...runsHere.slice(0, bIdx)].reverse().find(has) || runsHere.slice(bIdx + 1).find(has) || B;
+  const A = runsHere.find(r=>r.id===Q.get('a')) || [...runsHere.slice(0, bIdx)].reverse().find(has) || runsHere.slice(bIdx + 1).find(has) || runsHere.find(r=>r!==B);
+  if(!A) {
+    $('msgA').textContent='No other visit has a matching map. Return to Site to choose another inspection.';
+    $('msgA').style.cssText='left:0;top:40%;width:100%';
+    NAV?.update({site:{href:'/'},'360':{href:'/run/'+B.id+'/'},report:{href:'/report/'+B.id}});
+    return;
+  }
   panes[0].run = A.id; panes[1].run = B.id;
   navLinks();   // 360 and Report work as soon as the two runs are known, not after every run's track and video loaded (they stayed grey)
   if (Q.get('az')) view.az = +Q.get('az'); if (Q.get('pitch')) view.pitch = +Q.get('pitch'); if (Q.get('fov')) view.fov = +Q.get('fov');
@@ -156,8 +163,6 @@ async function init() {
   if (spot) { const o = mk('option', '', `Spot x ${spot.x.toFixed(1)}, y ${spot.y.toFixed(1)}`); o.value = 'spot'; sel.prepend(o); sel.value = 'spot'; } else sel.value = stop;
   for (const p of panes) makeVideo(p);
   setLock(view.locked);
-  await Promise.all(runsHere.map(r => track(r.id)));
-  for (const r of runsHere) { const t = await track(r.id); tracks.set(r.id, t); }
   await setTarget(!Q.get('az'));
   // reopened along the route (fa / fb in the link): put each side back where it was
   if (Q.get('fa') || Q.get('fb')) {
@@ -168,13 +173,16 @@ async function init() {
   if (runsHere.length < 2) toast('Only one run on this floor so far: nothing to compare yet');
 }
 async function setTarget(lookAhead) {   // frames of every run at the current stop / spot
+  const request=++selection;
   let spotFrames = null;
   if (spot) spotFrames = (await fetch(`/api/spot?floor=${encodeURIComponent(floor)}&x=${spot.x}&y=${spot.y}`).then(r => r.json())).items;
+  if(request!==selection)return;
   for (const r of runsHere) {
     if (spot) { const s = spotFrames.find(q => q.run === r.id); r._at = s && s.frame >= 0 ? { frame: s.frame, K: s.K, d: s.dist, heading: s.heading } : null; }
     else { const q = r.stops.find(q => q.n === stop); r._at = q ? { frame: q.frame, K: q.K, d: q.d, heading: q.heading, from: q.from, to: q.to } : null; }
   }
-  for (const p of panes) await assign(p, p.run, { toStop: true });
+  await Promise.all(panes.map(p=>assign(p,p.run,{toStop:true})));
+  if(request!==selection)return;
   if (lookAhead) { const at = runById(panes[1].run)._at || runById(panes[0].run)._at; if (at) view.az = at.heading; }
   renderSheet(); updateUrl(); view.dirty = true;
 }
@@ -183,8 +191,14 @@ async function setTarget(lookAhead) {   // frames of every run at the current st
 async function assign(p, runId, { toStop = false } = {}) {
   const r = runById(runId), other = panes[1 - panes.indexOf(p)];
   const from = trk(p) && p.frame >= 0 ? posAt(trk(p), p.frame) : null;
-  p.run = runId; const t = await track(runId); tracks.set(runId, t); p._t = t;
-  if (p.run !== runId) return;
+  const token = p.assignment = Symbol();
+  p.stillRequest?.abort(); p.loading=false; p.stillWanted=-1;
+  if(p.run!==runId) { pausePane(p); p.ready=false; p.frame=-1; view.dirty=true; }
+  p.run=runId;
+  const t=await track(runId);
+  if(p.assignment!==token)return;
+  if(!t){ tracks.delete(runId); p.miss='Track unavailable. Select the run to retry.'; p.frame=-1; labels(); return; }
+  tracks.set(runId,t); p._t=t;
   pausePane(p);
   if (toStop || view.where !== 'route') {
     const at = r._at;
@@ -202,18 +216,23 @@ async function assign(p, runId, { toStop = false } = {}) {
   labels(); view.dirty = true;
 }
 async function loadStill(p, f) {
+  p.stillRequest?.abort();
+  const request=p.stillRequest=new AbortController();
   const run = p.run, r = runById(run); p.loading = true; p.stillWanted = f; labels();
   try {
-    const res = await fetch(`run/${run}/still?f=${f}`); if (!res.ok) throw new Error(await res.text());
+    const res = await fetch(`run/${run}/still?f=${f}`,{signal:request.signal}); if (!res.ok) throw new Error(await res.text());
     const blob = await res.blob(); let bmp = await createImageBitmap(blob, { imageOrientation: 'none', premultiplyAlpha: 'none' });
     if (bmp.width > maxTex) { bmp.close(); bmp = await createImageBitmap(blob, { imageOrientation: 'none', premultiplyAlpha: 'none', resizeWidth: maxTex, resizeHeight: maxTex / 2, resizeQuality: 'high' }); }
-    if (p.run !== run || p.stillWanted !== f) { bmp.close(); return; }
+    if (request.signal.aborted || p.run !== run || p.stillWanted !== f || p.frame!==f) { bmp.close(); return; }
     if (!p.tex) p.tex = newTex(); gl.bindTexture(gl.TEXTURE_2D, p.tex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bmp);
-    p.src = r.still === '8K export' ? `8K still${bmp.width < 7680 ? ' (shown at ' + bmp.width + ' px)' : ''}` : `video still, ${bmp.width} px`;
+    p.src = r.hasMaster ? `${r.still} · ${bmp.width} px` : `video still, ${bmp.width} px`;
     p.stillRun = run; p.stillFrame = f; p.ready = true; bmp.close();
-  } catch (e) { if (p.run === run) p.miss = 'Could not load this still: ' + e.message; }
-  if (p.stillWanted === f) p.loading = false; labels(); view.dirty = true;
+  } catch (e) {
+    if(!request.signal.aborted && p.run===run && p.frame===f) toast('Still unavailable. Using the video frame.');
+  } finally {
+    if(p.stillRequest===request){ p.loading=false; labels(); view.dirty=true; }
+  }
 }
 
 // ---------------- video: each side plays its own run ----------------
@@ -290,11 +309,11 @@ function tick(now) {
   });
   if (view.locked && view.where === 'route') follow(now);
   if (panes.some(playing)) view.dirty = true;
-  // a paused side away from a stop gets the full-size still after a moment when the run has an 8K export
+  // a paused side away from a stop gets the full-size still after a moment when the run has a master export
   for (const p of panes) {
     const r = p.run && runById(p.run);
     if (!r || playing(p) || p.frame < 0 || p.loading || (p.stillRun === p.run && p.stillFrame === p.frame)) { p.restT = now; continue; }
-    if (r.still === '8K export' && now - (p.restT || now) > 700 && p.stillWanted !== p.frame) loadStill(p, p.frame);
+    if (r.hasMaster && now - (p.restT || now) > 700 && p.stillWanted !== p.frame) loadStill(p, p.frame);
   }
   if (now - lastUi > 120) { lastUi = now; transport(); whereNow(); if (panes.some(playing)) labels(); }
 }
@@ -303,11 +322,16 @@ function tick(now) {
 function follow(now) {
   const L = panes[view.leader], F = panes[1 - view.leader], tl = trk(L), tf = trk(F);
   if (!tl || !tf || L.frame < 0) return;
-  const [x, y] = posAt(tl, L.frame), m = matchFrame(tf, x, y, F.frame >= 0 ? F.frame : -1);
+  if (F.matchTrack!==tf || F.leadTrack!==tl || F.leadFrame!==L.frame) {
+    const [x,y]=posAt(tl,L.frame);
+    F.match=matchFrame(tf,x,y,F.frame);
+    F.matchTrack=tf; F.leadTrack=tl; F.leadFrame=L.frame;
+  }
+  const m=F.match;
   F.away = m.d > 0.5 ? m.d : null;
   // along the route a stop missed by this run doesn't matter any more: only whether its path came by here
   const notHere = m.d > NOT_HERE_M, msg = notHere ? `This run was not here (its path comes ${m.d.toFixed(1)} m away at the nearest)` : '';
-  if (F.miss !== msg) { F.miss = msg; labels(); }
+  if (F.miss !== msg) { F.miss = msg; view.dirty=true; labels(); }
   if (notHere) { pausePane(F); return; }
   if (playing(L)) {
     if (now - F.rateT < 100) return; F.rateT = now;
@@ -366,7 +390,7 @@ function labels() {
     const src = showStill ? p.src : p.vRun === p.run && p.video.videoWidth ? `video, ${p.video.videoWidth} px` : '';
     const far = view.where === 'route' ? (view.locked && i !== view.leader && p.away ? ` · ${p.away.toFixed(1)} m from ${panes[view.leader].key}'s place` : '') : p.d != null ? ` · ${(p.d * 100).toFixed(0)} cm from the ${spot ? 'spot' : 'stop'}` : '';
     // the label says how far from the stop; where the picture comes from (still or video, its size) is its tooltip
-    const sEl = el.querySelector('.s'), sTxt = p.loading && view.where !== 'route' ? 'loading still…' : p.miss ? '' : far.replace(/^ · /, '');
+    const sEl = el.querySelector('.s'), sTxt = p.loading && view.where !== 'route' ? 'loading still…' : p.miss ? '' : [far.replace(/^ · /, ''), showStill ? r.still : ''].filter(Boolean).join(' · ');
     if (sEl.textContent !== sTxt) sEl.textContent = sTxt;
     sEl.title = src ? `Shown: ${src}` : ''; sEl.hidden = !sTxt;
     const pos = shownPos(p, r), lk = lookOf(i);
@@ -382,7 +406,7 @@ function labels() {
   else { lb.style.left = (cv.clientWidth / 2) + 'px'; lb.style.top = '12px'; lb.style.transform = 'translateX(-50%)'; }
 }
 async function pick(p, runId) {   // a side's run picker
-  if (!runById(runId)) return;
+  if (!runsHere.some(r=>r.id===runId)) return;
   const wasPlaying = playing(p) || (view.locked && panes.some(playing));
   await assign(p, runId); renderSheet(); updateUrl(); transport();
   if (wasPlaying && view.where === 'route') { if (view.locked) playPane(panes[view.leader]); else playPane(p); }
@@ -437,7 +461,7 @@ function renderSheet() {
     const el = mk('div', 'th'), at = r._at;
     if (r.id === panes[0].run) el.classList.add('a'); if (r.id === panes[1].run) el.classList.add('b');
     el.append(mk('span', 'tag ta', 'A'), mk('span', 'tag tb', 'B'));
-    if (at) { const img = mk('img'); img.loading = 'lazy'; img.src = `thumb/${r.id}/${at.frame}.jpg`; el.append(img); } else { el.classList.add('miss'); el.append(mk('div', '', '')).style.height = '72px'; }
+    if (at) { const img = mk('img'); img.loading = 'lazy'; img.src = `thumb/${r.id}/${at.frame}.jpg`; el.append(img); } else { el.classList.add('miss'); const placeholder=mk('div'); placeholder.style.height='72px'; el.append(placeholder); }
     const l = mk('div', 'l'); l.append(mk('span', '', r.label)); if (!at) l.append(mk('span', 'dim', 'missed')); el.append(l);
     el.title = (at ? 'Click: show on the right (B). Shift-click: show on the left (A).' : (spot ? 'Never within 0.5 m of this spot' : 'Stop missed in this run')) + (view.where === 'route' ? ' It opens at the place the other side shows.' : '');
     el.onclick = ev => { if (!at && view.where !== 'route') return; pick(panes[ev.shiftKey ? 0 : 1], r.id); };
@@ -470,9 +494,9 @@ function resize() {
 // what a pane shows: the full-size still when paused on its frame, else the video frame (with that frame's heading)
 function shown(p) {
   const t = trk(p);
-  if (p.frame < 0 || (p.miss && !p.miss.startsWith('This run was not here'))) return null;
-  if (p.stillRun === p.run && p.tex && (p.stillFrame === p.frame || p.vRun !== p.run) && !playing(p)) return { tex: p.tex, K: t ? Kof(t, p.stillFrame) : p.K };
-  if (p.vRun === p.run && p.vtex && p.vFrame >= 0 && t) return { tex: p.vtex, K: Kof(t, p.vFrame) };
+  if (p.frame < 0 || p.miss) return null;
+  if (p.stillRun === p.run && p.tex && p.stillFrame === p.frame && !playing(p)) return { tex: p.tex, K: t ? Kof(t, p.stillFrame) : p.K };
+  if (p.vRun === p.run && p.vtex && p.vFrame >= 0 && t && (playing(p) || Math.abs(p.vFrame-p.frame)<=1)) return { tex: p.vtex, K: Kof(t, p.vFrame) };
   return null;
 }
 function draw() {
@@ -556,7 +580,8 @@ $('ahead').onclick = lookAhead;
 async function goStop(v) {
   if (v === 'spot' || v === 'route') return; spot = null; stop = +v; $('stopSel').value = stop;
   panes.forEach(pausePane); view.where = 'stop';
-  runsHere = S.runs.filter(r => r.floor === floor && r.route === route);
+  runsHere = S.runs.filter(r => r.alignment === alignment && r.floor === floor && r.route === route);
+  for(const p of panes)if(!runsHere.some(r=>r.id===p.run))p.run=runsHere.at(-1).id;
   await setTarget(false); transport();
 }
 $('stopSel').onchange = () => goStop($('stopSel').value);

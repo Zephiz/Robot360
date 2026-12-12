@@ -271,7 +271,12 @@ const list = mk('div', 'ms-list');
 // The accuracy note and the CloudCompare link fold into one line under the list, so they never cover measurements
 // (on a 768 px high screen the three lines of text took over most of the panel).
 const foot = mk('details', 'ms-foot'), footSum = mk('summary', '', 'About accuracy · full-detail cloud');
-panel.append(head, list, foot); document.body.append(panel);
+panel.append(head, list, foot);
+if (mapped && T.kind === 'Route') {
+  const date = mk('div', 'ms-origin', 'Cloud · ' + mapped + '  /  Mapping day');
+  date.title = 'Changes since the mapping visit may be missing. Check the surface before measuring.';
+  panel.insertBefore(date, list);
+} document.body.append(panel);
 const footBody = mk('div', 'ms-foot-body');
 footBody.append(mk('div', '', `Web cloud on a ${Math.round(GRID * 100)} cm grid: about ±${Math.round(GRID * 100)} cm per measurement, more for far clicks in the 360 view, plus the map's own error.`),
   mk('div', '', SOURCE + (INFO.from === 'the mapping run' ? ', not this run: anything built or moved since (boxes, furniture) is not in it, and a click on it lands on whatever is behind, which reads too long.' : '.')));
@@ -280,6 +285,7 @@ foot.append(footSum, footBody);
 
 // ---------------- measuring ----------------
 function start() {
+  window.__runPanel?.togglePanel(false);
   if (NT.drawing) { toast('Finish the note first'); return; }
   if (!cloudOn()) pv.pause();
   mode = { a: null }; hoverPt = null; hoverGrab = null; paintBar(); redraw();
@@ -848,22 +854,63 @@ function undo() {
 }
 
 // ---------------- storage ----------------
-function save() { try { localStorage.setItem(LS, JSON.stringify(doc)); } catch { } clearTimeout(saveTimer); saveTimer = setTimeout(flush, 300); }
-async function flush() {
-  if (storage !== 'file') return;
-  try { const r = await fetch('api/measurements', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(doc) }); if (!r.ok) throw new Error('HTTP ' + r.status); }
-  catch (e) { toast('Could not save measurements to the session folder (' + e.message + '): kept in this browser'); }
+const draftKey=LS+'.pending';
+const statusLine=mk('div','ms-origin');
+statusLine.hidden=true; panel.insertBefore(statusLine,list);
+let revision=null, writing=false, dirty=false;
+function status(text) { statusLine.textContent=text; statusLine.hidden=!text; }
+function save() {
+  dirty=true;
+  try { localStorage.setItem(LS,JSON.stringify(doc)); localStorage.setItem(draftKey,JSON.stringify({doc,revision})); } catch {}
+  status(storage==='file'?'Saving…':'Browser draft only · export CSV before leaving');
+  clearTimeout(saveTimer);
+  saveTimer=setTimeout(()=>flush(),300);
+}
+async function flush(keepalive=false) {
+  if(storage!=='file'||writing||!dirty)return;
+  dirty=false;writing=true;
+  const body=JSON.stringify(doc);
+  try {
+    const headers={'Content-Type':'application/json'};
+    if(revision)headers['If-Match']=revision;
+    const r=await fetch('api/measurements',{method:'PUT',headers,body,keepalive});
+    if(!r.ok)throw new Error(r.status===412?'Another tab saved this run':'Save failed');
+    revision=r.headers.get('ETag');
+    if(!dirty){
+      status('');
+      try { if(JSON.stringify(JSON.parse(localStorage.getItem(draftKey))?.doc)===body)localStorage.removeItem(draftKey); } catch {}
+    }
+  } catch(e) {
+    status(e.message+'. Export CSV before reloading.');
+    if(!dirty && revision) dirty=true;
+    return;
+  } finally {writing=false;}
+  if(dirty)await flush(keepalive);
 }
 async function load() {
   let local = null; try { local = JSON.parse(localStorage.getItem(LS) || 'null'); } catch { }
   try {
     const r = await fetch('api/measurements', { cache: 'no-store' }); if (!r.ok) throw new Error('HTTP ' + r.status);
     const j = await r.json(); if (!Array.isArray(j.items)) throw new Error('bad file');
+    revision=r.headers.get('ETag');
     doc = { version: 1, ...j }; storage = 'file';
+    let draft;
+    try { draft=JSON.parse(localStorage.getItem(draftKey)); } catch {}
+    if(draft?.doc && JSON.stringify(draft.doc)!==JSON.stringify(doc)){
+      status('Unsaved browser draft available. ');
+      const restore=mk('button','ms-small','Open draft');
+      restore.onclick=()=>{
+        doc=draft.doc;
+        if(revision===draft.revision)save();
+        else { storage='browser'; status('Older draft · export CSV to keep it. The saved version is unchanged.'); }
+        refreshList(); redraw();
+      };
+      statusLine.append(restore);
+    }
   } catch { storage = 'browser'; if (local && Array.isArray(local.items)) doc = local; }
-  refreshList(); if (doc.items.length) openPanel(); redraw();
+  refreshList(); if (doc.items.length || !statusLine.hidden) openPanel(); redraw();
 }
-addEventListener('pagehide', () => { if (storage === 'file' && saveTimer) { clearTimeout(saveTimer); fetch('api/measurements', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(doc), keepalive: true }).catch(() => { }); } });
+addEventListener('pagehide',()=>{ clearTimeout(saveTimer); flush(true); });
 
 window.__measure = { get doc() { return doc; }, get mode() { return mode; }, get storage() { return storage; }, get selected() { return selected; }, get dragging() { return !!drag; }, get drag() { return drag; },
   get opts() { return opts; }, setLock(v) { opts.lock = v; saveOpts(); paintBar(); }, setSnap(v) { opts.snap = !!v; saveOpts(); paintBar(); }, get hover() { return hoverPt; },

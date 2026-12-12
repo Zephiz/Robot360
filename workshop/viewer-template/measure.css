@@ -109,3 +109,5 @@ body.phone .ms-toast { max-width: calc(100vw - 24px); }
 #printSheet .ts-facts { font-size: 9pt; margin: 3px 0; }
 #printSheet .ts-blank { display: flex; gap: 10mm; font-size: 11pt; margin-top: 4mm; }
 #printSheet .ts-line { margin: 2px 0 4px; }
+
+.ms-origin { color: #ffcd90; padding: 3px 10px 5px; font: 12px/1.4 "Segoe UI",sans-serif; }

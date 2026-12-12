@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wizard · Robot360</title>
+<link rel="stylesheet" href="/site.css"><link rel="stylesheet" href="/field.css">
+<link rel="stylesheet" href="/feedback.css"><link rel="stylesheet" href="/nav.css">
+</head>
+<body class="sv-page">
+<header class="sp-top"><span id="navSlot"></span><div class="sp-title"><h1>Robot360</h1></div>
+<span class="grow"></span><span class="local-tag">This computer</span></header>
+<main class="station">
+  <div class="eyeline">Inspection wizard</div>
+  <h1 id="title">Prepare a visit</h1>
+  <div class="station-grid">
+    <section>
+      <article class="sp-card">
+        <h2>Bring in an inspection</h2>
+        <p class="hint" id="source">Checking this computer…</p>
+        <div id="sourceActions" class="buttons"></div>
+        <div id="activity" role="status" aria-live="polite"></div>
+        <div id="sourceList"></div>
+      </article>
+      <article class="sp-card"><h2>Review a local run</h2><div id="ready"></div></article>
+      <article class="sp-card"><h2>Process a staged capture</h2>
+      <div id="staged"></div></article>
+    </section>
+    <aside>
+      <article class="sp-card">
+        <h2>New capture</h2>
+        <div class="seg" id="kind"><button class="on" aria-pressed="true">Repeat route</button><button aria-pressed="false">Map a floor</button></div>
+        <ol id="steps"></ol>
+        <a class="sv-btn" href="http://127.0.0.1:8377/" rel="noreferrer" target="_blank">Open capture station ↗</a>
+        <p class="hint">Start your existing private Capture Wizard on this PC first. It handles the robot and cameras.</p>
+      </article>
+      <article class="sp-card"><h2>Working folder</h2><p id="space"></p><code id="path"></code>
+      <p class="hint">Edits stay on this PC. Copy the working folder to a secure backup with Robot360 closed.</p></article>
+    </aside>
+  </div>
+</main>
+<script src="/nav.js"></script><script src="/wizard.js"></script><script src="/feedback.js"></script>
+</body></html>

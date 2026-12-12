@@ -243,3 +243,15 @@ table.iss tr.iss-det > td { padding: 4px 0 12px; border-top: 0; }
 .chip.here { background: #4fb3ff33; color: #9fd6ff; }
 .chip.warn { background: #ffb34733; color: #ffd08a; }
 .sv-page a.sv-btn { color: var(--fg); } .sv-page a.sv-btn.pri { color: #9fd6ff; }
+
+#rpBar #rpStops { color-scheme:dark; background:#ffffff14; color:var(--fg); border:1px solid var(--line); border-radius:7px; font:12px "Segoe UI",sans-serif; height:26px; max-width:110px; }
+#rpBar #rpStops option { background:#161d26; }
+#rpPanel .hdr { display:flex; gap:6px; }
+#rpProgress { flex:1; }
+#rpNext:not(:disabled) { color:#9fd6ff; border-color:#4fb3ff70; }
+#rpList .reviewing { background:#205d8444; box-shadow:inset 2px 0 var(--acc); padding-left:7px; }
+body.inspecting #msPanel { visibility:hidden; }
+@media(max-width:740px) {
+  #rpBar #rpStops { display:none; }
+  #rpPanel { max-width:calc(100vw - 72px); }
+}

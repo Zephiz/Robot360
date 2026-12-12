@@ -73,7 +73,7 @@ if ($('cloudBtn')) $('ahead').after($('cloudBtn'));   // the point cloud is a wa
 
 item(share.menu, 'Copy link to this view', '', copyLink, 'A link that opens this run at this moment, looking this way');
 item(share.menu, 'Save picture of the view', 'S', savePicture, 'JPG of what you see, stamped with the run, time, position and direction');
-item(share.menu, 'Save full 360 frame', '', save360, 'The whole 360 picture of this moment (8K when the export is there)');
+item(share.menu, 'Save full 360 frame', '', save360, 'The whole 360 picture of this moment (from the master when available)');
 item(share.menu, 'One-page PDF of this view', '', printView, 'Picture, floor plan, notes and measurements in view: print or save as PDF');
 const linkBox = mk('div', 'tl-link hidden'), linkIn = mk('input'); linkIn.readOnly = true; linkIn.type = 'text';
 linkBox.append(mk('div', 'tl-lab', 'Link to this view'), linkIn); share.menu.append(linkBox);

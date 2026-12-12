@@ -1,12 +1,13 @@
 import { plan, stageRaw } from './core/field.mjs'
-import { SESSIONS } from './workshop/lib/paths.mjs'
+import { sourceSites, bringSite } from './core/inspections.mjs'
+import { SESSIONS, DATA_ROOT } from './workshop/lib/paths.mjs'
 import { spawn } from 'node:child_process'
 import { sample } from './core/sample.mjs'
 import { resolve, join } from 'node:path'
 import { mkdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { serve, message } from './server.mjs'
-import { lock, inspect, ingest, archive, library, verify } from './core/store.mjs'
+import { atomic, lock, inspect, ingest, archive, library, verify } from './core/store.mjs'
 
 const [action = 'serve', input] = process.argv.slice(2)
 const home = resolve(process.env.R360_HOME || join(homedir(), '.robot360'))
@@ -30,8 +31,30 @@ async function run() {
     return console.log(readPcd(input, { inspectOnly: true }).qa)
   }
   if (action === 'preview' && input) return console.log((await inspect(input)).data)
-  const close = await lock(home)
+  if (action === 'connect' && input) {
+    const root = resolve(input)
+    const sites = await sourceSites(root)
+    const site = process.argv[4] || (sites.length === 1 ? sites[0] : null)
+    if (!site || !sites.includes(site))
+      throw new Error('Choose a site after the folder. Available sites: ' + sites.join(', '))
+    let last = -1
+    const result = await bringSite(root, DATA_ROOT, site, ({ done, total }) => {
+      const percent = Math.floor((done * 100) / total)
+      if (percent >= last + 10) {
+        console.log('Copying inspections', percent + '%')
+        last = percent
+      }
+    })
+    await atomic(join(DATA_ROOT, '.connection.json'), { root, site })
+    console.log('Connected', result, DATA_ROOT)
+    return
+  }
   if (action === 'serve') {
+    await import('./workshop/site-viewer/serve.mjs')
+    return
+  }
+  const close = await lock(home)
+  if (action === 'review') {
     const inbox = resolve(process.env.R360_INBOX || SESSIONS)
     await mkdir(inbox, { recursive: true })
     if (!process.env.R360_NO_SAMPLE && !(await library(home)).captures.length) {
@@ -61,7 +84,7 @@ async function run() {
       await archive(home, input, action === 'archive')
     else
       throw new Error(
-        'Use serve, sample, plan FOLDER, stage FOLDER, cloud FILE, preview FOLDER, import FOLDER, verify ID, archive ID or restore ID.',
+        'Use serve, connect DATA_FOLDER [SITE], review, sample, plan FOLDER, stage FOLDER, cloud FILE, preview FOLDER, import FOLDER, verify ID, archive ID or restore ID.',
       )
   } finally {
     close()
