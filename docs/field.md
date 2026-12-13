@@ -2,7 +2,7 @@
 
 ## Work together
 
-On each PC, drop the same trusted team folder onto **Robot360.cmd**. Choose the folder that directly contains `sessions`, `sites` and `feedback`. If you keep the original copy in `Legacy/Robot360_Data`, leave it there for the old app. Robot360 refuses that location for team edits. Pick the local path shown by Drive for that account. For a folder with multiple indexed sites, run `node app.mjs workspace "path/to/Robot360_Data" SITE` first. The choice lives under `R360_HOME` in `workspace.json`. The launcher opens **Wizard** on every start. Check that it says **Shared workspace** before working on a team session.
+On each PC, drop the same trusted team folder onto **Robot360.cmd**. Choose the folder that directly contains `sessions`, `sites` and `feedback`. If you keep the original copy in `Legacy/Robot360_Data`, leave it there for the old app. Robot360 refuses that location for team edits. Pick the local path shown by Drive for that account. For a folder with multiple indexed sites, run `node app.mjs workspace "path/to/team-folder" SITE` first. The choice lives under `R360_HOME` in `workspace.json`. The launcher opens **Wizard** on every start. Check that it says **Shared workspace** before working on a team session.
 
 - **Route capture** and **Map a floor** use the integrated Wizard. Choose **Continue** to resume a session. Use the top bar to review a processed visit. **Visits & file checks** opens the preparation and timing tools.
 - Use **Feedback → Team feedback** to read submissions and replies from everyone in the workspace. Enter your name when submitting. Drafts and kept snips stay on the device until submitted. Reopen the list after Drive sync. Earlier local-only feedback stays in the separate local workspace.

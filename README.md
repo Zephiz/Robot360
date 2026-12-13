@@ -3,6 +3,8 @@ Automated Site Inspection Robot
 
 Review a stitched 360° walkthrough, follow the robot’s route, compare visits and leave findings where you saw them. The application runs on your computer. The team can use a shared Drive folder for sessions and feedback. This is an exploratory release. The operator controls movement with the vendor controller and starts recording explicitly.
 
+[Quick start](#open-the-inspection-workspace) · [Training example](#training-and-standalone-recordings) · [Verified behavior](PROGRESS.md) · [Roadmap](#roadmap)
+
 ## Open the inspection workspace
 
 Install Node.js 24 or 26 and FFmpeg with **ffprobe** and **libx264** on PATH. Use a current Edge or Chrome with H.264 playback. On Windows, double-click **Robot360.cmd**. From a terminal inside this folder you can also run
@@ -48,15 +50,17 @@ Start with a **copy** of a completed session. Open **Import run** for the inbox 
 
 - A processed session needs `viewer/media/pano_4k.mp4` and `viewer/data/track.js`. Keep `session.json` for site, floor, map, route and visit metadata. Imported scripts never run in the review workspace.
 - A simple run needs `pano.mp4`. Add `poses.json` for a located track. Video alone stays explicitly unlocated.
-- For X5 originals, robot bags, maps, calibration, reports, point clouds, measurement, site issues and IFC, see [Field and workshop guide](docs/field.md). Keep the existing capture tools for device operations.
+- For X5 originals, robot bags, maps, calibration, reports, point clouds, measurement, site issues and IFC, see the [field and workshop guide](docs/field.md). Wizard uses a separately installed private device adapter for recording and collection.
 
 **All runs → Archive** hides a run. Restore it from the same list. The original installation remains independent. [Migration and rollback](docs/field.md#move-safely) describes what moves, what stays and how to remove a copy.
 
 ## What to expect
 
-The standalone review library accepts upright 2:1 equirectangular H.264 MP4, 8-bit 4:2:0, constant 1–60 fps, up to 4096 pixels wide, 216,000 frames and 240 stops. Keep the full-resolution master separately. Position estimates and nearest-visit matches require field checks. This release cannot drive a robot, start an X5 or publish an inspection. It binds to IPv4 loopback. Run it only on a trusted single-user computer. Any local program with access to the account can read the library.
+**Inspection workspace.** Robot360.cmd opens Wizard on the host PC. Use **Share** in Site or 360 to enable a separate view-only Wi-Fi link for a phone. That link can show the whole site, including reports. The [sharing guide](docs/field.md#work-together) covers outside links and editing permissions. The operator keeps control of movement through the vendor controller.
 
-**Windows** is the primary operator platform. Linux CI uses the synthetic workflows. The mobile layout was checked at phone width in a desktop browser. A phone cannot connect to this loopback server. WebGL 2 enables the interactive sphere and comparison. The standalone library has a flat video fallback. Use a WebGL-capable browser for the full site viewer.
+**Standalone review library.** The `node app.mjs review` server accepts connections only from this PC. It has no device controls or phone sharing. It accepts upright 2:1 equirectangular H.264 MP4, 8-bit 4:2:0, constant 1–60 fps, up to 4096 pixels wide, 216,000 frames and 240 stops. Keep the full-resolution master separately. Use a trusted single-user computer. Any local program with access to the account can read the library.
+
+**Windows** is the primary operator platform. Linux CI uses synthetic workflows. WebGL 2 enables the interactive sphere and comparison. The standalone library has a flat video fallback. The mobile layout was checked at phone width in a desktop browser. Physical phone delivery, position accuracy and nearest-visit matches still need field checks.
 
 ## When something goes wrong
 
@@ -69,6 +73,22 @@ The standalone review library accepts upright 2:1 equirectangular H.264 MP4, 8-b
 | Damaged record | Stop the server. Preserve the run folder and restore it from a verified backup. A retry refuses to overwrite damage. |
 | No matching visit | Verify site, floor and map identifiers and shared coordinates. A gap or a nearest frame over half a metre away has no match. |
 
+## Roadmap
+
+**Next up is route timing.** We can test it on a copy of a completed visit before collecting more footage. In parallel, we can record baseline 4K playback and seek times on that same visit.
+
+These are proposed phases. [Acceptance status](PROGRESS.md) distinguishes local test results from checks that still need field equipment.
+
+| Phase | What we want to verify |
+| --- | --- |
+| 1. Route timing and evidence | Verify the first and last frames against landmarks. Keep camera views, notes, measurements and stop IDs aligned after a new cut. |
+| 2. Field workflow and recovery | Separate mapping from recording. Resume the right visit after a disconnect and make the active visit clear before an edit. |
+| 3. 4K playback and Compare | Measure floor-plan jumps, panning and linked playback. Improve the largest delay and check both pictures still show the intended moment. |
+| 4. Maps, point clouds and measurements | Keep historic findings fixed across approved map changes. Check cloud coverage, rendering cost and measurement accuracy. |
+| 5. Processing and long sessions | Profile stitching, encoding, disk and sync time. Test interrupted saves, memory growth and sustained viewing on operator hardware. |
+| 6. Sharing and reports | Check phone and outside access, link revocation and offline reports on a second device. Confirm that the report carries its evidence. |
+| 7. Recording stop trial | Replay navigation logs offline and compare proposed stop times with operator decisions. Keep manual control throughout validation. |
+
 ## Development
 
 ```sh
@@ -79,3 +99,5 @@ npm run check
 The check runs a source build, lint, type checks, unit and recovery tests, compatibility suites, browser journeys and a benchmark. Browser tests use installed Edge on Windows and Chrome on Linux. Set `BROWSER_CHANNEL` to an installed Playwright channel if needed. The main app uses Node built-ins. The optional IFC importer uses web-ifc from the lockfile.
 
 See [engineering notes and measurements](docs/engineering.md), [acceptance status](PROGRESS.md) and [source origins](NOTICE.md). To contribute, use synthetic data and a short branch. Include the command that proves the change and what an operator should see. Keep recordings, addresses, device configuration, vendor software, logs and credentials out of Git. Check both ordinary playback and recovery for changes to import or storage.
+
+When a workflow or priority changes, update the relevant instructions and roadmap here. Record what was actually tested in [acceptance status](PROGRESS.md). Keep private field observations in the team's shared handoff.
