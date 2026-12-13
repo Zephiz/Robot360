@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { atomic } from '../../core/store.mjs'
-import { DATA_CONF } from '../lib/paths.mjs'
+import { DATA_CONF, checkWorkspace } from '../lib/paths.mjs'
 import { actions, busyNow, INFLIGHT } from './operations.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -75,6 +75,7 @@ export function controller({ visits, openResult, active, shutdown, reload }) {
           .trim()
           .replace(/^"|"$/g, ''),
       )
+      checkWorkspace(folder)
       if (!body.path || !(await stat(join(folder, 'sessions'))).isDirectory())
         throw new Error('Choose the workspace containing sessions.')
       await atomic(DATA_CONF, { root: folder })

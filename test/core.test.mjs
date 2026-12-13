@@ -1,3 +1,4 @@
+import { checkWorkspace } from '../workshop/lib/paths.mjs'
 import { readBagPoses } from '../workshop/lib/bag.mjs'
 import { DatabaseSync } from 'node:sqlite'
 import { nearby } from '../web/near.js'
@@ -312,6 +313,24 @@ test('onboard odometry is read in timestamp order and rejects bad frames and rot
   )
   assert.ok(Math.abs(result.samples[0].yaw - 90) < 0.001)
   assert.equal(result.bad, 2)
+})
+
+test('the shared workspace can sit beside an original archive without writing into it', async (t) => {
+  const dir = await scratch(t)
+  const original = join(dir, 'Legacy', 'Robot360_Data')
+  await mkdir(join(original, 'sessions'), { recursive: true })
+  await mkdir(join(dir, 'sessions'))
+  assert.doesNotThrow(() => checkWorkspace(dir))
+  assert.throws(() => checkWorkspace(original), /original app/)
+  assert.throws(() => checkWorkspace(join(original, 'sessions')), /original app/)
+  const env = { ...process.env, R360_HOME: join(dir, 'home'), R360_PROJECT: '', R360_SHARED: '' }
+  const choose = (folder) =>
+    spawnSync(process.execPath, ['app.mjs', 'workspace', folder], { env, encoding: 'utf8' })
+  assert.equal(choose(dir).status, 0)
+  const refused = choose(original)
+  assert.equal(refused.status, 1)
+  assert.match(refused.stderr, /original app/)
+  assert.equal(JSON.parse(await readFile(join(env.R360_HOME, 'workspace.json'), 'utf8')).root, dir)
 })
 
 test('a paused site copy resumes, respects local edits and ignores viewer programs', async (t) => {

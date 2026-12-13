@@ -1,6 +1,6 @@
 import { plan, stageRaw } from './core/field.mjs'
 import { sourceSites, bringSite } from './core/inspections.mjs'
-import { SESSIONS, DATA_ROOT, DATA_CONF } from './workshop/lib/paths.mjs'
+import { SESSIONS, DATA_ROOT, DATA_CONF, checkWorkspace } from './workshop/lib/paths.mjs'
 import { spawn } from 'node:child_process'
 import { sample } from './core/sample.mjs'
 import { resolve, join } from 'node:path'
@@ -14,6 +14,7 @@ const home = resolve(process.env.R360_HOME || join(homedir(), '.robot360'))
 async function run() {
   if (action === 'workspace' && input) {
     const root = resolve(input)
+    checkWorkspace(root)
     if (!(await stat(join(root, 'sessions'))).isDirectory())
       throw new Error('Choose the data folder containing sessions.')
     const sites = await sourceSites(root).catch((e) => {

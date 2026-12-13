@@ -1,6 +1,14 @@
 import { join, resolve } from 'node:path'
 import { homedir } from 'node:os'
-import { existsSync, statSync, readFileSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  realpathSync,
+  statSync,
+  readFileSync,
+  mkdirSync,
+  renameSync,
+  writeFileSync,
+} from 'node:fs'
 export const HOME = resolve(process.env.R360_HOME || join(homedir(), '.robot360'))
 export const DATA_CONF = join(HOME, 'workspace.json')
 const useWorkspace =
@@ -24,6 +32,20 @@ export const DATA_ROOT = resolve(
   process.env.R360_PROJECT ||
     join(process.env.R360_HOME || join(homedir(), '.robot360'), 'workshop'),
 )
+// The previous app owns this archive. It remains a valid source for read-only imports.
+export function checkWorkspace(root) {
+  const reserved = /[\\/]legacy[\\/]robot360_data(?:[\\/]|$)/i
+  for (const dir of [
+    root,
+    ...['sessions', 'sites', 'feedback', 'maps'].map((name) => join(root, name)),
+  ]) {
+    if (reserved.test(resolve(dir)) || (existsSync(dir) && reserved.test(realpathSync(dir))))
+      throw new Error(
+        'Legacy belongs to the original app. Choose the separate team workspace containing sessions.',
+      )
+  }
+}
+checkWorkspace(DATA_ROOT)
 export const DATA_SOURCE = shared ? 'shared' : 'local'
 export const SESSIONS = join(DATA_ROOT, 'sessions')
 export function workspaceMissing() {

@@ -532,7 +532,7 @@ function dataFolderHtml() {
 }
 async function useDataRoot(i) { const r = await api('setDataRoot', { path: (ST.dataCandidates || [])[i] }); alert(r.ok ? r.out : r.error); }
 async function setDataRoot() {
-  const p = prompt('Full path of the Robot360_Data folder in Google Drive (copy it from the File Explorer address bar)', needsSetup() ? '' : ST.dataRoot || '');
+  const p = prompt('Paste the path of the team folder containing sessions, sites and feedback.', needsSetup() ? '' : ST.dataRoot || '');
   if (!p) return; const r = await api('setDataRoot', { path: p }); alert(r.ok ? r.out : r.error);
 }
 function setRun(k, v) { (S.run ||= {})[k] = typeof v === 'string' ? v.trim() : v; save(); render(); }

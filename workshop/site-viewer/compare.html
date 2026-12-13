@@ -136,6 +136,8 @@ function matchFrame(t, x, y, near) {
 }
 
 async function init() {
+  // Feedback and playback controls are available while the site request is pending.
+  for (const p of panes) makeVideo(p);
   S = await fetch('/api/site').then(r => r.json());
   const B = runById(Q.get('run') || Q.get('b')) || S.runs.at(-1); if (!B) { toast('No runs in this site'); return; }
   alignment=B.alignment; floor = B.floor; route = B.route;
@@ -161,7 +163,6 @@ async function init() {
   for (const s of Rt.stops) { const o = mk('option', '', `Stop ${s.n}${s.name ? ' · ' + s.name : ''}`); o.value = s.n; sel.append(o); }
   const along = mk('option', '', 'Along the route'); along.value = 'route'; along.hidden = true; sel.append(along);
   if (spot) { const o = mk('option', '', `Spot x ${spot.x.toFixed(1)}, y ${spot.y.toFixed(1)}`); o.value = 'spot'; sel.prepend(o); sel.value = 'spot'; } else sel.value = stop;
-  for (const p of panes) makeVideo(p);
   setLock(view.locked);
   await setTarget(!Q.get('az'));
   // reopened along the route (fa / fb in the link): put each side back where it was
@@ -606,7 +607,7 @@ addEventListener('keydown', ev => {
   else if (k === '+' || k === '=' || k === '-') { for (const L of view.b && !view.locked ? [view, view.b] : [view]) L.fov = clamp(k === '-' ? L.fov * 1.15 : L.fov / 1.15, 25, 120); view.dirty = true; }
 });
 window.__compare = { view, panes, draw, get runsHere() { return runsHere; }, setMode, setLock, goStop, assign, pick, playPane, pausePane, togglePlay, seekPane,
-  state: () => ({ where: view.where, leader: view.leader, locked: view.locked, az: view.az, stop, looks: [0, 1].map(i => { const l = lookOf(i); return { az: l.az, pitch: l.pitch, fov: l.fov }; }), panes: panes.map(p => { const t = trk(p); return { run: p.run, frame: p.frame, vFrame: p.vFrame, playing: playing(p), rate: p.video.playbackRate, miss: p.miss, pos: t && p.frame >= 0 ? posAt(t, p.frame) : null, heading: t && p.frame >= 0 ? headOf(t, p.frame) : null, still: p.stillRun === p.run && p.stillFrame === p.frame }; }) }) };
+  state: () => ({ where: view.where, leader: view.leader, locked: view.locked, az: view.az, stop, looks: [0, 1].map(i => { const l = lookOf(i); return { az: l.az, pitch: l.pitch, fov: l.fov }; }), panes: panes.map(p => { const t = trk(p); return { run: p.run, frame: p.frame, vFrame: p.vFrame, playing: playing(p), rate: p.video.playbackRate, miss: p.miss, pos: t && p.frame >= 0 ? posAt(t, p.frame) : null, heading: t && p.frame >= 0 ? headOf(t, p.frame) : null, still: p.ready && p.stillRun === p.run && p.stillFrame === p.frame }; }) }) };
 // The Robot360 bar (nav.js, ): ‹ Back · Wizard · Site · 360 · Compare · Report. 360 and Report are for the
 // side you last played or dragged, at its moment and looking the same way; Back to this page returns to these two
 // runs at this stop or spot, looking the same way.

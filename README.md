@@ -17,10 +17,10 @@ npm start
 node app.mjs serve --open
 ```
 
-**Set up a team workspace** by dropping the trusted Robot360_Data folder onto Robot360.cmd once on each computer. For multiple sites, select one by name from the terminal.
+**Set up a team workspace** by dropping the trusted folder containing `sessions`, `sites` and `feedback` onto Robot360.cmd once on each computer. Choose the new workspace, keeping `Legacy/Robot360_Data` for the original app. For multiple sites, select one by name from the terminal.
 
 ```sh
-node app.mjs workspace "path/to/Robot360_Data" SITE
+node app.mjs workspace "path/to/team-folder" SITE
 node app.mjs serve --open
 ```
 

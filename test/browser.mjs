@@ -217,7 +217,22 @@ try {
     await page.click('#rpInsBtn')
     await page.selectOption('#rpStops', '1')
     await page.waitForFunction((frame) => window.__viewer.st.frame === frame, run.stops[0].frame)
-    await page.goto(url + '/compare.html?run=Second&stop=1')
+    const siteReady = Promise.withResolvers()
+    await page.route(
+      url + '/api/site',
+      async (route) => {
+        await siteReady.promise
+        await route.continue()
+      },
+      { times: 1 },
+    )
+    try {
+      await page.goto(url + '/compare.html?run=Second&stop=1')
+      const pending = await page.evaluate(() => window.feedbackContext().compare.panes)
+      assert.ok(pending.every((p) => !p.still && p.rate === 1))
+    } finally {
+      siteReady.resolve()
+    }
     await page.waitForFunction(() => window.__compare?.state().panes.every((p) => p.still))
     await page.click('#mReveal')
     await visible('#revealBar')
