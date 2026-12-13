@@ -29,7 +29,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import os from 'node:os';
 
 import { previewFile } from './preview.mjs';
-import { feedbackApi, feedbackDir, codeVersion } from './feedback-store.mjs';
+import { feedbackApi, feedbackDir, codeVersion, APP, appHome } from './feedback-store.mjs';
 
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
@@ -59,7 +59,7 @@ const MW = VIEW.width || 7680, MH = VIEW.height || 3840, FRAME_DUR = VIEW.fps ? 
 const F0 = VIEW.masterFrame0 || 0;   // a run cut to its route: frame 0 of the viewer video is export frame F0 (lib/cut.mjs)
 const TITLE = VIEW.title || 'Hallway 360 viewer';
 // paused-frame cache, one per export: the same frame number is a different picture in another run
-const CACHE = join(os.tmpdir(), 'robot360_stills', createHash('sha1').update(`${MASTER}|${MASTER ? statSync(MASTER).size : 0}${F0 ? `|${F0}` : ''}`).digest('hex').slice(0, 12));
+const CACHE = join(appHome(), 'cache', 'stills', createHash('sha1').update(`${MASTER}|${MASTER ? statSync(MASTER).size : 0}${F0 ? `|${F0}` : ''}`).digest('hex').slice(0, 12));
 mkdirSync(CACHE, { recursive: true });
 
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css', '.json': 'application/json',
@@ -172,9 +172,11 @@ function siteServer() {
 
   return c.find(f => f && existsSync(f)) || null;
 }
-async function runningSite(site) {      // the port of a site viewer already showing this site (8370-8379), or 0
+async function runningSite(site) {      // the port of this app's site viewer already showing this site (8370-8379), or 0.
+  // Matched on app as well as site: the original app may serve a site with the same name (its ports are 8460-8479,
+  // but a copy not yet updated still uses 8370).
   for (let p = 8370; p < 8380; p++) {
-    try { const r = await fetch(`http://127.0.0.1:${p}/api/site`, { signal: AbortSignal.timeout(800) }); if (r.ok && (await r.json()).id === site) return p; } catch { }
+    try { const r = await fetch(`http://127.0.0.1:${p}/api/site`, { signal: AbortSignal.timeout(800) }); if (r.ok) { const j = await r.json(); if (j.app === APP && j.id === site) return p; } } catch { }
   }
   return 0;
 }
@@ -314,7 +316,7 @@ const server = http.createServer((req, res) => {
   }
   if (url.pathname === '/viewer/id') {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-    return res.end(JSON.stringify({ root: ROOT, title: TITLE }));
+    return res.end(JSON.stringify({ app: APP, root: ROOT, title: TITLE }));
   }
   if (url.pathname === '/site') return openSite(req, res);
   if (url.pathname === '/thumb') return thumb(req, res, Math.max(0, Number(url.searchParams.get('s')) || 0));
@@ -337,7 +339,7 @@ let port = PORT;
 server.on('error', async err => {
   if (err.code !== 'EADDRINUSE') throw err;
   const url = `http://127.0.0.1:${port}/`;
-  let same = false; try { const r = await fetch(url + 'viewer/id'); same = r.ok && (await r.json()).root === ROOT; } catch { }
+  let same = false; try { const r = await fetch(url + 'viewer/id'); if (r.ok) { const j = await r.json(); same = j.app === APP && j.root === ROOT; } } catch { }
   if (same) { console.log(`This viewer is already running at ${url} - opening it.`); openUrl(url); setTimeout(() => process.exit(0), 1500); return; }
   if (port >= PORT + 9) { console.log(`Ports ${PORT}-${port} are all in use - close another viewer and try again.`); setTimeout(() => process.exit(1), 4000); return; }
   port++; server.listen(port, HOST);   // another session's viewer has this port: use the next one

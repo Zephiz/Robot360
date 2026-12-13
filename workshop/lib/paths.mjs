@@ -32,18 +32,48 @@ export const DATA_ROOT = resolve(
   process.env.R360_PROJECT ||
     join(process.env.R360_HOME || join(homedir(), '.robot360'), 'workshop'),
 )
-// The previous app owns this archive. It remains a valid source for read-only imports.
+// The original app (repo Veridian_Robotic) owns its data folder: Sync_Workspace\Legacy\Robot360_Data today, but it
+// is a test bed whose folder may be renamed or moved. So this app refuses, whatever the exact path:
+//   - anything inside a folder named Legacy, or a folder named Robot360_Data (the original app's folder name),
+//   - a folder the original app marked as its own (LEGACY_MARK).
+// Copying out of it by hand (connect, import) stays possible; it is never a workspace.
+export const WORKSPACE_MARK = '.robot360-workspace.json'
+export const LEGACY_MARK = '.robot360-legacy.json'
+const reserved = /(?:^|[\\/])(?:legacy|robot360_data)(?:[\\/]|$)/i
 export function checkWorkspace(root) {
-  const reserved = /[\\/]legacy[\\/]robot360_data(?:[\\/]|$)/i
+  const refuse = () => {
+    throw new Error(
+      'This folder belongs to the original app. Choose the separate team workspace containing sessions.',
+    )
+  }
   for (const dir of [
     root,
     ...['sessions', 'sites', 'feedback', 'maps'].map((name) => join(root, name)),
   ]) {
-    if (reserved.test(resolve(dir)) || (existsSync(dir) && reserved.test(realpathSync(dir))))
-      throw new Error(
-        'Legacy belongs to the original app. Choose the separate team workspace containing sessions.',
-      )
+    if (reserved.test(resolve(dir)) || (existsSync(dir) && reserved.test(realpathSync(dir)))) refuse()
   }
+  if (existsSync(join(root, LEGACY_MARK))) refuse()
+}
+// Marks a shared workspace as this app's, so the original app refuses it even if its own folder goes missing.
+export function markWorkspace(root) {
+  const file = join(root, WORKSPACE_MARK)
+  if (existsSync(file)) return false
+  const tmp = file + '.' + process.pid
+  writeFileSync(
+    tmp,
+    JSON.stringify(
+      {
+        app: 'robot360',
+        repo: 'Zephiz/Robot360',
+        note: 'This folder is the Robot360 app workspace. The original app (Veridian_Robotic) must not use it.',
+        marked: new Date().toISOString(),
+      },
+      null,
+      2,
+    ),
+  )
+  renameSync(tmp, file)
+  return true
 }
 checkWorkspace(DATA_ROOT)
 export const DATA_SOURCE = shared ? 'shared' : 'local'
@@ -110,7 +140,8 @@ export const workDir = () => {
     ? { dir: resolve(process.env.R360_TEMP), source: 'env' }
     : { dir: join(shared ? HOME : DATA_ROOT, 'tmp'), source: 'local' }
 }
-export const partDir = () => join(workDir().dir, 'robot360_part')
+// r360_part, not robot360_part: the original app's Process uses robot360_part in the same temp folder.
+export const partDir = () => join(workDir().dir, 'r360_part')
 export const driveOf = (p) =>
   /^[a-z]:/i.test(p)
     ? p.slice(0, 2).toUpperCase()

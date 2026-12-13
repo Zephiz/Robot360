@@ -1,19 +1,49 @@
 import http from 'node:http';
 import os from 'node:os';
-import { spawn } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
 import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, rmSync, statSync, createWriteStream, chmodSync } from 'node:fs';
 import { join, delimiter } from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { appHome } from './feedback-store.mjs';
 
 const WIN = process.platform === 'win32';
-export const TOOL_DIR = join(process.env.LOCALAPPDATA || (WIN ? join(os.homedir(), 'AppData', 'Local') : join(os.homedir(), '.local', 'share')), 'Robot360');
+// cloudflared: R360_CLOUDFLARED, else <app home>/tools (not %LOCALAPPDATA%\Robot360: the original app downloads there),
+// else one installed on PATH or by Cloudflare's installer, else it is downloaded once into <app home>/tools from
+// Cloudflare's GitHub releases (about 55 MB). On Windows the download must carry a valid Authenticode signature from
+// Cloudflare, Inc. or it is deleted. So a new PC needs nothing set up by hand for outside sharing.
+export const TOOL_DIR = join(appHome(), 'tools');
 const EXE = WIN ? 'cloudflared.exe' : 'cloudflared';
+const ASSET = { 'win32-x64': 'cloudflared-windows-amd64.exe', 'win32-ia32': 'cloudflared-windows-386.exe', 'win32-arm64': 'cloudflared-windows-amd64.exe',
+  'linux-x64': 'cloudflared-linux-amd64', 'linux-arm64': 'cloudflared-linux-arm64' }[`${process.platform}-${process.arch}`];
+const RELEASE = n => `https://github.com/cloudflare/cloudflared/releases/latest/download/${n}`;
 const START_TIMEOUT = 60000;
 export function findCloudflared(env = process.env) {
-  if (env.ROBOT360_CLOUDFLARED) return existsSync(env.ROBOT360_CLOUDFLARED) ? env.ROBOT360_CLOUDFLARED : null;
+  if (env.R360_CLOUDFLARED) return existsSync(env.R360_CLOUDFLARED) ? env.R360_CLOUDFLARED : null;
   const c = [join(TOOL_DIR, EXE), ...String(env.PATH || '').split(delimiter).filter(Boolean).map(d => join(d, EXE)),
     ...(WIN ? [join(env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'cloudflared', EXE), join(env.ProgramFiles || 'C:\\Program Files', 'cloudflared', EXE)] : [])];
   return c.find(f => { try { return statSync(f).isFile(); } catch { return false; } }) || null;
+}
+function signedByCloudflare(file) {   // Windows: Authenticode signature valid and from Cloudflare, Inc.
+  const ps = `$s=Get-AuthenticodeSignature -LiteralPath $env:R360_FILE; "$($s.Status)|$($s.SignerCertificate.Subject)"`;
+  return new Promise(res => execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { windowsHide: true, timeout: 30000, env: { ...process.env, R360_FILE: file } },
+    (err, out) => { const [st, subj] = String(out || '').trim().split('|'); res(!err && st === 'Valid' && /O="?Cloudflare, Inc\.?"?/i.test(subj || '')); }));
+}
+export async function download(onProgress = (_got, _total) => { }) {
+  if (!ASSET) throw new Error(`No cloudflared download for ${process.platform} ${process.arch}: install cloudflared or set R360_CLOUDFLARED, then retry.`);
+  mkdirSync(TOOL_DIR, { recursive: true });
+  const to = join(TOOL_DIR, EXE), part = to + '.part';
+  const r = await fetch(RELEASE(ASSET), { redirect: 'follow', signal: AbortSignal.timeout(15 * 60000) });
+  if (!r.ok || !r.body) throw new Error(`Could not download cloudflared (HTTP ${r.status}). This PC needs the internet to share outside.`);
+  const total = Number(r.headers.get('content-length')) || 0; let got = 0;
+  const body = Readable.fromWeb(/** @type {any} */ (r.body)); body.on('data', d => { got += d.length; onProgress(got, total); });
+  try { await pipeline(body, createWriteStream(part)); } catch (e) { rmSync(part, { force: true }); throw new Error(`cloudflared download stopped: ${e.message}`); }
+  if (statSync(part).size < 10e6 || (total && statSync(part).size !== total)) { rmSync(part, { force: true }); throw new Error('cloudflared download was incomplete: try again.'); }
+  if (WIN && !(await signedByCloudflare(part))) { rmSync(part, { force: true }); throw new Error('The downloaded cloudflared.exe is not signed by Cloudflare, so it was deleted. Try again later, or install it yourself (winget install Cloudflare.cloudflared).'); }
+  if (!WIN) chmodSync(part, 0o755);
+  renameSync(part, to);
+  return to;
 }
 const esc = t => String(t).replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' })[c]);
 const loginPage = (title, next, wrong) => `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -66,7 +96,7 @@ export function makeGate({ target, password = '', title = 'Robot360', edit = fal
 // ---------------------------------------------------------------- one sharing per server process
 let S = { phase: 'off' }, child = null, gate = null, startT = undefined;
 export const outsideStatus = () => ({ phase: S.phase, url: S.url || null, error: S.error || null, password: !!S.password, edit: !!S.edit, since: S.since || null,
-  progress: S.progress || null, ...(process.env.ROBOT360_OUTSIDE_TEST ? { gatePort: S.gatePort } : {}) });
+  progress: S.progress || null, ...(process.env.R360_OUTSIDE_TEST ? { gatePort: S.gatePort } : {}) });
 
 function stopAll(phase = 'off', error = null) {
   clearTimeout(startT);
@@ -91,7 +121,7 @@ export async function startOutside({ target, password = '', edit = false, title 
   (async () => {
     try {
       let exe = findCloudflared();
-      if (!exe) throw new Error('Install cloudflared or set ROBOT360_CLOUDFLARED, then retry.');
+      if (!exe) { log('Downloading cloudflared (once, about 55 MB)...'); exe = await download((n, t) => { S.progress = t ? Math.round(n / t * 100) : null; }); }
       if (S.phase !== 'download') return;   // stopped while downloading
       S.phase = 'starting'; S.progress = null;
       gate = makeGate({ target, password, title, edit });

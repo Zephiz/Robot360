@@ -54,7 +54,7 @@ const D = mkdtempSync(join(tmpdir(), 'r360_space_'));
 try {
   process.env.R360_TEMP = D;
   const { workDir, partDir } = await import('../lib/paths.mjs');
-  check('R360_TEMP sets the temp folder', workDir().dir === D && workDir().source === 'env' && partDir() === join(D, 'robot360_part'));
+  check('R360_TEMP sets the temp folder', workDir().dir === D && workDir().source === 'env' && partDir() === join(D, 'r360_part'));
 } finally { delete process.env.R360_TEMP; rmSync(D, { recursive: true, force: true }); }
 
 const bad = results.filter(x => !x).length;

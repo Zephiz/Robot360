@@ -27,7 +27,7 @@ import os from 'node:os';
 import { SESSIONS, SITES, DATA_ROOT, selectedSite, shared, workspaceMissing } from '../lib/paths.mjs';
 
 import { previewFile } from '../viewer-template/preview.mjs';
-import { feedbackApi, feedbackDir, codeVersion } from '../viewer-template/feedback-store.mjs';
+import { feedbackApi, feedbackDir, codeVersion, APP, appHome } from '../viewer-template/feedback-store.mjs';
 
 import { buildSite, listSites, loadIssues, readTour, stillSource, notesForRun, applyNotesFromRun, observe, closeIssue, reopenIssue, addComment,
   issueSummary, issueInRun, renderReport, writeJsonAtomic, nearestFrame, camAt, applyCameraHeight, SAME_SPOT_M } from '../lib/site.mjs';
@@ -35,7 +35,7 @@ import { buildSite, listSites, loadIssues, readTour, stillSource, notesForRun, a
 const HERE = dirname(fileURLToPath(import.meta.url)), TEMPLATE = join(HERE, '..', 'viewer-template');
 const arg = n => { const i = process.argv.indexOf(n), v = i > 0 ? process.argv[i + 1] : undefined; return v && !v.startsWith('--') ? v : undefined; };
 const sites = workspaceMissing() ? [] : listSites(SESSIONS, SITES);
-let SITE = arg('--site') || process.env.ROBOT360_SITE || selectedSite || connection?.site || (sites.length === 1 ? sites[0] : null);
+let SITE = arg('--site') || process.env.R360_SITE || selectedSite || connection?.site || (sites.length === 1 ? sites[0] : null);
 if (SITE && !validName(SITE)) throw new Error('Invalid site name.');
 let SDIR = SITE ? join(SITES, SITE) : SITES;
 const PORT = Number(arg('--port') || process.env.PORT || 8370);
@@ -110,7 +110,7 @@ const bodyJson = async req => JSON.parse((await readBody(req, 20e6)).toString('u
 const inside = (base, rel) => { const f = join(base, normalize(rel).replace(/^[\\/]+/, '')); return f.startsWith(base + sep) || f === base ? f : null; };
 
 // ---------------------------------------------------------------- stills (8K export if there, else the run's video)
-const CACHE = join(os.tmpdir(), 'robot360_stills', 'site_' + createHash('sha1').update(SDIR).digest('hex').slice(0, 10));
+const CACHE = join(appHome(), 'cache', 'stills', 'site_' + createHash('sha1').update(SDIR).digest('hex').slice(0, 10));
 mkdirSync(CACHE, { recursive: true });
 const jobs = new Map(); let running = 0; const queue = [];
 function extract(run, f, w, preferVideo = false) {   // -> Promise<file>; at most 2 ffmpeg at a time, the same request shared
@@ -167,7 +167,7 @@ function evidence({src,T,vj,viewer,R}) {
 }
 function siteView() {
   const doc = loadIssues(SDIR);
-  return { ...site, categories: doc.categories,
+  return { ...site, app: APP, categories: doc.categories,
     runs: site.runs.map(R => ({ ...R, stops: R.stops.map(q => ({ ...q, K: +camAt(runs.get(R.id).T, q.frame).K.toFixed(2) })), issues: issueSummary(site, doc.items, R), video: runs.get(R.id).T.video, fps: runs.get(R.id).T.fps,
       frames: runs.get(R.id).T.frames, ...evidence(runs.get(R.id)), camera: runs.get(R.id).T.camera || null })),
     floors: site.floors.map(F => ({ ...F, openIssues: doc.items.filter(it => it.floor === F.id && !it.closed).length })) };
@@ -420,7 +420,7 @@ async function runRoute(req, res, url, id, rest) {
     try { return sendFile(req, res, await extract(id, f, url.searchParams.get('w') ? Math.min(7680, +url.searchParams.get('w')) : 0), 'image/jpeg'); }
     catch (e) { if (res.headersSent || res.destroyed) return res.destroy(); res.writeHead(500); return res.end(String(e.message)); }
   }
-  if (rest === 'viewer/id') return json(res, 200, { root: SDIR, title: r.T.title });
+  if (rest === 'viewer/id') return json(res, 200, { app: APP, root: SDIR, title: r.T.title });
   if (rest === 'data/track.js') {
     res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8','Cache-Control':'no-store'});
     return res.end('window.TOUR = '+JSON.stringify(r.T)+';');
@@ -525,7 +525,7 @@ async function handle(req, res, visitor=null) {
     }
     m = /^\/thumb\/([^/]+)\/(\d+)\.jpg$/.exec(p);
     if (m && runs.has(m[1])) { try { return sendFile(req, res, await extract(m[1], Math.min(+m[2], runs.get(m[1]).T.frames - 1), 480), 'image/jpeg'); } catch (e) { if (res.headersSent || res.destroyed) return res.destroy(); res.writeHead(500); return res.end(String(e.message)); } }
-    if (p === '/viewer/id') return json(res, 200, { root: SDIR, title: site?.name || "Robot360", integrated:true });
+    if (p === '/viewer/id') return json(res, 200, { app: APP, root: SDIR, title: site?.name || "Robot360", integrated:true });
 
     if (['/feedback.js', '/feedback.css', '/nav.js', '/nav.css','/qr.js','/sharing.js','/outside-ui.js'].includes(p)) return sendFile(req, res, join(TEMPLATE, p.slice(1)));   // the Feedback button, the Robot360 bar
     const rel = p === '/' ? site?.runs.length || visitor ? 'site.html' : 'wizard.html' : p.slice(1), f = inside(HERE, rel);
@@ -544,7 +544,7 @@ let port = PORT;
 server.on('error', async err => {
   if (!('code' in err) || err.code !== 'EADDRINUSE') throw err;
   const u = `http://127.0.0.1:${port}/`;
-  let same = false; try { const r = await fetch(u + 'viewer/id', {signal:AbortSignal.timeout(1000),redirect:'error'}); if(r.ok){const info=await r.json();same=info.root===SDIR&&info.integrated===true;} } catch { }
+  let same = false; try { const r = await fetch(u + 'viewer/id', {signal:AbortSignal.timeout(1000),redirect:'error'}); if(r.ok){const info=await r.json();same=info.app===APP&&info.root===SDIR&&info.integrated===true;} } catch { }
   if (same) { console.log(`This site is already open at ${u}`); openUrl(u); setTimeout(() => process.exit(0), 1500); return; }
   if (port >= PORT + 9) { console.log(`Ports ${PORT}-${port} are all in use.`); process.exit(1); }
   port++; server.listen(port, HOST);
