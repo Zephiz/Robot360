@@ -10,6 +10,7 @@ import { findStitcher } from '../lib/stitch.mjs';
 import { sqliteSupport } from '../lib/bag.mjs';
 import net from 'node:net';
 import { startNavLog, navText, summarise as navSummary } from '../lib/navlog.mjs';
+import { robotPrintScript, parseRobotPrints, x5Copy, robotCopy, sessionCopy, sessionNeeds } from '../lib/freshguard.mjs';
 import { pathToFileURL } from 'node:url'
 const moduleFile = join(HOME, 'devices', 'index.mjs')
 const device = process.env.R360_OFFLINE !== '1' && existsSync(moduleFile) ? await import(pathToFileURL(moduleFile).href) : null
@@ -244,9 +245,21 @@ async function checkFiles(dir) {
 // session folders made today (Google Drive), the robot's path recordings named <today>_... and camera parts
 // <cam>_t<epoch today>_pNN.* (also in discarded/), and X5 clips with today's date in their name. Never maps, older runs,
 // the recorder script, code or settings. Day = this computer's local date.
+// Nothing is deleted before a verified copy exists (lib/freshguard.mjs): a card clip or robot file only when a session
+// folder that stays holds a matching copy, a session folder only while its recordings are still on the card / robot.
 const DAY = () => new Date().toLocaleDateString('en-CA');
 const ROBOT_PATH = /^\/home\/[A-Za-z0-9._-]+\/robot360_(bags|cams)(\/discarded)?\/[A-Za-z0-9._-]+$/;
-async function freshScan({ x5 = true } = {}) {
+const tilde = p => p.replace(/^\/home\/[^/]+\//, '~/');
+const allSessions = () => safeList(SESSIONS).filter(e => e.isDirectory() && !e.name.startsWith('_') && SAFE_NAME.test(e.name)).map(e => ({ name: e.name, dir: join(SESSIONS, e.name) }));
+// sizes (and MD5 with md5 true) of robot files and folders, read-only; Map keyed by the paths as given
+async function robotPrints(paths, md5) {
+  if (!paths.length) return new Map();
+  const r = await ssh('echo ' + Buffer.from(robotPrintScript(paths, { md5 })).toString('base64') + ' | base64 -d | bash', md5 ? 600000 : 60000);
+  const m = parseRobotPrints(r.out);
+  if (paths.some(p => !m.has(p))) throw new Error('the robot did not answer for every file' + (r.out ? ': ' + r.out.trim().split('\n').pop() : ''));
+  return m;
+}
+async function freshScan({ x5 = true, md5 = false } = {}) {
   const day = DAY(), d8 = day.replace(/-/g, ''), items = [], notes = [];
   for (const e of safeList(SESSIONS)) {
     if (!e.isDirectory() || e.name.startsWith('_') || !SAFE_NAME.test(e.name)) continue;
@@ -254,6 +267,8 @@ async function freshScan({ x5 = true } = {}) {
     const made = meta.created ? new Date(meta.created).toLocaleDateString('en-CA') : null;
     if (made === day || (!made && e.name.startsWith(day))) { const [n, b] = walk(dir); items.push({ id: 'session:' + e.name, where: 'Google Drive', name: e.name, size: b, detail: n + ' files' }); }
   }
+  let robot = null, card = null;
+  const sessionRobot = [...new Set(items.flatMap(i => sessionNeeds(join(SESSIONS, i.name)).robot))];
   if (await reach()) {
     const [bs, cs] = await Promise.all([actions.bagStatus(), cams.status({ cams: 'front,rear' }).catch(() => ({ running: {} }))]);
     if (bs.running || cs.running?.front || cs.running?.rear) notes.push('The robot is recording right now: stop the run first. Nothing on the robot is listed while it records.');
@@ -263,18 +278,33 @@ async function freshScan({ x5 = true } = {}) {
         const m = line.trim().match(/^(\d+) (\/\S+)$/); if (!m || !ROBOT_PATH.test(m[2])) continue;
         const name = basename(m[2]), t = name.match(/_t(\d{9,11})_p\d+/);
         if (name.startsWith(day + '_') || (t && new Date(Number(t[1]) * 1000).toLocaleDateString('en-CA') === day))
-          items.push({ id: 'robot:' + m[2], where: 'Robot', name: m[2].replace(/^\/home\/[^/]+\//, '~/'), size: Number(m[1]) * 1024 });
+          items.push({ id: 'robot:' + m[2], where: 'Robot', name: tilde(m[2]), size: Number(m[1]) * 1024 });
       }
+      try { robot = await robotPrints([...new Set([...items.filter(i => i.where === 'Robot').map(i => i.name), ...sessionRobot])], md5); }
+      catch (e) { notes.push('Robot files could not be checked against their copies (' + e.message + '): nothing on the robot will be deleted.'); robot = null; }
     }
   } else notes.push('Robot not reachable (' + NOS + '): its files are not listed. Join the robot Wi-Fi and list again.');
   if (x5) {
     const re = new RegExp('^(VID|LRV)_' + d8 + '_\\d{6}_\\d{2}_\\d{3}\\.(mp4|insv|lrv)$', 'i');
     try {
-      const r = await withX5s(async o => (await o.listAll()).filter(e => re.test(e.name || '')).map(e => ({ name: e.name, size: e.size, url: e.fileUrl })));
-      for (const e of r.out) items.push({ id: 'x5:' + e.url, where: 'X5 card', name: e.name, size: e.size });
+      const r = await withX5s(async o => (await o.listAll()).map(e => ({ name: e.name, size: e.size, url: e.fileUrl })));
+      card = new Map(r.out.map(e => [e.name, e.size]));
+      for (const e of r.out.filter(e => re.test(e.name || ''))) items.push({ id: 'x5:' + e.url, where: 'X5 card', name: e.name, size: e.size });
     } catch (e) { notes.push('X5 card not listed: ' + e.message.split('\n')[0]); }
   }
-  return { ok: true, day, items, notes, total: items.reduce((s, i) => s + i.size, 0) };
+  // where each file's verified copy is (MD5 only with md5 true: the delete; the list compares sizes)
+  const sessions = allSessions(), opt = { needMd5: md5 };
+  for (const i of items) {
+    if (i.where === 'X5 card') i.copy = x5Copy(i, sessions);
+    else if (i.where === 'Robot') i.copy = robot ? await robotCopy(robot.get(i.name), sessions, opt) : { ok: false, why: 'the robot files were not checked' };
+    else {
+      const dir = join(SESSIONS, i.name), need = sessionNeeds(dir);
+      i.sources = need.sources;
+      i.copy = await sessionCopy(dir, { card, robot, downloads: DOWNLOADS, ...opt });
+    }
+    if (i.copy.ok && i.copy.copy) i.copyIn = i.copy.copy.split('/')[0];
+  }
+  return { ok: true, day, items, notes, total: items.reduce((s, i) => s + i.size, 0), card: !!card };
 }
 
 // ---------- after-run copies and folder checks ----------
@@ -924,34 +954,51 @@ export const actions = {
     const want = new Set([].concat(ids || []));
     if (!want.size) return { ok: false, error: 'Nothing ticked.' };
     if (proc.proc) return { ok: false, error: 'Processing is running: wait for it to finish or stop it first.' };
-    const scan = await freshScan({ x5: [...want].some(i => i.startsWith('x5:')) });
+    // the X5 card is listed when a card clip is ticked, or a ticked session holds X5 originals (to check they stay on the card)
+    const needCard = [...want].some(i => i.startsWith('x5:') || (i.startsWith('session:') && SAFE_NAME.test(i.slice(8)) && sessionNeeds(join(SESSIONS, i.slice(8))).x5.length));
+    const scan = await freshScan({ x5: needCard, md5: true });
     if (scan.notes.some(n => /recording right now/.test(n))) return { ok: false, error: scan.notes.join('\n') };
-    const pick = scan.items.filter(i => want.has(i.id)), out = [];
-    for (const i of pick.filter(i => i.id.startsWith('session:'))) {
-      const dir = join(SESSIONS, i.name);
-      rmSync(dir, { recursive: true, force: true });
-      out.push((existsSync(dir) ? 'NOT deleted' : 'deleted') + ': session ' + i.name + ' (' + gb(i.size) + ')');
+    const pick = scan.items.filter(i => want.has(i.id)), out = [], kept = [];
+    // 1. device files, against the session folders that stay; 2. sessions, against the device files that stay
+    const going = new Set(pick.filter(i => i.id.startsWith('session:')).map(i => i.name));
+    const stay = allSessions().filter(s => !going.has(s.name)), devGo = new Set();
+    for (const i of pick.filter(i => !i.id.startsWith('session:'))) {
+      if (i.copy.ok && going.has(i.copyIn)) i.copy = { ok: false, why: `its copy is in session ${i.copyIn}, which is ticked too` };
+      else if (i.where === 'X5 card') i.copy = x5Copy(i, stay);
+      if (i.copy.ok) devGo.add(i.where === 'X5 card' ? 'x5:' + i.name : i.name);
+      else kept.push(`NOT deleted (no verified copy): ${i.where} ${i.name}: ${i.copy.why}`);
     }
-    const rp = pick.filter(i => i.id.startsWith('robot:')).map(i => i.id.slice(6)).filter(p => ROBOT_PATH.test(p));
+    for (const i of pick.filter(i => i.id.startsWith('session:'))) {
+      if (!i.copy.ok) { kept.push(`NOT deleted (no verified copy): session ${i.name}: ${i.copy.why}`); continue; }
+      const lost = (i.sources || []).filter(s => devGo.has(s));
+      if (lost.length) kept.push(`NOT deleted (no verified copy): session ${i.name}: its originals ${lost.map(s => s.replace(/^x5:/, '')).join(', ')} are being deleted from the ${lost.some(s => s.startsWith('x5:')) ? 'X5 card' : 'robot'}`);
+      else {
+        const dir = join(SESSIONS, i.name);
+        rmSync(dir, { recursive: true, force: true });
+        out.push((existsSync(dir) ? 'NOT deleted' : 'deleted') + ': session ' + i.name + ' (' + gb(i.size) + ')');
+      }
+    }
+    const rp = pick.filter(i => i.where === 'Robot' && devGo.has(i.name)).map(i => i.id.slice(6)).filter(p => ROBOT_PATH.test(p));
     if (rp.length) {
       const sh = device.elevate() + "; " + rp.map(p => 'SU rm -rf -- "' + p + '"; [ -e "' + p + '" ] && echo "NOT deleted: robot ' + p + '" || echo "deleted: robot ' + p + '"; ').join('');
       const r = await ssh('echo ' + Buffer.from(sh).toString('base64') + ' | base64 -d | bash', 60000);
       out.push(r.out.trim().replace(/\/home\/[^/]+\//g, '~/') || 'robot: no answer');
     }
-    const xp = pick.filter(i => i.id.startsWith('x5:'));
+    const xp = pick.filter(i => i.where === 'X5 card' && devGo.has('x5:' + i.name));
     if (xp.length) {
       try {
         const r = await withX5s(async o => {
           for (let k = 0; k < xp.length; k += 2) await o.deleteClips(xp.slice(k, k + 2).map(i => i.id.slice(3)));   // 1-4 URLs per call
           const left = new Set((await o.listAll()).map(e => e.name));
-          return xp.map(i => (left.has(i.name) ? 'NOT deleted' : 'deleted') + ': X5 ' + i.name + ' (' + gb(i.size) + ')');
+          return xp.map(i => (left.has(i.name) ? 'NOT deleted' : 'deleted') + ': X5 ' + i.name + ' (' + gb(i.size) + ', copy in ' + i.copy.copy + ')');
         });
         out.push(...r.out);
       } catch (e) { out.push('X5: NOT deleted (' + e.message.split('\n')[0] + ')'); }
     }
     const gone = want.size - pick.length;
     if (gone) out.push(gone + ' ticked item(s) were no longer there or no longer today\'s: left alone.');
-    return { ok: !out.some(l => /NOT deleted/.test(l)), out: out.join('\n'), day: scan.day };
+    out.push(...kept);
+    return { ok: !out.some(l => /NOT deleted/.test(l)), kept: kept.length, out: out.join('\n'), day: scan.day };
   },
   async checkFolders({ session }) { return folderStatus(sessionDir(session)); },
   async checkFiles({ session }) { return checkFiles(sessionDir(session)); },
