@@ -75,12 +75,13 @@ Start with a **copy** of a completed session. Open **Import run** for the inbox 
 
 ## Roadmap
 
-**Next up is route timing.** We can test it on a copy of a completed visit before collecting more footage. In parallel, we can record baseline 4K playback and seek times on that same visit.
+**Phase 0 is active.** The team is checking the migration through its own daily workflows. Work in this phase is limited to regression fixes and small improvements. Route timing starts after the team accepts the migration.
 
-These are proposed phases. [Acceptance status](PROGRESS.md) distinguishes local test results from checks that still need field equipment.
+Use the [migration review checklist](PROGRESS.md#phase-0-migration-review) to record what needs retesting. The [engineering practices from the T3 Code study](docs/engineering.md#engineering-practices) apply throughout the roadmap. Each phase still needs its own evidence.
 
 | Phase | What we want to verify |
 | --- | --- |
+| **0. Migration review · current** | Compare familiar workflows and saved evidence on both PCs. Reproduce reported differences, make small fixes and retest before sign-off. |
 | 1. Route timing and evidence | Verify the first and last frames against landmarks. Keep camera views, notes, measurements and stop IDs aligned after a new cut. |
 | 2. Field workflow and recovery | Separate mapping from recording. Resume the right visit after a disconnect and make the active visit clear before an edit. |
 | 3. 4K playback and Compare | Measure floor-plan jumps, panning and linked playback. Improve the largest delay and check both pictures still show the intended moment. |

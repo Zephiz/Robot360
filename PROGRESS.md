@@ -2,6 +2,22 @@
 
 The integrated Wizard supports field preparation and shared site review. Device connections require the private operator kit. Keep the original capture environment available until the bench checks pass.
 
+## Phase 0 migration review
+
+**Team review pending.** Use familiar visits and compare with the original workflow. Keep the original installation and archive unchanged. Use disposable copies for edits and recovery tests.
+
+- [ ] On both PCs, open Wizard, confirm the intended workspace and visits, then check shared feedback and replies after sync.
+- [ ] Follow the same visit through Site, 360, Compare and Report. Check Back, selected dates, missed stops and evidence after reopening.
+- [ ] Switch between 360 and Cloud. Check the toolbar, keyboard and pointer access to measurements, note positions and report pictures.
+- [ ] Check the daily developer controls, a missing workspace and recovery. Use approved test material for any sharing checks.
+- [ ] Retest each reported regression on the affected PC. Record open issues and the team's decision before starting Phase 1.
+
+Use **Feedback → Team feedback** for private examples. Include the revision, steps, expected and actual result, then add the retest outcome. Distinguish an intentional change, an existing issue and a migration regression.
+
+## Existing evidence
+
+The results below describe specific checks. The team records migration acceptance separately.
+
 | Area | Acceptance check | Evidence or remaining step |
 |---|---|---|
 | Ready locally | Default Site, 360, Compare, Report and preparation Wizard | Browser checks cover stop jumps, linked stills, reveal, timing, edit conflicts and offline report images. |
@@ -24,4 +40,4 @@ The integrated Wizard supports field preparation and shared site review. Device 
 | Field check | Camera recording, Drive propagation, real phone and outside delivery | Test the existing hardware kit, both synced computers and a trusted phone before field use. |
 | Outside this release | Autonomous dispatch | Operator-controlled movement only. |
 
-The next acceptance run is a **copied**, authorized raw session. Run `node app.mjs plan PATH` and follow [From raw recordings](docs/field.md#from-raw-recordings). Confirm pose alignment at two known landmarks, stop frames and the last point before any field cutover.
+**Phase 1 is on hold until migration sign-off.** When it begins, use a **copied**, authorized raw session. Run `node app.mjs plan PATH` and follow [From raw recordings](docs/field.md#from-raw-recordings). Confirm pose alignment at two known landmarks, stop frames and the last point before any field cutover.

@@ -33,7 +33,9 @@ A laptop receives completed recordings. One operator imports and checks them. A 
 
 ## Engineering practices
 
-The reference study provided failure cases. No reference application code is required.
+Our study of [T3 Code](https://github.com/pingdotgg/t3code/tree/9a9c41143fc26be65338b426ffea223089efc42a) informed how we test failures and measure cost. These practices apply in every phase. Robot360 keeps its own implementation. The checks below cover specific components. For example, a retry test for the standalone importer cannot prove that changes have reached a second computer through Drive.
+
+For Phase 0, reproduce a familiar workflow on the migrated data, check the saved result after reopening, and repeat the same steps after each fix. For later performance changes, first establish that both versions show the same evidence, then measure the operator's wait on the same workload.
 
 | Study | Decision | Check |
 |---|---|---|
@@ -41,7 +43,7 @@ The reference study provided failure cases. No reference application code is req
 | REF-03 and REF-04 | Keep unfinished work out of the library. Reconcile against the actual bytes instead of trusting a progress counter. | Cancel, restart and reuse only verified blocks. No background sender exists. |
 | REF-05 and REF-07 | Bound copies, frames, track bytes and stops. Admit one heavy job. Keep the status and cancellation paths available. | Simultaneous import and stop, range responses and the lookup benchmark. |
 | REF-06 | Abort child processes and check cancellation before the final rename. A committed operation remains successful if Stop arrives too late. | Abort during extraction, kill a copy process and retry. |
-| REF-08 | Restrict authority at the server and protocol boundaries. No movement command, tunnel or browser-controlled filesystem path. | Origin gate, path allowlist, blocked outside writes and telemetry allowlist. |
+| REF-08 | Keep capture and administration on the host. Site sharing exposes only approved viewer routes. The standalone library stays local. | Test origin checks, guest route restrictions, read-only links and the telemetry allowlist. |
 | REF-09 | Stage into a separate installation and data root, keep originals and provide archive and restore. | Independent startup, checked input bytes and restored finding state. |
 | REF-10 | Compare output before timing. Keep the paired benchmark, browser journeys and a provisional 500 ms median track budget. | `npm run check` fails on missing measurements, wrong output or a large regression. |
 | REF-11 | Keep power-loss claims open. File flushes and a local rename do not establish controller or disk behavior after power loss. | Physical storage test remains pending. |
