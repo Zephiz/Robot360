@@ -92,6 +92,7 @@ body.ly-site .ly-ctx > .ly-pill .ly-arrow { display: none; }   /* the run bar's 
 body.ly-site .ly-ctx > .ly-pill.one { padding: 4px 8px; }
 body.ly-site .ly-ctx > .ly-pill:not(.open) { align-self: stretch; align-items: center; }
 .ly-topl > * { pointer-events: auto; }
+.ly-topl > .ly-ctx { pointer-events: none; }   /* only its boxes take clicks: the open run box made this row tall and it covered the rail's 360 button (Feedback a461) */
 .ly-topl:empty { display: none; }
 .ly-sitebar { display: flex; align-items: center; gap: 8px; padding: 3px 12px 3px 3px; border-radius: 9px; border: 1px solid var(--line); background: var(--bg); backdrop-filter: blur(8px); }
 .ly-back { display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border-radius: 7px; border: 1px solid var(--line); background: rgba(255,255,255,.07); color: var(--acc); text-decoration: none; font-size: 13px; }

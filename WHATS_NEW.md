@@ -2,6 +2,9 @@
 
 ## 14 Dec 2026
 
+- Compare labels no longer say "4K export". Hover over the label to see where the picture comes from.
+- With the clock details open, the 360 button on the left works again.
+- In the Feedback box, write your note first, then choose Something is wrong, Idea or Question under it. The note and name boxes line up their text properly.
 - The Feedback icon stays centred when you tap it on a phone or tablet.
 - Floor plan and timeline hover pictures work again when sync creates a second thumbnail folder. A missing picture can come from the video, and a failed preview no longer switches off the others.
 - The 4K and 4K still badges now use the same subtle styling as Feedback.
