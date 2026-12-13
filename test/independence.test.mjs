@@ -9,8 +9,7 @@ import { join, relative } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { checkWorkspace, LEGACY_MARK, WORKSPACE_MARK } from '../workshop/lib/paths.mjs'
-import { kitOutside } from '../workshop/lib/kitcheck.mjs'
-import { findSdk, kitDir } from '../workshop/lib/setup.mjs'
+import { findSdk, x5Conf, robotConf, askpass } from '../workshop/lib/setup.mjs'
 import { keptRoot, appHome } from '../workshop/viewer-template/feedback-store.mjs'
 import { TOOL_DIR } from '../workshop/viewer-template/outside.mjs'
 
@@ -55,33 +54,19 @@ test("choosing the workspace marks it as this app's, so the original app can ref
   assert.equal(mark.app, 'robot360')
 })
 
-test('a device kit that reads the original app checkout is flagged; the kit and SDK come from the workspace Tools', async (t) => {
+test('the robot password, the X5 Wi-Fi file and the SDK come from the workspace Tools folder, not the original app', async (t) => {
   const dir = await scratch(t)
   const root = join(dir, 'Sync_Workspace')
-  const kit = kitDir(root)
-  assert.equal(kit, join(root, 'Tools', 'Robot360_DeviceKit'))
-  assert.equal(kitOutside(kit).kit, false)
-  await mkdir(kit, { recursive: true })
-  await writeFile(join(kit, 'index.mjs'), 'export const NOS = "10.0.0.1"\n')
-  await writeFile(
-    join(kit, 'x5wifi.mjs'),
-    'export const X5_CONF = "C:\\\\Users\\\\User\\\\Desktop\\\\Veridian_Robotic\\\\Robot360\\\\pipeline\\\\wizard\\\\x5.local.json";\n',
-  )
-  const bad = kitOutside(kit)
-  assert.equal(bad.kit, true)
-  assert.equal(bad.outside.length, 1)
-  assert.match(bad.outside[0].path, /Veridian_Robotic/)
-  await writeFile(
-    join(kit, 'x5wifi.mjs'),
-    "export const X5_CONF = join(dirname(fileURLToPath(import.meta.url)), 'x5.local.json');\n",
-  )
-  assert.deepEqual(kitOutside(kit).outside, [])
-
+  assert.equal(x5Conf(root), join(root, 'Tools', 'Robot360', 'x5.local.json'))
+  assert.equal(robotConf(root), join(root, 'Tools', 'Robot360', 'robot.local.json'))
+  assert.throws(() => askpass(root), /robot\.local\.json/)
+  await mkdir(join(root, 'Tools', 'Robot360'), { recursive: true })
+  await writeFile(robotConf(root), JSON.stringify({ password: "a'b&c" }))
+  assert.equal(askpass(root), "@echo a'b^&c\r\n")
   assert.equal(findSdk(root), null)
-  const exe = 'MediaSDKTest.exe'
   const bin = join(root, 'Tools', 'Insta360_SDK', 'Windows_SDK', 'MediaSDK-3.2.0', 'bin')
   await mkdir(bin, { recursive: true })
-  await writeFile(join(bin, exe), '')
+  await writeFile(join(bin, 'MediaSDKTest.exe'), '')
   assert.equal(findSdk(root), bin)
 })
 
@@ -108,6 +93,7 @@ test('no code reads the original app checkout, its temp names or its environment
     [/tmpdir\(\),\s*'robot360[-_](stills|feedback-kept|part)/, 'the original app temp folders'],
     [/['"]robot360_part['"]/, 'the original app Process temp folder'],
     [/Legacy[\\/]+Robot360_Data/i, 'the original app data folder'],
+    [/@echo '\\r/, 'the robot password (it belongs in Tools/Robot360/robot.local.json)'],
   ]
   const hits = []
   for (const f of files) {

@@ -2,7 +2,7 @@
 
 ## 14 Dec 2026
 
-- Robot360 no longer depends on the original app. It reads the device kit, the X5 Wi-Fi file and the Insta360 SDK from the workspace's Tools folder, downloads cloudflared by itself, and keeps its temp files in its own folder. Wizard's Check says what is missing on a new PC.
+- Robot360 no longer depends on the original app. The robot and X5 code is part of Robot360 again. It reads the robot password, the X5 Wi-Fi file and the Insta360 SDK from the workspace's Tools folder, downloads cloudflared by itself, and keeps its temp files in its own folder. Wizard's Check says what is missing on a new PC.
 - After you close Feedback with a menu still open, Feedback stays lit and can be pressed again.
 - Feedback can be pressed while a menu or box is open, such as Share on the site page or What's new in the wizard. The menu stays open, so it shows in your picture and is still there after you send.
 - Issue pictures on the site page come from the run when the site's copy is missing. An issue with no picture now says "no picture" instead of showing an empty box.

@@ -7,17 +7,14 @@ import { SESSIONS, DATA_ROOT, SITES, MAPS as MAPLIB, DATA_SOURCE, HOME, workDir,
 import { spacePlan } from '../lib/space.mjs';
 import { saveMap, useMap, listLibrary, acceptAlign, readFloor, floorDir } from '../lib/maplib.mjs';
 import { findStitcher } from '../lib/stitch.mjs';
-import { kitOutside } from '../lib/kitcheck.mjs';
-import { kitFile, kitDir, toolsOf } from '../lib/setup.mjs';
+import { toolsOf, x5Conf, robotConf } from '../lib/setup.mjs';
 import { sqliteSupport } from '../lib/bag.mjs';
 import net from 'node:net';
 import { startNavLog, navText, summarise as navSummary } from '../lib/navlog.mjs';
 import { robotPrintScript, parseRobotPrints, x5Copy, robotCopy, sessionCopy, sessionNeeds } from '../lib/freshguard.mjs';
-import { pathToFileURL } from 'node:url'
-// The device kit is read from the team workspace (Tools/Robot360_DeviceKit), never from this PC or the original app.
-const moduleFile = kitFile(DATA_ROOT)
-const device = process.env.R360_OFFLINE !== '1' && existsSync(moduleFile) ? await import(pathToFileURL(moduleFile).href) : null
-const unavailable = async () => {throw new Error(`No device kit: put the team's Robot360_DeviceKit folder (with x5.local.json) in ${kitDir(DATA_ROOT)} and let Drive sync, then reopen Robot360.cmd.`)}
+// Robot and X5 connections (capture/devices.mjs); R360_OFFLINE=1 switches them off (tests, review-only PCs)
+const device = process.env.R360_OFFLINE !== '1' ? await import(new URL('./devices.mjs', import.meta.url).href) : null
+const unavailable = async () => {throw new Error('Device access is off on this PC (R360_OFFLINE=1).')}
 const { NOS, withX5, wlanSsid, LOCK, ble, cams, ssh } = device || {ssh:unavailable,withX5:unavailable,wlanSsid:async()=>null,LOCK:'',ble:{op:unavailable},cams:{}}
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PIPE = resolve(HERE, '..');
@@ -1016,10 +1013,8 @@ export const actions = {
       row('Node.js (reads the robot path)', !!sq || !f.has.bag, sq === 'built-in' ? process.version : sq ? `${process.version}: works (read with --experimental-sqlite); updating is better: winget upgrade OpenJS.NodeJS.LTS` : `${process.version} is too old to read the robot's path recording: winget upgrade OpenJS.NodeJS.LTS, then reopen the wizard`, !!f.has.bag),
       row('ffmpeg and ffprobe', !!(ff && fp), ff && fp ? ff : 'not found: install ffmpeg (winget install Gyan.FFmpeg) and reopen the wizard'),
       ...spaceRows(dir, f),
-      ...(() => { const dir = kitDir(DATA_ROOT), k = kitOutside(dir); return [
-        row('Device kit (robot and X5)', k.kit, k.kit ? `from ${dir}` : `missing: put the team's Robot360_DeviceKit folder in ${dir} (Drive syncs it to every PC)`, false),
-        ...(k.kit ? [row('X5 Wi-Fi file', existsSync(join(dir, 'x5.local.json')), existsSync(join(dir, 'x5.local.json')) ? 'x5.local.json found' : `missing: put x5.local.json (X5 Wi-Fi name and password) in ${dir}`, false),
-          row('Device kit self-contained', !k.outside.length, k.outside.length ? `reads files outside its folder: ${k.outside.map(x => `${x.file} → ${x.path}`).join('; ')}. Move them into ${dir} so the original app can change without breaking this one` : 'yes', false)] : [])]; })(),
+      row('Robot password file', existsSync(robotConf(DATA_ROOT)), existsSync(robotConf(DATA_ROOT)) ? `found (${robotConf(DATA_ROOT)})` : `missing: put robot.local.json ({"password": "..."}) in ${dirname(robotConf(DATA_ROOT))} (Drive syncs it to every PC)`, false),
+      row('X5 Wi-Fi file', existsSync(x5Conf(DATA_ROOT)), existsSync(x5Conf(DATA_ROOT)) ? `found (${x5Conf(DATA_ROOT)})` : `missing: put x5.local.json (X5 Wi-Fi name and password) in ${dirname(x5Conf(DATA_ROOT))} (Drive syncs it to every PC)`, false),
       row('Code up to date', nBehind === 0, nBehind == null ? 'could not check (offline?)' : nBehind ? `${nBehind} update(s) waiting: run git pull and reopen the wizard` : 'yes', false),
       row('Insta360 SDK (stitching)', !!sdk, sdk ? `found: ${sdk}` : sdkErr || `not found: put the SDK in ${join(toolsOf(DATA_ROOT), 'Insta360_SDK')} (Drive syncs it), set INSTA360_MEDIASDK, or export in Studio.`, false),
     ];
