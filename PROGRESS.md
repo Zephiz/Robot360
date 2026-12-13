@@ -1,6 +1,6 @@
 # Acceptance status
 
-This is a local review and offline processing release. The current field capture installation remains necessary for physical operations.
+The integrated Wizard supports field preparation and shared site review. Device connections require the private operator kit. Keep the original capture environment available until the bench checks pass.
 
 | Area | Acceptance check | Evidence or remaining step |
 |---|---|---|
@@ -20,6 +20,8 @@ This is a local review and offline processing release. The current field capture
 | Partly verified | Raw X5 through stitch, camera calibration, bags and QA | Individual readers and synthetic cases exercised. Process one complete authorized run including a matched untrimmed export. Review drift, start, end, dropped frames and mount height. |
 | Field check | Freshly recorded M20 Pro and X5 session | Keep the vendor controller and existing capture workflow. Check navigation timestamps, device IDs, disconnects, recording stop acknowledgements and retrieval on the bench. |
 | Field check | Large or long runs on operator hardware | Measure a full shift, low battery, cold disk, GPU frame drops, retention and power interruption with disposable data. Keep original media. |
-| Outside this release | Live camera and robot orchestration, cloud sync, LAN links, public tunnels and autonomous dispatch | No network control surface in the review app. Retain the original environment separately. |
+| Checked in isolation | Integrated Wizard, team feedback, guest access, restart and quit | Two test servers shared a folder. Phone links used loopback, the outside transport was simulated, and update used a disposable Git remote. |
+| Field check | Camera recording, Drive propagation, real phone and outside delivery | Test the existing hardware kit, both synced computers and a trusted phone before field use. |
+| Outside this release | Autonomous dispatch | Operator-controlled movement only. |
 
 The next acceptance run is a **copied**, authorized raw session. Run `node app.mjs plan PATH` and follow [From raw recordings](docs/field.md#from-raw-recordings). Confirm pose alignment at two known landmarks, stop frames and the last point before any field cutover.

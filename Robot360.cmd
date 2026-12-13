@@ -5,10 +5,16 @@ where node >nul 2>nul || goto missing
 where ffmpeg >nul 2>nul || goto missing
 where ffprobe >nul 2>nul || goto missing
 if not "%~1"=="" (
-  node app.mjs connect "%~1"
+  node app.mjs workspace "%~1"
   if errorlevel 1 goto failed
 )
+set R360_LAUNCHER=1
 node app.mjs serve --open
+:again
+if %errorlevel%==75 (
+  node app.mjs serve
+  goto again
+)
 if errorlevel 1 goto failed
 exit /b
 :failed

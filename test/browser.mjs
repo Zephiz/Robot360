@@ -33,7 +33,7 @@ const videoReady = () =>
     () =>
       document.querySelector('video').readyState >= 2 && !document.querySelector('video').seeking,
   )
-async function advanced(file, args, run) {
+async function advanced(file, args, run, env = {}) {
   const socket = createServer().listen(0, '127.0.0.1')
   await once(socket, 'listening')
   const { port } = socket.address()
@@ -43,7 +43,14 @@ async function advanced(file, args, run) {
     process.execPath,
     [file, ...(file === 'app.mjs' ? ['serve'] : []), '--port', String(port), ...args],
     {
-      env: { ...process.env, R360_PROJECT: root, R360_HOME: home },
+      env: {
+        ...process.env,
+        R360_PROJECT: root,
+        R360_HOME: home,
+        R360_OFFLINE: '1',
+        R360_SHARE_TEST: '1',
+        ...env,
+      },
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'inherit'],
     },
@@ -206,25 +213,51 @@ try {
     await page.waitForFunction(() => window.__viewer?.pv.readyState >= 2 && window.__runPanel?.run)
     const run = await page.evaluate(() => window.__runPanel.run)
     assert.equal(run.stops.length, 1)
+    assert.equal(await page.locator('#rpStops').isVisible(), false)
+    await page.click('#rpInsBtn')
     await page.selectOption('#rpStops', '1')
     await page.waitForFunction((frame) => window.__viewer.st.frame === frame, run.stops[0].frame)
     await page.goto(url + '/compare.html?run=Second&stop=1')
     await page.waitForFunction(() => window.__compare?.state().panes.every((p) => p.still))
     await page.click('#mReveal')
     await visible('#revealBar')
-    const action = { 'X-Robot360-Action': 'open-capture' }
+    const action = { 'X-Robot360-Action': 'capture' }
     for (const headers of [action, { Origin: url }, { ...action, Origin: 'https://example.org' }]) {
-      const response = await fetch(url + '/api/capture-station', { method: 'POST', headers })
+      const response = await fetch(url + '/api/capture/quit', { method: 'POST', headers })
       assert.equal(response.status, 403)
     }
-    await page.route('**/api/capture-station', (route) => route.fulfill({ status: 404 }), {
-      times: 1,
-    })
     await page.goto(url + '/wizard.html')
-    await visible('text=This viewer is running an older version')
-    await page.getByRole('button', { name: 'Check again', exact: true }).click()
-    await page.waitForFunction(() => !document.querySelector('#captureOpen').disabled)
-    assert.match(await page.locator('#captureStatus').innerText(), /Capture Wizard/i)
+    await visible('#sName')
+    await page.getByText('Map a floor', { exact: true }).first().click()
+    await page.getByRole('heading', { name: 'Which floor?' }).waitFor()
+    await page.click('#newsPill')
+    await visible('#newsBox')
+    await page.keyboard.press('Escape')
+    await page.click('#r360nav [data-place=site]:visible')
+    await visible('#focus .on')
+    await page.click('#siteShare')
+    await page.getByText('Show QR code', { exact: true }).click()
+    const phone = await page.locator('[aria-label="Phone link"]').inputValue()
+    const guest = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    try {
+      await guest.goto(phone)
+      await guest.waitForSelector('#focus .on')
+      for (const path of [
+        '/api/feedback',
+        '/wizard.html',
+        '/api/station',
+        '/api/capture/status',
+        '/viewer/id',
+      ]) {
+        assert.equal((await guest.request.get(new URL(path, phone).href)).status(), 403)
+      }
+      assert.equal((await guest.request.post(new URL('/api/build', phone).href)).status(), 403)
+    } finally {
+      await guest.close()
+    }
+    await page.getByText('Stop phone sharing', { exact: true }).click()
+    await visible('text=Show QR code')
+    await page.goto(url + '/prepare.html')
     await page.waitForFunction(() => document.querySelectorAll('#ready .station-run').length === 2)
     await page.getByText('Check timing', { exact: true }).first().click()
     await visible('text=Aligned frame counts')
@@ -271,7 +304,28 @@ try {
     assert.equal((await fetch(url + '/report/First.html')).status, 200)
   })
   assert.deepEqual(errors, [])
-  console.log('Advanced viewer, site and run report passed')
+  const missing = join(root, 'moved')
+  await advanced(
+    'app.mjs',
+    [],
+    async (url) => {
+      await page.goto(url + '/wizard.html')
+      await page.getByRole('heading', { name: 'Shared folder unavailable' }).waitFor()
+      const write = await fetch(url + '/api/capture/newSession', {
+        method: 'POST',
+        headers: { Origin: url, 'X-Robot360-Action': 'capture' },
+        body: JSON.stringify({ name: 'Example' }),
+      })
+      assert.equal(write.status, 503)
+      await mkdir(missing)
+      await mkdir(join(missing, 'sessions'))
+      await click('Try again')
+      await visible('#sName')
+      assert.equal(await page.locator('#rootKind').textContent(), 'Shared workspace')
+    },
+    { R360_PROJECT: missing, R360_SHARED: '1' },
+  )
+  console.log('Advanced viewer, site, run report and workspace recovery passed')
 } finally {
   await browser.close()
   server.closeAllConnections()

@@ -64,13 +64,13 @@ body.ly:not(.phone-p) .ly-rail .ly-sw .ly-btn { width: 100% !important; }   /* i
 .ly-sw .ly-btn.on { font-weight: 600; }
 body.cloud-on .ly-360only, body:not(.cloud-on) .ly-cloudonly { display: none !important; }
 .ly-btn.wrap .ly-lab { white-space: normal; text-align: center; font-size: 9.5px; line-height: 1.05; max-width: 48px; }
-body.cloud-on .ly-rail .ly-btn { min-height: 42px; }
+
 #hud .cloud-row { display: none; }
 body.cloud-on #hud .cloud-row { display: block; }
 body.cloud-on #hud .cloud-free-row:empty { display: none; }
 /* the rail sits in the space above the bar; the run box is top left now; it scrolls if it must */
 body.ly .ly-rail { top: var(--railTop, 110px); transform: none; max-height: calc(100vh - var(--railTop, 110px) - var(--barH, 76px) - 2px); overflow-y: auto; scrollbar-width: none; }   /* under the top-left rows, down to the player (UI_SYSTEM.md) */
-@media (max-height: 820px) { body.cloud-on .ly-rail .ly-btn { min-height: 36px; padding-top: 3px !important; } body.cloud-on .ly-sw .ly-btn { min-height: 34px; } }
+@media (max-height: 820px) { body.ly .ly-rail .ly-btn { min-height: 36px; padding-top: 3px !important; } body.ly .ly-sw .ly-btn { min-height: 34px; } }
 /* top left (team 9 Dec): "‹ Site" back to the site, its name, Feedback; beside the rail, which reaches the top on a tablet */
 .ly-topl { position: fixed; left: calc(10px + env(safe-area-inset-left, 0px)); top: 10px; z-index: 6; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; max-width: calc(100vw - var(--planW, 0px) - 40px); }
 /* under the Robot360 bar: what you look at (the site's run bar, the run box) */

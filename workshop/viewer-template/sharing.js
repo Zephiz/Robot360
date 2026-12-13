@@ -1,0 +1,95 @@
+;(() => {
+  const api = async (action) => {
+    const response = await fetch(
+      '/api/share',
+      action
+        ? {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action }),
+          }
+        : { cache: 'no-store' },
+    )
+    if (!response.ok) throw new Error('Sharing is available on the host computer.')
+    const info = await response.json()
+    if (info.error) throw new Error(info.error)
+    return info
+  }
+  const available = async () => {
+    try {
+      return !!(await api()).outside
+    } catch {
+      return false
+    }
+  }
+  async function show(box, outside, path, layout = () => {}, action) {
+    box.replaceChildren('Checking sharing…')
+    try {
+      const state = await api(action)
+      box.replaceChildren()
+      if (outside) {
+        R360Outside.mount(box, state, { link: (origin) => origin + path(), onLayout: layout })
+        return
+      }
+      const add = (tag, text) => {
+        const node = document.createElement(tag)
+        if (text) node.textContent = text
+        box.append(node)
+        return node
+      }
+      add('strong', 'Open on a phone or tablet')
+      add(
+        'div',
+        state.lan
+          ? 'Scan on the same Wi-Fi. Anyone with the link can view this site until you stop sharing.'
+          : 'Share this site for viewing on the same Wi-Fi. The link stays active until stopped or Robot360 closes.',
+      )
+      if (state.lan) {
+        const select = state.urls.length > 1 ? add('select') : null
+        select?.setAttribute('aria-label', 'Network address')
+        for (const base of state.urls) select?.add(new Option(new URL(base).hostname, base))
+        const qr = add('div'),
+          input = add('input')
+        input.readOnly = true
+        input.setAttribute('aria-label', 'Phone link')
+        input.onclick = () => input.select()
+        const update = () => {
+          const base = new URL(select?.value || state.urls[0])
+          const url = new URL(path(), base)
+          url.searchParams.set('join', base.searchParams.get('join'))
+          input.value = url.href
+          qr.innerHTML = QR.svg(url.href)
+          layout()
+        }
+        if (select) select.onchange = update
+        update()
+      }
+      const button = add('button', state.lan ? 'Stop phone sharing' : 'Show QR code')
+      button.onclick = (ev) => {
+        ev.stopPropagation()
+        show(box, false, path, layout, state.lan ? 'stop' : 'start')
+      }
+    } catch (e) {
+      box.textContent = e.message
+    } finally {
+      layout()
+    }
+  }
+  window.R360Share = { available, show }
+  const button = document.getElementById('siteShare')
+  if (button)
+    available().then((enabled) => {
+      if (!enabled) return
+      button.hidden = false
+      const dialog = document.getElementById('shareDialog'),
+        box = dialog.querySelector('.tl-phone')
+      button.onclick = () => {
+        dialog.showModal()
+        show(box, false, () => location.pathname + location.search)
+      }
+      dialog.querySelector('[data-phone]').onclick = () =>
+        show(box, false, () => location.pathname + location.search)
+      dialog.querySelector('[data-outside]').onclick = () =>
+        show(box, true, () => location.pathname + location.search)
+    })
+})()

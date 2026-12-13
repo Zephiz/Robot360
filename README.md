@@ -1,7 +1,7 @@
 # Robot360
 Automated Site Inspection Robot
 
-Review a stitched 360° walkthrough, follow the robot’s route, compare visits and leave findings where you saw them. Everything runs on your computer. This is an exploratory release for recorded inspections. The field operator and vendor controller remain responsible for movement and recording.
+Review a stitched 360° walkthrough, follow the robot’s route, compare visits and leave findings where you saw them. The application runs on your computer. The team can use a shared Drive folder for sessions and feedback. This is an exploratory release. The operator controls movement with the vendor controller and starts recording explicitly.
 
 ## Open the inspection workspace
 
@@ -11,23 +11,27 @@ Install Node.js 24 or 26 and FFmpeg with **ffprobe** and **libx264** on PATH. Us
 npm start
 ```
 
-Leave the terminal open. The local address is normally http://127.0.0.1:8370/. Press Ctrl+C when finished. A new installation opens **Wizard**. An installation with a connected site opens **Site**.
-
-**First connection** — Drop the trusted Robot360_Data folder on Robot360.cmd, or run the commands below. Replace SITE with the folder name under sites. Omit SITE if there is only one.
+**Robot360.cmd opens Wizard** for both new and existing projects. Keep the terminal open. If you used npm, open [Wizard](http://127.0.0.1:8370/wizard.html) on the port printed in the terminal. Use **Quit** in Wizard when finished. You can also use the command below to open the browser.
 
 ```sh
-node app.mjs connect "path/to/Robot360_Data" SITE
-npm start
+node app.mjs serve --open
 ```
 
-Robot360 copies processed inspections to `~/.robot360/workshop`. Check that you have space for the playback files and exports. The original recordings and site remain separate. All edits are local. Keep a secure backup.
+**Set up a team workspace** by dropping the trusted Robot360_Data folder onto Robot360.cmd once on each computer. For multiple sites, select one by name from the terminal.
+
+```sh
+node app.mjs workspace "path/to/Robot360_Data" SITE
+node app.mjs serve --open
+```
+
+This selects the shared files directly. Edits and **Feedback → Team feedback** use that folder. Wait for Drive sync between computers. One person should edit a given visit or process a session at a time. If Drive is offline, reopen Wizard and choose **Try again** after sync. If the folder moved, use **Choose folder**, then **Quit** and reopen Robot360.cmd. The previous local copy stays available with `node app.mjs serve --local --open`. See [field setup, device requirements and sharing](docs/field.md).
 
 1. In **Site**, select an inspection time. The map, stop pictures and review count follow that visit. A missed stop can show a labelled image from another visit.
-2. Choose **Open 360**. Drag to look around, press Space to play and use **Stops** to jump. **Both** shows the front and rear cameras. **P** switches between the panorama and point cloud. **D** starts a measurement. Check the mapping date before relying on the surface.
+2. Choose **Open 360**. Drag to look around, press Space to play and open **Inspection** for optional stop jumps. **Both** shows the front and rear cameras. **P** switches between the panorama and point cloud. **D** starts a measurement. Check the mapping date before relying on the surface.
 3. **Review unchecked** opens the inspection list. Select **Next unchecked** to visit the highest severity outstanding items first. Mark what you can see. Closing an issue is a separate named action.
 4. **Compare** opens a shared stop. Select the dates, play linked or independent views, or use **Reveal**. A missing view is a coverage gap.
 5. **Report** can print to PDF or download a self-contained HTML report. It includes private photographs and comments. Review it before sharing.
-6. **Wizard** checks route endpoints, frame timing and QA. Choose **Look for new runs** to copy additional indexed inspections. **Refresh local runs** rebuilds just the local site index. See the [field guide](docs/field.md).
+6. **Wizard → Visits & file checks** includes route endpoints, frame timing and QA. **Refresh runs** on Site rebuilds the index after sync. **Share** on Site or in the panorama offers phone and outside links. Check the access you are granting before sharing a site.
 
 ## Training and standalone recordings
 

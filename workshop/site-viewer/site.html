@@ -14,9 +14,14 @@
   <span id="navSlot"></span>
   <span class="brand">Robot360</span><div class="sp-title"><h1 id="siteName">Site</h1><span class="dim" id="siteFacts"></span></div>
   <span class="grow"></span>
-  <button id="rebuild" class="sp-act" title="Look for new or re-processed runs of this site"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8M4 4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16M20 20v-4h-4"/></svg><span class="lab">Refresh local runs</span></button>
+  <button id="siteShare" hidden class="sp-act">Share</button>
+  <button id="rebuild" class="sp-act" title="Look for new or re-processed runs of this site"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8M4 4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16M20 20v-4h-4"/></svg><span class="lab">Refresh runs</span></button>
 
 </header>
+<dialog id="shareDialog"><form method="dialog"><button aria-label="Close sharing">×</button></form>
+<button data-phone>Phone or tablet</button> <button data-outside>Outside this network</button>
+<div class="tl-phone"></div></dialog>
+<script src="/qr.js"></script><script src="/outside-ui.js"></script><script src="/sharing.js"></script>
 <main class="sp-main">
   <section class="sp-floor" aria-label="Floor">
     <div class="sp-floorbar"><div class="floorTabs" id="floorTabs" role="tablist"></div><span class="dim" id="floorHint"></span></div>
@@ -139,7 +144,7 @@ async function load(rebuild) {
   $('siteName').textContent = S.name;
   $('siteFacts').textContent = `${S.runs.length} run${S.runs.length === 1 ? '' : 's'} · ${S.floors.length} floor${S.floors.length === 1 ? '' : 's'}`;
   // when the site was last built: the tooltip of "Look for new runs" (UI_SYSTEM.md: say a thing once, labels not sentences)
-  $('rebuild').title = 'Rebuild the local index. Use Wizard to copy new source runs. Last updated ' + new Date(S.built).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  $('rebuild').title = 'Rebuild the site index after new runs have finished syncing. Last updated ' + new Date(S.built).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   renderSkipped(); await selectFloor(floor,came?.run);
 }
 function renderSkipped() {

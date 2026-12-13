@@ -774,11 +774,15 @@ function refreshList() {
     top.append(mk('span', 'ms-num', '#' + m.num), mk('b', 'ms-d', fmtLen(p.d)), mk('span', 'ms-pm', plusMinus(m)));
     if (!sel && m.label) top.append(mk('span', 'ms-name', m.label));
     else top.append(mk('span', 'ms-sp'));
-    const go = mk('button', 'ms-small ms-go', 'Go'); go.title = cloudOn() ? 'Show it in the cloud' : `Jump to ${fmt(m.frame / FPS)}, looking at it`;
-    go.onclick = e => { e.stopPropagation(); jump(m); };
+    row.tabIndex = 0;
+    row.title = cloudOn() ? 'Show in the cloud' : `Jump to ${fmt(m.frame / FPS)}`;
+    row.onkeydown = e => {
+      if (e.target !== row || !['Enter', ' '].includes(e.key)) return;
+      e.preventDefault(); e.stopPropagation(); jump(m);
+    };
     const del = mk('button', 'ms-small ms-del', '×'); del.title = 'Delete (Delete key; Undo in the message, or Ctrl+Z)';
     del.onclick = e => { e.stopPropagation(); remove(m); };
-    top.append(go, del);
+    top.append(del);
     row.dataset.id = m.id; row.append(top);
     if (sel) {
       const lab = mk('input', 'ms-label'); lab.placeholder = 'Name it (e.g. door width, plant room)'; lab.value = m.label || '';

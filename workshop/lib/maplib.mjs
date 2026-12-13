@@ -82,7 +82,7 @@ function writeFloor(root, F) { writeJsonAtomic(join(floorDir(root, F.site, F.flo
 
 // ---------------------------------------------------------------- save (never overwrite)
 // src: a robot map folder (the session's robot\<map> copy). Returns status saved | same | conflict.
-export function saveMap(root, src, { site, floor, session = null, madeBy = 'wizard', note = '', use } = {}) {
+export function saveMap(root, src, { site = undefined, floor = undefined, session = null, madeBy = 'wizard', note = '', use = undefined } = {}) {
   const name = basename(src);
   if (!SAFE.test(name)) throw new Error(`Map folder name "${name}" has characters the library does not take.`);
   const chk = checkMap(src);
@@ -236,7 +236,7 @@ export function drawOverlay(fit, out, S = 2) {
 }
 
 // Fit `from` into `to` for one floor, write the overlay, record it in floor.json (not accepted yet).
-export function alignMaps(root, site, floor, { from, to } = {}) {
+export function alignMaps(root, site, floor, { from = undefined, to = undefined } = {}) {
   const fdir = floorDir(root, site, floor), F = readFloor(root, site, floor);
   const byDate = [...F.maps].sort((a, b) => String(a.robotDate).localeCompare(String(b.robotDate)));
   to ||= F.inUse || byDate.at(-1)?.name; from ||= byDate.filter(m => m.name !== to).at(-1)?.name;

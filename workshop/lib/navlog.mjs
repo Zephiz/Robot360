@@ -46,7 +46,7 @@ export function navText(s) {
   return `point ${s.point ?? '?'}, ${s.statusName}${s.error ? ` (${s.errorName})` : ''}`;
 }
 
-export async function startNavLog(file, { host = ROBOT_HOST, port, rateHz = 2, poseEvery = 1, gapS = 3 } = {}) {
+export async function startNavLog(file, { host = ROBOT_HOST, port = undefined, rateHz = 2, poseEvery = 1, gapS = 3 } = {}) {
   mkdirSync(dirname(file), { recursive: true });
   let failure;
   const write = o => { try { appendFileSync(file, JSON.stringify(o) + '\n'); } catch (e) {failure=e;c.close();} };

@@ -4,8 +4,8 @@ import { nearby } from '../web/near.js'
 import { plan, stageRaw } from '../core/field.mjs'
 import test from 'node:test'
 import { once } from 'node:events'
-import { createServer } from 'node:http'
-import { captureStation, linkCapture } from '../core/capture.mjs'
+import { makeGate } from '../workshop/viewer-template/outside.mjs'
+import { viewerRoute } from '../workshop/site-viewer/sharing.mjs'
 import assert from 'node:assert/strict'
 import { mkdtemp, writeFile, readFile, mkdir, readdir, rm, truncate, open } from 'node:fs/promises'
 import { spawnSync } from 'node:child_process'
@@ -396,51 +396,42 @@ test('cut video and motion samples share a zero-based clock and exclusive end fr
   assert.equal((await readFile(raw)).length, 51 * 64 * 32)
 })
 
-test('capture station refuses an occupied port, then starts once and reuses the linked wizard', async (t) => {
-  const dir = await scratch(t)
-  const other = createServer((req, res) => {
-    res.writeHead(200, { 'Content-Type': 'text/html' })
-    res.end('<title>Unrelated app</title>')
-  }).listen(0, '127.0.0.1')
-  await once(other, 'listening')
-  const { port } = other.address()
-  const station = captureStation({ dir, port })
-  try {
-    assert.deepEqual(await station.open(), { state: 'blocked' })
-  } finally {
-    other.close()
-    await once(other, 'close')
+test('guest links keep operator controls private even with edit access', async (t) => {
+  for (const path of [
+    '/api/capture/status',
+    '/api/capture/quit',
+    '/api/outside',
+    '/api/station',
+    '/api/feedback',
+    '/run/First/api/stops',
+    '/run/First/session/qa/report.html',
+    '/run/First/../../wizard.html',
+  ]) {
+    assert.equal(viewerRoute(path, 'GET', true), false, path)
+    assert.equal(viewerRoute(path, 'POST', true), false, path)
   }
-  assert.deepEqual(await station.open(), { state: 'manual' })
-  const wizard = join(dir, 'pipeline', 'wizard')
-  const html = '<title>Robot360 capture wizard</title><button id="quitPill">Quit</button>'
-  await mkdir(wizard, { recursive: true })
-  await writeFile(join(wizard, 'index.html'), html)
-  const script = join(wizard, 'server.mjs')
-  await writeFile(
-    script,
-    `
-    import { createServer } from 'node:http'
-    import { appendFileSync } from 'node:fs'
-    appendFileSync('starts', '1')
-    setTimeout(() => process.exit(1), 10000).unref()
-    createServer((req, res) => {
-      if (req.url === '/quit') res.once('finish', () => process.exit(0))
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
-      res.end(${JSON.stringify(html)})
-    }).listen(Number(process.argv[3]), '127.0.0.1')
-  `,
-  )
-  await linkCapture(dir, dir)
-  assert.deepEqual(await station.status(), { state: 'linked' })
-  await assert.rejects(readFile(join(dir, 'starts')), { code: 'ENOENT' })
-  const ready = { state: 'ready', url: `http://127.0.0.1:${port}/` }
-  const results = await Promise.all([station.open(), station.open()])
-  assert.deepEqual(results, [ready, ready])
-  try {
-    assert.deepEqual(await station.open(), ready)
-    assert.equal(await readFile(join(dir, 'starts'), 'utf8'), '1')
-  } finally {
-    await fetch(ready.url + 'quit').then((r) => r.text())
-  }
+  assert.equal(viewerRoute('/run/First/api/notes', 'PUT', false), false)
+  assert.equal(viewerRoute('/run/First/api/notes', 'PUT', true), true)
+  const password = randomUUID()
+  const gate = makeGate({
+    password,
+    edit: true,
+    target: (req, res, edit) => res.end(edit ? 'edit' : 'read'),
+  })
+  gate.listen(0, '127.0.0.1')
+  await once(gate, 'listening')
+  t.after(() => gate.close())
+  const url = 'http://127.0.0.1:' + gate.address().port
+  const login = await fetch(url, { headers: { accept: 'text/html' } })
+  assert.equal(login.status, 401)
+  assert.match(await login.text(), /password/i)
+  const response = await fetch(url + '/__robot360/login', {
+    method: 'POST',
+    redirect: 'manual',
+    body: new URLSearchParams({ password, next: '/run/First/' }),
+  })
+  assert.equal(response.status, 303)
+  assert.equal(response.headers.get('location'), '/run/First/')
+  const headers = { cookie: response.headers.get('set-cookie').split(';')[0] }
+  assert.equal(await fetch(url, { headers }).then((r) => r.text()), 'edit')
 })

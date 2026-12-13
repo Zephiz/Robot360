@@ -255,3 +255,5 @@ body.inspecting #msPanel { visibility:hidden; }
   #rpBar #rpStops { display:none; }
   #rpPanel { max-width:calc(100vw - 72px); }
 }
+
+#rpPanel #rpStops {display:block;width:calc(100% - 20px);margin:8px 10px;padding:6px;color:inherit;background:#242932;border:1px solid #56606d;border-radius:7px}

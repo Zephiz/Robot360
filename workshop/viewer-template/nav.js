@@ -50,7 +50,7 @@ let came = null;
 
 function mount(host, cfg) {
   cfg = Object.assign({ theme: 'dark', links: {} }, cfg || {});
-  const links = Object.assign({ wizard: cfg.page === '360' && !location.pathname.startsWith('/run/') ? null : { href: '/wizard.html', tip: 'Capture, import and review readiness' } }, cfg.links);
+  const links = Object.assign({ wizard: !LOCAL(location.hostname) || cfg.page === '360' && !location.pathname.startsWith('/run/') ? null : { href: '/wizard.html', tip: 'Capture, import and review readiness' } }, cfg.links);
   const nav = mk('div', 'r360nav ' + (cfg.theme === 'light' ? 'light' : 'dark')); nav.id = 'r360nav'; nav.setAttribute('role', 'navigation'); nav.setAttribute('aria-label', 'Robot360 pages');   // a div: pages style their own <nav>
   const back = mk('a', 'r360-back'); back.id = 'r360Back';
   const places = mk('span', 'r360-places');

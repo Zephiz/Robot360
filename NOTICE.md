@@ -2,7 +2,7 @@
 
 Robot360 is a separate project. The core review workspace, synthetic service bay, staging and verification tools and new tests were written for this successor.
 
-The workshop adapts first-party Robot360 processing, map, site, model, telemetry, measurement, viewer, feedback and test modules and the PCD checker from Zephiz’s inspection project. The rights holder authorized reuse and redistribution of the team’s own source here. The review importer follows its packed track convention and stop detection thresholds. Existing source notices are retained where applicable.
+The workshop adapts first-party Robot360 processing, map, site, model, telemetry, measurement, viewer, Wizard steps, capture operations, QR code generation, sharing, feedback and test modules and the PCD checker from Zephiz’s inspection project. The rights holder authorized reuse and redistribution of the team’s own source here. The review importer follows its packed track convention and stop detection thresholds. Existing source notices are retained where applicable.
 
 No general license grant has been selected for this repository. Public visibility does not supply a license for downstream redistribution. Contact the maintainers before reusing this code.
 

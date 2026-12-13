@@ -2,47 +2,48 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Wizard · Robot360</title>
-<link rel="stylesheet" href="/site.css"><link rel="stylesheet" href="/field.css">
-<link rel="stylesheet" href="/feedback.css"><link rel="stylesheet" href="/nav.css">
-</head>
-<body class="sv-page">
-<header class="sp-top"><span id="navSlot"></span><div class="sp-title"><h1>Robot360</h1></div>
-<span class="grow"></span><span class="local-tag">This computer</span></header>
-<main class="station">
-  <div class="eyeline">Inspection wizard</div>
-  <h1 id="title">Prepare a visit</h1>
-  <div class="station-grid">
-    <section>
-      <article class="sp-card">
-        <h2>Bring in an inspection</h2>
-        <p class="hint" id="source">Checking this computer…</p>
-        <div id="sourceActions" class="buttons"></div>
-        <div id="activity" role="status" aria-live="polite"></div>
-        <div id="sourceList"></div>
-      </article>
-      <article class="sp-card"><h2>Review a local run</h2><div id="ready"></div></article>
-      <article class="sp-card"><h2>Process a staged capture</h2>
-      <div id="staged"></div></article>
-    </section>
-    <aside>
-      <article class="sp-card">
-        <h2>New capture</h2>
-        <div class="seg" id="kind"><button class="on" aria-pressed="true">Repeat route</button><button aria-pressed="false">Map a floor</button></div>
-        <ol id="steps"></ol>
-        <button id="captureOpen" type="button" aria-describedby="captureStatus" disabled>Checking station…</button>
-        <p class="hint" id="captureStatus" role="status" aria-live="polite">Checking this computer…</p>
-        <details id="captureHelp" hidden>
-          <summary>Link your private Capture Wizard</summary>
-          <p class="hint">In a terminal in Robot360, run this command with the trusted folder containing the private Capture Wizard.cmd. Then select Check again.</p>
-          <code>node app.mjs link-capture "path/to/Robot360"</code>
-        </details>
-      </article>
-      <article class="sp-card"><h2>Working folder</h2><p id="space"></p><code id="path"></code>
-      <p class="hint">Edits stay on this PC. Copy the working folder to a secure backup with Robot360 closed.</p></article>
-    </aside>
+<link rel="stylesheet" href="feedback.css">
+<link rel="stylesheet" href="nav.css">
+<link rel="stylesheet" href="/wizard.css">
+</head><body>
+<header>
+  <div class="hdr-app">
+    <span class="brand">Robot360</span>
+    <span id="navSlot"></span>
+    <span class="sp"></span>
+    <button class="hbtn news" id="newsPill" onclick="showNews()" title="What changed in the wizard and the viewers, newest first"><span class="lab">What's new</span></button>
+    <button class="hbtn upd" id="updPill" onclick="restartWizard(this)" title="Gets the latest code (git pull) and restarts the wizard when the update is ready. Recordings on the robot and the X5 are not touched. Not while recording, collecting or stitching.">Update &amp; restart</button>
+    <button class="hbtn quit" id="quitPill" onclick="quitWizard(this)" title="Stops Robot360 on this computer. Recordings on the robot and the X5 are not touched. Not while recording, collecting or stitching.">Quit</button>
   </div>
+  <div class="hdr-task"><div class="in">
+    <span class="tabs" id="tabs" role="tablist" aria-label="What to capture"></span>
+    <span class="ctx" title="The session this wizard works on, and the site, floor and route of the run"><span class="pill" id="sessPill">no session</span><span class="pill" id="presetPill"></span></span>
+    <span class="sp"></span>
+    <span class="status" aria-label="Status">
+      <span class="pill" id="x5Pill" style="display:none;cursor:pointer" onclick="x5PillCheck(this)"></span>
+      <span class="pill" id="connPill" style="display:none" title="Checked every 5 s. Out of range is normal while the robot walks its route: everything keeps recording on the robot and the X5."></span>
+      <span class="pill" id="recPill" style="display:none"></span>
+      <span class="pill on spin" id="jobPill" style="display:none"></span>
+    </span>
+  </div></div>
+</header>
+<div id="workspace">
+  <b id="rootKind">Connecting…</b>
+  <label for="sessionList">Continue</label>
+  <select id="sessionList" aria-label="Continue a session"></select>
+  <span id="deviceHint"></span>
+  <span class="sp"></span>
+  <a href="/prepare.html">Visits &amp; file checks</a>
+</div>
+<div id="visitHint" hidden role="status"></div>
+<main>
+  <nav id="nav" aria-label="Capture steps"></nav>
+  <section class="card" id="card">Loading your workspace…</section>
 </main>
-<script src="/nav.js"></script><script src="/wizard.js"></script><script src="/feedback.js"></script>
+<script src="/nav.js"></script>
+<script src="/fixes.js"></script>
+<script src="/wizard.js"></script>
+<script src="/feedback.js"></script>
 </body></html>

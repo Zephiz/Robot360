@@ -5,10 +5,10 @@ import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
 import { bringSite, scanSite, validName } from '../../core/inspections.mjs'
 import { plan } from '../../core/field.mjs'
-import { DATA_ROOT, SESSIONS } from '../lib/paths.mjs'
+import { DATA_ROOT, SESSIONS, shared } from '../lib/paths.mjs'
 
 const config = join(DATA_ROOT, '.connection.json')
-export const connection = existsSync(config) ? JSON.parse(readFileSync(config, 'utf8')) : null
+export const connection = !shared && existsSync(config) ? JSON.parse(readFileSync(config, 'utf8')) : null
 
 // One active operation on this station. A late cancel must never hit its successor.
 export function station(site, reload) {
@@ -32,6 +32,7 @@ export function station(site, reload) {
     return {
       site,
       root: DATA_ROOT,
+      shared,
       free: disk.bavail * disk.bsize,
       source: connected ? connection.root : null,
       staged: staged(),
@@ -126,5 +127,5 @@ export function station(site, reload) {
     )
     return job
   }
-  return { status, start }
+  return { status, start, running:()=>current?.state==='running' }
 }

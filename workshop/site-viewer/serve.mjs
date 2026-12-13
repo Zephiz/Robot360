@@ -11,7 +11,8 @@
 // Videos and stills are read from each run's own session folder: nothing large is copied.
 import { command } from '../../core/media.mjs';
 import { saveStops } from './stops.mjs';
-import { captureStation } from '../../core/capture.mjs';
+import { controller } from '../capture/controller.mjs';
+import { sharing } from './sharing.mjs';
 import { station, connection } from './station.mjs';
 import { validName } from '../../core/inspections.mjs';
 import { pipeline } from 'node:stream';
@@ -23,7 +24,7 @@ import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
-import { SESSIONS, SITES, DATA_ROOT } from '../lib/paths.mjs';
+import { SESSIONS, SITES, DATA_ROOT, selectedSite, shared, workspaceMissing } from '../lib/paths.mjs';
 
 import { feedbackApi, feedbackDir, codeVersion } from '../viewer-template/feedback-store.mjs';
 
@@ -32,24 +33,28 @@ import { buildSite, listSites, loadIssues, readTour, stillSource, notesForRun, a
 
 const HERE = dirname(fileURLToPath(import.meta.url)), TEMPLATE = join(HERE, '..', 'viewer-template');
 const arg = n => { const i = process.argv.indexOf(n), v = i > 0 ? process.argv[i + 1] : undefined; return v && !v.startsWith('--') ? v : undefined; };
-const sites = listSites(SESSIONS, SITES);
-const SITE = arg('--site') || process.env.ROBOT360_SITE || connection?.site || (sites.length === 1 ? sites[0] : null);
+const sites = workspaceMissing() ? [] : listSites(SESSIONS, SITES);
+let SITE = arg('--site') || process.env.ROBOT360_SITE || selectedSite || connection?.site || (sites.length === 1 ? sites[0] : null);
 if (SITE && !validName(SITE)) throw new Error('Invalid site name.');
-const SDIR = SITE ? join(SITES, SITE) : SITES, PORT = Number(arg('--port') || process.env.PORT || 8370);
+let SDIR = SITE ? join(SITES, SITE) : SITES;
+const PORT = Number(arg('--port') || process.env.PORT || 8370);
 const HOST = '127.0.0.1';
 
 // ---------------------------------------------------------------- state
-let site = null, runs = new Map();   // run id -> { R, dir, viewer, T, src }
+let site = null, runs = new Map(), indexTime = 0;   // run id -> { R, dir, viewer, T, src }
 function load(build = true) {
   if (!SITE) return;
   const previous = site, previousRuns = runs;
   try {
-  if (build || !existsSync(join(SDIR, 'site.json'))) site = buildSite(SITE, { sessionsDir: SESSIONS, sitesDir: SITES });
+  const index=join(SDIR,'site.json');
+  if(!build && shared && !existsSync(index))return;
+  const version=existsSync(index)?statSync(index).mtimeMs:0;
+  if (build || !existsSync(index)) site = buildSite(SITE, { sessionsDir: SESSIONS, sitesDir: SITES });
   else site = JSON.parse(readFileSync(join(SDIR, 'site.json'), 'utf8'));
   runs = new Map();
   for (const R of site.runs) {
     if (!validName(R.id)) throw new Error('Invalid run id.');
-    const dir = join(SESSIONS, R.id); let sess = {}; try { sess = JSON.parse(readFileSync(join(dir, 'session.json'), 'utf8')); } catch { }
+    const dir = join(SESSIONS, R.id);
     const viewer = join(dir, 'viewer'), T = readTour(viewer);
     if (!T) throw new Error('Missing track for ' + R.id);
     let vj = {}; try { vj = JSON.parse(readFileSync(join(viewer, 'data', 'viewer.json'), 'utf8')); } catch { }
@@ -57,13 +62,14 @@ function load(build = true) {
     for (const path of [src.master, src.video]) if (path && !path.startsWith(dir + sep)) throw new Error('Expected video inside the run.');
     runs.set(R.id, { R, dir, viewer, T, vj, src });
   }
+  indexTime=version;
   } catch (error) { site = previous; runs = previousRuns; throw error; }
 }
-load(false);
+try {if(!workspaceMissing())load(false)} catch(e) {if(!shared)throw e; console.warn('Waiting for site data:',e.message)}
 const wizard = station(SITE,load);
-const capture = captureStation();
-const issuesFile = join(SDIR, 'issues.json'), SNAPS = join(SDIR, 'snapshots');
-mkdirSync(SITE ? SNAPS : SITES, { recursive: true });
+
+let issuesFile = join(SDIR, 'issues.json'), SNAPS = join(SDIR, 'snapshots');
+if (!shared) mkdirSync(SITE ? SNAPS : SITES, { recursive: true });
 let saving = Promise.resolve();
 function withIssues(fn) {   // one change at a time; atomic write with the previous version kept as issues.bak.json
   const p = saving.then(() => { const doc = loadIssues(SDIR); const out = fn(doc); writeJsonAtomic(issuesFile, doc, { backup: true }); return out; });
@@ -179,21 +185,76 @@ function issuesView(floor) {
 
 // ---------------------------------------------------------------- api
 const FEEDBACK = feedbackDir(DATA_ROOT), CODE = codeVersion(HERE);
-async function api(req, res, url) {
+const share = sharing(handle,'Robot360')
+// The processor and the other Drive client can publish a new site while Wizard is open.
+function syncSite(){
+  if (!SITE && existsSync(SITES)){
+    const found = readdirSync(SITES).filter(id=>validName(id)&&existsSync(join(SITES,id,'site.json')))
+    if(found.length===1){
+      SITE=found[0]; SDIR=join(SITES,SITE)
+      issuesFile=join(SDIR,'issues.json');SNAPS=join(SDIR,'snapshots')
+    }
+  }
+  if(!SITE)return
+  const file=join(SDIR,'site.json')
+  if(existsSync(file)&& (!site || statSync(file).mtimeMs!==indexTime))load(false)
+}
+function visits(){
+  try{syncSite()}catch{ /* keep the last readable visits while Drive syncs */ }
+  return (site?.runs || []).map(r=>{
+    const peers=site.runs.filter(q=>q.id!==r.id && q.floor===r.floor && q.route===r.route && alignmentOf(runs.get(r.id))===alignmentOf(runs.get(q.id)))
+    const stop=r.stops.find(q=>peers.some(p=>p.stops.some(x=>x.n===q.n)))||r.stops[0]
+    const compare=peers.length?'/compare.html?run='+encodeURIComponent(r.id)+(stop?'&stop='+stop.n:''):null
+    return {id:r.id,floor:r.floor,compare}
+  })
+}
+const capture=controller({
+  visits,
+  active:()=>wizard.running()?'A workspace operation is in progress':Array.from(runs.values()).some(r=>r.savingStops)?'Saving stop pictures':null,
+  shutdown:async code=>{await share.close();server.close();process.exit(code)},
+  reload:()=>load(false),
+  openResult({session,what}){
+    if(!validName(session))throw new Error('Choose a session first.')
+    if(what==='viewerFolder'){
+      const dir=join(SESSIONS,session,'viewer')
+      if(!existsSync(dir))throw new Error('Process the session first.')
+      spawn('explorer.exe',[dir],{windowsHide:true,stdio:'ignore'}).on('error',()=>{}).unref()
+      return {ok:true}
+    }
+    syncSite()
+    if(!runs.has(session)&&!shared)load(true)
+    if(!runs.has(session))throw new Error('Wait for this session to finish processing and syncing. Open its site and refresh runs.')
+    const path='/run/'+encodeURIComponent(session)+'/'
+    const url=what==='report'?path+'session/qa/report.html':what==='site'?'/?run='+encodeURIComponent(session)+'&floor='+encodeURIComponent(runs.get(session).R.floor):path
+    return {ok:true,url}
+  }
+})
+async function api(req, res, url, visitor) {
   const p = url.pathname, M = req.method;
 
   if (await feedbackApi(req, res, url, { dir: FEEDBACK, server: () => ({ app: 'site viewer', site: SITE, code: CODE }) })) return;
-  if (p === '/api/capture-station') {
-    if (M === 'GET') return json(res,200,await capture.status());
-    if (M !== 'POST') return json(res,405,{ error:'Use GET or POST.' });
-    if (!req.headers.origin || req.headers['x-robot360-action'] !== 'open-capture') return json(res,403,{error:'Open from the local Wizard.'});
-    return json(res,200,await capture.open());
+  if(p.startsWith('/api/capture/')){
+    if(visitor || M!=='POST' || !req.headers.origin || req.headers['x-robot360-action']!=='capture') return json(res,403,{error:'Open Wizard on the host computer.'})
+    try{return json(res,200,await capture.invoke(p.slice('/api/capture/'.length),await bodyJson(req)))}
+    catch(e){return json(res,400,{ok:false,error:e.message})}
+  }
+  if(p==='/api/share'||p==='/api/outside'){
+    if(visitor)return json(res,200,{visitor:'outside',edit:visitor.edit,urls:[],lan:false})
+    const outside=p==='/api/outside'
+    if(M==='GET')return json(res,200,outside?share.status().outside:share.status())
+    if(M!=='POST'|| !req.headers.origin || !req.headers['content-type']?.startsWith('application/json'))return json(res,403,{error:'Use Share on the host computer.'})
+    const body=await bodyJson(req)
+    if(body.action!=='stop' && workspaceMissing())return json(res,503,{error:'Reconnect the shared folder before sharing.'})
+    try{return json(res,200,outside?await share.outside(body):await share.phone(body.action))}
+    catch(e){return json(res,400,{error:e.message})}
   }
   if (p === '/api/station' && M === 'GET') return json(res, 200, await wizard.status());
   if (p === '/api/station' && M === 'POST') {
+    if(capture.blocked())return json(res,409,{error:capture.blocked()});
     try { return json(res, 202, wizard.start(await bodyJson(req))); }
     catch(e) { return json(res, 409, {error:e.message}); }
   }
+  if (p==='/api/site' && M==='GET' && !visitor)syncSite()
   if (!site) return json(res, 404, {error:'Connect a site in Wizard.'});
   if (p === '/api/site' && M === 'GET') return json(res, 200, siteView());
 
@@ -343,7 +404,7 @@ async function runRoute(req, res, url, id, rest) {
     try { return sendFile(req, res, await extract(id, f, 768), 'image/jpeg'); } catch (e) { if (res.headersSent || res.destroyed) return res.destroy(); res.writeHead(500); return res.end(String(e.message)); }
   }
   let m = /^api\/snapshot\/([A-Za-z0-9_-]{1,64})\.jpg$/.exec(rest);
-  if (m && req.method === 'PUT') { writeFileSync(join(SNAPS, m[1] + '.jpg'), await readBody(req, 8e6)); return json(res, 200, { ok: true }); }
+  if (m && req.method === 'PUT') { mkdirSync(SNAPS,{recursive:true}); writeFileSync(join(SNAPS, m[1] + '.jpg'), await readBody(req, 8e6)); return json(res, 200, { ok: true }); }
   if (m && req.method === 'DELETE') { try { unlinkSync(join(SNAPS, m[1] + '.jpg')); } catch { } return json(res, 200, { ok: true }); }
   m = /^data\/snapshots\/([A-Za-z0-9_-]{1,64}\.jpg)$/.exec(rest);
   if (m) return sendFile(req, res, join(SNAPS, m[1]), 'image/jpeg');
@@ -404,18 +465,37 @@ function withNav(page, id) {
   return page.replace('</head>', css + '</head>').replace('</body>', js + '</body>');
 }
 
-const server = http.createServer(async (req, res) => {
+async function handle(req, res, visitor=null) {
   const origin = 'http://127.0.0.1:' + port;
-  if (req.headers['x-robot360-outside'] || 'http://' + req.headers.host !== origin || (req.headers.origin && req.headers.origin !== origin) || (req.headers['sec-fetch-site'] && !['none','same-origin'].includes(req.headers['sec-fetch-site']))) {
+  // An older local Wizard hands off with a cross-site, top-level navigation.
+  // Only HTML entry points can be entered this way. API and file checks stay strict.
+  const entry=req.method==='GET' && req.headers['sec-fetch-mode']==='navigate' &&
+    req.headers['sec-fetch-dest']==='document' && /^\/(?:site\.html|compare\.html|wizard\.html|run\/[\w.-]+\/|report\/[\w.-]+)?(?:\?|$)/.test(req.url);
+  if (!visitor && (req.headers['x-robot360-outside'] || 'http://' + req.headers.host !== origin || (req.headers.origin && req.headers.origin !== origin) || (!entry && req.headers['sec-fetch-site'] && !['none','same-origin'].includes(req.headers['sec-fetch-site'])))) {
     res.writeHead(403); res.end(); return;
   }
+  if(capture.closing() && !['GET','HEAD'].includes(req.method)) return json(res,503,{error:'Restarting Robot360…'});
+  res.setHeader('X-Frame-Options','SAMEORIGIN');
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('Referrer-Policy','no-referrer');
   res.setHeader('Cross-Origin-Resource-Policy','same-origin');
   try {
     const url = new URL(req.url, 'http://x');
     const p = decodeURIComponent(url.pathname);
-    if (p.startsWith('/api/')) return await api(req, res, url);
+    const landing = p==='/' || p==='/wizard.html' || p==='/site.html' || p==='/compare.html';
+    if ((landing || !['GET','HEAD'].includes(req.method)) && workspaceMissing()) {
+      if (!visitor && landing && req.method==='GET' && !capture.blocked()) {
+        const folder=DATA_ROOT.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+        return html(res,200,readFileSync(join(HERE,'reconnect.html'),'utf8').replace('<!--folder-->',()=>folder));
+      }
+      // Keep controls for an ongoing recording or share available during a Drive interruption.
+      if (visitor || !/^\/api\/(?:capture\/(?:status|quit|restart|whatsNew|setDataRoot|processStop|runStop|camsStop|bagStop|runStatus|camsStatus|bagStatus)|share|outside)$/.test(url.pathname))
+        return json(res,503,{error:'Shared folder unavailable. Check Drive sync and reopen Wizard.'});
+    }
+    if(visitor && (p==='/feedback.js'||p.endsWith('/feedback.js'))){
+      res.writeHead(200,{'Content-Type':'text/javascript','Cache-Control':'no-store'});return res.end('window.__robot360Guest=true;')
+    }
+    if (p.startsWith('/api/')) return await api(req, res, url,visitor);
     let m = /^\/run\/([^/]+)\/?(.*)$/.exec(p);
     if (m) { if (!p.endsWith('/') && m[2] === '') { res.writeHead(302, { Location: p + '/' + url.search + url.hash }); return res.end(); } return await runRoute(req, res, url, m[1], m[2]); }
     m = /^\/report\/([^/]+?)(?:\.html)?$/.exec(p);
@@ -432,10 +512,10 @@ const server = http.createServer(async (req, res) => {
     }
     m = /^\/thumb\/([^/]+)\/(\d+)\.jpg$/.exec(p);
     if (m && runs.has(m[1])) { try { return sendFile(req, res, await extract(m[1], Math.min(+m[2], runs.get(m[1]).T.frames - 1), 480), 'image/jpeg'); } catch (e) { if (res.headersSent || res.destroyed) return res.destroy(); res.writeHead(500); return res.end(String(e.message)); } }
-    if (p === '/viewer/id') return json(res, 200, { root: SDIR, title: site?.name || "Robot360" });
+    if (p === '/viewer/id') return json(res, 200, { root: SDIR, title: site?.name || "Robot360", integrated:true });
 
-    if (['/feedback.js', '/feedback.css', '/nav.js', '/nav.css'].includes(p)) return sendFile(req, res, join(TEMPLATE, p.slice(1)));   // the Feedback button, the Robot360 bar
-    const rel = p === '/' ? site?.runs.length ? 'site.html' : 'wizard.html' : p.slice(1), f = inside(HERE, rel);
+    if (['/feedback.js', '/feedback.css', '/nav.js', '/nav.css','/qr.js','/sharing.js','/outside-ui.js'].includes(p)) return sendFile(req, res, join(TEMPLATE, p.slice(1)));   // the Feedback button, the Robot360 bar
+    const rel = p === '/' ? site?.runs.length || visitor ? 'site.html' : 'wizard.html' : p.slice(1), f = inside(HERE, rel);
     if (!f || f.endsWith('.mjs')) { res.writeHead(404); return res.end('not found'); }
     return sendFile(req, res, f);
   } catch (e) {
@@ -444,13 +524,14 @@ const server = http.createServer(async (req, res) => {
       res.destroy(); return;
     }
     return json(res, e.code === 404 ? 404 : e.code === 400 ? 400 : 500, { error: String(e.message || e) }); }
-});
-const openUrl = u => { if (process.argv.includes('--open')) spawn(process.platform === 'win32' ? 'rundll32.exe' : 'xdg-open', process.platform === 'win32' ? ['url.dll,FileProtocolHandler', u] : [u], { windowsHide: true, detached: true, stdio: 'ignore' }).on('error',()=>console.warn('Open the address above.')).unref(); };
+}
+const server=http.createServer((req,res)=>handle(req,res));
+const openUrl = base => {const u=base+'wizard.html'; if (process.argv.includes('--open')) spawn(process.platform === 'win32' ? 'rundll32.exe' : 'xdg-open', process.platform === 'win32' ? ['url.dll,FileProtocolHandler', u] : [u], { windowsHide: true, detached: true, stdio: 'ignore' }).on('error',()=>console.warn('Open the address above.')).unref(); };
 let port = PORT;
 server.on('error', async err => {
   if (!('code' in err) || err.code !== 'EADDRINUSE') throw err;
   const u = `http://127.0.0.1:${port}/`;
-  let same = false; try { const r = await fetch(u + 'viewer/id', {signal:AbortSignal.timeout(1000),redirect:'error'}); same = r.ok && (await r.json()).root === SDIR; } catch { }
+  let same = false; try { const r = await fetch(u + 'viewer/id', {signal:AbortSignal.timeout(1000),redirect:'error'}); if(r.ok){const info=await r.json();same=info.root===SDIR&&info.integrated===true;} } catch { }
   if (same) { console.log(`This site is already open at ${u}`); openUrl(u); setTimeout(() => process.exit(0), 1500); return; }
   if (port >= PORT + 9) { console.log(`Ports ${PORT}-${port} are all in use.`); process.exit(1); }
   port++; server.listen(port, HOST);

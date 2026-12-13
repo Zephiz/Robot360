@@ -60,7 +60,7 @@ function placementZ(api, id, plId) {
   return M[14];
 }
 
-export async function importIfc(file, { log = () => { } } = {}) {
+export async function importIfc(file, { log = (_message) => { } } = {}) {
   const W = await loadWebIfc();
   const api = new W.IfcAPI(); await api.Init();
   const bytes = readFileSync(file);
@@ -142,10 +142,11 @@ export async function importIfc(file, { log = () => { } } = {}) {
   const P = new Float32Array(pos.length); for (let k = 0; k < pos.length; k += 3) { P[k] = pos[k] - origin[0]; P[k + 1] = pos[k + 1] - origin[1]; P[k + 2] = pos[k + 2]; }
   const C = Uint8Array.from(col), Ti = Uint32Array.from(tri), Ei = Uint32Array.from(edg);
   const pad4 = n => (n + 3) & ~3;
+  const sections = Object.entries({positions:P,colors:C,triangles:Ti,edges:Ei});
   const layout = {}; let off = 0;
-  for (const [k, a] of [['positions', P], ['colors', C], ['triangles', Ti], ['edges', Ei]]) { layout[k] = { offset: off, bytes: a.byteLength }; off = pad4(off + a.byteLength); }
+  for (const [k, a] of sections) { layout[k] = { offset: off, bytes: a.byteLength }; off = pad4(off + a.byteLength); }
   const bin = Buffer.alloc(off);
-  for (const [k, a] of [['positions', P], ['colors', C], ['triangles', Ti], ['edges', Ei]]) Buffer.from(a.buffer, a.byteOffset, a.byteLength).copy(bin, layout[k].offset);
+  for (const [k, a] of sections) Buffer.from(a.buffer, a.byteOffset, a.byteLength).copy(bin, layout[k].offset);
   const types = {}; for (const e of elements) types[e.type] = (types[e.type] || 0) + 1;
   const r3 = v => Math.round(v * 1000) / 1000;
   const json = {

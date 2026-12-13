@@ -1,28 +1,33 @@
 # Field and workshop guide
 
-## Connect a site
+## Work together
 
-Use `node app.mjs connect "path/to/Robot360_Data" SITE` on a trusted data folder, then launch Robot360. A site needs `sites/SITE/site.json` and the corresponding `sessions/RUN` folders with processed viewer data and media. Wait for the capture station to finish indexing the run and the source to finish syncing first. Make files available offline if necessary.
+On each PC, drop the same trusted Robot360_Data folder onto **Robot360.cmd**. Pick the local path shown by Drive for that account. For a folder with multiple indexed sites, run `node app.mjs workspace "path/to/Robot360_Data" SITE` first. The choice lives under `R360_HOME` in `workspace.json`. The launcher opens **Wizard** on every start. Check that it says **Shared workspace** before working on a team session.
 
-The first copy preserves the site index, issues and snapshots. It includes viewer data, media, per-run measurements, QA and the referenced relative master export when available. It skips raw capture folders, the capture software and separate map libraries. Reconnecting copies missing runs only. Existing local runs, issue decisions and stop names are left in place. After a command-line reconnect with additions, select **Refresh local runs**. New issue edits from other computers and regenerated versions of existing runs require manual reconciliation.
+- **Route capture** and **Map a floor** use the integrated Wizard. Choose **Continue** to resume a session. Use the top bar to review a processed visit. **Visits & file checks** opens the preparation and timing tools.
+- Use **Feedback → Team feedback** to read submissions and replies from everyone in the workspace. Enter your name when submitting. Drafts and kept snips stay on the device until submitted. Reopen the list after Drive sync. Earlier local-only feedback stays in the separate local workspace.
+- Finish syncing before changing machines. Coordinate edits to the same visit. Avoid simultaneous processing, cleanup or changes to the same shared file. Keep a backup. Processing markers cannot prevent conflicting updates while either computer is offline.
+- **What's new** shows recent commits. **Update & restart** uses the current Robot360 branch and its configured upstream, with a fast-forward-only pull. Commit local edits first. **Quit** stops the application. Both release shared links. Finish recording, processing and copies first.
+- **Share** in Site and 360 lets you choose phone or outside access. **Show QR code** starts a view-only Wi-Fi link to the whole site. Use a trusted network. A panorama link opens the current frame and direction. Stop sharing from the same menu. Reopening the menu shows the active link.
+- Outside sharing uses a locally installed cloudflared executable. Set `ROBOT360_CLOUDFLARED` if necessary. A temporary link routes viewer traffic through Cloudflare while this PC is running. Only share material you are authorized to disclose. Anyone with an unprotected link can see the site and reports. Use a password, especially when granting edits. Treat the link and any downloaded reports as sensitive. The guest pages cannot launch capture, view the team's feedback or administer the host.
 
-The Wizard reads the configured source only when asked. A paused transfer can resume on the next copy. If stopped after a run was installed but before the index updated, use **Refresh local runs**. Keep the working folder outside both Git and the source tree. To inspect a fresh copy of changed runs, use a different empty `R360_PROJECT` folder and connect there. Keep your previous folder as a rollback copy.
+## Keep an independent local copy
 
-Open **Wizard → Check timing** before a review. Check that the panorama's frame count matches the route track, then verify motion against known landmarks at the beginning and end. A matched count alone cannot establish correct sync. A route measurement uses the map as it was scanned. Check important dimensions against a physical reference.
+Use `node app.mjs connect "path/to/Robot360_Data" SITE` on a trusted data folder, then run `node app.mjs serve --local --open`. A site needs `sites/SITE/site.json` and the corresponding `sessions/RUN` folders with processed viewer data and media. Wait for the capture station to finish indexing the run and the source to finish syncing first. Make files available offline if necessary.
 
-**Wizard → Save stop files** creates `stops.json` in the selected local run and full panorama JPEGs in `stop-stills/`. The index includes the zero-based viewer frame, source frame, heading, offset from the stop and image hash. Missed stops have no picture. Use the current index to identify the corresponding files. Previous images can remain after a new export. The files contain private evidence.
+The first copy preserves the site index, issues and snapshots. It includes viewer data, media, per-run measurements, QA and the referenced relative master export when available. It skips raw capture folders, the capture software and separate map libraries. Reconnecting copies missing runs only. Existing local runs, issue decisions and stop names are left in place. After a command-line reconnect with additions, select **Refresh runs**. New issue edits from other computers and regenerated versions of existing runs require manual reconciliation.
 
-### Start a capture
+The Wizard reads the configured source only when asked. A paused transfer can resume on the next copy. If stopped after a run was installed but before the index updated, use **Refresh runs**. Keep the working folder outside both Git and the source tree. To inspect a fresh copy of changed runs, use a different empty `R360_PROJECT` folder and connect there. Keep your previous folder as a rollback copy.
 
-Use the private Capture Wizard on the same Windows PC. You can launch `Capture Wizard.cmd` yourself, or link a trusted installation once from the new Robot360 folder. Replace the example path with the folder that contains both `Capture Wizard.cmd` and `pipeline`.
+Open **Wizard → Visits & file checks → Check timing** before a review. Check that the panorama's frame count matches the route track, then verify motion against known landmarks at the beginning and end. A matched count alone cannot establish correct sync. A route measurement uses the map as it was scanned. Check important dimensions against a physical reference.
 
-```powershell
-node app.mjs link-capture "C:\path\to\Robot360"
-```
+**Wizard → Visits & file checks → Save stop files** creates `stops.json` in the selected run and full panorama JPEGs in `stop-stills/`. The index includes the zero-based viewer frame, source frame, heading, offset from the stop and image hash. Missed stops have no picture. Use the current index to identify the corresponding files. Previous images can remain after a new export. The files contain private evidence.
 
-In **Wizard**, select **Start capture station**. Robot360 waits for the station to respond before opening it. If it's already running, select **Open capture station**. Recording is a separate step in the private wizard. Use its **Quit** button to stop the station when finished. Closing the viewer leaves the station running.
+## Capture equipment
 
-If the viewer was open during the update, close its terminal and double-click `Robot360.cmd` again. If port 8377 is occupied by another app, close that app when safe and select **Check again**. Re-run the link command if you move the installation. The link stays in `capture-station.json` under `R360_HOME`. Delete that file to unlink it. You can review existing inspections without a station or camera credentials.
+The Wizard has its own session, recording, collection, stitching and processing steps. The operator PC needs the team's private device adapter under `R360_HOME/devices/index.mjs`, including its local camera settings. Keep the adapter, connection credentials and device binaries outside Git and Drive. A public checkout can manage sessions and review visits without it. Set `R360_OFFLINE=1` to disable device access. Do not run two capture operators against the same devices. The vendor controller remains responsible for motion.
+
+Use **Check** before a recording and confirm the map and device status. A reconnect alone does not establish that a recording has ended. Check acknowledgements before collecting files. Some field actions can remove recordings from the devices or shared workspace. Review the selected files and verify backups before using cleanup. Keep the original installation available until the complete hardware workflow has been checked.
 
 ## Move safely
 
@@ -42,7 +47,7 @@ Preview probes metadata and computes the track and stop summary without writing 
 
 The default library is `~/.robot360`. The inbox is `workshop/sessions` inside it. Copy one run at a time and wait for the copy to finish. Source metadata, photographs, identifiable voices, paths, site geometry, notes and models can all be sensitive. Keep the directory on a protected local disk with appropriate OS access and backup controls. Nothing expires automatically.
 
-To roll back, stop the new app and reopen the old one with its original data. The two systems do not synchronize edits. The review library imports video, track, task events and selected labels. Existing issues, attached images, measurements, map alignment, cloud, IFC, camera streams and reports stay with the workshop or original. Back up new findings separately as `RUN_ID/findings.json` together with the capture. Archive hides a run and is reversible. For permanent removal, close the app, confirm the ID against `capture.json`, back up anything required and remove only that ID directory. Separately check the inbox, workshop, temporary `.partial-*` and `.incoming-*` copies and backups. Removing staging data discards resume progress.
+To roll back, stop the new app and reopen the old one with its original data. Edits to directly shared files persist in both. Independent local copies do not synchronize edits. The review library imports video, track, task events and selected labels. Existing issues, attached images, measurements, map alignment, cloud, IFC, camera streams and reports stay with the workshop or original. Back up new findings separately as `RUN_ID/findings.json` together with the capture. Archive hides a run and is reversible. For permanent removal, close the app, confirm the ID against `capture.json`, back up anything required and remove only that ID directory. Separately check the inbox, workshop, temporary `.partial-*` and `.incoming-*` copies and backups. Removing staging data discards resume progress.
 
 ## Simple recording format
 
@@ -73,7 +78,7 @@ node workshop/process-session.mjs "printed/workshop/session/path" --stitch studi
 
 4. The workshop writes to its working copy. Supply an untrimmed export for Studio mode. An independently licensed Windows SDK may be used by setting `INSTA360_MEDIASDK` to its trusted directory and selecting `--stitch 4k` or `--stitch 8k`. There is no SDK search on shared drives. An 8K master still needs the 4K playback copy for review. Allow several times the input size for exports, scratch space and the independent verified library copy.
 5. Inspect `qa/report.html` and `qa/cloud.json`. Review sync turns, clock fit, camera height, exposure, map overlay and route endpoints. The route cut affects playback. Keep the full master and use `--no-cut` if uncertain. Use `--redo all` after changes to inputs or calibration. Old workshop caches use file metadata with time tolerance. Site copy and standalone import verify copied content with SHA-256.
-6. For a processed session with a site and start time, launch `node app.mjs serve --site SITE`. Use **Refresh local runs** for an existing site. For an ungrouped session use the single-session command below. **Import run** in the standalone library creates a separate copy.
+6. For a processed session with a site and start time, launch `node app.mjs serve --site SITE`. Use **Refresh runs** for an existing site. For an ungrouped session use the single-session command below. **Import run** in the standalone library creates a separate copy.
 
 ## Advanced tools
 
@@ -105,4 +110,4 @@ The Node cloud check accepts float32 XYZ binary and ASCII up to 64 MiB for ASCII
 | `INSTA360_MEDIASDK` | Optional directory containing MediaSDKTest.exe. |
 | `FFMPEG_PATH` and `FFPROBE_PATH` | Workshop overrides. Keep FFmpeg and FFprobe on PATH for review. |
 
-Use absolute local paths outside Git. Never use a live sync folder or a production repository for these settings. The read-only navigation recorder is separate from the web servers. Test with `node workshop/test/navlog-fake.mjs` on loopback. Do not use telemetry as a control or safety signal. No remote control, tunnel, automatic deletion, clock adjustment or live recording operation is part of the review app.
+Keep credentials, local settings, temporary processing files and the standalone library in private folders outside Git and Drive. Select the shared workspace explicitly. Test navigation logging with `node workshop/test/navlog-fake.mjs` on loopback. Do not use telemetry as a control or safety signal.

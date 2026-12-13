@@ -1,11 +1,10 @@
-import { linkCapture } from './core/capture.mjs'
 import { plan, stageRaw } from './core/field.mjs'
 import { sourceSites, bringSite } from './core/inspections.mjs'
-import { SESSIONS, DATA_ROOT } from './workshop/lib/paths.mjs'
+import { SESSIONS, DATA_ROOT, DATA_CONF } from './workshop/lib/paths.mjs'
 import { spawn } from 'node:child_process'
 import { sample } from './core/sample.mjs'
 import { resolve, join } from 'node:path'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { serve, message } from './server.mjs'
 import { atomic, lock, inspect, ingest, archive, library, verify } from './core/store.mjs'
@@ -13,9 +12,20 @@ import { atomic, lock, inspect, ingest, archive, library, verify } from './core/
 const [action = 'serve', input] = process.argv.slice(2)
 const home = resolve(process.env.R360_HOME || join(homedir(), '.robot360'))
 async function run() {
-  if (action === 'link-capture' && input) {
-    await linkCapture(input)
-    console.log('Capture Wizard linked. Open Wizard in Robot360 to start it.')
+  if (action === 'workspace' && input) {
+    const root = resolve(input)
+    if (!(await stat(join(root, 'sessions'))).isDirectory())
+      throw new Error('Choose the data folder containing sessions.')
+    const sites = await sourceSites(root).catch((e) => {
+      if (e.code === 'ENOENT') return []
+      throw e
+    })
+    const site = process.argv[4] || (sites.length === 1 ? sites[0] : null)
+    if ((site && !sites.includes(site)) || (!site && sites.length > 1))
+      throw new Error('Choose a site after the folder. Available sites: ' + sites.join(', '))
+    await mkdir(home, { recursive: true })
+    await atomic(DATA_CONF, { root, site })
+    console.log('Shared workspace selected. Site edits and feedback will use this folder.')
     return
   }
   if (action === 'plan' && input) return console.log(await plan(input))
@@ -90,7 +100,7 @@ async function run() {
       await archive(home, input, action === 'archive')
     else
       throw new Error(
-        'Use serve, link-capture INSTALL_FOLDER, connect DATA_FOLDER [SITE], review, sample, plan FOLDER, stage FOLDER, cloud FILE, preview FOLDER, import FOLDER, verify ID, archive ID or restore ID.',
+        'Use serve, workspace DATA_FOLDER [SITE], connect DATA_FOLDER [SITE], review, sample, plan FOLDER, stage FOLDER, cloud FILE, preview FOLDER, import FOLDER, verify ID, archive ID or restore ID.',
       )
   } finally {
     close()

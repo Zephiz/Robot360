@@ -1,12 +1,43 @@
 import { join, resolve } from 'node:path'
 import { homedir } from 'node:os'
+import { existsSync, statSync, readFileSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
+export const HOME = resolve(process.env.R360_HOME || join(homedir(), '.robot360'))
+export const DATA_CONF = join(HOME, 'workspace.json')
+const useWorkspace =
+  (process.argv[2] || 'serve') === 'serve' &&
+  !process.argv.includes('--local') &&
+  !process.env.R360_PROJECT
+const config =
+  useWorkspace && existsSync(DATA_CONF) ? JSON.parse(readFileSync(DATA_CONF, 'utf8')) : null
+export const shared = !!(config?.root || process.env.R360_SHARED === '1')
+export const selectedSite = config?.site
+const machineFile = join(HOME, 'settings.json')
+if (existsSync(machineFile) && !process.env.INSTA360_MEDIASDK) {
+  const sdk = JSON.parse(readFileSync(machineFile, 'utf8')).sdk
+  if (sdk) process.env.INSTA360_MEDIASDK = sdk
+}
+if (config?.root) {
+  process.env.R360_PROJECT = config.root
+  process.env.R360_SHARED = '1'
+}
 export const DATA_ROOT = resolve(
   process.env.R360_PROJECT ||
     join(process.env.R360_HOME || join(homedir(), '.robot360'), 'workshop'),
 )
-export const DATA_SOURCE = 'local'
+export const DATA_SOURCE = shared ? 'shared' : 'local'
 export const SESSIONS = join(DATA_ROOT, 'sessions')
+export function workspaceMissing() {
+  if (!shared) return false
+  try {
+    return !statSync(SESSIONS).isDirectory()
+  } catch {
+    return true
+  }
+}
+if ((process.argv[2] || 'serve') !== 'serve' && workspaceMissing())
+  throw new Error('Shared folder unavailable. Check Drive sync.')
 export const SITES = join(DATA_ROOT, 'sites')
+export const TEMPLATE_SESSION = join(SESSIONS, '_template')
 export const MAPS = join(DATA_ROOT, 'maps')
 export const MOUNT_FILE = join(DATA_ROOT, 'camera_mount.json')
 export const MOUNT_SEED = join(DATA_ROOT, 'mount-seed.json')
@@ -35,12 +66,27 @@ export const VIEWER_FILES = [
   'tapecheck.js',
   'tools.css',
   'tools.js',
+  'qr.js',
+  'outside-ui.js',
+  'sharing.js',
   'Open 360 Viewer.cmd',
 ]
-export const workDir = () =>
-  process.env.R360_TEMP
+export function saveLocalSettings(patch) {
+  const settings = join(HOME, 'settings.json')
+  const tmp = settings + '.' + process.pid
+  const before = existsSync(settings) ? JSON.parse(readFileSync(settings, 'utf8')) : {}
+  mkdirSync(HOME, { recursive: true })
+  writeFileSync(tmp, JSON.stringify({ ...before, ...patch }), { mode: 0o600 })
+  renameSync(tmp, settings)
+}
+export const workDir = () => {
+  const file = join(HOME, 'settings.json')
+  const preferred = existsSync(file) && JSON.parse(readFileSync(file, 'utf8')).workDir
+  if (preferred && !process.env.R360_TEMP) return { dir: preferred, source: 'setting' }
+  return process.env.R360_TEMP
     ? { dir: resolve(process.env.R360_TEMP), source: 'env' }
-    : { dir: join(DATA_ROOT, 'tmp'), source: 'local' }
+    : { dir: join(shared ? HOME : DATA_ROOT, 'tmp'), source: 'local' }
+}
 export const partDir = () => join(workDir().dir, 'robot360_part')
 export const driveOf = (p) =>
   /^[a-z]:/i.test(p)

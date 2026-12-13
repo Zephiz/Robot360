@@ -2,7 +2,9 @@
 
 ## Site workspace
 
-The default launcher starts the site viewer. It serves one local site with the shared panorama template, comparison and report. The local Wizard reads a saved source connection, accepts one operation at a time, and checks the operation ID on pause. A SHA-256 receipt and staged directory rename separate incomplete transfers from visible runs. The site index is installed last. Local edits take precedence on later visits. The connection and all evidence live outside Git.
+The launcher opens Wizard on the site server. Device operations are local to the computer and use an optional private adapter outside the project. Capture requests require the local browser origin and an explicit action header. Legacy links can enter through document navigation. Guest links use a separate viewer-only handler with an allowlist. Closing a guest link leaves the host application running.
+
+Shared mode uses the selected workspace directly. Drive provides synchronization between machines. It cannot enforce mutual exclusion for simultaneous edits. The optional independent copy workflow uses a SHA-256 receipt and staged directory rename. The site index is installed last. Local edits take precedence on subsequent imports.
 
 Comparison uses the map identifier and grid geometry. Unknown map identity disables cross-run matching. It checks linked route positions against a half-metre tolerance and only loads the selected tracks. Similar geometry is not proof of physical alignment. Keep field checks in the review procedure.
 

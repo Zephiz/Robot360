@@ -1,341 +1,936 @@
-'use strict'
-const el = (id) => document.getElementById(id)
-const make = (tag, text, style = '') => {
-  const node = document.createElement(tag)
-  node.textContent = text
-  node.className = style
-  return node
+const LS = 'robot360_field_v1';
+let S = Object.assign({ step: 0, session: null, checks: {}, mapName: '', outputs: {}, rec: null, run: {}, floorMaps: {} }, JSON.parse(localStorage.getItem(LS) || '{}'));
+const save = () => localStorage.setItem(LS, JSON.stringify(S));
+let ST = { sessions: [] };
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const isMap = () => S.tab === 'map';
+const slug = v => String(v || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+// The map library (Robot360_Data\maps, in Drive, so every laptop sees it): per floor the map in use and its maps.
+const libFloor = (site, floor) => ((ST.library || {}).floors || []).find(f => f.site === site && f.floor === floor) || null;
+// The run: site, floor and route are typed or picked (S.run). The map each floor uses is remembered from the robot
+// check when a run starts (S.floorMaps), so a different active map is flagged next time.
+const P = () => {
+  const r = S.run || {}, site = (r.site || '').trim(), floor = (r.floor || '').trim(), staged = !isMap() && !!r.staged;
+  const route = isMap() ? `${slug(floor) || 'floor'}-mapping` : (r.route || '').trim() || `${slug(floor) || 'floor'}-route`;
+  const lib = libFloor(site, floor);
+  return { site, floor, route, staged, onboard: !isMap(), lib, map: (lib && lib.inUse) || S.floorMaps[`${site}/${floor}`] || null, mapName: `${slug(site) || 'site'}-${slug(floor) || 'floor'}`,
+    label: `${site || 'site?'} ${floor || 'floor?'} · ${isMap() ? 'new map' : route}${staged ? ' · staged changes' : ''}`,
+    name: `${site} ${floor} ${isMap() ? 'mapping' : 'route'}${staged ? ' changes' : ''}`.replace(/\s+/g, ' ').trim() };
+};
+// Up to 8 Dec the runs were fixed presets: turn a saved preset into a typed run.
+if (S.v !== 4) {
+  const OLD = { l3: ['office', 'L3', 'l3-loop'], l2route: ['office', 'L2', 'l2-loop'], l3b: ['office', 'L3', 'l3-loop', true], l2map: ['office', 'L2', ''] };
+  const conv = o => { if (!o) return; const q = OLD[o.preset]; if (q && !(o.run && o.run.site)) o.run = { site: q[0], floor: q[1], route: q[2], staged: !!q[3] }; delete o.preset; };
+  if (!S.tab) S.tab = S.preset === 'l2map' ? 'map' : 'route';
+  conv(S); Object.values(S.tabs || {}).forEach(conv);
+  S.floorMaps = { 'office/L3': 'map-20261203-162418', ...(S.floorMaps || {}) };
+  S.v = 4; save();
 }
-const link = (title, href) => {
-  const a = make('a', title, 'sv-btn small')
-  a.href = href
-  return a
-}
-function mode(index) {
-  const steps = index
-    ? [
-        'Choose the site and floor. Check camera time, battery and available space.',
-        'Record the map and save the cloud with its floor plan.',
-        'Check the plan and route alignment before recording repeat visits.',
-      ]
-    : [
-        'Select the saved map and route. Check the camera clocks, mount and free space.',
-        'Record the route with the capture station. Confirm the planned stops.',
-        'Process the recording, then check the start, end and missed stops here.',
-      ]
-  el('steps').replaceChildren(...steps.map((s) => make('li', s)))
-  Array.from(el('kind').children).forEach((b, i) => {
-    b.classList.toggle('on', index === i)
-    b.setAttribute('aria-pressed', String(index === i))
-    b.onclick = () => mode(i)
-  })
-}
-mode(0)
 
-const captureStates = {
-  ready: ['Open capture station', 'The private Capture Wizard is running on this computer.'],
-  linked: [
-    'Start capture station',
-    'Opens the private Capture Wizard. Recording starts separately.',
-  ],
-  manual: [
-    'Check again',
-    'Start Capture Wizard.cmd in your private installation, or link it once for one-click startup.',
-  ],
-  invalid: [
-    'Check again',
-    'The linked installation is unavailable. Check the folder and link it again.',
-  ],
-  blocked: [
-    'Check again',
-    'Could not verify the Capture Wizard on port 8377. Check which app is using that port.',
-  ],
-  failed: [
-    'Try again',
-    'The station could not start. Open Capture Wizard.cmd directly to see the startup error.',
-  ],
-  timeout: ['Check again', 'The station is taking longer than expected. Check again in a moment.'],
-  starting: ['Open capture station', 'The private Capture Wizard is starting.'],
-  restart: [
-    'Check again',
-    'This viewer is running an older version. Close its terminal, then double-click Robot360.cmd again.',
-  ],
-  unavailable: ['Check again', 'Cannot reach the local viewer. Reopen Robot360.cmd and try again.'],
+// ---------- steps ----------
+// where: laptop | controller | x5 | robot | other | gaming (the processing computer) ; kind adds the buttons ; when = the runs the step applies to.
+// Files are found and copied by the wizard itself (step "Collect the files"): nothing to rename or move by hand.
+const STEPS = [
+  { id: 'start', where: 'laptop', title: () => isMap() ? 'Which floor?' : 'Which run?', kind: 'start',
+    what: () => `Type or pick the site, the floor${isMap() ? ' to map' : ' and the route'}, then press <b>Start this run</b>. That makes the session folder (or continue a previous session).`,
+    expect: 'The session name shows in the bar under the page buttons, next to Route capture | Map a floor.' },
+  { id: 'staged', where: 'robot', title: 'Stage the changes', kind: 'staged', when: () => P().staged,
+    what: 'Before the run, at or near stops. Write each one in <code>staged_changes.txt</code> and take a phone photo.',
+    checks: ['Moved a box (about 0.5 m or more)', 'Added a tagged "defect" (e.g. taped sign "DEFECT 1")', 'Opened a door that was closed last time (or the other way round)'],
+    expect: 'Three changes staged and written down.' },
+  { id: 'run', where: 'laptop', title: 'Record the run', kind: 'run', when: () => !isMap(), inline: true,
+    what: 'Robot on and standing at the start of the route, laptop on the robot Wi-Fi. Everything for the run is on this step: check, start, run the route, stop, and start over if something goes wrong.',
+    checks: () => [P().staged ? 'Same saved route as last time is loaded on the controller' : `Route ${P().route} set with stops and saved on the controller`, 'X5 red recording light on', 'Route finished, robot back at the start'] },
+  // Map a floor (8 Dec, after route capture): one recording step like a route run, the drmap commands in your own SSH
+  // window, the map saved by itself, then Save the map (map library, use it for the floor, line it up with the older map).
+  { id: 'maprun', where: 'robot', title: 'Record the mapping run', kind: 'maprun', when: isMap, inline: true,
+    what: () => `Robot standing where the mapping should start on ${esc(P().floor || 'the floor')}, laptop on the robot Wi-Fi, an SSH window to the robot open. Everything for the run is on this step: check, start recording, map, stop, and start over if something goes wrong. You drive the robot with the controller; the wizard never moves it.`,
+    checks: () => ['Mapping started: the SSH window shows Building map', 'Mapping route walked: smooth, loops back through places already seen, doors open; at the end a turn on the spot about 90° left and back', 'Mapping stopped: the end message in the SSH window'] },
+  { id: 'collect', where: 'laptop', title: 'Collect the files', kind: 'collect',
+    what: 'Press <b>Collect the files</b>: the wizard then fills the session by itself while this page is open (it looks every 5 s, also while another step is open, until everything is in). It only copies; originals stay where they are.<ul>' +
+      (isMap() ? '<li><b>The new map</b>: copied from the robot once mapping has stopped, then saved in the map library by itself (a dated copy, never written over).</li>' : '<li><b>Map and on-board recording</b>: copied from the robot while the laptop is still on the robot Wi-Fi.</li>') +
+      '<li><b>Robot front and rear cameras</b>: copied from the robot at the same time, checked, then deleted on the robot.</li>' +
+      '<li><b>X5</b>: downloaded over the X5 Wi-Fi after the robot files (about 30 s per GB; the laptop switches the X5 Wi-Fi on over Bluetooth, then leaves the robot Wi-Fi meanwhile). Or put the X5 card in a card reader and it is copied from there. The card is never wiped.</li></ul>' +
+      'Then put the laptop on a Wi-Fi with internet so Google Drive uploads the session.',
+    expect: () => isMap() ? 'Map, X5, front and rear camera all ✓, and the map saved in the library.' : 'Map, on-board recording, X5, front and rear camera all ✓.' },
+  { id: 'mapsave', where: 'laptop', title: 'Save the map', kind: 'mapsave', when: isMap,
+    what: () => `The new map is kept in the map library (<code>Robot360_Data\\maps\\${esc(P().site || 'site')}\\${esc(P().floor || 'floor')}</code>) as its own dated copy, next to any older map of this floor; nothing is ever written over. Here you decide whether route runs on ${esc(P().floor || 'this floor')} use it, and, if the floor had a map before, line the two up so older runs can be carried over.`,
+    expect: 'The map saved and checked, the floor plan looks right, and (after a re-map) the older map lined up and accepted.' },
+  { id: 'stitch', where: 'gaming', title: 'Stitch the 360 video', kind: 'stitch',
+    what: () => 'Press <b>Stitch the 360 video</b>: the Insta360 MediaSDK stitches the X5 video at 4K into <code>export\\</code> (about as long as the run), then every frame is checked. The page shows how far it is and the result. ' +
+      `For automatic stitching set INSTA360_MEDIASDK to your installed SDK folder. You can also export the full recording in Studio.`,
+    expect: 'A green <b>Stitched and checked</b> with the file, 3840 x 1920, its length and size, and a sensible 360 picture below. Then Process.' },
+  { id: 'process', where: 'gaming', title: 'Process and view', kind: 'process',
+    what: '',
+    expect: 'A verdict: <b>ok</b> (green), <b>warn</b> (yellow: read the yellow rows) or <b>fail</b> (red: redo what it names). Then the walkthrough with floor plan, stops, cameras, point cloud and measuring. People on the same Wi-Fi: the link or QR code shown after <b>Open 360 viewer</b> / <b>Open site</b>. On another network: <b>Share outside this network</b> under that link (view only or with edit; this PC stays on). Or <b>Viewer folder</b> (the other person double-clicks <code>Open 360 Viewer.cmd</code>).' },
+];
+const val = v => typeof v === 'function' ? v() : v;
+const steps = () => STEPS.filter(s => !s.when || s.when());
+// Two tabs: Route capture and Map a floor. Each keeps its own run, step, session, ticks and results.
+const TAB_KEYS = ['run', 'step', 'session', 'checks', 'outputs', 'mapName'];
+S.tabs ||= {};
+function setTab(t) {
+  if (t === S.tab) return;
+  S.tabs[S.tab] = Object.fromEntries(TAB_KEYS.map(k => [k, S[k]]));
+  Object.assign(S, S.tabs[t] || { run: { site: (S.run || {}).site, floor: (S.run || {}).floor }, step: 0, session: null, checks: {}, outputs: {}, mapName: '' }, { tab: t });
+  save(); render(); window.scrollTo(0, 0);
 }
-const captureButton = el('captureOpen')
-let captureState = 'checking',
-  checking = false
-async function checkCapture(launch = false) {
-  if (checking) return
-  checking = true
-  captureButton.disabled = true
-  if (launch) {
-    captureButton.textContent = captureState === 'linked' ? 'Starting station…' : 'Opening station…'
-    el('captureStatus').textContent = 'Waiting for the private Capture Wizard…'
-  }
-  try {
-    const response = await fetch('/api/capture-station', {
-      method: launch ? 'POST' : 'GET',
-      headers: launch ? { 'X-Robot360-Action': 'open-capture' } : {},
-      signal: AbortSignal.timeout(18000),
-      cache: 'no-store',
-    })
-    const result = response.ok
-      ? await response.json()
-      : { state: response.status === 404 ? 'restart' : 'unavailable' }
-    captureState = Object.hasOwn(captureStates, result.state) ? result.state : 'unavailable'
-    if (launch && captureState === 'ready' && result.url === 'http://127.0.0.1:8377/')
-      location.assign(result.url)
-  } catch {
-    captureState = 'unavailable'
-  } finally {
-    checking = false
-    const [title, description] = captureStates[captureState]
-    captureButton.textContent = title
-    captureButton.disabled = false
-    captureButton.classList.toggle('on', ['ready', 'linked', 'starting'].includes(captureState))
-    el('captureStatus').textContent = description
-    el('captureHelp').hidden = !['manual', 'invalid'].includes(captureState)
-  }
+function renderTabs() {
+  document.getElementById('tabs').innerHTML = [['route', 'Route capture'], ['map', 'Map a floor']]
+    .map(([t, l]) => `<button role="tab" data-tab="${t}" aria-selected="${S.tab===t}" class="${S.tab === t ? 'cur' : ''}" onclick="setTab('${t}')">${l}</button>`).join('');
 }
-captureButton.onclick = () =>
-  checkCapture(['ready', 'linked', 'starting', 'failed'].includes(captureState))
-addEventListener('pageshow', (event) => {
-  if (event.persisted) checkCapture()
-})
-checkCapture()
-const off = { off: 'Connect a processed site first.' }
-const nav = R360Nav.mount(el('navSlot'), {
-  page: 'wizard',
-  links: { site: off, 360: off, compare: off, report: off },
-})
-const mb = (n) => (n / 1e6).toFixed(0) + ' MB'
-let busy = false,
-  poll,
-  lastResult
-const fail = (e) => el('activity').replaceChildren(make('p', e.message, 'bad'))
-const request = async (body) => {
-  const response = await fetch(
-    '/api/station',
-    body
-      ? {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-        }
-      : {},
-  )
-  const data = await response.json()
-  if (!response.ok) throw new Error(data.error || 'Could not reach the local station.')
-  return data
+const cur = () => steps()[S.step];
+
+// ---------- api ----------
+async function api(name, body) {
+  const r = await fetch('/api/capture/' + name, { method: 'POST', headers: { 'content-type': 'application/json', 'X-Robot360-Action':'capture' }, body: JSON.stringify(body || {}) });
+  return r.json();
 }
-function action(title, data, primary = false) {
-  const b = make('button', title, primary ? 'on' : '')
-  b.disabled = busy && data.action !== 'cancel'
-  b.onclick = async () => {
-    b.disabled = true
-    try {
-      await request(data)
-      await refresh()
-    } catch (e) {
-      fail(e)
-      b.disabled = false
-    }
-  }
-  return b
-}
-async function inspections() {
-  const box = el('ready')
-  const res = await fetch('/api/site')
-  if (res.status === 404) {
-    box.replaceChildren(make('p', 'Connect a processed site to see its inspections here.', 'hint'))
-    return
-  }
-  const s = await res.json()
-  if (!res.ok) throw new Error(s.error)
-  const latest = s.runs.at(-1)
-  if (!latest) {
-    box.replaceChildren(make('p', 'No processed runs yet.', 'hint'))
-    return
-  }
-  const same = s.runs.filter((r) => r.route === latest.route && r.floor === latest.floor)
-  const common = latest.stops.find((q) =>
-    same.some((r) => r !== latest && r.stops.some((p) => p.n === q.n)),
-  )
-  nav.update({
-    site: { href: '/' },
-    360: { href: `/run/${latest.id}/` },
-    report: { href: `/report/${latest.id}` },
-    compare: common
-      ? { href: `/compare.html?run=${latest.id}&stop=${common.n}` }
-      : { off: 'No shared stops yet' },
-  })
-  box.replaceChildren()
-  for (const r of [...s.runs].reverse()) {
-    const row = make('div', '', 'station-run'),
-      path = `/run/${r.id}/`
-    row.append(make('strong', r.label + ' · ' + r.floor + ' · ' + r.route))
-    const media = [
-      r.still || 'Video missing',
-      r.front ? 'Front' : null,
-      r.rear ? 'Rear' : null,
-      r.hasCloud ? 'Point cloud' : null,
-    ].filter(Boolean)
-    row.append(make('div', media.join(' · '), 'hint'))
-    const missing = s.floors
-      .find((f) => f.id === r.floor)
-      .routes.find((t) => t.id === r.route)
-      .stops.filter((stop) => !r.stops.some((q) => q.n === stop.n))
-    row.append(
-      make(
-        'div',
-        missing.length
-          ? 'Missed ' + missing.map((q) => q.name || 'Stop ' + q.n).join(', ')
-          : r.stops.length
-            ? 'All stops reached'
-            : 'No stops recorded',
-        missing.length ? 'caution' : '',
-      ),
-    )
-    if (r.cut)
-      row.append(
-        make(
-          'div',
-          `Route clip · ${Number(r.cut.from).toFixed(2)}–${Number(r.cut.to).toFixed(2)} s of the original`,
-          'hint',
-        ),
-      )
-    const actions = make('div', '', 'buttons')
-    actions.append(
-      link('Check start', path),
-      link('Check end', path + '#view=' + Math.max(0, r.duration - 5).toFixed(2) + ',0,-5,90,f'),
-    )
-    if (r.report)
-      actions.append(link('QA · ' + (r.verdict || 'open'), path + 'session/qa/report.html'))
-    if (r.las) actions.append(link('Full LAS ↓', path + 'data/cloud_full.las'))
-    const result = make('div', '', 'hint')
-    const check = make('button', 'Check timing', 'small')
-    check.onclick = async () => {
-      check.disabled = true
-      try {
-        const res = await fetch(path + 'api/timing')
-        const t = await res.json()
-        if (!res.ok) throw new Error(t.error)
-        result.className = t.consistent ? 'hint' : 'caution'
-        const start = t.start === null ? 'unknown' : Math.round(t.start * 1000) + ' ms'
-        result.textContent =
-          (t.consistent ? 'Aligned frame counts' : 'Review timing') +
-          ' · ' +
-          (t.encoded ?? 'unknown') +
-          ' video / ' +
-          t.track +
-          ' track · first frame ' +
-          start
-      } catch (e) {
-        result.textContent = e.message
-        result.className = 'bad'
-      } finally {
-        check.disabled = false
-      }
-    }
-    actions.append(check)
-    if (r.stopsTotal) {
-      const exportStops = make('button', 'Save stop files', 'small')
-      exportStops.title = 'Create a local stops.json and full-size pictures from this visit.'
-      exportStops.onclick = async () => {
-        exportStops.disabled = check.disabled = true
-        result.className = 'hint'
-        result.textContent = 'Extracting and verifying stop pictures…'
-        try {
-          const response = await fetch(path + 'api/stops', { method: 'POST' })
-          const info = await response.json()
-          if (!response.ok) throw new Error(info.error)
-          result.textContent =
-            info.saved +
-            (info.saved === 1 ? ' picture · ' : ' pictures · ') +
-            (info.total - info.saved) +
-            ' missed · ' +
-            info.file
-        } catch (e) {
-          result.textContent = e.message
-          result.className = 'bad'
-        } finally {
-          exportStops.disabled = check.disabled = false
-        }
-      }
-      actions.append(exportStops)
-    }
-    row.append(actions, result)
-    box.append(row)
-  }
-}
+
+let refreshing=false
 async function refresh() {
-  clearTimeout(poll)
-  const data = await request(),
-    job = data.job
-  busy = job?.state === 'running'
-  el('title').textContent = data.site ? data.site + ' · Field preparation' : 'Prepare a visit'
-  el('path').textContent = data.root
-  el('space').textContent = (data.free / 1e9).toFixed(1) + ' GB available'
-  el('source').textContent = data.source
-    ? 'Read-only source · ' + data.source
-    : 'On Windows, drop your Robot360_Data folder onto Robot360.cmd to make a local copy. For other systems run node app.mjs connect <folder> <site>.'
-  const tools = el('sourceActions')
-  tools.replaceChildren()
-  if (data.source) tools.append(action('Look for new runs', { action: 'scan' }, true))
-  const area = el('activity')
-  area.replaceChildren()
-  el('sourceList').replaceChildren()
-  if (job) {
-    const text = job.message || (busy ? 'Working…' : '')
-    if (text) area.append(make('p', text, job.state === 'failed' ? 'bad' : ''))
-    if (job.log) area.append(make('pre', job.log.slice(-760)))
-    for (const warning of job.warnings || []) area.append(make('p', warning, 'caution'))
-    if (busy && job.action === 'copy') {
-      const p = job.progress
-      if (p) {
-        const bar = make('progress', '')
-        bar.max = p.total
-        bar.value = p.done
-        area.append(
-          bar,
-          make('div', `${p.run} · ${mb(p.done)} of ${mb(p.total)} · verifying`, 'hint'),
-        )
-      }
-      tools.append(action('Pause', { action: 'cancel', id: job.id }))
+  if(refreshing)return
+  refreshing=true
+  try{
+    const next=await api('status')
+    if(next.error)throw new Error(next.error)
+    ST=next
+    ST.offline=false
+    const picker=document.getElementById('sessionList')
+    const names=JSON.stringify(ST.sessions.map(s=>s.name))
+    if(picker.dataset.items!==names){
+      picker.dataset.items=names
+      picker.replaceChildren(new Option('Choose a session…',''), ...ST.sessions.map(s=>new Option(s.name,s.name)))
     }
-    if (job.runs) {
-      const ready = job.runs.filter((r) => r.state === 'available')
-      if (ready.length && job.runs.every((r) => ['local', 'available'].includes(r.state)))
-        tools.append(action('Copy ' + ready.length + ' new', { action: 'copy' }))
-      for (const r of job.runs)
-        el('sourceList').append(make('div', r.label + ' · ' + r.state, 'station-run'))
-    }
+    picker.value=S.session||''
+    const root=document.getElementById('rootKind')
+    root.textContent=ST.dataSource==='shared'?'Shared workspace':'On this PC'
+    root.title=ST.dataRoot
+    document.getElementById('deviceHint').textContent=ST.devices?'':'Devices offline'
+  }catch(e){ ST.offline=true; document.getElementById('rootKind').textContent='Reopen Robot360.cmd' }
+  finally{refreshing=false}
+  header();liveUpdate()
+}
+document.getElementById('sessionList').onchange=e=>{
+  const name=e.target.value
+  if(!name)return
+  const s=ST.sessions.find(x=>x.name===name)
+  setTab(/-mapping$/.test(s?.route||'')?'map':'route')
+  pickSession(name)
+}
+setInterval(()=>{if(!document.hidden)refresh()},2500)
+addEventListener('pageshow',e=>{if(e.persisted)refresh()})
+
+// collect: one pass every 5 s while the step is open
+// COL_ON: the session the operator pressed Collect for. Collecting goes on whichever step is open (and after a reload)
+// until every file of the run is in (COL_DONE).
+let COL = null, colBusy = false, COL_ON = sessionStorage.getItem('r360Collect'), COL_DONE = null;
+async function collectPass() {
+  if (colBusy || !S.session || COL_ON !== S.session || COL_DONE === S.session) return;
+  colBusy = true;
+  try { COL = await api('collect', { session: S.session }); } catch (e) { COL = { ok: false, error: e.message }; }
+  const need = COL && COL.status ? COL.status.rows.filter(r => r.need && !/export/.test(r.name)) : null;
+  if (need && need.length && need.every(r => r.ok) && !(COL.job && COL.job.state === 'copying')) COL_DONE = S.session;
+  colBusy = false; drawCollect(); header();
+}
+setInterval(collectPass, 5000);
+
+// ---------- ui ----------
+// The Robot360 bar (nav.js, team): ‹ Back · Wizard · Site · 360 · Compare · Report, the same on every page.
+// Here Site, 360, Compare and Report are the chosen session's, opened in this tab (their ‹ Back returns here); the
+// wizard starts the viewer or site viewer first if it is not running.
+const NAV = window.R360Nav ? R360Nav.mount(document.getElementById('navSlot'), { page: 'wizard', theme: 'light', label: () => S.session || '', fold: () => innerWidth < 980, links: {} }) : null;
+new ResizeObserver(() => document.documentElement.style.setProperty('--hdrH', document.querySelector('header').offsetHeight + 'px')).observe(document.querySelector('header'));
+
+function updateNav(){
+  if(!NAV)return
+  const run=ST.runs?.find(r=>r.id===S.session)||ST.runs?.at(-1)
+  const fallback=run && S.session && run.id!==S.session
+  const info=document.getElementById('visitHint')
+  info.hidden=!fallback
+  info.textContent=fallback?'This session has no viewer yet. The page links above open '+run.id+'.':''
+  const off={off:'Process a visit first'}
+  const links=run ? {
+    site:{href:'/?run='+encodeURIComponent(run.id)+'&floor='+encodeURIComponent(run.floor)},
+    360:{href:'/run/'+encodeURIComponent(run.id)+'/'},
+    compare:run.compare?{href:run.compare}:{off:'Add a second visit to compare'},
+    report:{href:'/report/'+encodeURIComponent(run.id)}
+  }:{site:off,360:off,compare:off,report:off}
+  NAV.update(links)
+}
+function header() {
+  if(!document.querySelector('#tabs .cur') || document.querySelector('#tabs .cur').dataset.tab!==S.tab)renderTabs();
+  updateNav();
+  document.getElementById('presetPill').textContent = S.run?.site ? P().label : 'Choose a site and floor';
+  const sp = document.getElementById('sessPill');
+  if (ST.offline) { sp.textContent = 'wizard window closed?'; sp.className = 'pill bad'; }
+  else { sp.textContent = S.session ? S.session : 'No session yet'; sp.className = 'pill' + (S.session ? ' on' : ''); }
+  sp.title = ST.dataRoot ? `Sessions are saved in ${ST.dataRoot}\\sessions${S.session ? '\\' + S.session : ''}` : '';
+  if (needsSetup() && !ST.offline) { sp.textContent = 'set the data folder (step 1)'; sp.className = 'pill bad'; }
+  // what is running in the background, whichever step is open; click to go to its step
+  const jp = document.getElementById('jobPill'), Pr = ST.processing, J = [];
+  if (Pr && Pr.running) {
+    const ls = String(Pr.tail || '').split('\n'), st = [...ls].reverse().find(l => /^\[\d+\/\d+\]/.test(l)), pc = /(\d+)%\s*$/.exec(ls.at(-1) || '');
+    J.push([Pr.only ? `Stitching ${pc ? pc[1] + '%' : '…'}` : `Processing${st ? ' ' + st.match(/^\[(\d+\/\d+)\]/)[1] : ''}${pc ? ' · ' + pc[1] + '%' : ''}`, Pr.only ? 'stitch' : 'process', Pr.session]);
   }
-  const staged = el('staged')
-  staged.replaceChildren()
-  for (const run of data.staged) {
-    const row = make('div', '', 'station-run buttons')
-    row.append(
-      make('span', run),
-      action('Check files', { action: 'check', run }),
-      action('Process', { action: 'process', run }),
-    )
-    staged.append(row)
+  if (COL_ON && COL_DONE !== COL_ON && COL_ON === S.session) J.push([ST.job && ST.job.state === 'copying' ? `Collecting · copying ${ST.job.pct}%` : 'Collecting the files', 'collect', COL_ON]);
+  jp.style.display = J.length && !ST.offline ? '' : 'none';
+  jp.innerHTML = J.map(([t, step, s]) => `<span style="cursor:pointer" onclick="goStep('${step}')" title="${esc(s)}: runs on while other steps are open. Click to see it.">● ${esc(t)}</span>`).join(' · ');
+  const rp = document.getElementById('recPill');
+  rp.style.display = S.rec ? '' : 'none'; if (S.rec) { rp.textContent = `Robot recording since ${S.rec}`; rp.className = 'pill on'; }
+  const cp = document.getElementById('connPill'), C = ST.conn;
+  cp.style.display = C && !ST.offline && C.checked ? '' : 'none';
+  if(!ST.offline && ST.devices && !C?.checked) { cp.style.display='';cp.textContent='Checking robot…' }
+  if (C && C.checked) {
+    const ago = s => s < 90 ? `${Math.round(s)} s` : `${Math.round(s / 60)} min`;
+    const [t, cls] = C.hop ? ['Laptop on the X5 Wi-Fi for a moment', 'pill']
+      : C.robot ? [`Robot connected${C.nav ? ` · ${C.nav}` : ''}`, 'pill on']
+      : [`Robot out of range${C.lastSeen ? ` for ${ago((C.now - C.lastSeen) / 1000)}` : ''}${S.rec ? ' – still recording on the robot' : ''}`, S.rec ? 'pill warn' : 'pill bad'];
+    cp.textContent = t; cp.className = cls;
+    cp.title = `Laptop Wi-Fi: ${C.ssid || 'not connected'}${C.rejoin ? `\n${C.rejoin}` : ''}\nChecked every 5 s. Out of range is normal while the robot walks its route: everything keeps recording on the robot and the X5.${C.nav ? `\nNavigation: ${C.nav} (read-only log, robot\\navstate.jsonl)` : ''}`;
   }
-  if (!data.staged.length)
-    staged.append(
-      make(
-        'p',
-        'To process locally, stage a raw session with node app.mjs stage <folder>. Use a stitched export from Studio.',
-        'hint',
-      ),
-    )
-  if (busy) poll = setTimeout(() => refresh().catch(fail), 750)
-  if (lastResult !== (job?.id || 'start') && !busy) {
-    lastResult = job?.id || 'start'
-    await inspections()
+  const xp = document.getElementById('x5Pill'), X = ST.x5;
+  xp.style.display = X && !ST.offline ? '' : 'none';
+  if (X && !xp.dataset.busy) {
+    const hm = t => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }), ago = t => { const s = (X.now - t) / 1000; return s < 90 ? 'just now' : s < 5400 ? `${Math.round(s / 60)} min ago` : `at ${hm(t)}`; };
+    const bat = Number.isFinite(X.battery) ? ` · ${Math.round(X.battery * 100)}%` : '';
+    const [t, cls] = !X.at ? ['X5 not checked yet', 'pill'] : X.ok === false ? [`X5 not reached ${ago(X.at)}`, 'pill bad']
+      : X.recording ? [`X5 recording since ${hm(X.recording)}${bat}`, 'pill on'] : [`X5 connected ${ago(X.at)}${bat}`, 'pill on'];
+    xp.textContent = t; xp.className = cls;
+    xp.title = `Click to check the X5 now (Bluetooth, a few seconds; its Wi-Fi if Bluetooth fails, up to a minute). This shows the last X5 contact${X.via ? ` (over ${X.via})` : ''}, not a live link.${X.err ? '\nLast error: ' + X.err : ''}`;
+  }
+  const cw = document.getElementById('connWait');
+  if (cw) { const up = !!(C && C.robot); cw.style.display = up || !S.rec ? 'none' : ''; }
+}
+function setBox(box, head, text) {
+  if (!box.querySelector(':scope > .lhead')) box.innerHTML = '<div class="lhead"></div><pre class="out"></pre>';
+  const h = box.querySelector(':scope > .lhead'), pre = box.querySelector(':scope > pre');
+  if (h._raw !== head) { h.innerHTML = head; h._raw = head; }   // compare what was written, not innerHTML (browsers rewrite it), so a hover or tap stays open
+  pre.style.display = text ? '' : 'none';
+  if (pre.textContent !== text) {
+    const atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 8 || !pre.dataset.seen;
+    pre.textContent = text; pre.dataset.seen = '1';
+    if (atBottom) pre.scrollTop = pre.scrollHeight;
   }
 }
-refresh().catch(fail)
-window.feedbackContext = () => ({ where: 'Inspection wizard' })
+function jobHtml(J) {
+  return J ? `<div class="label">Copy</div><div>${esc(J.files.join(' + '))}: ${J.state === 'copying' ? `${J.pct}% of ${(J.total / 1e9).toFixed(1)} GB, ${J.secs} s` : esc(J.state)}</div>
+    <div class="bar"><div style="width:${J.pct}%"></div></div>${J.state === 'failed' ? fixHtml(J.out, 'copy') : ''}${J.out ? `<pre class="out">${esc(J.out)}</pre>` : ''}` : '';
+}
+function liveUpdate() {
+  const pb = document.getElementById('procBox'), Pr = ST.processing;
+  if (pb && Pr && Pr.only) setBox(pb, Pr.running ? `<div class="live spin">Stitching ${esc(Pr.session)} (Stitch step)… Process can start when it is done.</div>` : '<div class="note">Not processed in this window yet.</div>', '');
+  else if (pb) {
+    const mine = Pr && Pr.session === S.session, R = mine ? Pr.result : null;
+    setBox(pb, !mine ? '<div class="note">Not processed in this window yet.</div>'
+      : `<div class="live${Pr.running ? ' spin' : ''}">${Pr.running ? `Processing… ${Math.floor(Pr.secs / 60)} min ${Pr.secs % 60} s` : R ? `Finished: verdict <span class="${R.verdict === 'ok' ? 'yes' : R.verdict === 'warn' ? 'warn' : 'no'}">${esc(R.verdict)}</span>${warnCount(Pr.tail) ? ` <span class="note">· ${warnCount(Pr.tail)} warning${warnCount(Pr.tail) > 1 ? 's' : ''}, marked ⚠ below: point at one (or tap it) to read what it means</span>` : ''}` : `Stopped (exit ${Pr.exit})`}</div>${stagesHtml(Pr.tail, Pr.running)}${!Pr.running && R && R.sync ? syncHtml(R) : ''}${!Pr.running && (R ? !['ok', 'warn'].includes(R.verdict) : Pr.exit) ? fixHtml(Pr.tail, 'process') : ''}`,
+      mine ? Pr.tail : '');
+    if (pb.dataset.running === 'true' && !Pr?.running) render();
+    pb.dataset.running = String(!!(Pr && Pr.running));
+  }
+  const sb = document.getElementById('stitchBox');
+  if (sb) {
+    const mine = Pr && Pr.session === S.session && Pr.only === 'stitch';
+    setBox(sb, stitchHtml(Pr), mine ? Pr.tail : '');
+    if (sb.dataset.running === 'true' && !Pr?.running) { if (mine && Pr.exit === 0) autoCheckExport(); else render(); }
+    sb.dataset.running = String(!!(mine && Pr.running));
+  }
+  const jb = document.getElementById('jobBox'); if (jb) jb.innerHTML = jobHtml(ST.job);
+  const sl = document.getElementById('sessList'); if (sl && sl.dataset.n !== JSON.stringify((ST.sessions || []).map(s => s.name))) renderSessions();
+}
+// Process, stage by stage, from its log ([3/11] Syncing the X5 to the robot …): done, running (with %), and the line that
+// says what came out of each stage. The whole log stays below it.
+const STAGE_RESULT = { 9: /gyro drift corrected/, 1: /X5 original/, 11: /^Done in/, 3: /robot_t = x5_t/, 4: /x \d+, [\d.]+ fps/, 6: /sound|picture motion/, 7: /gyro clock/, 8: /front_t =|cam_t =|front-camera video/, 10: /camera|height|fit/i };
+// the stages still to come, named as process-session.mjs names them
+const STAGE_NAMES = ['Finding the recordings', 'Reading the robot map and path', 'Syncing the X5 to the robot (gyro vs. robot turns)', 'Getting the stitched 360 export',
+  'Making the 4K playback copy', 'Checking the export starts at the first recorded frame', 'Tracking which way the robot faces in every frame', 'Syncing the front camera',
+  'Building the robot track', 'Fitting the camera position to the lidar map', 'Writing the viewer and the QA report'];
+function warnCount(tail) {      // "! " lines of the last run only (the log can hold earlier runs)
+  const t = String(tail || ''), i = t.lastIndexOf('Robot360 pipeline');
+  return (i >= 0 ? t.slice(i) : t).split('\n').filter(l => l.trim().startsWith('! ')).length;
+}
+function stagesHtml(tail, running) {
+  const lines = String(tail || '').split('\n'), st = [];
+  lines.forEach((l, i) => { const m = /^\[(\d+)\/(\d+)\] (.+)$/.exec(l.trim()); if (m) st.push({ n: +m[1], of: +m[2], title: m[3], from: i }); });
+  if (!st.length) return '';
+  const of = st[0].of, rows = [];
+  for (let n = 1; n <= of; n++) {
+    const s = st.find(x => x.n === n), next = st.find(x => x.n === n + 1);
+    if (!s) { rows.push(`<tr><td class="mk opt">○</td><td class="note" colspan="2">${esc(STAGE_NAMES[n - 1] || 'step ' + n)}</td></tr>`); continue; }
+    const all = lines.slice(s.from + 1, next ? next.from : lines.length).map(l => l.trim()).filter(Boolean);
+    const warns = all.filter(l => l.startsWith('! ')).map(l => l.slice(2)), body = all.filter(l => !l.startsWith('! '));
+    const cur = !next && running, failed = !next && !running && body.some(l => /^ERROR:/.test(l)), warned = !failed && !cur && warns.length;
+    const pct = cur ? (/^(.+?) (\d+)%$/.exec(body.at(-1) || '') || null) : null;
+    // a stopped stage says why on its own row (9 Dec: "Reading the robot map" showed only ✗, the reason was in the log below)
+    const err = failed ? (body.find(l => /^ERROR:/.test(l)) || '').replace(/^ERROR:\s*/, '') : '';
+    const res = err ? err : (STAGE_RESULT[n] && [...body].reverse().find(l => STAGE_RESULT[n].test(l) && !/%$/.test(l))) || [...body].reverse().find(l => !/\d+%$/.test(l) && !/^ERROR:/.test(l)) || '';
+    rows.push(`<tr><td class="mk ${failed ? 'no' : cur ? '' : warned ? 'warn' : 'yes'}">${failed ? '✗' : cur ? '<span class="spin"></span>' : warned ? '!' : '✓'}</td><td><b>${esc(s.title)}</b></td>` +
+      `<td class="note"${err ? ' style="color:var(--bad)"' : ''}>${cur && pct ? esc(pct[1]) + ' ' + pct[2] + '%' : esc(res.replace(/[A-Z]:\\.*\\/, '').slice(0, err ? 400 : 160))}${warns.map(warnTip).join('')}</td></tr>`);
+  }
+  return '<table class="st">' + rows.join('') + '</table>';
+}
+// A process warning ("Gyro drift: 3.68 deg rms, max 9.2 deg - Difference between…") as a ⚠ badge that explains it in plain
+// words on hover or tap (team): what it means and whether to do anything. Unknown ones show the pipeline's own note.
+const WARN_HELP = [
+  [/^Robot body tracking/, 'In some frames the robot body at the bottom of the 360 picture was not clear enough to read which way the robot faced. Those frames take the direction from the frames around them.',
+    'Nothing, if the view in the viewer turns with the robot. Just over 5% poor frames is normal; far more means something covered the bottom of the lens.'],
+  [/^(Front|Rear) camera timing/, 'The camera is lined up by the robot\'s own clock. A second check, comparing movement in the pictures, disagreed by a little more than 0.2 s. That check is weak when the robot stands still or moves slowly.',
+    'Nothing, unless the front or rear picture in the viewer is clearly out of step with the 360 view.'],
+  [/^Front camera keeps time/, 'The front camera\'s timing drifts between the start and end of the run, which usually means the recording dropped frames.', 'Look at the front camera at the end of the run in the viewer. If it is out of step, record that run again.'],
+  [/^Gyro drift/, 'Between the robot\'s position fixes, the X5\'s own turn sensor drifted from the robot\'s heading by up to the amount shown. It is corrected at every fix and again against the lidar map.',
+    'Nothing, unless the 360 view points the wrong way in the viewer.'],
+  [/^Export start/, 'The stitched video starts a frame or so after the recording did. This was measured and corrected.', 'Nothing.'],
+  [/^Heading matches the map/, 'Fewer of the picture-vs-lidar heading checks were clear than usual (plain walls and glass give weak checks). Clicks and notes may land a few degrees off.', 'Nothing, unless notes land in the wrong place in the viewer.'],
+  [/^Sync turns found/, 'The robot did not turn on the spot at both the start and the end, so the timing match had less to go on.', 'Next run: turn on the spot once at the start and once at the end.'],
+  [/^X5 covered the whole (route|mapping run)/, 'The X5 started late or stopped early, so part of the robot\'s movement has no 360 video.', 'Next run: start the X5 before the robot sets off and stop it after it has stopped.'],
+  [/^Timing is unambiguous/, 'Another time offset fits the turns almost as well as the chosen one, so the 360 video may be lined up to the wrong moment.', 'Check that the floor-plan dot moves with the video. Next run: make the sync turns clearer.'],
+  [/^X5 <-> robot timing/, 'The X5 and robot turns only roughly agree, so the 360 video may be slightly out of step with the floor plan.', 'Check that the floor-plan dot moves with the video in the viewer.'],
+  [/^Robot localised/, 'The robot lost track of where it was on its map for part of the run.', 'Check that the path on the floor plan looks right.'],
+  [/^(On-board recording|Pose log)/, 'The robot\'s path was recorded with gaps or fewer positions per second than usual.', 'Check that the path on the floor plan looks right.'],
+  [/^Camera height/, 'The X5 height found from the lidar map is not what the mount should give.', 'Check that the X5 sits in its usual mount.'],
+  [/^Camera direction fit/, 'The direction the X5 faces on the robot was not clearly found from the lidar map.', 'Check the point cloud lines up with the 360 view in the viewer.'],
+  [/^Export format/, 'The stitched video is smaller than 4K.', 'Stitch again at 4K or 8K for sharper paused frames.'],
+  [/^Map and path line up/, 'Part of the robot path runs through walls on its own map.', 'Check that the right map was copied for this run.'],
+  [/^Map sessions/, 'The map holds more than one mapping session; only the first is used.', 'Nothing, unless the floor plan looks wrong.'],
+  [/^Gyro scale/, 'The X5 turn sensor reads an unusual scale, which can mean the timing match latched onto the wrong turns.', 'Check that the floor-plan dot moves with the video.'],
+  [/^X5 gyro clock vs\. video/, 'The delay between the X5 turn sensor and its video could not be measured, so a typical value was used.', 'Nothing, unless the view lags the robot\'s turns in the viewer.'],
+];
+function warnTip(w) {
+  const m = /^(.+?): (.+?)(?: - (.+))?$/.exec(w) || [w, w, '', ''], help = WARN_HELP.find(([re]) => re.test(w));
+  const body = `<b>${esc(m[1])}</b>${m[2] ? ': ' + esc(m[2]) : ''}<br>${esc(help ? help[1] : m[3] || 'The pipeline flagged this for a look.')}`
+    + (help ? `<br><b>Do I need to do anything?</b> ${esc(help[2])}` : '');
+  return ` <span class="wtip" tabindex="0">⚠ ${esc(m[1])}<span class="wbox">${body}</span></span>`;
+}
+// after a finished Process: how everything lines up, which stitched video it used, where the viewer is
+function syncHtml(R) {
+  const s = R.sync || {}, sec = v => `${v >= 0 ? '+' : '−'} ${Math.abs(v).toFixed(3)} s`, name = p => String(p || '').split(/[\\/]/).pop();
+  const rows = [
+    ['360 video and robot path', s.x5_minus_robot_s != null ? `in sync: video time = robot time ${sec(s.x5_minus_robot_s)} (found from the robot's turns)` : 'not reported'],
+    ['Stitched video and X5 original', s.export_frame_offset ? `starts ${Math.abs(s.export_frame_offset)} frame(s) ${s.export_frame_offset > 0 ? 'later' : 'earlier'}, allowed for` : 'same first frame'],
+    ['Front camera', s.front_minus_export_s != null ? `in sync: ${sec(s.front_minus_export_s)} against the 360 video` : 'no front camera'],
+    ['Rear camera', s.rear_minus_export_s != null ? `in sync: ${sec(s.rear_minus_export_s)} against the 360 video` : 'no rear camera'],
+    ['Stitched video used', R.export ? `${name(R.export)}${R.stitched_by ? ' (' + R.stitched_by + ')' : ''}` : '–'],
+    ['Viewer', R.viewer ? name(R.viewer.replace(/[\\/][^\\/]+$/, '')) + ' folder: ' + R.viewer : '–'],
+  ];
+  return '<div class="label">How it lines up</div><table class="st">' + rows.map(([a, b]) => `<tr><td><b>${esc(a)}</b></td><td class="note">${esc(b)}</td></tr>`).join('') + '</table>';
+}
+function statusTable(r) {
+  return `<table class="st">` + r.rows.map(x =>
+    `<tr><td class="mk ${x.ok ? 'yes' : x.need ? 'no' : 'opt'}">${x.ok ? '✓' : x.need ? '…' : '–'}</td><td><b>${esc(x.name)}</b>${x.need ? '' : ' <span class="note">(optional)</span>'}</td><td class="note">${esc(x.detail)}</td></tr>`).join('') + '</table>';
+}
+function drawCollect() {
+  const el = document.getElementById('collectBox'); if (!el) return;
+  if (!S.session) { el.innerHTML = '<div class="warnbox">Pick the session first (step 1).</div>'; return; }
+  if (COL_ON !== S.session) { el.innerHTML = '<div class="row"><button class="b primary" onclick="startCollect()">Collect the files</button></div><div class="note">Copies everything of this run into the session: the map, path recording and camera videos from the robot (laptop on the robot Wi-Fi), the X5 clip (card reader, or over the X5 Wi-Fi), the front camera from Downloads. It keeps checking every 5 s until all is in. Originals are only read.</div>'; return; }
+  if (!COL) { el.innerHTML = '<div class="waiting spin">Looking for the files… (robot, X5 card, Downloads)</div>'; return; }
+  if (COL.error) { el.innerHTML = `<div class="warnbox">${esc(COL.error)}</div>`; return; }
+  const w = COL.window, f = t => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  const need = COL.status.rows.filter(r => r.need && !/export/.test(r.name)), done = need.every(r => r.ok);
+  el.innerHTML = `<div class="verdict ${done ? 'ok' : 'warn'}">${done ? 'All files of the run are in the session' : 'Collecting… (checks every 5 s)'}</div>
+    <div class="note">Run: ${w.known ? `${f(w.from)} – ${f(w.to)} (from the on-board recording)` : `since the session was made, ${f(w.from)} (no recording start noted)`}</div>
+    ${statusTable(COL.status)}${COL.log.length ? `<div class="tbl-log">${COL.log.map(esc).join('<br>')}</div>` : ''}${jobHtml(COL.job)}`;
+}
+function renderNav() {
+  const list = steps(); if (S.step >= list.length) S.step = list.length - 1;
+  document.getElementById('nav').innerHTML = list.map((s, i) => {
+    const ch = val(s.checks) || [], c = S.checks[s.id] || {}, done = i < S.step || (ch.length && ch.every((_, k) => c[k]));
+    return `<button class="${i === S.step ? 'cur' : ''} ${done ? 'done' : ''}" onclick="go(${i})"><span class="n">${i + 1}</span><span>${esc(val(s.title))}</span></button>`;
+  }).join('');
+}
+const goStep = id => { const i = steps().findIndex(s => s.id === id); if (i >= 0) go(i); };
+function go(i) { S.step = Math.max(0, Math.min(steps().length - 1, i)); save(); render(); window.scrollTo(0, 0); if ((cur() || {}).kind === 'collect' && COL_ON === S.session) collectPass(); }
+function startCollect() { COL_ON = S.session; COL_DONE = null; sessionStorage.setItem('r360Collect', COL_ON); COL = null; drawCollect(); collectPass(); }
+function copyText(t, btn) {
+  const done = () => { const o = btn.textContent; btn.textContent = 'Copied'; setTimeout(() => btn.textContent = o, 1200); };
+  if (navigator.clipboard) navigator.clipboard.writeText(t).then(done, () => fallback()); else fallback();
+  function fallback() { const a = document.createElement('textarea'); a.value = t; document.body.appendChild(a); a.select(); document.execCommand('copy'); a.remove(); done(); }
+}
+function outBox(id) {
+  const o = S.outputs[id]; if (!o) return '';
+  const head = `<div class="verdict ${o.cls}"><button class="clr" onclick="clearOut('${id}')" title="Empties this result on the page (and stops waiting for a check still running for it)">Clear</button>${esc(o.verdict)}</div>`
+    + (o.cls === 'bad' || o.cls === 'warn' ? fixHtml(`${o.verdict}\n${o.out || ''}`, id) : '');
+  return head + (!o.out ? '' : o.cls === 'bad' ? `<details class="err"><summary>Details</summary><pre class="out">${esc(o.out)}</pre></details>` : `<pre class="out">${esc(o.out)}</pre>`);
+}
+function clearOut(id) { dropRunning([id]); delete S.outputs[id]; save(); render(); }
+// Buttons waiting for an answer. Kept here, not only on the button, because render() rebuilds the card: the button of a
+// check still running stays busy after any re-render. Clear (one box, or the results on this page) stops waiting for the
+// read-only ones writing to the cleared boxes (Check robot, Check X5, Is it recording?): their button is free again and
+// their answer is not shown when it comes (team: Clear left Check X5 "Talking to the X5…" and its answer came back).
+// What they started still finishes by itself (a Check X5 Wi-Fi hop always brings the laptop back to the robot Wi-Fi).
+// Start, stop and delete keep going and keep showing their answer: it says what happened on the robot and the X5.
+const RUNNING = []; let CLEAR_NOTE = '';
+function markBusy(b, label) { if (b.dataset.idle == null) b.dataset.idle = b.textContent; b.disabled = true; b.textContent = label; b.classList.add('spin'); }
+function markIdle(b) { if (b.dataset.idle != null) { b.textContent = b.dataset.idle; delete b.dataset.idle; } b.disabled = false; b.classList.remove('spin'); }
+const buttonsFor = key => key ? [...document.querySelectorAll('button')].filter(b => b.getAttribute('onclick') === key) : [];
+function showRunning() { for (const op of RUNNING) if (!op.dropped) for (const b of buttonsFor(op.key)) markBusy(b, op.label); }
+// opt: { box: the result box it writes, readOnly: true if Clear may stop waiting for it }; fn gets the op: setOut(..., op)
+async function busy(btn, label, fn, opt = {}) {
+  const op = { key: btn.getAttribute('onclick'), name: btn.dataset.idle ?? btn.textContent, label, box: opt.box, readOnly: !!opt.readOnly, dropped: false };
+  RUNNING.push(op); CLEAR_NOTE = ''; markBusy(btn, label); for (const b of buttonsFor(op.key)) markBusy(b, label);
+  try { await fn(op); } catch (e) { if (!op.dropped) alert(e.message + fixText(e.message, 'alert')); }
+  finally {
+    RUNNING.splice(RUNNING.indexOf(op), 1); markIdle(btn);
+    if (!op.dropped && !RUNNING.some(o => o.key === op.key && !o.dropped)) for (const b of buttonsFor(op.key)) markIdle(b);
+  }
+}
+// stop waiting for the read-only checks writing to these boxes; returns what was dropped
+function dropRunning(boxes) {
+  const ops = RUNNING.filter(o => o.readOnly && !o.dropped && boxes.includes(o.box));
+  for (const o of ops) { o.dropped = true; for (const b of buttonsFor(o.key)) markIdle(b); }
+  if (ops.length) CLEAR_NOTE = `Stopped waiting for ${[...new Set(ops.map(o => o.name))].join(', ')}. It finishes by itself in the background; its answer is not shown. Press the button again for a fresh answer.`;
+  return ops;
+}
+function setOut(id, verdict, cls, out, op) { if (op && op.dropped) return; S.outputs[id] = { verdict, cls, out, at: Date.now() }; save(); render(); }
+const where = { laptop: 'Laptop – this page', controller: 'Controller', x5: 'X5 camera', robot: 'At the robot', other: 'Other computer', gaming: 'Processing computer' };
+
+function render() {
+  renderNav(); header();
+  const list = steps(); if (!list[S.step]) S.step = 0;
+  const s = list[S.step], ch = val(s.checks) || [], c = S.checks[s.id] || {};
+  let h = `<span class="where ${s.where}">${where[s.where]}</span><h2>${S.step + 1}. ${esc(val(s.title))}</h2><div>${val(s.what)}</div>`;
+  h += body(s);
+  if (ch.length && !s.inline) h += `<div class="label">Tick when done</div><div class="checks">${ch.map((t, k) => `<label><input type="checkbox" ${c[k] ? 'checked' : ''} onchange="tick('${s.id}',${k},this.checked)"> ${esc(t)}</label>`).join('')}</div>`;
+  if (val(s.expect)) h += `<div class="label">Expected</div><div class="expect">${val(s.expect)}</div>`;
+  h += `<div class="foot"><span class="row" style="margin:0"><button class="b" onclick="go(${S.step - 1})" ${S.step ? '' : 'disabled'}>← Back</button></span>
+        ${S.step < list.length - 1 ? `<button class="b primary" onclick="go(${S.step + 1})">Next: ${esc(val(list[S.step + 1].title))} →</button>` : ''}</div>`;
+  document.getElementById('card').innerHTML = h;
+  showRunning(); liveUpdate(); drawCollect();
+  if (s.kind === 'process' && S.session) { const c = checksState(); if (!c.busy && !c.done) runChecks(); }
+}
+function tickHtml(s, k) { const ch = val(s.checks) || [], c = S.checks[s.id] || {}; return `<label class="tick"><input type="checkbox" ${c[k] ? 'checked' : ''} onchange="tick('${s.id}',${k},this.checked)"> ${esc(ch[k])}</label>`; }
+function tick(id, k, v) { (S.checks[id] ||= {})[k] = v; save(); renderNav(); }
+
+function body(s) {
+  const noSess = S.session ? '' : '<div class="warnbox">Pick the session first (step 1).</div>';
+  switch (s.kind) {
+    case 'start': {
+      const r = S.run || {}, all = ST.sessions || [], uniq = a => [...new Set(a.filter(Boolean))];
+      const sites = uniq([...(ST.sites || []), ...all.map(x => x.site)]), floors = uniq(all.filter(x => x.site === r.site).map(x => x.floor));
+      const routes = uniq(all.filter(x => x.site === r.site && x.floor === r.floor && !/-mapping$/.test(x.route || '')).map(x => x.route));
+      const dl = (id, a) => `<datalist id="${id}">${a.map(v => `<option value="${esc(v)}">`).join('')}</datalist>`;
+      return `<div class="grid2"><span>Site</span><input type="text" list="dlSite" value="${esc(r.site || '')}" placeholder="e.g. office, or the client's site" onchange="setRun('site', this.value)">
+        <span>Floor</span><input type="text" list="dlFloor" value="${esc(r.floor || '')}" placeholder="e.g. L3" onchange="setRun('floor', this.value)">
+        ${isMap() ? '' : `<span>Route</span><input type="text" list="dlRoute" value="${esc(r.route || '')}" placeholder="${esc(P().route)}" onchange="setRun('route', this.value)">`}</div>
+        ${dl('dlSite', sites)}${dl('dlFloor', floors)}${dl('dlRoute', routes)}
+        ${isMap() ? floorMapsHtml() : `<label class="tick"><input type="checkbox" ${r.staged ? 'checked' : ''} onchange="setRun('staged', this.checked)"> Change-detection run: stage changes before recording (adds a step)</label>${routeMapHtml()}`}
+        <div class="grid2" style="margin-top:10px"><span>Session name</span><input type="text" id="sName" value="${esc(P().name)}"></div>
+        ${needsSetup() ? dataHtml() : ''}<div class="row"><button class="b primary" onclick="doNew(this)" ${needsSetup() ? 'disabled title="Set the data folder first"' : ''}>Start this run</button></div>${outBox('session')}
+        <div class="label">Recent sessions</div><div id="sessList"></div>${needsSetup() ? '' : dataHtml()}${freshHtml()}`;
+    }
+    case 'staged': return `${noSess}<div class="row"><button class="b" onclick="openF('staged', this)">Open staged_changes.txt</button></div>`;
+    case 'run': return `${noSess}<div class="label">1. Check</div><div class="row"><button class="b primary" onclick="doReady(this)">Check robot</button><button class="b primary" onclick="doX5(this,'check','x5ready')">Check X5</button></div>${outBox('ready')}${outBox('x5ready')}
+        <div class="note">Check robot reads its position, localisation and map (read-only, about 15 s). Check X5 asks the X5 over Bluetooth whether it records (close the Insta360 phone app first, the X5 takes one Bluetooth client), switches its Wi-Fi on over Bluetooth, then leaves the robot Wi-Fi for about half a minute to read battery, card and free space, and comes back by itself. If Bluetooth can't reach the X5, wake it (power button) and switch its Wi-Fi on by hand (swipe down, Settings, Wi-Fi).</div>
+        <div class="label">2. Record</div>${tickHtml(s, 0)}
+        <div>Press <b>Start all recording</b>: one press starts the robot's path recording, its front and rear cameras and the X5. Then start the saved route on the controller. The robot walks it by itself; keep people out of the X5's view at the stops. When it is back at the start, press <b>Stop all recording</b>.</div>
+        <div class="row"><button class="b primary" onclick="doRun(this,'runStart','run')">Start all recording</button><button class="b stop" onclick="doRun(this,'runStop','run')">Stop all recording</button><button class="b" onclick="doRun(this,'runStatus','run')">Is it recording?</button></div>
+        <div class="warnbox" id="connWait" style="display:none"><b>Robot out of range.</b> Normal while it walks the route: everything keeps recording on the robot and the X5. Stop once the top bar shows <b>Robot connected</b> again. (If it stays out of range with the robot next to you, join the robot Wi-Fi by hand.)</div>${outBox('run')}
+        ${tickHtml(s, 1)}${tickHtml(s, 2)}
+        <div class="label">3. Something went wrong</div>
+        <div>Start over: stops everything, then deletes or sets aside only what this start recorded (you see the list first). Delete also deletes this attempt's X5 clip (only that clip); set aside leaves it on the card. Then bring the robot back to the start and start again here.</div>
+        <div class="row"><button class="b danger" onclick="discardRun(this, true)">Stop all and delete what was recorded</button><button class="b" onclick="discardRun(this, false)">Stop all and set it aside</button></div>${outBox('discard')}
+        ${partsHtml()}
+        <div class="row"><button class="b" onclick="clearResults()" title="Empties the result boxes on this page and stops waiting for a check still running (Check robot, Check X5, Is it recording?). A start or stop still running keeps going. Nothing on the robot, the X5 or in the session is touched.">Clear the results on this page</button></div>${clearNoteHtml()}`;
+    case 'maprun': return `${noSess}<div class="label">1. Check</div><div class="row"><button class="b primary" onclick="doReady(this)">Check robot</button><button class="b primary" onclick="doX5(this,'check','x5ready')">Check X5</button></div>${outBox('ready')}${outBox('x5ready')}
+        <div class="note">Check robot reads its position and the map it has now (read-only). Check X5 as on a route run: Bluetooth first, then a short hop to the X5 Wi-Fi for battery and card.</div>
+        <div class="label">2. Start recording</div>
+        <div>Press <b>Start all recording</b>: the robot's front and rear cameras and the X5 start (no path recording: the new map holds the mapping path).</div>
+        <div class="row"><button class="b primary" onclick="doRun(this,'runStart','run')">Start all recording</button><button class="b" onclick="doRun(this,'runStatus','run')">Is it recording?</button></div>
+        <div class="warnbox" id="connWait" style="display:none"><b>Robot out of range.</b> Everything keeps recording on the robot and the X5. Stop once the top bar shows <b>Robot connected</b> again.</div>${outBox('run')}
+        <div class="label">3. Map</div>
+        <div>In your SSH window, start mapping (it names the map <code>${esc(P().mapName)}-&lt;date&gt;-&lt;time&gt;</code>; the old maps stay on the robot):</div>
+        ${ST.login ? cmdHtml('Connect',ST.login) : '<p class="note">Open your usual robot terminal on the capture PC.</p>'}${cmdHtml('start mapping', `sudo drmap mapping -n ${P().mapName}`)}${tickHtml(s, 0)}
+        <div>Walk the mapping route with the controller (about 50 × 50 m at most per map). ${tickHtml(s, 1)}</div>
+        <div>Then stop mapping and wait for its end message (run it again if it stutters). The new map then becomes the robot's active map.</div>
+        ${cmdHtml('stop mapping', 'sudo drmap stop_mapping')}${tickHtml(s, 2)}
+        <div class="label">4. Stop recording</div>
+        <div class="row"><button class="b stop" onclick="doRun(this,'runStop','run')">Stop all recording</button></div>
+        <div class="label">Something went wrong</div>
+        <div>Start over: stops the cameras and the X5, then deletes or sets aside only what this start recorded. A half-made map stays on the robot (nothing deletes maps); the next mapping gets a new date and time.</div>
+        <div class="row"><button class="b danger" onclick="discardRun(this, true)">Stop all and delete what was recorded</button><button class="b" onclick="discardRun(this, false)">Stop all and set it aside</button></div>${outBox('discard')}
+        ${partsHtml(null, true)}
+        <div class="row"><button class="b" onclick="clearResults()" title="Empties the result boxes on this page and stops waiting for a check still running (Check robot, Check X5, Is it recording?). A start or stop still running keeps going. Nothing on the robot, the X5 or in the session is touched.">Clear the results on this page</button></div>${clearNoteHtml()}`;
+    case 'mapsave': return `${noSess}${mapSaveHtml()}`;
+    case 'collect': return `${noSess}${dataHtml()}<div id="collectBox"></div>
+        <div class="row"><button class="b" onclick="openF('folder', this)">Open session folder</button></div>
+        <div class="label">Notes for this run (optional)</div>
+        <textarea id="nNotes" style="width:100%;min-height:60px" placeholder="Stops missed or skipped, anything odd"></textarea>
+        <div class="row"><button class="b" onclick="doNotes(this)">Save notes</button></div>${outBox('notes')}`;
+    case 'stitch': { const Pr = ST.processing, run = Pr && Pr.running, mine = run && Pr.session === S.session && Pr.only === 'stitch';
+      return `${noSess}<div class="row"><button class="b primary" onclick="doStitch(this)" ${run ? 'disabled' : ''}>Stitch the 360 video</button>${mine ? '<button class="b stop" onclick="api(\'processStop\')">Stop</button>' : ''}<button class="b" onclick="doExport(this)" ${run ? 'disabled' : ''}>Check export</button></div><div id="stitchBox"></div><div id="jobBox"></div>
+        ${outBox('export')}${EXPORT_FRAME ? `<img class="frame" src="data:image/jpeg;base64,${EXPORT_FRAME}" alt="frame at 10 s">` : ''}`; }
+    case 'process': {
+      const Pr = ST.processing, mine = Pr && Pr.session === S.session && !Pr.only, run = Pr && Pr.running;
+      const chk = checksState(), gate = !run && chk.pass;
+      return `<div id="sessList"></div>${editSiteHtml(run)}
+          <details class="how" ${S.howOpen ? 'open' : ''} ontoggle="S.howOpen = this.open; save()"><summary class="note">How it works</summary><div class="note">${HOW_PROCESS}</div></details>
+          ${S.session ? `<div class="label">Checks</div>${checksHtml(chk)}` : ''}
+          <div class="row"><button class="b primary" onclick="doProcess(this,false)" ${gate ? '' : 'disabled'} title="${gate ? '' : run ? 'Processing is running' : 'Waits for the checks to pass'}">Process</button>
+          <button class="b" onclick="doProcess(this,true)" ${gate ? '' : 'disabled'} title="Process ignores what it saved from earlier runs of this session: it stitches the 360 video again and redoes every stage (about 20-30 min). For a result that looks wrong or after an update that changes results. Notes and measurements are kept; the X5 and robot recordings are only read.">Process from scratch</button>
+          ${mine && Pr.running ? '<button class="b stop" onclick="api(\'processStop\')">Stop</button>' : ''}</div>
+          ${S.session && !run && !chk.pass && !chk.busy && chk.done ? `<details class="err"><summary>Process anyway (not recommended)</summary><div class="note">Only if a check is wrong about a file you know is fine.</div><div class="row"><button class="b" onclick="doProcess(this,false,true)">Process anyway</button></div></details>` : ''}
+          ${S.folderHtml || ''}<div id="procBox"></div>
+          <div class="label">Results</div><div class="row"><button class="b primary" onclick="openRes('viewer', this)">Open 360 viewer</button><button class="b" onclick="openRes('site', this)">Open site</button>
+          <button class="b" onclick="openRes('viewerFolder', this)">Viewer folder (to share)</button><button class="b" onclick="openRes('report', this)">QA report</button></div>
+          <p class="note">Share from Site or the 360 view to open on a phone or outside this network.</p>
+          <div class="row"><button class="b" onclick="nextRun()">Start another run</button></div>`;
+    }
+  }
+  return '';
+}
+// Process step: fix the picked run's site / floor / route after capture (team). Saves session.json and rebuilds
+// the site, no Process needed. Mapping runs can't be changed here (their map is filed under the floor).
+function editSiteHtml(running) {
+  const x = (ST.sessions || []).find(v => v.name === S.session); if (!x) return '';
+  const all = ST.sessions || [], uniq = a => [...new Set(a.filter(Boolean))], cur = [x.site, x.floor, x.route].filter(Boolean).join(' / ') || 'not set';
+  if (/-mapping$/.test(x.route || '')) return `<div class="note" style="margin:6px 0">Site, floor and route: <b>${esc(cur)}</b> (a mapping run: its map is kept under this floor)</div>`;
+  const dl = (id, a) => `<datalist id="${id}">${a.map(v => `<option value="${esc(v)}">`).join('')}</datalist>`;
+  return `<details class="how" id="editSite" ${S.editSiteOpen ? 'open' : ''} ontoggle="S.editSiteOpen = this.open; save()"><summary class="note">Site, floor and route: <b>${esc(cur)}</b> · change</summary>
+    <div class="note">Picked the wrong floor or route at the start? Correct it here: the session and its site are updated, no need to process again. Issues raised in this run move with it.</div>
+    <div class="grid2"><span>Site</span><input type="text" id="esSite" list="esdSite" value="${esc(x.site || '')}">
+      <span>Floor</span><input type="text" id="esFloor" list="esdFloor" value="${esc(x.floor || '')}" placeholder="e.g. L3">
+      <span>Route</span><input type="text" id="esRoute" list="esdRoute" value="${esc(x.route || '')}"></div>
+    ${dl('esdSite', uniq([...(ST.sites || []), ...all.map(v => v.site)]))}${dl('esdFloor', uniq(all.map(v => v.floor)))}${dl('esdRoute', uniq(all.filter(v => !/-mapping$/.test(v.route || '')).map(v => v.route)))}
+    <div class="row"><button class="b" onclick="saveSite(this)" ${running ? 'disabled title="Not while processing"' : ''}>Save</button></div>${outBox('editSite')}</details>`;
+}
+async function saveSite(btn) {
+  const v = id => document.getElementById(id).value.trim(), to = { site: v('esSite'), floor: v('esFloor'), route: v('esRoute') };
+  if (!confirm(`Change ${S.session} to ${to.site} / ${to.floor} / ${to.route}?`)) return;
+  await busy(btn, 'Saving…', async () => {
+    const r = await api('editSession', { session: S.session, ...to });
+    await refresh(); setOut('editSite', r.ok ? (r.out.split('\n')[0]) : 'Not changed', r.ok ? 'ok' : 'bad', r.ok ? r.out.split('\n').slice(1).join('\n') : r.error);
+    if (r.ok) { FILES = PRE = null; runChecks(true); }
+  });
+}
+function renderSessions() {
+  const el = document.getElementById('sessList'); if (!el) return;
+  const all=ST.sessions||[],list=all.filter(x=>/-mapping$/.test(x.route||'')===isMap()).slice(0,4);
+  el.dataset.n = JSON.stringify(all.map(s => s.name));
+  el.innerHTML = list.length ? list.map(x => `<div class="sess ${x.name === S.session ? 'sel' : ''}" onclick="pickSession('${esc(x.name)}')">
+      <input type="radio" ${x.name === S.session ? 'checked' : ''}> <b>${esc(x.name)}</b>
+      <span class="note">${esc([x.site, x.floor, x.route].filter(Boolean).join(' / '))}${x.maps.length ? ` · ${esc(x.maps.join(', '))}` : ''}</span></div>`).join('')
+    : `<div class="note">No sessions yet.</div>`;
+}
+function pickSession(n) {
+  delete S.outputs.editSite;
+  const x = (ST.sessions || []).find(v => v.name === n);
+  if (x && x.site) S.run = { ...(S.run || {}), site: x.site, floor: x.floor || '', ...(isMap() || /-mapping$/.test(x.route || '') ? {} : { route: x.route || '' }) };
+  S.session = n; document.getElementById('sessionList').value=n; save(); render();
+}
+// Where the sessions go on this computer. Not found or found more than once: a one-time setup (saved for this computer).
+const needsSetup = () => ST.dataSource === 'none' || ST.dataSource === 'choose';
+function dataHtml() { return bleSetupHtml() + dataFolderHtml(); }
+// one-time setup for X5 over Bluetooth (team: every recording laptop has it); runs work without it, over the X5 Wi-Fi
+function bleSetupHtml() {
+  if (!ST.devices || !ST.ble || ST.ble.ok) return '';
+  return `<div class="warnbox"><b>One-time setup: X5 over Bluetooth.</b> Python with bleak is not on this computer, so the X5 can only be reached over its Wi-Fi (slower, and the laptop leaves the robot Wi-Fi).
+    <ol><li>Open PowerShell and run <code>winget install Python.Python.3.12</code></li><li>Open a new PowerShell and run <code>python -m pip install bleak</code></li>
+    <li>Press <b>Quit</b> (top right) and open <code>Robot360.cmd</code> again.</li></ol></div>`;
+}
+function dataFolderHtml() {
+  if (!ST.dataRoot) return '';
+  return `<div class="note" style="margin-top:10px">Sessions are saved in <code>${esc(ST.dataRoot + '\\sessions' + (S.session ? '\\' + S.session : ''))}</code>${ST.dataSource === 'setting' ? ' (set on this computer)' : ''}. <a href="#" onclick="setDataRoot();return false">Change</a></div>`;
+}
+async function useDataRoot(i) { const r = await api('setDataRoot', { path: (ST.dataCandidates || [])[i] }); alert(r.ok ? r.out : r.error); }
+async function setDataRoot() {
+  const p = prompt('Full path of the Robot360_Data folder in Google Drive (copy it from the File Explorer address bar)', needsSetup() ? '' : ST.dataRoot || '');
+  if (!p) return; const r = await api('setDataRoot', { path: p }); alert(r.ok ? r.out : r.error);
+}
+function setRun(k, v) { (S.run ||= {})[k] = typeof v === 'string' ? v.trim() : v; save(); render(); }
+
+// ---------- maps (Map a floor) ----------
+const cmdHtml = (label, cmd) => `<div class="label">${esc(label)}</div><div class="cmd"><code>${esc(cmd)}</code><button class="copy" onclick="copyText(this.previousElementSibling.textContent, this)">Copy</button></div>`;
+const dayStr = t => t ? new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '?';
+const mapLine = m => `<b>${esc(m.name)}</b> <span class="note">mapped ${dayStr(m.robotDate || m.savedAt)}${m.grid ? `, ${m.grid.widthM} × ${m.grid.heightM} m` : ''}${m.points ? `, ${m.points >= 1e5 ? (m.points / 1e6).toFixed(1) + ' M' : Math.round(m.points / 1e3) + 'k'} points` : ''}${m.session ? `, session ${esc(m.session)}` : ''}</span>`;
+// step 1 of Map a floor: what the library already has for this floor, and what mapping it again means
+function floorMapsHtml() {
+  const p = P(); if (!p.site || !p.floor) return '';
+  const L = p.lib, maps = L ? L.maps : [];
+  return `<div class="label">Maps of ${esc(p.site)} ${esc(p.floor)} in the library</div>` + (maps.length
+    ? `<table class="st">${maps.map(m => `<tr><td class="mk ${m.name === L.inUse ? 'yes' : 'opt'}">${m.name === L.inUse ? '✓' : '–'}</td><td>${mapLine(m)}${m.name === L.inUse ? ' <span class="note">(route runs use this one)</span>' : ''}</td></tr>`).join('')}</table>
+      <div class="warnbox"><b>This floor has a map already.</b> Mapping it again makes a new map next to it (on the robot and in the library; nothing is written over). Each map has its own coordinates, so afterwards: set and save the routes again on the controller on the new map, and line the old map up with the new one (step <b>Save the map</b>) so the runs on the old map carry over.</div>`
+    : '<div class="note">No map of this floor in the library yet: this mapping run makes its first one, and route runs on this floor will use it.</div>') +
+    `<div class="row"><button class="b" onclick="doRobotMaps(this)">Maps on the robot</button></div>${outBox('robotmaps')}`;
+}
+// Route capture step 1: which map this floor's route runs use
+function routeMapHtml() {
+  const p = P(); if (!p.site || !p.floor || !p.map) return '';
+  return `<div class="note" style="margin-top:6px">Map for ${esc(p.site)} ${esc(p.floor)}: <b>${esc(p.map)}</b> ${p.lib && p.lib.inUse ? '(map library)' : '(remembered on this laptop; not in the map library yet)'}. Check robot says if the robot has another map loaded.</div>`;
+}
+const PICS = {}; let MAPSAVE = null;
+async function loadPic(key, body) { if (PICS[key] !== undefined) return; PICS[key] = null; const r = await api('mapPicture', body).catch(() => ({})); PICS[key] = r.png || ''; render(); }
+const picHtml = (key, alt) => PICS[key] ? `<img class="frame" src="data:image/png;base64,${PICS[key]}" alt="${esc(alt)}">` : PICS[key] === null ? '<div class="waiting spin">Loading the picture…</div>' : '';
+function mapSaveHtml() {
+  const p = P(), L = p.lib, sess = S.session;
+  if (!MAPSAVE || MAPSAVE.session !== sess) { MAPSAVE = { session: sess, busy: true }; api('mapSave', { session: sess }).then(r => { MAPSAVE = { session: sess, r }; ST.library = r.library || ST.library; render(); }); }
+  if (MAPSAVE.busy) return '<div class="waiting spin">Checking the map in this session against the library… (a few seconds)</div>';
+  const r = MAPSAVE.r || {}, name = r.name, lib = p.lib, m = lib && name ? lib.maps.find(x => x.name === name) : null;
+  let h = `<div class="verdict ${r.ok ? 'ok' : r.status === 'none' ? 'warn' : 'bad'}">${r.status === 'saved' ? 'Saved in the map library' : r.status === 'same' ? 'In the map library' : r.status === 'none' ? 'No map yet' : 'Not saved'}</div><div>${esc(r.out || r.error || '')}</div>`;
+  if (!r.ok) return h + fixHtml(r.out || r.error || '', 'mapsave') + `<div class="row"><button class="b" onclick="MAPSAVE = null; render()">Look again</button></div>`;
+  if (m) { h += `<div style="margin-top:8px">${mapLine(m)}${m.pathM ? ` <span class="note">· mapping path ${m.pathM} m</span>` : ''}</div>`; loadPic('plan:' + name, { site: p.site, floor: p.floor, map: name }); h += picHtml('plan:' + name, 'floor plan of the new map'); }
+  // use it for route runs
+  h += '<div class="label">Route runs on this floor</div>';
+  if (lib && lib.inUse === name) h += `<div class="verdict ok">Route runs on ${esc(p.floor)} use this map</div><div class="note">Right after mapping it is also the robot's active map. Set and save the routes on the controller on this map.</div>`;
+  else h += `<div>Route runs on ${esc(p.floor)} use <b>${esc(lib && lib.inUse || 'no map yet')}</b>.</div><div class="row"><button class="b primary" onclick="doMapUse(this, '${esc(name)}')">Use this map for ${esc(p.floor)}</button></div><div class="note">Only if this map is better: the old map stays in the library and on the robot. After switching, set and save the routes on the controller on this map.</div>`;
+  h += outBox('mapuse');
+  // line up the older map (a re-map)
+  const older = lib ? lib.maps.filter(x => x.name !== name).sort((a, b) => String(b.robotDate).localeCompare(String(a.robotDate)))[0] : null;
+  if (older) {
+    const a = lib.aligns.filter(x => x.from === older.name && x.to === name).at(-1);
+    h += `<div class="label">Line up the older map</div><div>${esc(older.name)} (mapped ${dayStr(older.robotDate)}) and this map start from different places. Lining them up finds how the old one sits in the new one (from the walls on the two floor plans, about a minute), so runs on the old map can be shown on the new one.</div>
+      <div class="row"><button class="b ${a ? '' : 'primary'}" onclick="doMapAlign(this, '${esc(older.name)}', '${esc(name)}')">${a ? 'Line them up again' : 'Line them up'}</button></div>${outBox('align')}`;
+    if (a) {
+      h += `<div class="verdict ${a.accepted ? 'ok' : a.verdict === 'good' ? 'ok' : a.verdict === 'check' ? 'warn' : 'bad'}">${a.accepted ? 'Accepted' : a.verdict === 'good' ? 'Lines up: check the picture' : a.verdict === 'check' ? 'Check the picture carefully' : 'Poor match'}</div>
+        <div class="note">Turned ${a.theta.toFixed(1)}°, moved ${a.tx.toFixed(2)} m / ${a.ty.toFixed(2)} m; ${Math.round(a.inliers * 100)}% of the old map's walls within 10 cm of the new map's walls${a.ambiguous ? `; another placement fits almost as well (turned ${a.rival.theta}°)` : ''}. Picture: this map in grey and black, the old map's walls in pink on top. Walls that are only pink or only black are what changed.</div>`;
+      loadPic('align:' + a.picture + a.at, { site: p.site, floor: p.floor, file: a.picture }); h += picHtml('align:' + a.picture + a.at, 'old map walls over the new map');
+      if (!a.accepted) h += `<div class="row"><button class="b primary" onclick="doMapAccept(this, '${esc(a.from)}', '${esc(a.to)}')">The walls line up: accept</button></div>`;
+      h += outBox('accept');
+    }
+  }
+  return h;
+}
+async function doRobotMaps(b) { await busy(b, 'Asking the robot… (read-only)', async () => {
+  const r = await api('robotMaps'), lib = P().lib, inLib = new Set(((ST.library || {}).floors || []).flatMap(f => f.maps.map(m => m.name)));
+  setOut('robotmaps', r.ok ? `${r.names.length} maps on the robot · active: ${r.active || '?'}` : 'Robot not reachable: is the laptop on the robot Wi-Fi?', r.ok ? 'ok' : 'bad',
+    r.ok ? r.names.map(n => `${n === r.active ? '* ' : '  '}${n}${inLib.has(n) ? '   (in the library)' : ''}`).join('\n') + '\n\n* = active (used for localisation and navigation now)' : r.out); }); }
+async function doMapUse(b, name) { const p = P(); if (!confirm(`Route runs on ${p.site} ${p.floor} use ${name} from now on (on every laptop)?\n\nThe old map stays in the library and on the robot. Set and save the routes on the controller on this map.`)) return;
+  await busy(b, 'Saving…', async () => { const r = await api('mapUse', { site: p.site, floor: p.floor, name }); if (r.library) ST.library = r.library; setOut('mapuse', r.ok ? r.out : r.error, r.ok ? 'ok' : 'bad', ''); }); }
+async function doMapAlign(b, from, to) { const p = P(); await busy(b, 'Lining up the two floor plans… (about a minute)', async () => {
+  const r = await api('mapAlign', { site: p.site, floor: p.floor, from, to }); if (r.library) ST.library = r.library;
+  setOut('align', r.ok ? 'Done: see the result and the picture below' : (r.error || 'Could not line them up'), r.ok ? 'ok' : 'bad', r.ok ? '' : r.out || r.error); }); }
+async function doMapAccept(b, from, to) { const p = P(); if (!confirm(`Accept this alignment of ${from} to ${to}? Do this only if the pink walls sit on the black ones.`)) return;
+  await busy(b, 'Saving…', async () => { const r = await api('mapAccept', { site: p.site, floor: p.floor, from, to }); if (r.library) ST.library = r.library; setOut('accept', r.ok ? r.out : r.error, r.ok ? 'ok' : 'bad', ''); }); }
+
+// ---------- actions ----------
+async function doNew(b) { await busy(b, 'Creating…', async () => {
+  const p = P(); if (!p.site || !p.floor) return alert('Type or pick the site and the floor first.');
+  const r = await api('newSession', { name: document.getElementById('sName').value, site: p.site, floor: p.floor, route: p.route });
+  if (r.session) { S.session = r.session; S.rec = null; } await refresh();
+  setOut('session', r.session ? `Session ${r.session}` : (r.error || 'Failed'), r.session ? 'ok' : 'bad', r.out || r.error);
+  if (r.session) go(S.step + 1); }); }
+async function doReady(b) { await busy(b, 'Checking… (about 15 s)', async (op) => {
+  const [c, m] = await Promise.all([api('check'), api('activeMap')]); if (m.name) S.mapName = m.name;
+  const exp = isMap() ? null : P().map, match = !exp || m.name === exp;
+  const ok = c.result === 'PASS' && m.ok && match;
+  setOut('ready', `Robot ${c.result || 'FAIL'}${c.error ? ': ' + c.error : ''} · map ${m.name || '?'}${m.ok && !match ? ` – not the map this floor used before (${exp})` : ''}`,
+    ok ? 'ok' : m.ok && (c.result === 'PASS' || c.result === 'WARN') ? 'warn' : 'bad',
+    `${c.out || c.error || ''}\n---\n${m.out || m.error || ''}${m.ok && !match ? `\n---\n${P().lib && P().lib.inUse ? `Route runs on ${P().site} ${P().floor} use ${exp} (map library). Load it on the robot first (sudo drmap apply /var/opt/robot/data/maps/${exp}, then restart the robot), or, if this floor was mapped again on purpose, make the new map the floor's map in use (Map a floor, Save the map).` : `This floor (${P().site} ${P().floor}) was recorded on ${exp} before. If the floor was mapped again, carry on: the new map is remembered when the run starts.`}` : ''}`, op); }, { box: 'ready', readOnly: true }); }
+async function doNotes(b) { if (!S.session) return alert('Pick the session first.'); await busy(b, 'Saving…', async () => {
+  const r = await api('saveNotes', { session: S.session, fields: { 'Run': P().label, 'Map': S.mapName, 'Notes': document.getElementById('nNotes').value } });
+  setOut('notes', r.ok ? 'Saved' : r.error, r.ok ? 'ok' : 'bad', r.file || r.error); }); }
+let EXPORT_FRAME = null;
+// Stitch step: the button runs process-session --only stitch on this computer; progress and the result come from its log
+async function doStitch(b, redo) {
+  if (!S.session) return alert('Pick the session first.');
+  await busy(b, 'Starting…', async () => {
+    let r = await api('processStart', { session: S.session, only: 'stitch', redo: !!redo });
+    if (r.otherHost && confirm(r.error + '\n\nStitch on this computer anyway?')) r = await api('processStart', { session: S.session, only: 'stitch', redo: !!redo, force: true });
+    if (!r.ok && !r.otherHost) alert(r.error + fixText(r.error, 'alert'));
+    await refresh(); render();
+  });
+}
+function stitchHtml(Pr) {
+  if (!S.session) return '';
+  const mine = Pr && Pr.session === S.session && Pr.only === 'stitch';
+  if (Pr && Pr.running && !mine) return `<div class="note">${Pr.only ? 'Stitching' : 'Processing'} ${esc(Pr.session)} is running on this computer; stitch this one when it is done.</div>`;
+  if (!mine) return '<div class="note">Not stitched in this window yet. If you skip this step, Process stitches it too.</div>';
+  const t = `${Math.floor(Pr.secs / 60)} min ${String(Pr.secs % 60).padStart(2, '0')} s`, tail = Pr.tail || '', lines = tail.split('\n'), last = lines.at(-1) || '';
+  if (Pr.running) {
+    const m = /stitching (\d+)%/.exec(last), pct = m ? +m[1] : null;
+    const what = m ? `Stitching… ${pct}%` : /decodes…\s*$|stitched in [\d.]+ min/.test(last) ? 'Checking every frame of the stitched video decodes…' : /unzipping/.test(last) ? 'Unpacking the Insta360 SDK from Google Drive (first time on this computer, 1-2 min)…' : 'Finding the X5 video and the stitcher…';
+    return `<div class="waiting spin">${what} · ${t}</div>${pct != null ? `<div class="bar"><div style="width:${pct}%"></div></div>` : ''}`;
+  }
+  const ok = lines.find(l => l.startsWith('STITCHED: '));
+  if (Pr.exit === 0 && ok) return `<div class="verdict ok">Stitched and checked</div><div>${esc(ok.slice(10))}</div><div class="note">Next: Process (the next step). A frame of it is below.</div>`;
+  const i = tail.lastIndexOf('ERROR: '), err = i >= 0 ? tail.slice(i + 7).trim() : Pr.exit == null ? 'Stopped before it finished (Stop pressed, or the wizard was closed).' : `The stitch stopped (exit code ${Pr.exit}). The last lines are under Details.`;
+  const [head, ...more] = err.split('\n');
+  return `<div class="verdict bad">Not stitched</div><div>${esc(head)}</div>${more.length ? `<pre class="out">${esc(more.join('\n'))}</pre>` : ''}${fixHtml(err, 'stitch')}`;
+}
+async function autoCheckExport() {     // after a good stitch: the same check as Check export, with a frame to look at
+  const r = await api('checkExport', { session: S.session }); EXPORT_FRAME = r.frame || null;
+  setOut('export', r.error || (r.ok ? 'Export OK' : 'Export not found or not OK yet'), r.ok ? 'ok' : 'bad', r.out || r.error);
+}
+async function doProcess(b, redo, anyway) {
+  if (!S.session) return alert('Pick the session first.');
+  const f = await api('checkFolders', { session: S.session });
+  S.folderHtml = f.ok ? '' : `<div class="warnbox"><b>Not everything is in the session yet:</b>${statusTable(f)}</div>`; save();
+  const path = f.rows.find(r => r.name.startsWith('robot\\ path'));
+  if (!isMap() && path && !path.ok && !confirm('There is no on-board recording in this session, so the robot path would be wrong. Process anyway?')) return render();
+  const miss = PRE && PRE.session === S.session && PRE.rows ? PRE.rows.filter(x => x.need && !x.ok && !/^Session files/.test(x.name)) : [];
+  if (miss.length && !anyway && !confirm('This computer is not ready:\n• ' + miss.map(x => `${x.name}: ${x.detail}`).join('\n• ') + '\n\nProcess anyway?')) return render();
+  let r = await api('processStart', { session: S.session, redo });
+  if (r.otherHost && confirm(r.error + '\n\nProcess on this computer anyway?')) r = await api('processStart', { session: S.session, redo, force: true });
+  if (!r.ok && !r.otherHost) alert(r.error + fixText(r.error, 'alert')); await refresh(); render();
+}
+// The button says what it is waiting for until it is done (team, feedback c498: "no proper loading" while Open
+// 360 viewer waits): Open 360 viewer / Open site until the viewer answers with its link (findShare), the rest until
+// the folder or report opens. The rest of the wizard keeps working meanwhile.
+const OPENING = { viewer: 'Starting the 360 viewer…', site: 'Starting the site viewer…', report: 'Opening the report…', viewerFolder: 'Opening the folder…' };
+
+async function openRes(what,btn) {
+  if(!S.session)return alert('Pick a session first.')
+  const open=async()=>{
+    const result=await api('openResult',{session:S.session,what})
+    if(!result.ok)throw new Error(result.error)
+    if(result.url)location.assign(result.url)
+  }
+  if(btn)return busy(btn,OPENING[what]||'Opening…',open)
+  open().catch(e=>alert(e.message))
+}
+async function doExport(b) { if (!S.session) return alert('Pick the session first.'); await busy(b, 'Checking… (up to a minute)', async () => {
+  const r = await api('checkExport', { session: S.session }); EXPORT_FRAME = r.frame || null;
+  setOut('export', r.error || (r.ok ? 'Export OK' : 'Export not found or not OK yet'), r.ok ? 'ok' : 'bad', r.out || r.error); }); }
+async function doBag(b, action, box) {
+  if (action === 'bagStart' && !S.session) return alert('Pick the session first.');
+  await busy(b, 'Talking to the robot… (up to 30 s)', async (op) => {
+    const r = await api(action, { session: S.session });
+    const first = (r.out || r.error || '').split('\n').find(l => l.trim()) || '';
+    const good = action === 'bagStatus' ? r.running : r.ok;
+    if (action === 'bagStart' && r.ok) S.rec = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+    if (action === 'bagStop' && r.ok) S.rec = null;
+    setOut(box, r.error ? r.error : first.startsWith('ssh:') ? 'Robot not reachable: is the laptop on the robot Wi-Fi?' : first, good ? 'ok' : 'bad', r.out || r.error, op);
+  }, { box, readOnly: action === 'bagStatus' });
+}
+// One button for everything: pose recording + robot front/rear cameras + X5 (the X5 part over Bluetooth, or a Wi-Fi hop if that fails).
+async function doRun(b, action, box) {
+  if (!S.session) return alert('Pick the session first.');
+  if (action === 'runStart') {
+    const warn = [], day = t => new Date(t).toLocaleDateString('en-CA'), sess = (ST.sessions || []).find(x => x.name === S.session);
+    if (sess && day(sess.created) !== day(Date.now())) warn.push(`The session ${S.session} was made on ${day(sess.created)}, not today.`);
+    const rd = S.outputs.ready, mins = rd && rd.at ? Math.round((Date.now() - rd.at) / 60000) : null;
+    if (!rd) warn.push('The robot has not been checked (Check robot).');
+    else if (rd.cls !== 'ok') warn.push(`The robot check did not pass: ${rd.verdict}`);
+    else if (mins == null || mins > 30) warn.push(`The robot was last checked ${mins == null ? 'a while' : mins + ' min'} ago.`);
+    const X = ST.x5;
+    if (X && X.ok === false) warn.push('The X5 was not reached at its last check.');
+    if (X && Number.isFinite(X.battery) && X.battery < 0.25) warn.push(`The X5 battery is at ${Math.round(X.battery * 100)}%.`);
+    if (warn.length && !confirm('Before starting:\n• ' + warn.join('\n• ') + '\n\nStart all recording anyway?')) return;
+  }
+  await busy(b, action === 'runStatus' ? 'Asking the robot and the X5… (about 15 s)' : 'Talking to the robot and the X5… (up to a minute)', async (op) => {
+    const r = await api(action, { session: S.session });
+    let head;
+    if (r.error) head = r.error;
+    else if (r.lowSpace) head = 'Not enough space on the robot: nothing started (details below)';
+    else if (r.unreachable) head = action === 'runStop' ? 'Robot not reachable yet: nothing stopped, everything is still recording' : 'Robot not reachable: nothing started. Join the robot Wi-Fi first';
+    else if (action === 'runStatus' && r.reachable === false) head = 'Robot not reachable: is the laptop on the robot Wi-Fi?';
+    else if (action === 'runStatus') { const g = r.running || {}; head = `${isMap() ? '' : `path ${g.bag ? 'recording' : 'off'} · `}front ${g.front ? 'recording' : 'off'} · rear ${g.rear ? 'recording' : 'off'} · X5 ${g.x5 ? 'recording' : g.x5 === false ? 'off' : 'not reached'}${r.space?.freeMB != null ? ` · robot ${r.space.text}` : ''}`; }
+    else { const p = r.parts || {}, n = { bag: 'path', cams: 'robot cameras', x5: 'X5' }, bad = Object.keys(p).filter(k => !p[k]).map(k => n[k]);
+      head = r.ok ? (action === 'runStart' ? 'All recording' : 'All stopped')
+        : action === 'runStart' && (p.bag || isMap()) && p.cams && p.x5 === false ? 'The robot is recording, but the X5 did NOT start: press its record button, or Start on the X5 row below'
+        : `Failed: ${bad.join(', ')} (details below; use "One part at a time")`; }
+    if (action === 'runStart' && (r.parts?.bag || (isMap() && r.parts?.cams))) { S.rec = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); if (!isMap() && S.mapName && P().site && P().floor) S.floorMaps[`${P().site}/${P().floor}`] = S.mapName; }
+    if (action === 'runStop' && (r.parts?.bag || (isMap() && r.parts?.cams))) S.rec = null;
+    const good = action === 'runStatus' ? !!(r.running && (r.running.bag || isMap()) && r.running.front && r.running.rear && r.running.x5 !== false) : r.ok;
+    setOut(box, head, good ? 'ok' : 'bad', r.out || r.error, op);
+  }, { box, readOnly: action === 'runStatus' });
+}
+// Check files (step 5): every file processing needs, opened and checked; a "Try this" under each problem
+const HOW_PROCESS = 'Process lines the stitched 360 video up with the robot\'s path (from the robot\'s turns, so the clocks don\'t matter), ' +
+  'then lines up the front and rear camera videos, works out where the camera sits on the robot by matching the video to the lidar map, ' +
+  'makes the stills and previews, packs the point cloud (and the LAS file), and builds the 360 viewer and the QA report in the session folder. ' +
+  'It stitches the 360 video first if the Stitch step was skipped. Each stage and how the video lined up show below while it runs.<br><br>' +
+  'Any laptop or PC with this code, ffmpeg and Google Drive can process: open this wizard there (<code>Robot360.cmd</code> in the Robot360 folder; ' +
+  '<b>Update &amp; restart</b> at the top gets the latest code) and pick the session. Its files and this computer are checked by themselves; ' +
+  'when the checks pass, press <b>Process</b> (15-25 min; it can run unattended). When it is done, open the viewer from here.';
+// Checks on the Process step (team): picking a session runs both by themselves (every file of the session opened
+// and checked, and this computer: ffmpeg, space, stitcher, code), shown as one list; Process waits until they pass.
+let FILES = null, PRE = null;
+function checksState() {
+  const f = FILES && FILES.session === S.session ? FILES : null, p = PRE && PRE.session === S.session ? PRE : null;
+  const fDone = !!(f && !f.busy), pDone = !!(p && p.rows);
+  // one list: the file check covers the session files, this computer's check says whether the 360 video can be stitched here
+  const fRows = fDone && !f.error ? f.rows.filter(r => r.name !== 'Stitched 360 video') : [];
+  const pRows = pDone ? p.rows.filter(r => !/^Session files/.test(r.name)) : [];
+  const fOk = fDone && !f.error && fRows.every(r => r.ok || !r.need), pOk = pDone && pRows.every(r => r.ok || !r.need);
+  return { f, p, fRows, pRows, busy: !!(f && f.busy) || !!(p && !p.rows), done: fDone && pDone, pass: fOk && pOk };
+}
+function checksHtml(c) {
+  if (!c.f && !c.p) return '<div class="note">Checks start by themselves…</div>';
+  const row = (x, group) => `<tr><td class="mk ${x.ok ? 'yes' : x.need ? 'no' : 'opt'}">${x.ok ? '✓' : x.need ? '✗' : '–'}</td><td><b>${esc(x.name)}</b>${x.need ? '' : ' <span class="note">(optional)</span>'}</td><td class="note">${esc(x.detail)}${x.action === 'workdir' ? ' <a href="#" onclick="setWorkDir();return false" title="Where Process makes its big temp files on this computer: pick a drive with room, e.g. D:">Change temp folder</a>' : ''}</td></tr>`
+    + (x.ok || !x.need || group !== 'files' ? '' : `<tr><td></td><td colspan="2">${fixHtml(x.name + ': ' + x.detail, group)}</td></tr>`);
+  let rows = '', head;
+  if (c.f && c.f.busy) rows += '<tr><td class="mk opt">…</td><td colspan="2" class="note">Checking every file of the session… (opens each video and decodes its end; about a minute for a long run)</td></tr>';
+  else if (c.f && c.f.error) rows += `<tr><td class="mk no">✗</td><td colspan="2">${esc(c.f.error)}${fixHtml(c.f.error, 'files')}</td></tr>`;
+  else if (c.f) rows += c.fRows.map(x => row(x, 'files')).join('');
+  if (c.p && !c.p.rows) rows += '<tr><td class="mk opt">…</td><td colspan="2" class="note">Checking this computer… (ffmpeg, free space, Google Drive, stitcher, code: about 10 s)</td></tr>';
+  else if (c.p) rows += c.pRows.map(x => row(x, 'computer')).join('');
+  // Re-check is a small link beside the verdict (team): Process and Process from scratch are the only buttons
+  const again = ' <a href="#" class="recheck" onclick="runChecks(true);return false" title="Run the checks again, e.g. after freeing space or once Google Drive has synced">Re-check</a>';
+  head = c.busy ? '<div class="waiting spin">Checking…</div>' : c.pass ? `<div class="verdict ok">Ready to process: the session's files are whole and this computer is ready${again}</div>`
+    : `<div class="verdict bad">Not ready yet: fix what is marked ✗, then Re-check${again}</div>`;
+  return head + '<table class="st">' + rows + '</table>';
+}
+async function runChecks(again) {
+  const sess = S.session; if (!sess) return;
+  const c = checksState(); if (c.busy || (c.done && !again)) return;
+  FILES = { session: sess, busy: true }; PRE = { session: sess }; render();
+  const files = api('checkFiles', { session: sess }).then(r => { FILES = r.error ? { session: sess, error: r.error } : { ...r, session: sess }; })
+    .catch(e => { FILES = { session: sess, error: e.message }; });
+  const pre = api('preflight', { session: sess }).then(r => { PRE = { ...r, session: sess }; })
+    .catch(e => { PRE = { session: sess, rows: [{ name: 'This computer', ok: false, need: true, detail: e.message }] }; });
+  files.then(() => { if (S.session === sess && (cur() || {}).kind === 'process') render(); });
+  pre.then(() => { if (S.session === sess && (cur() || {}).kind === 'process') render(); });
+  await Promise.all([files, pre]);
+}
+// Process's temp folder on this computer (feedback 9 Dec: C: was nearly full, D: had room). Saved per computer.
+async function setWorkDir() {
+  const p = prompt('Folder for Process\'s big temp files, on a drive of this computer with room (not in Google Drive), for example D:\\Robot360_temp\n\nLeave it empty to use Windows\' temp folder (on C:) again.', 'D:\\Robot360_temp');
+  if (p === null) return; const r = await api('setWorkDir', { path: p }); alert(r.ok ? r.out : r.error);
+  if (r.ok) runChecks(true);
+}
+// Start today fresh: list everything of today's runs (Drive, robot, X5 card), tick, delete after one confirm
+let FRESH = null;
+function freshHtml() {
+  const F = FRESH || {}, L = F.list, mb = b => b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : Math.max(1, Math.round(b / 1e6)) + ' MB';
+  let h = '<div class="note">Deletes today\'s runs everywhere so the next run starts clean: today\'s sessions in Google Drive, the robot\'s path recordings and camera files from today, and today\'s clips on the X5 card. Never maps, older runs, code or settings. Listing the X5 card takes the laptop off the robot Wi-Fi for about half a minute.</div>' +
+    '<div class="row"><button class="b" onclick="freshList(this)">List today\'s files</button></div>';
+  if (F.busy) h += '<div class="waiting spin">' + esc(F.busy) + '</div>';
+  if (L) {
+    h += (L.notes || []).map(n => '<div class="warnbox">' + esc(n) + '</div>').join('');
+    if (!L.items.length) h += '<div class="verdict ok">Nothing from today (' + esc(L.day) + ') found.</div>';
+    else h += '<table class="st">' + L.items.map((i, k) => '<tr><td><input type="checkbox" class="frTick" data-k="' + k + '" checked></td><td>' + esc(i.where) + '</td><td>' + esc(i.name) + (i.detail ? ' <span class="note">(' + esc(i.detail) + ')</span>' : '') + '</td><td>' + mb(i.size) + '</td></tr>').join('') + '</table>' +
+      '<div class="row"><button class="b danger" onclick="freshDelete(this)">Delete the ticked files</button></div>';
+  }
+  if (F.result) h += '<div class="verdict ' + (F.result.ok ? 'ok' : 'bad') + '">' + (F.result.ok ? 'Deleted' : 'Not everything was deleted') + '</div><pre class="out">' + esc(F.result.out || F.result.error || '') + '</pre>';
+  return '<details ' + (S.freshOpen ? 'open' : '') + ' ontoggle="S.freshOpen = this.open; save()"><summary class="note">Start today fresh (delete today\'s runs)</summary>' + h + '</details>';
+}
+async function freshList(b) {
+  FRESH = { busy: 'Listing… (Drive, then the robot, then the X5 card: up to a minute)' }; render();
+  try { FRESH = { list: await api('freshList', {}) }; } catch (e) { FRESH = { result: { ok: false, error: e.message } }; }
+  render();
+}
+async function freshDelete(b) {
+  const L = FRESH && FRESH.list; if (!L) return;
+  const pick = [...document.querySelectorAll('.frTick')].filter(c => c.checked).map(c => L.items[Number(c.dataset.k)]);
+  if (!pick.length) return alert('Nothing ticked.');
+  const where = [...new Set(pick.map(i => i.where))].join(', '), size = pick.reduce((s, i) => s + i.size, 0);
+  if (!confirm('Delete ' + pick.length + ' item(s), ' + (size / 1e9).toFixed(2) + ' GB, from: ' + where + '?\n\nThe robot and the X5 card have no recycle bin: this cannot be undone there. Google Drive keeps deleted files in its trash for 30 days.')) return;
+  await busy(b, 'Deleting… (up to a minute)', async () => {
+    const r = await api('freshDelete', { ids: pick.map(i => i.id) });
+    FRESH = { result: r };
+    // the wizard forgets today's runs too: no session picked, results and ticks cleared on both tabs
+    const gone = new Set(pick.filter(i => i.id.startsWith('session:')).map(i => i.name));
+    for (const t of [S, ...Object.values(S.tabs || {})]) if (t && (!t.session || gone.has(t.session))) Object.assign(t, { session: null, outputs: {}, checks: {} });
+    S.rec = null; save(); await refresh(); render();
+  });
+}
+// One part at a time: Start / Stop / Is it recording? for each part. only = some parts, shown open (the mapping steps use the X5 row).
+function partsHtml(only, noPath) {
+  const rows = [
+    ['bag', 'Robot path recording', "doBag(this,'bagStart','bag')", "doBag(this,'bagStop','bag')", "doBag(this,'bagStatus','bag')"],
+    ['cams', 'Robot front and rear cameras', "doCams(this,'camsStart','cams')", "doCams(this,'camsStop','cams')", "doCams(this,'camsStatus','cams')"],
+    ['x5start', 'X5 (Bluetooth; its Wi-Fi if that fails)', "doX5(this,'start')", "doX5(this,'stop')", "doX5(this,'status')"],
+  ].filter(r => (!only || only.some(k => r[0].startsWith(k))) && !(noPath && r[0] === 'bag'));
+  const table = `<table class="parts">${rows.map(([, name, a, b, c]) => `<tr><td>${name}</td><td><button class="b" onclick="${a}">Start</button></td><td><button class="b stop" onclick="${b}">Stop</button></td><td><button class="b" onclick="${c}">Is it recording?</button></td></tr>`).join('')}</table>${rows.map(r => outBox(r[0])).join('')}`;
+  return only ? table : `<details ${S.partsOpen ? 'open' : ''} ontoggle="S.partsOpen = this.open; save()"><summary class="note">One part at a time (if a part failed)</summary>${table}</details>`;
+}
+async function x5PillCheck(el) {
+  if (el.dataset.busy) return; el.dataset.busy = '1'; el.textContent = 'Checking the X5…'; el.className = 'pill';
+  try { await api('x5', { op: 'status', session: S.session }); } finally { delete el.dataset.busy; await refresh(); }
+}
+async function doCams(b, action, box) {
+  if (!S.session) return alert('Pick the session first.');
+  await busy(b, 'Talking to the robot… (up to 30 s)', async (op) => {
+    const r = await api(action, { session: S.session }), g = r.running || {};
+    const head = r.error || (action === 'camsStatus' ? `front ${g.front ? 'recording' : 'off'} · rear ${g.rear ? 'recording' : 'off'}`
+      : r.ok ? (action === 'camsStart' ? 'Front and rear recording on the robot' : 'Front and rear stopped') : 'Failed: details below');
+    setOut(box, head, (action === 'camsStatus' ? g.front && g.rear : r.ok) ? 'ok' : 'bad', r.out || r.error, op);
+  }, { box, readOnly: action === 'camsStatus' });
+}
+async function doX5(b, op, box = 'x5start') {
+  await busy(b, 'Talking to the X5… (seconds over Bluetooth, up to a minute over its Wi-Fi)', async (job) => {
+    const r = await api('x5', { op, session: S.session });
+    // warn: the X5 answered over Bluetooth but its Wi-Fi was not reached, so battery and card are unknown (amber, f2f0)
+    setOut(box, r.ok ? (r.out || '').split('\n')[0] : r.error, r.ok ? (r.warn ? 'warn' : 'ok') : 'bad', r.out || r.error, job);
+  }, { box, readOnly: op === 'check' || op === 'status' });
+}
+// the result boxes each step shows (Clear the results on this page)
+const BOXES = { run: ['ready', 'x5ready', 'run', 'bag', 'cams', 'x5start', 'discard'], maprun: ['ready', 'x5ready', 'run', 'cams', 'x5start', 'discard'], mapsave: ['mapsave', 'align'], stitch: ['export'] };
+function clearResults() { const id = (cur() || {}).id, boxes = BOXES[id] || [id]; dropRunning(boxes); for (const k of boxes) delete S.outputs[k]; save(); render(); }
+const clearNoteHtml = () => CLEAR_NOTE ? `<div class="note">${esc(CLEAR_NOTE)}</div>` : '';
+// Redo the whole run: the operator chooses delete or keep (set aside on the robot) each time; asked twice for delete.
+async function discardRun(b, del) {
+  if (!S.session) return alert('Pick the session first.');
+  const a = await api('runAttempt', { session: S.session }).catch(() => ({}));
+  const list = [a.bagDir ? `• robot path recording: ${a.bagDir.split('/').pop()}` : null,
+    a.camsT ? `• robot front and rear camera files started ${new Date(a.camsUtc).toLocaleTimeString('en-GB')} (robot clock)` : null,
+    a.x5File ? `• X5 clip ${a.x5File}${del ? ' and its preview, on the card' : ' (stays on the card)'}` : a.x5Started ? `• the X5 clip started ${new Date(a.x5Started).toLocaleTimeString('en-GB')}${del ? ' and its preview, on the card' : ' (stays on the card)'}` : null].filter(Boolean);
+  if (!confirm((del ? 'Stop all recording, then DELETE only this:\n' : 'Stop all recording, then set aside (in a "discarded" folder on the robot, not used) only this:\n') +
+    (list.length ? list.join('\n') : '• nothing from this start is known, so it only stops recording') + (del ? '\n\nOther runs are not touched. This cannot be undone.' : ''))) return;
+  const why = prompt('What went wrong? (optional, goes into notes.txt)', ''); if (why === null) return;
+  await busy(b, 'Stopping everything… (up to a minute)', async () => {
+    const r = await api('runDiscard', { session: S.session, del });
+    const head = r.unreachable ? 'Robot not reachable yet: nothing stopped or discarded' : r.ok ? (del ? 'Attempt deleted' : 'Attempt set aside') + ' – start again from the start of the route' : 'Not done: see below';
+    setOut('discard', head, r.ok ? 'ok' : 'bad', r.out || r.error);
+    if (!r.ok) return;
+    const t = new Date().toLocaleTimeString('en-GB');
+    await api('saveNotes', { session: S.session, fields: { 'Run redone at': t, 'Reason': why, 'Interrupted attempt': del ? 'deleted' : 'set aside on the robot' } });
+    S.rec = null;
+    const list = steps(), i = Math.max(0, list.findIndex(s => s.id === 'run' || s.id === 'maprun'));
+    for (const s of list.slice(i)) { delete S.checks[s.id]; for (const k of ['run', 'bag', 'cams', 'x5start']) delete S.outputs[k]; }
+    save(); alert(`${del ? 'Deleted' : 'Set aside'}. ${isMap() ? 'Stop mapping if it still runs, bring the robot back to where mapping starts' : 'Robot back at the start of the route'}, then press Start all recording.`); go(i);
+  });
+}
+async function openF(what, btn) {
+  if (!S.session) return alert('Pick the session first.');
+  const run = async () => { const r = await api('open', { session: S.session, what }); if (!r.ok) throw new Error(r.error); };
+  if (btn) return busy(btn, 'Opening…', run);
+  run().catch(e => alert(e.message));
+}
+function nextRun() { if (!confirm('Start another run? Ticks on this page are cleared (files stay).')) return; Object.assign(S, { step: 0, session: null, checks: {}, mapName: '', outputs: {}, folderHtml: '', rec: null, run: { site: (S.run || {}).site, floor: (S.run || {}).floor } }); EXPORT_FRAME = null; COL = null; PRE = null; save(); render(); }
+
+refresh().then(() => {if(S.session&&!ST.offline&&!ST.sessions.some(x=>x.name===S.session)){S.session=null;S.step=0;save()} render()});
+// Update & restart: git pull on the server, the server starts again, this page reloads and says what changed
+async function restartWizard(el) {
+  if (el.dataset.busy) return;
+  if (!confirm('Get the latest code (git pull) and restart the wizard? It takes about 5 s. Recordings on the robot and the X5 are not touched.')) return;
+  const label = el.textContent; el.dataset.busy = '1'; el.textContent = 'Updating…'; el.classList.add('spin');
+  const undo = () => { delete el.dataset.busy; el.textContent = label; el.classList.remove('spin'); };
+  let r; try { r = await api('restart'); } catch (e) { r = { ok: false, error: 'The wizard window is not answering: ' + e.message }; }
+  if (!r.ok) { undo(); return alert(r.error + fixText(r.error, 'alert')); }
+  el.textContent = 'Restarting…';
+  sessionStorage.setItem('restartNote', r.out); sessionStorage.setItem('restartFrom', r.from || '');
+  await new Promise(res => setTimeout(res, 1500));
+  for (let i = 0; i < 40; i++) {
+    try { const s = await fetch('/api/capture/status', { method: 'POST', headers:{'X-Robot360-Action':'capture'}, body: '{}' }); if (s.ok) return location.reload(); } catch { }
+    await new Promise(res => setTimeout(res, 500));
+  }
+  undo(); alert('Reopen Robot360.cmd to finish the restart.');
+}
+// Quit: the server stops (it refuses while recording, copying or stitching) and its minimised window closes
+async function quitWizard(el) {
+  if (el.dataset.busy) return;
+  if (!confirm('Quit the capture wizard? Recordings on the robot and the X5 are not touched. Start it again with Robot360.cmd.')) return;
+  el.dataset.busy = '1';
+  let r; try { r = await api('quit'); } catch (e) { r = { ok: false, error: 'The wizard is not answering (it may have stopped already): ' + e.message }; }
+  delete el.dataset.busy;
+  if (!r.ok) return alert(r.error + fixText(r.error, 'alert'));
+  const last = setTimeout(() => { }); for (let i = 0; i <= last; i++) { clearInterval(i); clearTimeout(i); }   // no more polling of a stopped server
+  document.body.innerHTML = '<main style="display:block;max-width:560px;margin:80px auto;font:15px/1.5 system-ui,sans-serif">'
+    + '<h2 style="margin:0 0 8px">The capture wizard has stopped.</h2>'
+    + '<p>You can close this tab. To start it again, double-click <b>Robot360.cmd</b>.</p></main>';
+}
+// What's new (team): Robot360 commit history. After Update & restart: the lines that are new since the code it
+// updated from, until closed (nothing new: the restart note for 20 s). "What's new" at the top: all of them.
+(async () => {
+  const n = sessionStorage.getItem('restartNote'); if (!n) return;
+  const from = sessionStorage.getItem('restartFrom'); sessionStorage.removeItem('restartNote'); sessionStorage.removeItem('restartFrom');
+  const w = await api('whatsNew', { since: from || '' }).catch(() => null), fresh = w && w.ok && /^Updated/.test(n) ? w.fresh || [] : [];
+  const d = document.createElement('div'); d.className = 'restarted'; d.id = 'restartBox';
+  d.innerHTML = '<b>Wizard restarted.</b> ' + esc(n) + ' <a href="#" onclick="this.parentNode.remove();return false">close</a>'
+    + (fresh.length ? `<div style="margin-top:8px"><b>What's new</b></div><ul class="news">${fresh.map(x => `<li>${esc(x.text)}</li>`).join('')}</ul>
+      <div class="note"><a href="#" onclick="showNews();return false">All changes</a></div>` : '');
+  document.body.appendChild(d); if (!fresh.length) setTimeout(() => d.remove(), 20000);
+})();
+async function showNews() {
+  const w = await api('whatsNew', {}).catch(e => ({ ok: false, error: e.message }));
+  document.getElementById('newsBox')?.remove();
+  const box = document.createElement('div'); box.className = 'newsbox'; box.id = 'newsBox';
+  const days = []; for (const x of (w.items || [])) { const d = days.at(-1); if (d && d.date === x.date) d.items.push(x.text); else days.push({ date: x.date, items: [x.text] }); }
+  box.innerHTML = `<div><div style="display:flex;align-items:center"><h2 style="margin:0;flex:1">What's new</h2><button class="b" onclick="document.getElementById('newsBox').remove()">Close</button></div>
+    ${w.ok ? days.map(d => `<h3>${esc(d.date)}</h3><ul>${d.items.map(t => `<li>${esc(t)}</li>`).join('')}</ul>`).join('') || '<p class="note">Nothing listed yet.</p>' : `<p class="note">${esc(w.error || 'Could not read the list.')}</p>`}</div>`;
+  box.onclick = ev => { if (ev.target === box) box.remove(); };
+  document.body.appendChild(box);
+}
+addEventListener('keydown', ev => { if (ev.key === 'Escape') document.getElementById('newsBox')?.remove(); });
+// Feedback (feedback.js): which step and session
+window.feedbackContext = () => { const c = cur() || {}; return { step: S.step + 1, stepId: c.id, stepTitle: val(c.title), tab: S.tab || 'run', session: S.session || null, where: `wizard step ${S.step + 1}: ${val(c.title) || ''}${S.session ? ' · ' + S.session : ''}` }; };

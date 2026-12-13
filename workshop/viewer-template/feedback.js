@@ -7,7 +7,7 @@
 //  4. Send: POST /api/feedback with the cropped picture (JPEG) and where you were: the page, run, video time, mode
 //     (360 / Cloud / BIM), view direction and a link back to it, browser, screen size (the server adds the code
 //     version and the computer). It lands in <data folder>/feedback/ (feedback-store.mjs).
-//  "Sent earlier" in the same box (and at the right of the bar while marking) lists what was sent from this computer's
+//  "Team feedback" in the same box (and at the right of the bar while marking) lists what was sent from this workspace's
 //  server and the answers to it. A picture there opens large; an item opens with its whole note, pictures and answer.
 //  More pictures with the note (): "Attach image" adds pictures from this device, at most MAX_EXTRA.
 // The page picture is drawn here (no library): canvases, videos, pictures, inline icons, boxes, borders and text, in
@@ -356,7 +356,7 @@ function boxPart() {   // which part of the box is open, for the second box's "w
   if (!ov) return '';
   if (ov.classList.contains('fb-choose')) return picking ? 'adding a snip' : 'the marking bar';
   if (ov.querySelector('.fb-editing')) return 'editing a sent item';
-  if (ov.querySelector('.fb-earliercard') || ov.querySelector('.fb-list:not([hidden]) .fb-item, .fb-list:not([hidden]) .fb-detail')) return 'Sent earlier';
+  if (ov.querySelector('.fb-earliercard') || ov.querySelector('.fb-list:not([hidden]) .fb-item, .fb-list:not([hidden]) .fb-detail')) return 'Team feedback';
   return 'the note box';
 }
 async function feedbackOnBox() {
@@ -411,7 +411,7 @@ function keys(ev) {
 //                 are kept. The count shows on it and on the Feedback button.
 //   🖥 Whole      the whole screen (kept, with Add on)
 //   ✎ Note (n)    with snips kept: write the note now, every kept snip goes with it
-//   × Close       (Esc)         🕘 Sent earlier, right-most ()
+//   × Close       (Esc)         🕘 Team feedback, right-most ()
 const BI = {
   text: '<path d="M5 6h14M5 10h14M5 14h9M5 18h6"/>',
   paste: '<rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9.5 4V3h5v1"/><rect x="9" y="9" width="6" height="5" rx=".8"/><path d="M9 17h6"/>',
@@ -444,7 +444,7 @@ function choose(pic0) {
   const whole = barBtn('fb-whole', 'whole', 'Whole screen');
   const note = barBtn('fb-notego', 'note', 'Write the note now, with every snip you kept', 'Note');
   const cancel = barBtn('fb-cancel', 'close', 'Close (Esc): snips you kept stay kept');
-  const earlier = barBtn('fb-earlier', 'earlier', 'Sent earlier: what was sent from here, with the answers; edit or delete one');   // right-most ()
+  const earlier = barBtn('fb-earlier', 'earlier', 'Team feedback: view all submissions and replies');   // right-most ()
   const badge = mk('span', 'fb-badge'); add.append(badge);
   // a picture already copied (Snipping Tool, Win+Shift+S, any screenshot): a pill under the bar with a preview, and a
   // click makes it the note's picture, no snip needed (feedback d662; "show a pill below so users can
@@ -585,11 +585,11 @@ function paintBtn() {   // the count of kept snips on the Feedback button; "draf
   if (!b) { b = mk('span', 'fb-btnbadge'); btn.append(b); }
   b.textContent = kept.length; b.title = `${kept.length} snip${kept.length > 1 ? 's' : ''} kept for your next note`;
 }
-// "Sent earlier" from the bar: the list on its own, Back returns to marking
+// "Team feedback" from the bar: the list on its own, Back returns to marking
 function sentEarlier() {
   ov.replaceChildren(); ov.className = 'fb-ov fb-formwrap';
-  const card = mk('div', 'fb-card fb-earliercard'); card.setAttribute('role', 'dialog'); card.setAttribute('aria-label', 'Feedback sent earlier');
-  const head = mk('div', 'fb-head'); head.append(mk('b', '', 'Sent earlier'), mk('span', 'fb-where', 'from this computer, with the answers'));
+  const card = mk('div', 'fb-card fb-earliercard'); card.setAttribute('role', 'dialog'); card.setAttribute('aria-label', 'Team feedback');
+  const head = mk('div', 'fb-head'); head.append(mk('b', '', 'Team feedback'), mk('span', 'fb-where', 'from everyone in this workspace, with replies'));
   const x = mk('button', 'fb-x', '×'); x.type = 'button'; x.title = 'Close (Esc)'; x.onclick = close; head.append(x);
   const list = mk('div', 'fb-list');
   const foot = mk('div', 'fb-foot'), back = mk('button', 'fb-b fb-back', '‹ Back to marking'); back.type = 'button';
@@ -887,7 +887,7 @@ function form(b, opt = {}) {
   paintExtras();
   card.append(body);
   const foot = mk('div', 'fb-foot');
-  const earlier = mk('button', 'fb-b fb-link', 'Sent earlier'); earlier.type = 'button';
+  const earlier = mk('button', 'fb-b fb-link', 'Team feedback'); earlier.type = 'button';
   // on the marked picture, round icons on its corner like the × on an added picture ("make it like icon"):
   // ↺ Reselect and × remove; with no picture, Select area is a button in the Add pictures row
   const retake = mk('button', image ? 'fb-picicon fb-retake' : 'fb-b fb-small fb-retake', image ? '' : 'Select area'); retake.type = 'button';   // names: (were Retake area / Highlight area)
@@ -936,7 +936,7 @@ function form(b, opt = {}) {
 function done(id) {
   const card = ov && ov.querySelector('.fb-card'); if (!card) return;
   for (const b of card.querySelectorAll('.fb-head .fb-plus, .fb-head .fb-hide')) b.remove();   // nothing to snip or hide now (feedback 5fca)
-  card.querySelector('.fb-body').replaceChildren(mk('div', 'fb-thanks', 'Thank you, it is saved.'), mk('div', 'fb-dimtext', `We will look at it and answer here, under "Sent earlier" (${id}).`));
+  card.querySelector('.fb-body').replaceChildren(mk('div', 'fb-thanks', 'Thank you, it is saved.'), mk('div', 'fb-dimtext', `We will look at it and answer here, under "Team feedback" (${id}).`));
   const foot = card.querySelector('.fb-foot'); foot.querySelector('.fb-send').remove(); const rt = foot.querySelector('.fb-b:not(.fb-link)'); if (rt) rt.remove();
   const ok = mk('button', 'fb-b fb-prim', 'Close'); ok.type = 'button'; ok.onclick = close; foot.append(ok); ok.focus();
 }
@@ -990,7 +990,7 @@ async function fileJpeg(f) {
   } finally { URL.revokeObjectURL(url); }
 }
 const when = iso => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); };
-// "Sent earlier" (): a click on a picture shows it large (the marked part, then any added pictures: arrows or
+// "Team feedback" (): a click on a picture shows it large (the marked part, then any added pictures: arrows or
 // ‹ › to step, Esc or a click beside it to close); a click on an item opens it: the whole note, every picture and the
 // whole answer, "‹ All sent" back to the list. In the list long notes and answers are cut to a few lines.
 async function loadList(list) {
@@ -1176,6 +1176,9 @@ function lightbox(pics, i) {
 function closeLb() { if (lb) { lb.remove(); lb = null; } if (floatBtn) floatBtn.hidden = false; }
 
 window.R360Feedback = { start, shoot, context, close, lightbox, closeLb, loadKept, get kept() { return kept; } };
-const boot = () => { mount(); loadKept(); };
+const boot = () => {
+  if (window.__robot360Guest) return;
+  mount(); loadKept();
+};
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 })();

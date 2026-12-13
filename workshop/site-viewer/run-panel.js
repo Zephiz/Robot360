@@ -61,7 +61,8 @@ function renderBar() {
       V.st.pitch=-5; V.st.fov=90; V.st.dirty=true; V.updateHud();
       say(`Stop ${stop.n} · ${Math.round(stop.d*100)} cm from target`,2400);
     };
-    bar.append(pick);
+    panel.querySelector('#rpStops')?.remove();
+    panel.querySelector('.hdr').after(pick);
   }
   bar.append(ins);
   updateFar();

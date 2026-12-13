@@ -23,7 +23,7 @@ export const stitchArgs = (input, output, size) => {
 // Runs the stitcher. MediaSDKTest.exe exits with 0 even when stitching fails, so success needs its "process = 100%"
 // line, no "error:" line and an output file; the caller decode-checks the video as well.
 // onProgress(fraction) is called as the stitcher reports percentages. Resolves with { seconds, lines }.
-export function stitch(exe, input, output, size, { onProgress } = {}) {
+export function stitch(exe, input, output, size, { onProgress = undefined } = {}) {
   return new Promise((resolve, reject) => {
     const t0 = Date.now();
     const p = spawn(exe, stitchArgs(input, output, size), { cwd: dirname(exe), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -45,7 +45,7 @@ export function stitch(exe, input, output, size, { onProgress } = {}) {
       const seconds = (Date.now() - t0) / 1000;
       const why = errors.length ? errors.join('; ') : code !== 0 ? `exit code ${code}` : !done ? 'it stopped before 100%'
         : !existsSync(output) || statSync(output).size === 0 ? 'it wrote no file' : null;
-      if (why) { const e = new Error(`The Insta360 stitcher failed on ${basename(input)}: ${why}`); e.log = lines.slice(-20); return reject(e); }
+      if (why) { const e = new Error(`The Insta360 stitcher failed on ${basename(input)}: ${why}`); return reject(Object.assign(e,{log:lines.slice(-20)})); }
       resolve({ seconds, lines });
     });
   });

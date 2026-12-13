@@ -267,7 +267,7 @@ const brief = it => ({ id: it.id, created: it.created, kind: it.kind, note: it.n
 
 // The HTTP side, the same for the three servers. Returns true when it answered the request.
 //   POST /api/feedback            save one (JSON, at most 8 MB)
-//   GET  /api/feedback            the last 100, newest first, with their answers (the dialog's "Sent earlier" list)
+//   GET  /api/feedback            all workspace feedback, newest first, with replies
 //   GET  /api/feedback/<id>.jpg   its screenshot;  /api/feedback/<id>.a<n>.jpg  a picture added to it
 //   PUT  /api/feedback/<id>       edit it: { note, kind, name, remove: [picture names], add: [JPEG data URLs], addInfo }
 //   DELETE /api/feedback/<id>     delete it (moved to deleted/). Neither through an outside link.
@@ -305,7 +305,7 @@ export async function feedbackApi(req, res, url, { dir, server = {}, noDir = '' 
       return json(200, { ok: true, id: it.id, folder: D }), true;
     }
     if (p === '/api/feedback' && req.method === 'GET') {
-      const items = listFeedback(D).slice(0, 100).map(brief);
+      const items = listFeedback(D).map(brief);
       return json(200, { folder: D, items, statuses: STATUSES }), true;
     }
     const e = /^\/api\/feedback\/(fb-[0-9a-z-]+)$/.exec(p);

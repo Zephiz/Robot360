@@ -71,6 +71,16 @@ const fsBtn = mk('button', '', '⛶'); fsBtn.id = 'fsBtn'; fsBtn.type = 'button'
 $('mute').before(share.wrap, disp.wrap, fsBtn);
 if ($('cloudBtn')) $('ahead').after($('cloudBtn'));   // the point cloud is a way of viewing: it sits with the view buttons
 
+const phoneItem=item(share.menu, 'Open on a phone or tablet', '', () => sharing(false), 'Show a QR code for this view on Wi-Fi');
+const outsideItem=item(share.menu, 'Share outside this network', '', () => sharing(true), 'Share this site with a temporary link');
+phoneItem.hidden=outsideItem.hidden=true;
+if (window.R360Share) R360Share.available().then(enabled=>{phoneItem.hidden=outsideItem.hidden=!enabled;});
+function sharing(outside) {
+  share.menu.classList.remove('hidden'); share.b.classList.add('on'); picked();
+  const box = outside ? outBox : phoneBox;
+  box.classList.remove('hidden');
+  R360Share.show(box, outside, () => location.pathname + '#' + viewHash(), () => placeMenu(share.menu));
+}
 item(share.menu, 'Copy link to this view', '', copyLink, 'A link that opens this run at this moment, looking this way');
 item(share.menu, 'Save picture of the view', 'S', savePicture, 'JPG of what you see, stamped with the run, time, position and direction');
 item(share.menu, 'Save full 360 frame', '', save360, 'The whole 360 picture of this moment (from the master when available)');

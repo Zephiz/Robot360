@@ -70,7 +70,7 @@ const T0 = Date.now() / 1000, P0 = performance.now();
 export const nowS = () => T0 + (performance.now() - P0) / 1000;
 
 export class RobotClient {
-  constructor({ host = ROBOT_HOST, proto = 'udp', port } = {}) {
+  constructor({ host = ROBOT_HOST, proto = 'udp', port = undefined } = {}) {
     if (!net.isIPv4(host)) throw new Error('Select an IPv4 address.');
     this.host = host; this.proto = proto; this.port = port || (proto === 'tcp' ? TCP_PORT : UDP_PORT);
     this.nextId = Math.floor(Math.random() * 1000); this.pending = new Map(); this.onOther = null;
@@ -82,32 +82,32 @@ export class RobotClient {
     const df = new Deframer();
     const onData = chunk => { const t = nowS(); for (const m of df.push(chunk)) this._onFrame(m, t); };
     if (this.proto === 'udp') {
-      this.sock = dgram.createSocket('udp4');
+      const socket = dgram.createSocket('udp4'); this.sock = socket;
       this.sock.on('message', (msg, peer) => { if (peer.address !== this.host || peer.port !== this.port) return; df.buf = Buffer.alloc(0); onData(msg); });
       this.sock.on('error', e => { this.error = e; });
-      await new Promise((res, rej) => { this.sock.once('error', rej); this.sock.bind(0, () => { this.sock.off('error', rej); res(); }); });
+      await new Promise((res, rej) => { this.sock.once('error', rej); socket.bind(0, () => { this.sock.off('error', rej); res(undefined); }); });
     } else {
       this.closed = false;
-      this.sock = net.createConnection({ host: this.host, port: this.port });
+      const socket = net.createConnection({ host: this.host, port: this.port }); this.sock = socket;
       this.sock.setNoDelay(true);
       this.sock.on('data', onData);
       this.sock.on('error', e => { this.error = e; });
       this.sock.on('close', () => { this.closed = true; });
       await new Promise((res, rej) => {
-        const to = setTimeout(() => { this.sock.destroy(); rej(new Error(`no TCP connection to ${this.host}:${this.port} within ${timeoutMs / 1000} s`)); }, timeoutMs);
-        this.sock.once('connect', () => { clearTimeout(to); res(); });
+        const to = setTimeout(() => { socket.destroy(); rej(new Error(`no TCP connection to ${this.host}:${this.port} within ${timeoutMs / 1000} s`)); }, timeoutMs);
+        this.sock.once('connect', () => { clearTimeout(to); res(undefined); });
         this.sock.once('error', e => { clearTimeout(to); rej(e); });
       });
     }
     return this;
   }
 
-  close() { try { this.proto === 'udp' ? this.sock.close() : this.sock.destroy(); } catch { } for (const p of this.pending.values()) { clearTimeout(p.to); p.resolve(null); } this.pending.clear(); }
+  close() { try { this.sock instanceof net.Socket ? this.sock.destroy() : this.sock.close(); } catch { } for (const p of this.pending.values()) { clearTimeout(p.to); p.resolve(null); } this.pending.clear(); }
 
   send(type, command, items = {}) {
     if (!Object.values(MSG).some(([t,c])=>t===type&&c===command)||Object.keys(items).length) throw new Error('Only telemetry queries are supported.');
     const id = this.nextId = (this.nextId + 1) & 0xffff, buf = encode(type, command, id, items);
-    if (this.proto === 'udp') this.sock.send(buf, this.port, this.host); else if (!this.closed) this.sock.write(buf);
+    if ('send' in this.sock) this.sock.send(buf, this.port, this.host); else if (!this.closed) this.sock.write(buf);
     this.stats.sent++;
     return id;
   }

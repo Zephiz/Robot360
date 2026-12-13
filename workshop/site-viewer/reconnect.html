@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reconnect workspace · Robot360</title>
+<link rel="stylesheet" href="/wizard.css">
+<style>
+section.card { max-width: 580px; margin: 10vh auto; padding: 28px; }
+body { padding: 16px; }
+code { overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<section class="card">
+  <span class="brand">Robot360</span>
+  <h2>Shared folder unavailable</h2>
+  <code><!--folder--></code>
+  <p>Check that Google Drive is running and the sessions folder has synced. Your workspace selection is unchanged.</p>
+  <p>If the team moved the folder, choose its new location on this computer.</p>
+  <div class="row">
+    <button class="b primary" onclick="location.href='/wizard.html'">Try again</button>
+    <button class="b" id="choose">Choose folder</button>
+    <button class="b" id="quit">Quit</button>
+  </div>
+  <p id="result" role="status"></p>
+</section>
+<script>
+  const result = document.getElementById('result')
+  async function request(action, body) {
+    try {
+      const r = await fetch('/api/capture/' + action, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Robot360-Action': 'capture' },
+        body: JSON.stringify(body)
+      })
+      const reply = await r.json()
+      result.textContent = reply.ok ? reply.out || 'Robot360 closed. You can close this tab.' : reply.error
+    } catch {
+      result.textContent = 'Open Robot360.cmd again to reconnect.'
+    }
+  }
+  document.getElementById('choose').onclick = () => {
+    const path = prompt('Paste the full path of the team folder containing sessions.')
+    if (path?.trim()) request('setDataRoot', {path})
+  }
+  document.getElementById('quit').onclick = () => request('quit', {})
+</script>
+</body>
+</html>

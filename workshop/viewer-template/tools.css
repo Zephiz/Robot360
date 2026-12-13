@@ -90,3 +90,7 @@ body.touch .tl-menu { bottom: 48px; }
 .rm-bar button { height: 28px; font-size: 12px; }
 .rm-bar .primary { background: var(--acc); color: #001522; border-color: var(--acc); font-weight: 600; }
 .rm-bar .danger { color: #ff8a80; }
+
+.tl-phone input,.tl-phone select,.tl-phone button{max-width:100%;min-width:0}
+.tl-phone>div>svg{width:min(100%,222px);height:auto;background:white}
+.tl-menu .tl-item[hidden]{display:none}
