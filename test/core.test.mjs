@@ -1,4 +1,3 @@
-import { checkWorkspace } from '../workshop/lib/paths.mjs'
 import { readBagPoses } from '../workshop/lib/bag.mjs'
 import { DatabaseSync } from 'node:sqlite'
 import { nearby } from '../web/near.js'
@@ -329,14 +328,12 @@ test('onboard odometry is read in timestamp order and rejects bad frames and rot
   assert.equal(result.bad, 2)
 })
 
+// checkWorkspace itself: test/independence.test.mjs
 test('the shared workspace can sit beside an original archive without writing into it', async (t) => {
   const dir = await scratch(t)
   const original = join(dir, 'Legacy', 'Robot360_Data')
   await mkdir(join(original, 'sessions'), { recursive: true })
   await mkdir(join(dir, 'sessions'))
-  assert.doesNotThrow(() => checkWorkspace(dir))
-  assert.throws(() => checkWorkspace(original), /original app/)
-  assert.throws(() => checkWorkspace(join(original, 'sessions')), /original app/)
   const env = { ...process.env, R360_HOME: join(dir, 'home'), R360_PROJECT: '', R360_SHARED: '' }
   const choose = (folder) =>
     spawnSync(process.execPath, ['app.mjs', 'workspace', folder], { env, encoding: 'utf8' })

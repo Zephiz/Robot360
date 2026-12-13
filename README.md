@@ -21,7 +21,7 @@ Open **What's new** in Wizard for [release notes](WHATS_NEW.md), recent Git comm
 node app.mjs serve --open
 ```
 
-**Set up a team workspace** by dropping the trusted folder containing `sessions`, `sites` and `feedback` onto Robot360.cmd once on each computer. Choose the new workspace, keeping `Legacy/Robot360_Data` for the original app. For multiple sites, select one by name from the terminal.
+**Set up a team workspace** by dropping the trusted folder containing `sessions`, `sites` and `feedback` onto Robot360.cmd once on each computer. Choose the new workspace. Robot360 refuses the original app's `Legacy/Robot360_Data` and never reads the original app's code or folders. For multiple sites, select one by name from the terminal.
 
 ```sh
 node app.mjs workspace "path/to/team-folder" SITE
@@ -56,7 +56,7 @@ Start with a **copy** of a completed session. Open **Import run** for the inbox 
 
 - A processed session needs `viewer/media/pano_4k.mp4` and `viewer/data/track.js`. Keep `session.json` for site, floor, map, route and visit metadata. Imported scripts never run in the review workspace.
 - A simple run needs `pano.mp4`. Add `poses.json` for a located track. Video alone stays explicitly unlocated.
-- For X5 originals, robot bags, maps, calibration, reports, point clouds, measurement, site issues and IFC, see the [field and workshop guide](docs/field.md). Wizard uses a separately installed private device adapter for recording and collection.
+- For X5 originals, robot bags, maps, calibration, reports, point clouds, measurement, site issues and IFC, see the [field and workshop guide](docs/field.md). Wizard reads the team's private device kit for recording and collection from the workspace's `Tools` folder.
 
 **All runs → Archive** hides a run. Restore it from the same list. The original installation remains independent. [Migration and rollback](docs/field.md#move-safely) describes what moves, what stays and how to remove a copy.
 

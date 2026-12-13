@@ -45,7 +45,7 @@ const FIXES = [
   { g: 'ble', test: /Python with bleak not found/i,
     try: 'Bluetooth control is not set up on this computer, so the X5 goes over its Wi-Fi (slower). To set it up: install Python 3.12, run <code>python -m pip install bleak</code>, reopen the wizard (README, New laptop setup).' },
   { g: 'x5', test: /No X5 Wi-Fi details/i,
-    try: 'This computer has no X5 Wi-Fi password file. Run <code>git pull</code> in the team folder (it has wizard\\x5.local.json), then reopen the wizard.' },
+    try: 'This computer has no X5 Wi-Fi password file. Put <code>x5.local.json</code> (the X5 Wi-Fi name and password) in the device kit folder <code>Sync_Workspace\\Tools\\Robot360_DeviceKit</code>, let Drive sync, then reopen the wizard.' },
   { g: 'x5', test: /already recording, or card full/i,
     try: 'Look at the X5 screen: if it is already recording, leave it. If the card is full, copy the old clips off it first (card reader), then clear it on the camera.',
     fix: ['Ask the X5 again', "doX5(this,'check','x5ready')"] },

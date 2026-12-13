@@ -844,4 +844,4 @@ Keep this folder private. Open locally on a trusted workstation.
 `;
 }
 
-main().catch(e => { log(`\nERROR: ${e.message}`); if (process.env.ROBOT360_DEBUG) console.error(e); process.exitCode = 1; });
+main().catch(e => { log(`\nERROR: ${e.message}`); if (process.env.R360_DEBUG) console.error(e); process.exitCode = 1; });

@@ -1,6 +1,8 @@
 import {existsSync,statSync} from 'node:fs';
 import {join,dirname,basename,isAbsolute} from 'node:path';
 import {spawn} from 'node:child_process';
+import { DATA_ROOT } from './paths.mjs';
+import { findSdk, toolsOf } from './setup.mjs';
 
 export const STITCH_SIZES = {
   '4k': { width: 3840, height: 1920, args: ['-output_size', '3840x1920', '-bitrate', '30000000'] },
@@ -12,8 +14,9 @@ export const EXE = 'MediaSDKTest.exe';
 // An export this pipeline stitched: <session>_360_sdk_4k.mp4. Anything else in export\ came from Studio.
 export const sdkExportName = (id, size) => `${id}_360_sdk_${size}.mp4`;
 export const sdkExportSize = f => (/_360_sdk_(\w+)\.mp4$/i.exec(basename(f || '')) || [])[1]?.toLowerCase() || null;
-export const sdkSearched=()=> ['Set INSTA360_MEDIASDK to a trusted local SDK directory.'];
-export function findStitcher(){const d=process.env.INSTA360_MEDIASDK; if(!d||!isAbsolute(d))return null;const exe=join(d,EXE);return existsSync(exe)?exe:null;}
+export const sdkSearched=()=> [`Put the SDK in ${join(toolsOf(DATA_ROOT), 'Insta360_SDK')} (Drive syncs it), or set INSTA360_MEDIASDK to a trusted SDK folder.`];
+// INSTA360_MEDIASDK (or the saved setting) if set, else the SDK in the team workspace's Tools folder (setup.mjs)
+export function findStitcher(){const d=process.env.INSTA360_MEDIASDK||findSdk(DATA_ROOT); if(!d||!isAbsolute(d))return null;const exe=join(d,EXE);return existsSync(exe)?exe:null;}
 
 export const stitchArgs = (input, output, size) => {
   const s = STITCH_SIZES[size]; if (!s) throw new Error(`Unknown stitch size "${size}" (use ${Object.keys(STITCH_SIZES).join(' or ')}).`);
