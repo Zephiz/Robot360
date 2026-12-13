@@ -124,9 +124,13 @@ test('pose cursor crosses endpoints, heading wraps and bad inputs fail', () => {
   assert.equal(rows[2][2], 180)
   assert.throws(() => buildTrack({ ...args, poses: args.poses.reverse() }), /ordered/)
   assert.equal(plannerSpan({ start: 9, end: 4 }), null)
+  // exact ends: the frame shown at `from` is the first kept, the frame shown at `to` the last kept
   const cut = cutFrames({ from: 2, to: 8 }, { R: 0, fps: 10, frames: 100 })
   assert.equal(cut.c0, 20)
-  assert.equal(cut.c1, 80)
+  assert.equal(cut.c1, 81)
+  const between = cutFrames({ from: 2.07, to: 7.95 }, { R: 0, fps: 10, frames: 100 })
+  assert.equal(between.c0, 20)
+  assert.equal(between.c1 - 1, 79)
 })
 test('kill mid-copy, damage prefix, resume, lose acknowledgement, restart, archive and restore', async (t) => {
   const root = await scratch(t),
@@ -240,7 +244,7 @@ test('raw copy dry run, integrity receipts, editing isolation and conflict', asy
   assert.match(await readFile(join(target, 'x5', 'test.insv'), 'utf8'), /artificial/)
 })
 
-test('clock zone, first reached point and finish padding survive route migration', async (t) => {
+test('clock zone and exact route ends: point 1 reached to the stop at the last point, no margins', async (t) => {
   const path = join(await scratch(t), 'navstate.jsonl')
   const epoch = Date.UTC(2026, 0, 1) / 1000
   const events = [
@@ -262,8 +266,18 @@ test('clock zone, first reached point and finish padding survive route migration
   assert.equal(nav.zone.offset, 8 * 3600)
   const samples = Array.from({ length: 21 }, (_, i) => ({ t: epoch + i, x: i, y: 0, yaw: 0 }))
   const window = cutWindow({ samples, nav })
-  assert.equal(window.from, epoch + 4)
-  assert.equal(window.to, epoch + 17)
+  // point 1 reached at 08:00:05 robot time, last point reached at 08:00:12: nothing kept before or after
+  assert.equal(nav.start, epoch + 5)
+  assert.equal(nav.end, epoch + 12)
+  assert.equal(window.from, epoch + 5)
+  assert.equal(window.to, epoch + 12)
+  assert.match(window.how.start, /point 1 reached/)
+  assert.match(window.how.end, /last point reached/)
+  // without the navigation log the movement alone sets the ends, also with no margins
+  const still = Array.from({ length: 21 }, (_, i) => ({ t: epoch + i, x: i < 3 ? 0 : i > 15 ? 12 : i - 3, y: 0, yaw: 0 }))
+  const moved = cutWindow({ samples: still })
+  assert.equal(moved.from, moved.start)
+  assert.equal(moved.to, moved.end)
 })
 test('a damaged issues document cannot silently become an empty site', async (t) => {
   const dir = await scratch(t)

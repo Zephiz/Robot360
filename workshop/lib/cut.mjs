@@ -1,6 +1,8 @@
-// Cutting a route run to the route itself (project notes phase 1, ): the viewer's
-// 360 copy starts a few seconds before the robot sets off on its route and ends a few seconds after it stops, so the
-// set-up before and the walk back after are left out. The original .insv, .lrv and the stitched export are never
+// Cutting a route run to the route itself (project notes phase 1): the viewer's 360 copy starts when the robot
+// reaches point 1 and ends when it stops at the last point, with no margins (Hafiz, 13 Dec: "lets try first before we
+// do the margins"), so the set-up and the walk to point 1 before and the walk back after are left out. Margins come
+// back only if the landmark test on a real run shows the clocks drift: then set CUT_BEFORE / CUT_AFTER from what was
+// measured (or correct a constant offset), not the old 1 s and 5 s. The original .insv, .lrv and the stitched export are never
 // changed: only the viewer's 4K copy is made from part of the export, and everything that counts frames in the viewer
 // (track, events, robot cameras, paused full-size stills) is shifted to match.
 //
@@ -13,7 +15,7 @@
 //   - otherwise from the movement alone: the first and last moment the robot is away from where it stood.
 import { existsSync, readFileSync } from 'node:fs';
 
-export const CUT_BEFORE = 3, CUT_AFTER = 5;   // s kept before the start and after the end
+export const CUT_BEFORE = 0, CUT_AFTER = 0;   // s kept before the start and after the end: none (exact ends)
 
 const angle = (a, b) => { let d = Math.abs(a - b) % 360; return d > 180 ? 360 - d : d; };
 const away = (p, q, dist, turn) => Math.hypot(p.x - q.x, p.y - q.y) > dist || angle(p.yaw, q.yaw) > turn;
@@ -71,8 +73,6 @@ export function navSpan(file) {
   };
 }
 
-export const NAV_BEFORE = 1;   // s kept before point 1 is reached (the walk to point 1 is left out)
-
 // The part of the run to keep, robot clock. how.start / how.end say where each end came from.
 // With the navigation log (exact: robot clock to the millisecond) its times are used as they are; with the planner
 // path they are sharpened with the movement; with neither, the movement alone.
@@ -81,10 +81,10 @@ export function cutWindow({ samples, nav = null, before = CUT_BEFORE, after = CU
   const t0 = samples[0].t, t1 = samples.at(-1).t, inside = t => t !== null && t !== undefined && t >= t0 - 5 && t <= t1 + 5;
   const mv = moveSpan(samples);
   if (!mv) return null;
-  let start = mv.first, end = mv.last, how = { start: 'the robot starts moving', end: 'the robot stops moving' }, b = before;
+  let start = mv.first, end = mv.last, how = { start: 'the robot starts moving', end: 'the robot stops moving' };
   const src = nav && (nav.src || 'navigation log');
   if (nav && !inside(nav.start)) how.start += ` (the ${src} times are outside the on-board recording)`;
-  else if (nav && nav.exact) { start = nav.start; b = NAV_BEFORE; how.start = `the route starts: ${nav.startWhy} (${src})`; }
+  else if (nav && nav.exact) { start = nav.start; how.start = `the route starts: ${nav.startWhy} (${src})`; }
   else if (nav) {
     const m = moveSpan(samples, { from: nav.start - 2 });
     start = m ? Math.min(m.first, nav.start + 2) : nav.start; how.start = `the route starts (${src})`;
@@ -94,13 +94,15 @@ export function cutWindow({ samples, nav = null, before = CUT_BEFORE, after = CU
     else { const m = moveSpan(samples, { from: start, to: nav.end + 2 }); end = m ? Math.max(m.last, nav.end - 2) : nav.end; }
     how.end = `the route ends: ${nav.endWhy} (${src})`;
   }
-  return { from: Math.max(t0, start - b), to: Math.min(t1, end + after), start, end, how };
+  return { from: Math.max(t0, start - before), to: Math.min(t1, end + after), start, end, how };
 }
 
-// Robot-clock window -> whole export frames [c0, c1). R: robot_t of export frame 0 (approximate is fine: the margins
-// cover it). Returns null when the cut would keep (almost) everything.
+// Robot-clock window -> whole export frames [c0, c1). R: robot_t of export frame 0. c0 is the frame shown at `from`
+// (the last one that starts at or before it), c1 - 1 the frame shown at `to`, so both ends are inside the cut. With no
+// margins R has to be right: process-session reports how far the fitted clocks move each end (QA "Cut ends").
+// Returns null when the cut would keep (almost) everything.
 export function cutFrames({ from, to }, { R, fps, frames, minSaved = 1 }) {
-  const c0 = Math.max(0, Math.floor((from - R) * fps)), c1 = Math.min(frames, Math.ceil((to - R) * fps));
+  const c0 = Math.max(0, Math.floor((from - R) * fps + 1e-6)), c1 = Math.min(frames, Math.floor((to - R) * fps + 1e-6) + 1);
   if (c1 - c0 < fps * 5) return null;
   return c0 + (frames - c1) >= minSaved * fps ? { c0, c1 } : null;
 }

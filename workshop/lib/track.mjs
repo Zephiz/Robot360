@@ -104,7 +104,7 @@ export function tourData({ id, title, fps, rows, heading, fwd, keyframes, events
     camera: { cz: camera.cz, dfwd: camera.dfwd, dleft: camera.dleft, dyaw: 0, floorZ: camera.floorZ, ceilZ: camera.ceilZ },
     cloud: 'data/cloud.bin',
     cloudInfo,   // web cloud grid (m) and size, full point count, LAS export, the map it came from and when it was made
-    cut,         // route runs cut to the route: { c0, c1 export frames, from, to, full (s of the export), how }; null = whole export
+    cut,         // route runs cut to the route: { c0, c1 export frames, from, to, full (s of the export), how, start, end (robot clock), ends (measured offsets) }; null = whole export
     thumbs,      // floor-plan hover previews: { dir, fps, w, h, n }, data/thumbs/00000.jpg = second 0 (null: the server makes them on demand)
     notes: {
       rows: 'per frame: x_cm, y_cm, heading_decideg (CCW from map +x), fwd_decideg (robot forward as equirect longitude in the export, right = +)',
