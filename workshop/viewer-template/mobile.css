@@ -1,5 +1,4 @@
-/* mobile.css - phones (mobile.js sets body.phone + phone-p portrait / phone-l landscape) and touch screens.
-   Desktop and tablet layouts are unchanged: every rule here is under body.phone or body.touch. */
+/* mobile.css - phones (mobile.js sets body.phone + phone-p portrait / phone-l landscape) and touch screens. */
 body { --safeL: env(safe-area-inset-left, 0px); --safeR: env(safe-area-inset-right, 0px); --safeT: env(safe-area-inset-top, 0px); --safeB: env(safe-area-inset-bottom, 0px); }
 body.touch button, body.touch a, body.touch select { touch-action: manipulation; }   /* no double-tap page zoom on buttons */
 
@@ -29,6 +28,21 @@ body.phone .mapBtns button { height: 28px; min-width: 30px; }
 body.phone.touch #lyStrip > button:not(#measureBtn):not(#lyNote), body.phone.touch #lyStrip > .ly-ssep { display: none; }
 body.phone #lyStrip .ly-lab { display: none; }
 body.ly.phone .ly-strip { right: calc(6px + var(--safeR)); bottom: var(--barH, 60px); }
+
+/* Keep the same Feedback button, draft and snip count as the bar folds or the screen turns. */
+body.ly:is(.phone, .touch) #fbBtn {
+  position: fixed; right: calc(10px + var(--safeR)); bottom: var(--barH, 60px);
+  width: 44px; height: 44px; padding: 0; justify-content: center; border-radius: 50%;
+  background: rgba(16,18,24,.83); color: #fff; opacity: 1;
+}
+body.ly.touch.phone #fbBtn { right: calc(12px + var(--safeR)); }
+body.ly.touch:not(.phone) #fbBtn { right: calc(16px + var(--safeR)); }
+body.ly:is(.phone, .touch) #fbBtn svg { width: 20px; height: 20px; }
+body.ly:is(.phone, .touch) #fbBtn .fb-btn-lab { display: none; }
+body.ly:is(.phone, .touch) #fbBtn .fb-btnbadge { position: absolute; right: 0; top: 0; }
+body.ly:is(.phone, .touch) #fbBtn.fb-draft::after { position: absolute; left: 5px; top: 4px; }
+body.ly:is(.phone, .touch):has(#fbBtn) .ly-strip { bottom: calc(var(--barH, 60px) + 50px); }
+body.ly.phone-p:has(#fbBtn) :is(#msPanel, #notesPanel, #rpPanel) { bottom: calc(var(--barH, 60px) + 50px) !important; }
 body.phone #badge { top: calc(6px + var(--safeT) + var(--topH, 0px)); font-size: 11px; padding: 2px 8px; }
 body.ly.phone .ly-pill { max-width: min(520px, 70vw); }
 body.ly.phone .ly-pt { overflow: hidden; flex: 1; }

@@ -240,16 +240,25 @@ try {
     assert.ok(Math.abs(badge.x + badge.width / 2 - page.viewportSize().width / 2) < 1)
     await page.click('[data-cam=both]')
     assert.ok((await bounds('#rearBox')).width < (await bounds('#ctrlBox')).width)
-    await page.click('#rearBox .camSwap')
+    const inset = page.locator('#camViews .inset .camSwap')
+    assert.equal(await inset.innerText(), '')
+    await inset.click()
+    assert.equal(await inset.innerText(), '')
     assert.ok((await bounds('#ctrlBox')).width < (await bounds('#rearBox')).width)
     assert.deepEqual(await bounds('#timeline'), timeline)
 
     await page.waitForFunction(
       () => window.__notes.storage === 'file' && !window.__viewer.pv.seeking,
     )
-    await page.locator('#lyRail').getByRole('button', { name: /^Notes/ }).click()
+    await page
+      .locator('#lyRail')
+      .getByRole('button', { name: /^Notes/ })
+      .click()
     await page.uncheck('#npShow')
-    await page.locator('#lyRail').getByRole('button', { name: /^Notes/ }).click()
+    await page
+      .locator('#lyRail')
+      .getByRole('button', { name: /^Notes/ })
+      .click()
     await page.click('#lyNote')
     for (const [x, y] of [
       [460, 300],
@@ -279,6 +288,30 @@ try {
       id,
     )
     await page.waitForFunction(visibleShape, id)
+    const touch = await browser.newPage({ hasTouch: true, viewport: { width: 390, height: 844 } })
+    try {
+      await touch.goto(page.url())
+      for (const [width, height] of [
+        [390, 844],
+        [844, 390],
+        [768, 1024],
+        [1024, 768],
+      ]) {
+        await touch.setViewportSize({ width, height })
+        await touch.locator('#fbBtn').tap({ trial: true })
+        const feedback = await touch.locator('#fbBtn').boundingBox()
+        const player = await touch.locator('#bar').boundingBox()
+        assert.ok(feedback.x >= width - 70)
+        const gap = player.y - feedback.y - feedback.height
+        assert.ok(gap >= 0 && gap < 20)
+      }
+      await touch.tap('#fbBtn')
+      await touch.waitForSelector('.fb-ov')
+      await touch.keyboard.press('Escape')
+      await touch.waitForSelector('.fb-ov', { state: 'hidden' })
+    } finally {
+      await touch.close()
+    }
     const siteReady = Promise.withResolvers()
     await page.route(
       url + '/api/site',
