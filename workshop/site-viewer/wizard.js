@@ -781,13 +781,14 @@ async function setWorkDir() {
 let FRESH = null;
 function freshHtml() {
   const F = FRESH || {}, L = F.list, mb = b => b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : Math.max(1, Math.round(b / 1e6)) + ' MB';
-  let h = '<div class="note">Deletes today\'s runs everywhere so the next run starts clean: today\'s sessions in Google Drive, the robot\'s path recordings and camera files from today, and today\'s clips on the X5 card. Never maps, older runs, code or settings. Listing the X5 card takes the laptop off the robot Wi-Fi for about half a minute.</div>' +
+  let h = '<div class="note">Deletes today\'s runs so the next run starts clean: today\'s sessions in Google Drive, the robot\'s path recordings and camera files from today, and today\'s clips on the X5 card. Never maps, older runs, code or settings. Nothing is deleted before a verified copy exists: a card clip or robot file only when a session that stays holds the same file (same size; robot files also the same MD5), and a session only while its recordings are still on the X5 card and the robot. If both copies are ticked, the card or robot copy is kept. Listing the X5 card takes the laptop off the robot Wi-Fi for about half a minute.</div>' +
     '<div class="row"><button class="b" onclick="freshList(this)">List today\'s files</button></div>';
   if (F.busy) h += '<div class="waiting spin">' + esc(F.busy) + '</div>';
   if (L) {
     h += (L.notes || []).map(n => '<div class="warnbox">' + esc(n) + '</div>').join('');
     if (!L.items.length) h += '<div class="verdict ok">Nothing from today (' + esc(L.day) + ') found.</div>';
-    else h += '<table class="st">' + L.items.map((i, k) => '<tr><td><input type="checkbox" class="frTick" data-k="' + k + '" checked></td><td>' + esc(i.where) + '</td><td>' + esc(i.name) + (i.detail ? ' <span class="note">(' + esc(i.detail) + ')</span>' : '') + '</td><td>' + mb(i.size) + '</td></tr>').join('') + '</table>' +
+    else h += '<table class="st">' + L.items.map((i, k) => '<tr><td><input type="checkbox" class="frTick" data-k="' + k + '"' + (i.copy && i.copy.ok ? ' checked' : '') + '></td><td>' + esc(i.where) + '</td><td>' + esc(i.name) + (i.detail ? ' <span class="note">(' + esc(i.detail) + ')</span>' : '') +
+      '<br><span class="note">' + (i.copy && i.copy.ok ? (i.copy.copy ? 'copy: ' + esc(i.copy.copy) : 'its recordings are still on the X5 card and the robot') : 'kept, no verified copy: ' + esc((i.copy && i.copy.why) || 'not checked')) + '</span></td><td>' + mb(i.size) + '</td></tr>').join('') + '</table>' +
       '<div class="row"><button class="b danger" onclick="freshDelete(this)">Delete the ticked files</button></div>';
   }
   if (F.result) h += '<div class="verdict ' + (F.result.ok ? 'ok' : 'bad') + '">' + (F.result.ok ? 'Deleted' : 'Not everything was deleted') + '</div><pre class="out">' + esc(F.result.out || F.result.error || '') + '</pre>';
@@ -803,12 +804,15 @@ async function freshDelete(b) {
   const pick = [...document.querySelectorAll('.frTick')].filter(c => c.checked).map(c => L.items[Number(c.dataset.k)]);
   if (!pick.length) return alert('Nothing ticked.');
   const where = [...new Set(pick.map(i => i.where))].join(', '), size = pick.reduce((s, i) => s + i.size, 0);
-  if (!confirm('Delete ' + pick.length + ' item(s), ' + (size / 1e9).toFixed(2) + ' GB, from: ' + where + '?\n\nThe robot and the X5 card have no recycle bin: this cannot be undone there. Google Drive keeps deleted files in its trash for 30 days.')) return;
+  const ticked = new Set(pick.map(i => i.name)), both = pick.filter(i => i.where !== 'Google Drive' && i.copyIn && ticked.has(i.copyIn));
+  if (!confirm('Delete ' + pick.length + ' item(s), ' + (size / 1e9).toFixed(2) + ' GB, from: ' + where + '?\n\nEach file is checked against its copy again first; anything without a verified copy is kept.' +
+    (both.length ? '\n\n' + both.length + ' card or robot file(s) are kept because their session is ticked too.' : '') +
+    '\n\nThe robot and the X5 card have no recycle bin: this cannot be undone there. Google Drive keeps deleted files in its trash for 30 days.')) return;
   await busy(b, 'Deleting… (up to a minute)', async () => {
     const r = await api('freshDelete', { ids: pick.map(i => i.id) });
     FRESH = { result: r };
     // the wizard forgets today's runs too: no session picked, results and ticks cleared on both tabs
-    const gone = new Set(pick.filter(i => i.id.startsWith('session:')).map(i => i.name));
+    const gone = new Set([...String(r.out || '').matchAll(/^deleted: session (\S+)/gm)].map(m => m[1]));
     for (const t of [S, ...Object.values(S.tabs || {})]) if (t && (!t.session || gone.has(t.session))) Object.assign(t, { session: null, outputs: {}, checks: {} });
     S.rec = null; save(); await refresh(); render();
   });

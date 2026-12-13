@@ -81,7 +81,7 @@ Start with a **copy** of a completed session. Open **Import run** for the inbox 
 
 ## Roadmap
 
-**Phase 0 is active.** The team is checking the migration through its own daily workflows. Work in this phase is limited to regression fixes and small improvements. Route timing starts after the team accepts the migration.
+**Phase 0 is active.** The team is checking the migration through its own daily workflows. Work in this phase is limited to regression fixes and small improvements. Route timing starts after the team accepts the migration, except the exact route cut (no margins), which the team asked for on 13 Dec for the landmark test.
 
 Use the [migration review checklist](PROGRESS.md#phase-0-migration-review) to record what needs retesting. The [engineering practices from the T3 Code study](docs/engineering.md#engineering-practices) apply throughout the roadmap. Each phase still needs its own evidence.
 

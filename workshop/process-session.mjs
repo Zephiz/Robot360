@@ -168,7 +168,8 @@ async function main() {
   const sess = await chooseSession(), id = basename(sess);
   if (dirname(realpathSync(sess)) !== realpathSync(SESSIONS)) throw new Error('Process a copy inside the workshop sessions folder.');
   const release=await lock(sess);
-  process.once('exit',release);
+  let released = false; const unlock = () => { if (!released) { released = true; release(); } };
+  process.once('exit',unlock);
   const cfgFile = join(sess, 'session.json'), cfg = existsSync(cfgFile) ? readJson(cfgFile) : {};
   const work = join(sess, 'work'), viewer = join(sess, 'viewer'), qa = join(sess, 'qa');
   for (const d of [work, join(viewer, 'data'), join(viewer, 'media'), qa]) mkdirSync(d, { recursive: true });
@@ -353,22 +354,27 @@ async function main() {
   if (pi.video && Math.abs(pi.video.fps - fps) > 0.01) check('Export frame rate', 'fail', `${fps.toFixed(3)} fps vs. ${pi.video.fps.toFixed(3)} fps original`, 'Export with frame rate "match source".');
 
   // ---------------------------------------------------------------- 4b. cut to the route (route runs)
-  // The viewer keeps only the route itself: from a few seconds before the robot sets off to a few seconds after it
-  // stops (lib/cut.mjs; the export and the originals stay whole). c0 = the export frame that becomes the viewer's
+  // The viewer keeps only the route itself: from the moment the robot reaches point 1 to the moment it stops at the
+  // last point, with no margins (lib/cut.mjs; the export and the originals stay whole). c0 = the export frame that becomes the viewer's
   // frame 0. Off with --no-cut or session.json "cut": false; mapping runs are never cut.
-  let cut = null; const c0 = () => (cut ? cut.c0 : 0);
+  let cut = null; const c0 = () => (cut ? cut.c0 : 0), clockFile = join(work, 'cut_clock.json');
   if (plog && !flag('--no-cut') && cfg.cut !== false) {
     log('\n  Cutting the video to the route (stage 4 continued)');
     // the wizard's navigation log first, else the planner path in the on-board recording (runs before 14:30)
     const nav = plog.clock === 'robot' ? (navSpan(join(sess, 'robot', 'navstate.jsonl')) || plannerSpan(plog.planner)) : null;
     const w = cutWindow({ samples: plog.samples, nav });
-    // export frame 0 on the robot clock, near enough for a cut with margins (export start and gyro lag not known yet)
-    const R = map.poses[0].t + fit.D + GYRO_LAG_DEFAULT, total = Math.round(pe.duration * fps);
+    // export frame 0 on the robot clock: r0 + D + gyro lag + export start. The lag and the export start are measured
+    // only after the 4K copy is made (stages 6 and 7), so the first Process uses the default lag; when the measured
+    // clocks move an end by more than a frame, Process saves them (work\cut_clock.json) and cuts once more with them.
+    let clk = null; try { clk = existsSync(clockFile) ? readJson(clockFile) : null; } catch { clk = null; }
+    const useClk = !!(clk && clk.export === fileSig(inp.export) && Number.isFinite(clk.lag) && Number.isFinite(clk.Ef));
+    const R = map.poses[0].t + fit.D + (useClk ? clk.lag + clk.Ef / fps : GYRO_LAG_DEFAULT), total = Math.round(pe.duration * fps);
+    log(useClk ? `  clocks measured on this export: gyro lag ${clk.lag.toFixed(3)} s, export start ${clk.Ef} frames` : `  clocks not measured yet on this export: gyro lag ${GYRO_LAG_DEFAULT} s assumed`);
     const fr = w && cutFrames(w, { R, fps, frames: total });
     if (!w) log('  could not tell where the route starts and ends: the whole video is kept');
     else if (!fr) log(`  the video already holds only the route: nothing to cut (${fmtT((w.from - R))} - ${fmtT((w.to - R))} of ${fmtT(pe.duration)})`);
     else {
-      cut = { ...fr, from: +(fr.c0 / fps).toFixed(3), to: +(fr.c1 / fps).toFixed(3), full: +pe.duration.toFixed(3), how: w.how, nav: !!nav };
+      cut = { ...fr, from: +(fr.c0 / fps).toFixed(3), to: +(fr.c1 / fps).toFixed(3), full: +pe.duration.toFixed(3), how: w.how, nav: !!nav, start: w.start, end: w.end, measuredClock: useClk };
       // keyframes outside the kept part would draw the set-up and the walk back on the floor plan: keep 1 s around it.
       // robot_t is counted from the first keyframe, so the fit's offset moves with it.
       const kept = map.poses.filter(p => p.t >= w.from - 1 && p.t <= w.to + 1);
@@ -465,6 +471,26 @@ async function main() {
   log(`  video vs. robot: robot_t = x5_t ${DV >= 0 ? '+' : '-'} ${Math.abs(DV).toFixed(3)} s`);
   check('X5 gyro clock vs. video', glOk ? 'ok' : 'warn', glOk ? `gyro ${G.toFixed(2)} s ${G >= 0 ? 'ahead' : 'behind'}, corrected (turning match ${gl.r.toFixed(2)}, ${gl.r0.toFixed(2)} before)` : `could not be measured (match ${gl.r.toFixed(2)}): ${G} s assumed`,
     'The X5 counts its gyro time from frames the video does not keep. Measured from the robot body turning in the picture against the gyro; without it the floor path and the heading run late and swing at every turn.');
+  // Exact cut (no margins): where the first and last frames really are on the robot clock, now that the export start and
+  // the gyro lag are measured. Each end should be within one frame before its event; this is the landmark test's number.
+  if (cut) {
+    const first = map.poses[0].t + fit.D + Eg, last = first + (N - 1) / fps, f1 = 1 / fps + 0.02;
+    const dS = first - cut.start, dE = last - cut.end, sgn = d => `${d >= 0 ? '+' : '-'}${Math.abs(d).toFixed(2)} s`;
+    const okS = dS <= 0.02 && dS > -f1, okE = dE <= 0.02 && dE > -f1;
+    cut.ends = { firstMinusStart: +dS.toFixed(3), lastMinusEnd: +dE.toFixed(3) };
+    log(`  cut ends on the measured clocks: first frame ${sgn(dS)} from the route start, last frame ${sgn(dE)} from the route end`);
+    // the measured clocks, for the next cut of this export (only when the gyro lag was really measured)
+    if (glOk) writeJson(clockFile, { export: fileSig(inp.export), lag: G, Ef, at: new Date().toISOString() });
+    if (!(okS && okE) && glOk && !cut.measuredClock && !flag('--recut')) {
+      log('  an end is off by more than a frame: cutting again with the measured clocks (the 4K copy is made once more)');
+      const args = [sess, ...argv.filter((a, i) => !positional.includes(a) && a !== '--redo' && argv[i - 1] !== '--redo')];
+      unlock();
+      const r = spawnSync(process.execPath, [...process.execArgv, process.argv[1], ...args, '--recut'], { stdio: 'inherit', windowsHide: true });
+      process.exitCode = r.status ?? 1; return;
+    }
+    check('Cut ends', okS && okE ? 'ok' : 'warn', `first frame ${sgn(dS)} from the route start, last frame ${sgn(dE)} from the route end`,
+      `Exact cut, no margins. A + start means the arrival at point 1 is cut off; a - end means the stop at the last point is cut off. Check both against a landmark; if both are off the same way, correct that offset (then --redo transcode) before adding margins.`);
+  }
 
   // ---------------------------------------------------------------- 8. front camera
   head('Syncing the front camera');

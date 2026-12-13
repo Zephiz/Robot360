@@ -2,6 +2,8 @@
 
 ## 14 Dec 2026
 
+- Process cuts a route run exactly: the 360 video starts when the robot reaches point 1 and ends when it stops at the last point, with no extra seconds. The QA report's Cut ends line shows how close each end is.
+- Start today fresh deletes a card clip or robot file only when a session that stays holds a matching copy, and a session only while its recordings are still on the card and the robot. Anything without a verified copy is kept and listed.
 - The Feedback icon stays centred when you tap it on a phone or tablet.
 - Floor plan and timeline hover pictures work again when sync creates a second thumbnail folder. A missing picture can come from the video, and a failed preview no longer switches off the others.
 - The 4K and 4K still badges now use the same subtle styling as Feedback.
