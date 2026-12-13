@@ -2,6 +2,7 @@
 
 ## 14 Dec 2026
 
+- Issue pictures on the site page come from the run when the site's copy is missing. An issue with no picture now says "no picture" instead of showing an empty box.
 - Compare labels no longer say "4K export". Hover over the label to see where the picture comes from.
 - With the clock details open, the 360 button on the left works again.
 - In the Feedback box, write your note first, then choose Something is wrong, Idea or Question under it. The note and name boxes line up their text properly.

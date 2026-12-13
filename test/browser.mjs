@@ -249,6 +249,40 @@ try {
     await page.click('#lySw360', { timeout: 3000 })
     await page.waitForFunction(() => !document.body.classList.contains('cloud-on'))
     await page.click('.ly-pt')
+    // Feedback a932: an issue picture missing from the site falls back to the run's own copy, else says so.
+    const siteDir = join(root, 'sites/training'),
+      issuesFile = join(siteDir, 'issues.json'),
+      before = await readFile(issuesFile).catch(() => null),
+      runSnaps = join(dir, 'viewer/data/snapshots')
+    await mkdir(runSnaps, { recursive: true })
+    await copyFile(join(dir, 'viewer/data/occ_grid.png'), join(runSnaps, 'pica.jpg'))
+    const issue = {
+      status: 'Open',
+      category: 'Leak',
+      floor: 'L1',
+      firstRun: 'First',
+      observations: [],
+    }
+    await writeFile(
+      issuesFile,
+      JSON.stringify({
+        version: 1,
+        categories: [],
+        items: [
+          { ...issue, id: 'pica', num: 1, snapshot: 'data/snapshots/pica.jpg' },
+          { ...issue, id: 'picb', num: 2, snapshot: 'data/snapshots/picb.jpg' },
+          { ...issue, id: 'picc', num: 3 },
+        ],
+      }),
+    )
+    await page.goto(url + '/?floor=L1')
+    await page.waitForFunction(
+      () =>
+        document.querySelector('#issues td.pic img')?.naturalWidth > 0 &&
+        document.querySelectorAll('#issues td.pic .noimg').length === 2,
+    )
+    if (before) await writeFile(issuesFile, before)
+    else await rm(issuesFile)
     await page.goto(url)
     await page.waitForFunction(() => document.querySelector('#siteFacts').textContent.length > 0)
     assert.equal((await fetch(url + '/api/site').then((r) => r.json())).runs.length, 2)
