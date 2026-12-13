@@ -133,7 +133,9 @@ function mount(host, cfg) {
     drop.style.left = (Math.max(M, Math.min(left, innerWidth - dw - M)) - o.left) + 'px'; drop.style.top = (top - o.top) + 'px';
   }
   menuBtn.onclick = ev => { ev.stopPropagation(); drop.hidden = !drop.hidden; menuBtn.classList.toggle('on', !drop.hidden); if (!drop.hidden) placeDrop(); };
-  document.addEventListener('pointerdown', ev => { if (!drop.hidden && !wrapMenu.contains(ev.target)) closeMenu(); }, true);
+  // a press on Feedback (its button, the copy of it, its box) leaves the menu open, so it is in the picture
+  const fromFeedback = t => t && t.closest && !!t.closest('#fbBtn, #fbBtnBox, .fb-ov');
+  document.addEventListener('pointerdown', ev => { if (!drop.hidden && !wrapMenu.contains(ev.target) && !fromFeedback(ev.target)) closeMenu(); }, true);
   document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && !drop.hidden) closeMenu(); });
   addEventListener('resize', fold);
   if (window.matchMedia) matchMedia('(orientation: portrait)').addEventListener?.('change', fold);

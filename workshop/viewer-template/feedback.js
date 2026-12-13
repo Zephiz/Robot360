@@ -119,7 +119,7 @@ function collect() {
     // anything else the browser does not show (inside content-visibility: hidden, e.g. a closed <details> elsewhere)
     if (cs.display !== 'contents' && el.checkVisibility && !el.checkVisibility()) return;
     const a = alpha * num(cs.opacity === '' ? 1 : cs.opacity); if (a < 0.02) return;
-    const pos = cs.position !== 'static', zi = cs.zIndex !== 'auto' && pos ? parseInt(cs.zIndex, 10) || 0 : 0;
+    const pos = cs.position !== 'static', zi = isModal(el) ? 2147482000 : cs.zIndex !== 'auto' && pos ? parseInt(cs.zIndex, 10) || 0 : 0;   // a modal dialog is over everything
     const key = [...pk, zi, pos ? 1 : 0, order++];
     const r = el.getBoundingClientRect(), box = { x0: r.left, y0: r.top, x1: r.right, y1: r.bottom };
     const vis = cs.visibility !== 'hidden' && cs.visibility !== 'collapse';
@@ -324,34 +324,72 @@ function openOv() {
   ov = mk('div', 'fb-ov'); ov.setAttribute('data-feedback-ignore', '');
   shield(ov, false);
   ov.tabIndex = -1;
-  document.body.append(ov); paintFloat();
+  layer().append(ov); paintFloat();
 }
 // Feedback on the Feedback box itself ("feedback button can still be pressed even when the feedback menu
 // is open"): while the box is open a copy of the button sits over it, where the button is. Pressing it takes a picture
 // with the box in it and opens a second, plain box (no + or kept snips, no Hide); closing or sending that one brings the
 // first back as it was.
+// The same copy keeps Feedback usable over everything else a page opens ("when i click on the share button, a menu
+// pops up, but the feedback cannot be pressed", 13 Dec): a menu or a dimmed box drawn over the button (the wizard's
+// What's new) or a modal dialog (the site's Share: nothing outside it takes a press). While something covers the
+// button, the copy sits on top where the button is, inside the dialog if one is open; the Feedback box then opens in
+// that dialog too, so the menu or dialog stays open, is in the picture and is still there afterwards.
 let parked = null, floatBtn = null;   // parked: the first box while feedback is given on it
+const isModal = el => el.tagName === 'DIALOG' && el.open && (() => { try { return el.matches(':modal'); } catch { return false; } })();
+function topModal() { const m = [...document.querySelectorAll('dialog[open]')].filter(isModal); return m[m.length - 1] || null; }
+const layer = () => topModal() || document.body;   // where the box and the copy go: an open modal dialog, else the page
+function coveredBtn() {   // is the button on screen but something of the page's over its middle?
+  if (!btn || !btn.isConnected) return false;
+  const r = btn.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+  if (!r.width || !r.height || x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return false;
+  const m = topModal(); if (m && !m.contains(btn)) return true;
+  const hit = document.elementsFromPoint(x, y).find(e => !(floatBtn && floatBtn.contains(e)));
+  return !!hit && !btn.contains(hit);
+}
 function paintFloat() {
-  if (!ov || parked || !btn || !btn.isConnected) { if (floatBtn) floatBtn.remove(); floatBtn = null; return; }
+  const onBox = ov && !parked, cover = !ov && !away && !lb && coveredBtn();
+  if (!(onBox || cover) || !btn || !btn.isConnected) { if (floatBtn) floatBtn.remove(); floatBtn = null; return; }
   if (!floatBtn) {
     floatBtn = mk('button'); floatBtn.type = 'button'; floatBtn.id = 'fbBtnBox'; floatBtn.setAttribute('data-feedback-ignore', '');
-    floatBtn.title = 'Feedback on this Feedback box: mark what is wrong with it, or what you wish it did';
-    floatBtn.addEventListener('click', ev => { ev.stopPropagation(); feedbackOnBox(); });
+    floatBtn.addEventListener('click', ev => { ev.stopPropagation(); if (ov) feedbackOnBox(); else start(); });
     shield(floatBtn, true);
   }
+  floatBtn.title = onBox ? 'Feedback on this Feedback box: mark what is wrong with it, or what you wish it did' : btn.title;
   floatBtn.className = btn.className.replace(/\bfb-bl\b/, '') + ' fb-float';
   floatBtn.innerHTML = `${ICON}<span class="fb-btn-lab">Feedback</span>`;
   const r = btn.getBoundingClientRect(), cs = getComputedStyle(btn), lab = btn.querySelector('.fb-btn-lab');
-  for (const k of ['backgroundColor', 'color', 'border', 'borderRadius', 'padding', 'font', 'opacity', 'boxShadow']) floatBtn.style[k] = cs[k];   // looks as the button does where it is
+  // looks as the button does where it is; over a dimmed page it is solid and lit, so it plainly still works
+  // ("it looks like its greyed out")
+  floatBtn.classList.toggle('fb-over', !onBox);
+  for (const k of onBox ? ['backgroundColor', 'color', 'border', 'borderRadius', 'padding', 'font', 'opacity', 'boxShadow'] : ['borderRadius', 'padding', 'font']) floatBtn.style[k] = cs[k];
+  if (!onBox) for (const k of ['backgroundColor', 'color', 'border', 'opacity', 'boxShadow']) floatBtn.style[k] = '';
   floatBtn.querySelector('.fb-btn-lab').hidden = !!lab && getComputedStyle(lab).display === 'none';   // icon only where the button is (a phone's rail)
   // where the button is; where the box covers it (a phone's rail under the box), the top left corner instead
-  const card = ov.querySelector('.fb-card'), cr = card && card.getBoundingClientRect();
+  const card = ov && ov.querySelector('.fb-card'), cr = card && card.getBoundingClientRect();
   const under = cr && r.width && r.left < cr.right && r.right > cr.left && r.top < cr.bottom && r.bottom > cr.top;
   Object.assign(floatBtn.style, r.width && !under ? { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' } : { left: '10px', top: '10px', width: r.width ? r.width + 'px' : '', height: r.height ? r.height + 'px' : '' });
   floatBtn.classList.toggle('fb-float-free', !r.width);
-  document.body.append(floatBtn);
+  const host = layer();
+  if (floatBtn.parentNode !== host || floatBtn.nextSibling) host.append(floatBtn);   // last, so over what the page opened
 }
-addEventListener('resize', () => { if (floatBtn) paintFloat(); if (lb && lb._fit) lb._fit(); });
+// look again whenever the page changes (a menu opens or closes, a dialog, a resize or scroll), at most every 100 ms;
+// changes Feedback makes itself (its box, the copy, its toasts, the button's count) don't count
+let lookSoon = 0;
+function look() {
+  if (lookSoon) return;
+  lookSoon = setTimeout(() => {
+    lookSoon = 0;
+    if (ov && ov.parentNode !== layer() && !ov.parentNode?.open) layer().append(ov);   // its dialog was closed by the page: back on the page
+    paintFloat();
+  }, 100);
+}
+const ours = n => n && n.nodeType === 1 && !!n.closest('[data-feedback-ignore]');
+new MutationObserver(recs => {
+  if (recs.some(r => !ours(r.target) && (r.type !== 'childList' || [...r.addedNodes, ...r.removedNodes].some(n => n.nodeType === 1 && !ours(n))))) look();
+}).observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'hidden', 'open', 'style', 'inert'] });
+for (const t of ['transitionend', 'animationend', 'scroll']) addEventListener(t, look, true);
+addEventListener('resize', () => { look(); if (lb && lb._fit) lb._fit(); });
 function boxPart() {   // which part of the box is open, for the second box's "where"
   if (!ov) return '';
   if (ov.classList.contains('fb-choose')) return picking ? 'adding a snip' : 'the marking bar';
@@ -381,7 +419,7 @@ function close() {
   if (parked) {   // the second box is done: the first one back, as it was
     const p = parked; parked = null;
     ({ ov, shot, ctxAt, extras, away, addOn, picking, carry } = p);
-    document.body.append(ov); addEventListener('keydown', keys, true); paintFloat(); paintBtn(); ov.focus({ preventScroll: true });
+    layer().append(ov); addEventListener('keydown', keys, true); paintFloat(); paintBtn(); ov.focus({ preventScroll: true });
     return;
   }
   paintFloat();
@@ -711,7 +749,7 @@ function highlighter(src) {
 // with a written draft asks first (the draft lives in this page only). × or Esc in the box still throws it away.
 let draft = null;   // the hidden box: { ov, focus }
 let carry = null;   // what was typed, kept while the picture is marked again (Mark again reset the text)
-const toast = t => { const e = mk('div', 'fb-toast', t); e.setAttribute('data-feedback-ignore', ''); document.body.append(e); setTimeout(() => e.classList.add('out'), 2600); setTimeout(() => e.remove(), 3200); };
+const toast = t => { const e = mk('div', 'fb-toast', t); e.setAttribute('data-feedback-ignore', ''); layer().append(e); setTimeout(() => e.classList.add('out'), 2600); setTimeout(() => e.remove(), 3200); };
 function hide() {
   if (!ov || draft || parked) return;
   closeLb();
@@ -724,7 +762,7 @@ function resume() {
   if (!draft || ov) return;
   away = { el: document.activeElement };
   ov = draft.ov; const ta = draft.focus; draft = null;
-  document.body.append(ov); addEventListener('keydown', keys, true); paintBtn(); paintFloat();
+  layer().append(ov); addEventListener('keydown', keys, true); paintBtn(); paintFloat();
   if (ta) setTimeout(() => { ta.focus(); ta.selectionStart = ta.selectionEnd = ta.value.length; }, 30);
 }
 addEventListener('beforeunload', ev => {   // a written draft is not lost by a stray link: the browser asks first
@@ -1170,7 +1208,7 @@ function lightbox(pics, i) {
   x.onclick = e => { e.stopPropagation(); closeLb(); };
   img.onclick = e => e.stopPropagation(); lb.onclick = () => closeLb();
   prev.hidden = next.hidden = pics.length < 2;
-  lb.append(img, cap, prev, next, x); (ov || document.body).append(lb); show(i); x.focus();
+  lb.append(img, cap, prev, next, x); (ov || layer()).append(lb); show(i); x.focus();
   if (floatBtn) floatBtn.hidden = true;   // the Feedback-on-the-box button is not over the large picture
 }
 function closeLb() { if (lb) { lb.remove(); lb = null; } if (floatBtn) floatBtn.hidden = false; }

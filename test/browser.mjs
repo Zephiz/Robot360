@@ -15,8 +15,14 @@ const root = await mkdtemp(join(tmpdir(), 'robot360-browser-')),
   inbox = join(root, 'sessions')
 const release = await lock(home)
 const { server, origin } = await serve(home, inbox)
+// BROWSER_PATH: a Chromium binary to use instead of an installed Chrome or Edge (a cloud container)
 const browser = await chromium.launch({
-  channel: process.env.BROWSER_CHANNEL || (process.platform === 'win32' ? 'msedge' : 'chrome'),
+  ...(process.env.BROWSER_PATH
+    ? { executablePath: process.env.BROWSER_PATH }
+    : {
+        channel:
+          process.env.BROWSER_CHANNEL || (process.platform === 'win32' ? 'msedge' : 'chrome'),
+      }),
   args: ['--enable-unsafe-swiftshader'],
 })
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
@@ -33,6 +39,27 @@ const videoReady = () =>
     () =>
       document.querySelector('video').readyState >= 2 && !document.querySelector('video').seeking,
   )
+// Feedback stays usable over every menu, box and dialog a page opens (Hafiz 13 Dec: with Share open, Feedback could
+// not be pressed). The press reaches Feedback (the button, or its copy over whatever covers it), the box opens, and
+// the menu is still open while marking (so it is in the picture) and after the box closes.
+async function feedbackOverMenu(p, opener, menu) {
+  await p.locator(opener).first().click()
+  const shown = () => p.locator(menu).first().isVisible()
+  await p.locator(menu).first().waitFor()
+  await p.waitForFunction(() => {
+    const b = document.querySelector('#fbBtnBox') || document.querySelector('#fbBtn'),
+      r = b.getBoundingClientRect()
+    return b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+  })
+  const copy = (await p.locator('#fbBtnBox').count()) > 0
+  await p.locator(copy ? '#fbBtnBox' : '#fbBtn').click({ timeout: 3000 })
+  await p.locator('.fb-ov').waitFor()
+  assert.ok(await shown(), menu + ' closed when Feedback was pressed')
+  await p.keyboard.press('Escape')
+  await p.locator('.fb-ov').waitFor({ state: 'detached' })
+  assert.ok(await shown(), menu + ' closed with the Feedback box')
+  return copy
+}
 async function advanced(file, args, run, env = {}) {
   const socket = createServer().listen(0, '127.0.0.1')
   await once(socket, 'listening')
@@ -304,7 +331,14 @@ try {
     const run = await page.evaluate(() => window.__runPanel.run)
     assert.equal(run.stops.length, 1)
     await page.waitForFunction(() => window.__viewer.mapImg && !window.__viewer.pv.seeking)
-    await page.click('#dispBtn')
+    for (const [opener, menu] of [
+      ['#shareBtn', '.tl-menu:not(.tl-disp):not(.hidden)'],
+      ['#speedBtn', '#speedMenu'],
+    ]) {
+      await feedbackOverMenu(page, opener, menu)
+      await page.click(opener)
+    }
+    await feedbackOverMenu(page, '#dispBtn', '.tl-disp')
     const markers = page.getByLabel('Stops on floor plan', { exact: true })
     const plan = () => page.locator('#map').evaluate((canvas) => canvas.toDataURL())
     assert.equal(await markers.isChecked(), false)
@@ -400,6 +434,9 @@ try {
       assert.deepEqual(await touch.locator('#fbBtnBox svg').boundingBox(), icon)
       await touch.keyboard.press('Escape')
       await touch.waitForSelector('.fb-ov', { state: 'hidden' })
+      // on a phone the open menu covers the Feedback bubble: its copy sits on top
+      await touch.setViewportSize({ width: 390, height: 844 })
+      assert.ok(await feedbackOverMenu(touch, '#dispBtn', '.tl-disp'))
     } finally {
       await touch.close()
     }
@@ -424,6 +461,7 @@ try {
     assert.doesNotMatch(await page.locator('#lblA .s').innerText(), /export|video/)
     await page.click('#mReveal')
     await visible('#revealBar')
+    await feedbackOverMenu(page, '#helpBtn', '.cp-help')
     const action = { 'X-Robot360-Action': 'capture' }
     for (const headers of [action, { Origin: url }, { ...action, Origin: 'https://example.org' }]) {
       const response = await fetch(url + '/api/capture/quit', { method: 'POST', headers })
@@ -433,8 +471,8 @@ try {
     await visible('#sName')
     await page.getByText('Map a floor', { exact: true }).first().click()
     await page.getByRole('heading', { name: 'Which floor?' }).waitFor()
-    await page.click('#newsPill')
-    await visible('#newsBox')
+    // What's new dims the whole page: Feedback's copy sits over it
+    assert.ok(await feedbackOverMenu(page, '#newsPill', '#newsBox'))
     const history = await page.locator('#newsBox').innerText()
     assert.match(history, /Original version/)
     assert.match(history, /8 Dec 2026/)
@@ -442,7 +480,8 @@ try {
     await page.keyboard.press('Escape')
     await page.click('#r360nav [data-place=site]:visible')
     await visible('#focus .on')
-    await page.click('#siteShare')
+    // Share is a modal dialog (nothing outside it takes a press): Feedback's copy and box open inside it
+    assert.ok(await feedbackOverMenu(page, '#siteShare', '#shareDialog'))
     await page.getByText('Show QR code', { exact: true }).click()
     const phone = await page.locator('[aria-label="Phone link"]').inputValue()
     const guest = await browser.newPage({ viewport: { width: 390, height: 844 } })
@@ -510,6 +549,11 @@ try {
       403,
     )
     assert.equal((await fetch(url + '/report/First.html')).status, 200)
+    // a narrow window folds the page buttons into a menu; Feedback leaves it open
+    await page.setViewportSize({ width: 700, height: 800 })
+    await page.goto(url + '/report/First.html')
+    await feedbackOverMenu(page, '.r360-menu', '.r360-drop')
+    await page.setViewportSize({ width: 1280, height: 800 })
   })
   assert.deepEqual(errors, [])
   const missing = join(root, 'moved')
