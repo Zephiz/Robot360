@@ -2,6 +2,7 @@
 
 ## 14 Dec 2026
 
+- Feedback can be pressed while a menu or box is open, such as Share on the site page or What's new in the wizard. The menu stays open, so it shows in your picture and is still there after you send.
 - Issue pictures on the site page come from the run when the site's copy is missing. An issue with no picture now says "no picture" instead of showing an empty box.
 - Compare labels no longer say "4K export". Hover over the label to see where the picture comes from.
 - With the clock details open, the 360 button on the left works again.
