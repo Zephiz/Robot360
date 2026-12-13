@@ -420,6 +420,7 @@ function bannerText() {
 }
 function startDrawing() {
   if (drawing) return;
+  if (storage === 'loading') { toast('Notes are still loading. Try again in a moment.'); return; }
   if (card) commitCard();
   pv.pause();
   drawing = { frame: st.frame, dirs: [], mouse: null };
@@ -536,6 +537,10 @@ function commitCard() {
     if (isNew) {
       edit.history = [{ at: edit.created, field: 'created', from: null, to: edit.status, by: edit.author || null }];
       doc.items.push(edit); target = edit;
+      if (!showOnView) {
+        setShowOnView(true);
+        toast('Notes are visible again. Hide them in Notes → Show on view.', 3500);
+      }
     } else {
       if (note.observations) edit.observations = note.observations;
       if (edit.status === 'Closed' && note.status === 'Closed' && note.closed) edit.closed = note.closed;
@@ -884,7 +889,11 @@ const npList = $('npList');
 $('npClose').onclick = () => toggleList(false);
 $('npSearch').oninput = e => { filter.q = e.target.value.trim(); refreshList(); };
 $('npShow').checked = showOnView;
-$('npShow').onchange = e => { showOnView = e.target.checked; localStorage.setItem(LS_SHOW, showOnView ? '1' : '0'); refreshAll(); };
+function setShowOnView(on) {
+  showOnView = $('npShow').checked = on;
+  localStorage.setItem(LS_SHOW, on ? '1' : '0');
+}
+$('npShow').onchange = e => { setShowOnView(e.target.checked); refreshAll(); };
 $('npCsv').onclick = exportCsv;
 $('npPrint').onclick = printReport;
 const opt = (sel, v, t) => { const o = mk('option', '', t); o.value = v; sel.append(o); };

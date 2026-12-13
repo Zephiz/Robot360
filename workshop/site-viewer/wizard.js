@@ -909,8 +909,7 @@ async function quitWizard(el) {
     + '<h2 style="margin:0 0 8px">The capture wizard has stopped.</h2>'
     + '<p>You can close this tab. To start it again, double-click <b>Robot360.cmd</b>.</p></main>';
 }
-// What's new (team): Robot360 commit history. After Update & restart: the lines that are new since the code it
-// updated from, until closed (nothing new: the restart note for 20 s). "What's new" at the top: all of them.
+// The restart banner only shows new release notes. Keep the original viewer's history in the full list.
 (async () => {
   const n = sessionStorage.getItem('restartNote'); if (!n) return;
   const from = sessionStorage.getItem('restartFrom'); sessionStorage.removeItem('restartNote'); sessionStorage.removeItem('restartFrom');
@@ -925,9 +924,18 @@ async function showNews() {
   const w = await api('whatsNew', {}).catch(e => ({ ok: false, error: e.message }));
   document.getElementById('newsBox')?.remove();
   const box = document.createElement('div'); box.className = 'newsbox'; box.id = 'newsBox';
-  const days = []; for (const x of (w.items || [])) { const d = days.at(-1); if (d && d.date === x.date) d.items.push(x.text); else days.push({ date: x.date, items: [x.text] }); }
+  const byDay = items => {
+    const days = new Map();
+    for (const {date, text} of items || []) {
+      if (!days.has(date)) days.set(date, []);
+      days.get(date).push(text);
+    }
+    return [...days].map(([date, lines]) => `<h3>${esc(date)}</h3><ul>${lines.map(t => `<li>${esc(t)}</li>`).join('')}</ul>`).join('');
+  };
+  const archive = w.archive?.length ? `<h2>Original version</h2><p class="note">These changes and setup instructions apply to the earlier installation.</p>${byDay(w.archive)}` : '';
+  const commits = w.commits?.length ? `<details><summary>Recent Git commits</summary>${byDay(w.commits)}</details>` : '';
   box.innerHTML = `<div><div style="display:flex;align-items:center"><h2 style="margin:0;flex:1">What's new</h2><button class="b" onclick="document.getElementById('newsBox').remove()">Close</button></div>
-    ${w.ok ? days.map(d => `<h3>${esc(d.date)}</h3><ul>${d.items.map(t => `<li>${esc(t)}</li>`).join('')}</ul>`).join('') || '<p class="note">Nothing listed yet.</p>' : `<p class="note">${esc(w.error || 'Could not read the list.')}</p>`}</div>`;
+    ${w.ok ? byDay(w.items) + commits + archive : `<p class="note">${esc(w.error || 'Could not read the list.')}</p>`}</div>`;
   box.onclick = ev => { if (ev.target === box) box.remove(); };
   document.body.appendChild(box);
 }

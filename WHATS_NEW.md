@@ -1,0 +1,95 @@
+# What's new in Robot360
+
+## 14 Dec 2026
+
+- Saving a new note makes its outline visible even if you previously hid notes. Turn off Show on view in Notes to hide them again.
+- The video quality stays at the top. Switching between 360 and Cloud keeps the timeline in place. Opening the clock details leaves the navigation buttons where they are.
+- The camera panel lines up with the left edge. Choose Both and click the small picture to swap the front and rear views.
+- What's new includes the original viewer's history back to 8 December.
+
+## 13 Dec 2026
+
+- Robot360 opens in the Wizard. Site, 360, Compare, Report and shared feedback use the same workspace.
+- Phone sharing starts on request. The original installation and its archive stay separate.
+
+## 12 Dec 2026
+
+- Import and verify a copy of a visit, review the panorama and compare visits offline.
+
+# Original version
+
+These entries describe the earlier installation. Its setup, network and sharing instructions apply only to that version.
+
+## 13 Dec 2026
+- The original Wizard and viewers moved to separate local ports so bookmarks open the right installation.
+- Wizard and 360 viewer: Site, Compare and Report always open this app's own site viewer.
+- The original installation now finds its sessions, sites, feedback and fixtures in its own archive. The two installations use separate data folders.
+
+## 12 Dec 2026
+- Process: a route run's viewer now starts when the robot reaches point 1, so its walk to point 1 is left out.
+- Process: reprocessing no longer deletes the old 360 video first. The old one stays until the new one is saved, and if Google Drive is busy it tries again; if it still can't, the old viewer keeps working and the message says to close this run's viewers.
+
+## 10 Dec 2026
+- Notes and issues: add comments (typed name) and inspect the full change history on each note card in the 360 view and on the site page; comments also show in the notes list, printed reports, run reports and CSV exports.
+- Wizard: Check X5 shows amber, not green, when the X5 answered over Bluetooth but its Wi-Fi could not be reached (battery and card unknown).
+- Wizard: New session no longer stops half way when Google Drive drops the connection: the copy is tried again, and if Drive keeps failing it says to press New session again, which finishes the same folder.
+- Feedback box: + Add area shows whenever the note has a picture, also when it opens from Note with kept snips and no main picture.
+- Feedback box: Select area now always sets the note's main picture, also after keeping snips with + on the bar (it used to add one more kept snip); + Add area then shows.
+- Feedback box: attached, pasted and dropped pictures have a ↺ too: it picks another file in that picture's place and keeps its caption.
+- Feedback box: pictures attached, pasted or dropped in the note are kept like added areas: they count on the Feedback button, show in the bar's kept pictures and stay after Hide or on another page.
+- Feedback box: click an added picture to see it large, with its caption (‹ › for the others); small areas are drawn up to fill the screen.
+- Feedback box: Reselect (↺) and Remove (×) are round icons on the picture's corner, and every added area has its own ↺ to take just that picture again, keeping its caption.
+- Feedback box: an area added with + Add area is kept like a snip kept with + on the bar: it counts on the Feedback button and stays after Hide or on another page.
+- Feedback box: the picture buttons are renamed and moved. Reselect and Remove area (new: takes the picture off, your note stays) sit under the picture; + Add area (was + Snip), Attach image and paste are one Add pictures row; with no picture, Select area is there instead of + Add area. The pen is thinner and the same colour as the shapes.
+- Feedback box: "Mark again" is now "Retake area" and "Mark a part" is "Highlight area", and both keep what you wrote (the note, its kind, your name and added pictures).
+- Wizard: Update & restart and Quit no longer wait for a check (Check robot, file checks); they still wait for copying, collecting, creating, deleting, processing, recording and X5 commands, and say which one.
+- Feedback: the picture of the wizard no longer shows hidden texts ("How it works", "change") drawn over the page, and the Thank-you box has no + Snip or Hide.
+- A route run's 360 view and floor plan now end where the robot finishes its route, also on runs without a navigation log (9 Dec): driving the robot back afterwards is left out.
+- Feedback: copied a picture (e.g. with the Snipping Tool)? A "Use copied picture" pill under the bar makes it the note's picture, no snip needed (Ctrl+V does it too). The new left-most button opens the note without a snip.
+- Wizard: Open 360 viewer and Open site show "Starting…" with a spinner until the viewer is up, and What's new and the other buttons keep working meanwhile.
+- Measuring: Free, Level and Vertical are one tidy joined row, like a note's Status. A new note's hint says "click points around the object".
+- Feedback box: paste a picture (Ctrl+V, e.g. from the Snipping Tool) or drop one on the box; + Snip in its header adds another part of the screen to the same note; the highlighter has a box, ring, arrow and line; and the Feedback button still works while the box is open, to give feedback on the box itself.
+- Feedback: write a caption under each kept snip and picture, so one note can list several changes, each with its own picture. You can change captions later in Sent earlier > Edit.
+- Feedback box: Hide keeps your unfinished note while you play or look around; press Feedback (it says "draft") to carry on writing.
+- A run's 360 view in the site shows its floor on the floor plan; with more floors, pick another there to open its newest run.
+- A note's Status and Severity buttons are one tidy joined row again, with "In progress" on one line.
+- Feedback is the small round button again, right after the page bar (Wizard · Site · 360 · Compare · Report), in the same place on every page and the run report.
+- Compare: 360 and Report in the page bar work straight away, instead of staying grey until every run had loaded.
+- Drop-down lists in the viewer, site page and Compare (stops, dates, categories, speed) open dark with readable text instead of white with pale grey.
+- Feedback: + keeps snips in the wizard even when its data folder is not set yet (sending the note still needs it, and the message says where to set it). No empty gap in the Feedback bar before anything is kept.
+
+## 9 Dec 2026
+- Site page, Compare, run report and the wizard's top bar redesigned: the site page shows the floor (plan, stops, issues) first with the inspections beside it; Compare has Play and speed in the bottom bar; the run report has summary tiles and a Print button at the top; the wizard's top bar is two tidy rows (pages and actions, then capture mode, session and status). "On a phone" on the site page is now called Share.
+- 360 clicks, notes and measurements land more steadily: the small sideways wobble of the camera direction with each step is smoothed out in processing (runs processed from now on).
+- One layout everywhere: the page bar is buttons again on every page, with Feedback as its last button (also in the wizard). In the 360 view and the cloud the ruler and Note sit bottom right above zoom, full screen and Help are in the play bar, menus no longer cover the play bar, and repeated text (Floor plan, the time in the run box) is gone.
+- Steady view (on by default, Display menu): the 360 view turns smoothly with the robot instead of shaking with every step. Measuring is not affected.
+- Feedback bar is now icons (Snip, Add +, Whole screen, Note, Close, Sent earlier). With + you keep snips from several pages (wizard, site, 360, compare) and send them in one note.
+- Sent earlier: edit an item you sent (note and pictures) or delete it.
+- 360 view: the page bar is one "360 ▾" menu next to Back, so it covers less of the picture.
+- Point cloud: the rail has the same buttons as the 360 view; Robot / Free / Top are in one View menu, what is drawn in a Show menu, and the LAS download is in Share.
+- Ruler: Snap to edges is a button in the measuring bar, on by default. Clicking one door side then the other gives the door's width and height.
+- Processing lines the 360 video up with the building's corners and door frames, so the picture and the point cloud agree better. The QA report shows how much each run was turned.
+- One bar on every page, top left: ‹ Back · Wizard · Site · 360 · Compare · Report. Back returns to where you were, at the same moment and looking the same way. On a phone the places fold into one menu.
+- The wizard shows what's new after Update & restart, and the whole list under "What's new" at the top.
+- Share menu in the 360 viewer: a picked option shows on its own (‹ All share options goes back), so QR codes no longer stack up; "Share outside this network" is its own entry.
+- Tape check (Measurements): type the tape length of each measurement to see how far off the viewer is, with a scale and camera-height fit.
+- Feedback Sent earlier: click a picture to see it large, open an item to read it in full.
+- Route runs start just before the robot sets off and end just after it stops.
+- Process reads the robot path on the laptop's Node version too; a stopped stage says why.
+- The wizard can log the robot's navigation state during a run (read-only).
+- The run box sits top left, so its details no longer push the notes list down. Clear all measurements, with Undo.
+- Site page: Back to run returns to the same moment and direction; Open 360 for each run and each stop.
+- Share outside this network: a link people on any network can open, view only or with edit and a password.
+- Feedback button on every page: mark part of the screen, write a note, add pictures; answers show under Sent earlier.
+- Compare: unlinked sides turn, tilt and zoom on their own; both sides can play, each with its own date.
+- Wizard: correct a run's site, floor or route after capture; free-space check for each drive Process writes to.
+- Viewers open to phones and tablets on the same Wi-Fi by default (link and QR code).
+- One ruler in the 360 view, the point cloud and the plan; the measurement stays when you switch.
+- Point cloud mode with its own tools (360 | Cloud switch, Robot, Free and Top views, what is drawn).
+- Map a floor: its own flow in the wizard, with a map library that never overwrites a map.
+
+## 8 Dec 2026
+- Point cloud opens in robot view, moving with the robot as the video plays.
+- Wizard step 5: one list of checks that run by themselves; Process only when they pass; ⚠ badges explain warnings.
+- Wizard starts minimised, with Update & restart and Quit at the top.
+- Measurements: drag a measurement's middle; heights in the 360 view.

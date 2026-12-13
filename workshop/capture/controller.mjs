@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
-import { stat } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { atomic } from '../../core/store.mjs'
 import { DATA_CONF, checkWorkspace } from '../lib/paths.mjs'
@@ -19,17 +19,36 @@ const git = async (...args) =>
     })
   ).stdout.trim()
 
+function entries(markdown) {
+  const items = []
+  let date
+  for (const line of markdown.split(/\r?\n/)) {
+    if (line.startsWith('## ')) date = line.slice(3).trim()
+    if (date && line.startsWith('- ')) items.push({ date, text: line.slice(2).trim() })
+  }
+  return items
+}
+
 async function changes(since) {
-  const read = async (range) =>
-    (await git('log', '-30', '--format=%cs%x09%s', range))
-      .split('\n')
-      .filter(Boolean)
-      .map((row) => ({ date: row.slice(0, 10), text: row.slice(11) }))
-  const items = await read('HEAD').catch(() => [])
-  const fresh = /^[a-f0-9]{7,40}$/.test(since || '')
-    ? await read(since + '..HEAD').catch(() => [])
-    : []
-  return { ok: true, items, fresh }
+  const notes = await readFile(join(root, 'WHATS_NEW.md'), 'utf8')
+  const [current, archive = ''] = notes.split(/^# Original version\r?$/m)
+  const items = entries(current)
+  const commits = await git('log', '-30', '--format=%cs%x09%s', 'HEAD')
+    .then((log) =>
+      log
+        .split('\n')
+        .filter(Boolean)
+        .map((row) => ({ date: row.slice(0, 10), text: row.slice(11) })),
+    )
+    .catch(() => [])
+  let fresh = []
+  if (/^[0-9a-f]{7,40}$/.test(since || '')) {
+    const old = await git('show', `${since}:WHATS_NEW.md`).catch(() => '')
+    // The first update from a build without release notes should only show the latest day.
+    const seen = new Set(entries(old).map((entry) => entry.text))
+    fresh = items.filter((entry) => (old ? !seen.has(entry.text) : entry.date === items[0].date))
+  }
+  return { ok: true, items, archive: entries(archive), commits, fresh }
 }
 
 async function update() {

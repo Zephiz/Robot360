@@ -41,7 +41,13 @@ body.ly #hud.ly-hud .row { white-space: nowrap; }
 .ly-pill.open .ly-arrow { margin-bottom: 4px; }
 body.ly #notesPanel { left: calc(var(--railW) + 16px) !important; }
 body.ly #camPanel { left: calc(var(--railW) + 16px); bottom: calc(var(--barH, 76px) + var(--pillH, 42px) + 8px); width: 260px; }   /* phones: sits on the run box, open or not */
-body.ly:not(.phone) #camPanel { bottom: var(--barH, 76px); }   /* the run box is top left: the camera sits on the bar */
+#camPanel.dual #camTitle::after { content: ' camera'; }
+body.ly:not(.phone) #camPanel { left: 10px; bottom: var(--barH, 76px); }
+body.ly:not(.phone):has(#notesPanel.hidden) .ly-rail { max-height: calc(100vh - var(--railTop, 110px) - var(--barH, 76px) - var(--camH, 0px) - 8px); }
+@media (max-height: 740px) {
+  #camPanel.dual #camTitle::after { content: ''; }
+  body.ly:not(.phone) #camPanel { width: 210px; }
+}
 body.ly #msPanel { right: 62px; bottom: var(--barH, 76px); }
 body.ly #rpPanel { right: 62px; }
 /* hide the controls: only a thin timeline (Tab) */
@@ -79,6 +85,9 @@ body.ly .ly-rail { top: var(--railTop, 110px); transform: none; max-height: calc
 .ly-ctx > * { pointer-events: auto; }
 .ly-ctx > .ly-pill { position: static; max-width: min(460px, 40vw); }
 body.ly .ly-ctx > #rpBar { position: static; transform: none; max-width: none; min-width: 0; flex-wrap: nowrap; justify-content: flex-start; padding: 4px; border-radius: 10px; }
+/* Standalone visits have no date row. Open details beside the rail without resizing the title. */
+body.ly:not(.ly-site) .ly-ctx > .ly-pill { position: relative; inset: auto; align-items: center; }
+body.ly:not(.ly-site) .ly-ctx #hud.ly-hud { position: absolute; left: 68px; top: 100%; width: max-content; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
 body.ly-site .ly-ctx > .ly-pill .ly-arrow { display: none; }   /* the run bar's chips do it (PageUp / PageDown too) */
 body.ly-site .ly-ctx > .ly-pill.one { padding: 4px 8px; }
 body.ly-site .ly-ctx > .ly-pill:not(.open) { align-self: stretch; align-items: center; }
@@ -128,11 +137,7 @@ body.ly .ms-seg > button.on { z-index: 1; }
 .ly-ssep { height: 1px; background: var(--line); margin: 3px 4px; flex: none; }
 body.cloud-on .ly-strip #lyNote { display: none !important; }
 .ly-strip #lyNote.on { background: var(--acc) !important; color: #001522 !important; }
-/* the player: quality beside the time; full screen and help at the right end, the same size as its other buttons */
-#barTop #badge.ly-q { position: static; transform: none; flex: none; padding: 1px 6px; border-radius: 5px; font-size: 11px; line-height: 16px; background: rgba(255,255,255,.06); border: 1px solid var(--line); color: var(--dim); white-space: nowrap; }
-#barTop #badge.ly-q.hi { color: #9effa8; border-color: rgba(158,255,168,.35); }
-#barTop #badge.ly-q:empty { display: none; }
-body.ui-folded #barTop #badge, body.ui-folded #barTop #fsBtn, body.ui-folded #barTop #helpBtn { display: none; }
+#badge:empty, body.ui-folded #badge, body.ui-folded #barTop #fsBtn, body.ui-folded #barTop #helpBtn { display: none; }
 #barTop > .ly-btn { width: 36px !important; min-height: 0 !important; height: 32px !important; padding: 0 !important; flex: none; flex-direction: row; justify-content: center;
   background: rgba(255,255,255,.07); border: 1px solid var(--line) !important; border-radius: 8px !important; }
 #barTop > .ly-btn:hover { background: rgba(255,255,255,.14); }

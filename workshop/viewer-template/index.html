@@ -31,6 +31,12 @@
   .mapBtns button.on { background: var(--acc); color: #001522; }
   .mapBtns button:disabled { opacity: .35; cursor: default; }
   #camPanel { left: 12px; bottom: var(--barH, 76px); width: 300px; overflow: hidden; }
+  #camViews, .camView { position: relative; }
+  .camView.inset { position: absolute; top: 6px; right: 6px; width: 35%; border-radius: 6px; overflow: hidden; z-index: 1; box-shadow: 0 0 0 1px #fffb, 0 2px 8px #0009; background: #000; }
+  .camView .camSwap { display: none; }
+  .camView.inset .camSwap { display: block; position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; border-radius: 0; background: transparent; }
+  .camView.inset .camSwap:is(:hover, :focus-visible) { outline: 2px solid var(--acc); outline-offset: -2px; }
+  .camView.inset .camNote { top: 50%; transform: translateY(-50%); font-size: 10px; }
   #ctrl, #rearVid { display: block; width: 100%; aspect-ratio: 4 / 3; background: #000; }
   .camNote { position: absolute; left: 0; right: 0; top: 50%; text-align: center; color: var(--dim); font-size: 12px; }
   #camPanel .hdr { display: flex; align-items: center; gap: 6px; padding: 4px 6px 4px 10px; min-height: 30px; box-sizing: border-box; }   /* one slim row: which camera, then the buttons */
@@ -65,7 +71,7 @@
   .seg button:first-child { border-radius: 7px 0 0 7px; }
   .seg button:last-child { border-radius: 0 7px 7px 0; border-left: none; }
   .seg button.on { background: var(--acc); color: #001522; border-color: var(--acc); }
-  #badge { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); padding: 3px 10px; border-radius: 20px; background: var(--bg); border: 1px solid var(--line); font-size: 12px; color: var(--dim); pointer-events: none; }
+  #badge { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); padding: 3px 10px; border-radius: 20px; background: rgba(12, 16, 22, .5); border: 1px solid #ffffff30; font-size: 12px; color: #fffffff0; text-shadow: 0 1px 2px #000; pointer-events: none; }
   #badge.hi { color: #9effa8; }
   #tlTip { position: fixed; bottom: calc(var(--barH, 76px) - 4px); z-index: 8; background: #000d; padding: 4px; border-radius: 8px; font-size: 12px; pointer-events: none; display: none; white-space: nowrap; text-align: center; border: 1px solid var(--line); }
   #tlTip img, #tlTip canvas { display: block; width: 256px; height: 144px; object-fit: cover; border-radius: 5px; margin-bottom: 3px; background: #111; }
@@ -104,9 +110,11 @@
 
 <div id="camPanel" class="panel">
   <div class="hdr" title="Robot cameras, in step with the 360 video · C hides them"><span id="camTitle">Robot front camera</span>
-    <span class="mapBtns" id="camBtns" style="display:none"><button data-cam="front" title="Front camera">Front</button><button data-cam="rear" title="Rear camera">Rear</button><button data-cam="both" title="Both, one above the other">Both</button></span></div>
-  <div id="ctrlBox" style="position:relative"><video id="ctrl" muted playsinline preload="auto"></video><div id="camNote" class="camNote"></div></div>
-  <div id="rearBox" style="position:relative;display:none"><video id="rearVid" class="camVid" muted playsinline preload="auto"></video><div id="rearNote" class="camNote"></div></div>
+    <span class="mapBtns" id="camBtns" style="display:none"><button data-cam="front" title="Front camera">Front</button><button data-cam="rear" title="Rear camera">Rear</button><button data-cam="both" title="Both cameras. Click the inset to swap.">Both</button></span></div>
+  <div id="camViews">
+    <div id="ctrlBox" class="camView"><video id="ctrl" muted playsinline preload="auto"></video><div id="camNote" class="camNote"></div></div>
+    <div id="rearBox" class="camView" style="display:none"><video id="rearVid" class="camVid" muted playsinline preload="auto"></video><div id="rearNote" class="camNote"></div></div>
+  </div>
 </div>
 
 <div id="bar" class="panel">
@@ -300,11 +308,9 @@ function draw() {
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   if (hooks.afterDraw) hooks.afterDraw();
   const b = $('badge');
-  // the picture quality, beside the time in the player (layout.js): the full-size still when paused, else the video
-  const bq = b.classList.contains('ly-q') ? ' ly-q' : '';
-  if (useStill) { b.textContent = `${kLabel(stillW)} still`; b.className = 'hi' + bq; b.title = 'Paused: the full-size still of this frame from the export'; }
-  else if (pv.paused && stillAvail && st.stillWanted === st.frame) { b.textContent = `${kLabel(stillW)}…`; b.className = bq.trim(); b.title = 'Loading the full-size still of this frame'; }
-  else { b.textContent = kLabel(pv.videoWidth); b.className = bq.trim(); b.title = `${kLabel(pv.videoWidth)} video${pv.paused && stillAvail ? '; the full-size still loads when you stay paused' : ''}`; }
+  if (useStill) { b.textContent = `${kLabel(stillW)} still`; b.className = 'hi'; b.title = 'Paused: the full-size still of this frame from the export'; }
+  else if (pv.paused && stillAvail && st.stillWanted === st.frame) { b.textContent = `${kLabel(stillW)}…`; b.className = ''; b.title = 'Loading the full-size still of this frame'; }
+  else { b.textContent = kLabel(pv.videoWidth); b.className = ''; b.title = `${kLabel(pv.videoWidth)} video${pv.paused && stillAvail ? '; the full-size still loads when you stay paused' : ''}`; }
 }
 
 // ---------------- video ----------------
@@ -315,15 +321,37 @@ const rearV = $('rearVid'), CAMS = [];
 if (T.controller) { ctrl.src = T.controller; CAMS.push({ name: 'front', el: ctrl, off: () => T.ctrlOffset, note: $('camNote'), box: $('ctrlBox') }); }
 if (T.rear) { rearV.src = T.rear; CAMS.push({ name: 'rear', el: rearV, off: () => T.rearOffset, note: $('rearNote'), box: $('rearBox') }); }
 st.camShow = T.controller ? 'front' : 'rear';
+let mainCam = st.camShow;
 function showCams() {
-  for (const c of CAMS) c.box.style.display = st.camShow === 'both' || st.camShow === c.name ? '' : 'none';
-  $('camTitle').textContent = st.camShow === 'both' ? (CAMS.length === 2 ? 'Front + rear cameras' : 'Robot cameras') : CAMS.length === 2 ? `${st.camShow === 'front' ? 'Front' : 'Rear'} camera` : `Robot ${st.camShow} camera`;
-  for (const b of document.querySelectorAll('#camBtns button')) b.classList.toggle('on', b.dataset.cam === st.camShow);
+  if (st.camShow !== 'both') mainCam = st.camShow;
+  for (const c of CAMS) {
+    c.box.style.display = st.camShow === 'both' || mainCam === c.name ? '' : 'none';
+    c.box.classList.toggle('inset', st.camShow === 'both' && mainCam !== c.name);
+  }
+  $('camTitle').textContent = CAMS.length === 2 ? (mainCam === 'front' ? 'Front' : 'Rear') : `Robot ${mainCam} camera`;
+  for (const b of document.querySelectorAll('#camBtns button')) {
+    b.setAttribute('aria-pressed', b.classList.toggle('on', b.dataset.cam === st.camShow));
+  }
   for (const c of CAMS) if (c.box.style.display === 'none' && !c.el.paused) c.el.pause();
 }
 if (!CAMS.length) { st.camOn = false; $('camPanel').classList.add('hidden'); }   // no robot-camera video in this session
 else {
-  if (CAMS.length === 2) $('camBtns').style.display = '';
+  if (CAMS.length === 2) {
+    $('camPanel').classList.add('dual');
+    $('camBtns').style.display = '';
+    for (const c of CAMS) {
+      const swap = document.createElement('button');
+      swap.type = 'button'; swap.className = 'camSwap';
+      swap.setAttribute('aria-label', `Make the ${c.name} camera the main view`);
+      swap.onkeydown = e => { if (e.key === ' ') e.stopPropagation(); };
+      swap.onclick = e => {
+        mainCam = c.name;
+        showCams();
+        if (!e.detail) $('camViews').querySelector('.inset .camSwap').focus();
+      };
+      c.box.append(swap);
+    }
+  }
   for (const b of document.querySelectorAll('#camBtns button')) b.onclick = () => { st.camShow = b.dataset.cam; showCams(); syncCtrl(); };
   showCams();
 }

@@ -29,7 +29,7 @@ body.phone .mapBtns button { height: 28px; min-width: 30px; }
 body.phone.touch #lyStrip > button:not(#measureBtn):not(#lyNote), body.phone.touch #lyStrip > .ly-ssep { display: none; }
 body.phone #lyStrip .ly-lab { display: none; }
 body.ly.phone .ly-strip { right: calc(6px + var(--safeR)); bottom: var(--barH, 60px); }
-body.phone #badge { top: auto; bottom: calc(var(--barH, 60px) + 2px); font-size: 11px; padding: 2px 8px; }
+body.phone #badge { top: calc(6px + var(--safeT) + var(--topH, 0px)); font-size: 11px; padding: 2px 8px; }
 body.ly.phone .ly-pill { max-width: min(520px, 70vw); }
 body.ly.phone .ly-pt { overflow: hidden; flex: 1; }
 body.ly.phone .ly-pt2 { overflow: hidden; text-overflow: ellipsis; }
@@ -67,7 +67,11 @@ body.ly.phone-p .ly-pill { top: calc(6px + var(--safeT) + var(--topH, 0px)); bot
 body.ly.phone-p.ui-folded .ly-rail { display: none !important; }
 body.phone-p.ui-folded #bar { bottom: calc(6px + var(--safeB)); }
 body.phone-p #mute { display: none; }
-body.phone-p #camPanel { left: calc(6px + var(--safeL)); bottom: var(--barH, 60px); width: 42vw; }
+body.phone-p #badge { top: calc(3px + var(--safeT)); }
+body.phone-p #rpBar { top: calc(30px + var(--safeT)); }
+body.phone-p #camPanel.dual #camTitle { display: none; }
+body.phone-p #camBtns { margin: auto; }
+body.phone-p #camPanel { left: calc(6px + var(--safeL)); bottom: var(--barH, 60px); width: max(158px, 42vw); }
 body.phone-p #notesPanel, body.phone-p #msPanel { left: calc(6px + var(--safeL)) !important; right: calc(6px + var(--safeR)) !important; width: auto; top: auto !important; bottom: var(--barH, 60px) !important; height: min(52dvh, 420px); max-height: none; }
 body.phone-p #msPanel { height: auto; max-height: 40dvh; min-height: 0; }
 body.phone-p .ms-banner { top: calc(58px + var(--safeT) + var(--topH, 0px)); bottom: auto; }
@@ -85,7 +89,9 @@ body.ly.phone-l .ly-sw .ly-btn { width: 38px !important; }
 body.ly.phone-l .ly-rail .tl-menu { left: calc(var(--railW) + 14px + var(--safeL)) !important; top: calc(6px + var(--safeT)) !important; bottom: auto !important; right: auto !important; }
 body.ly.phone-l .ly-pill { left: calc(var(--railW) + 12px + var(--safeL)); max-width: min(420px, calc(100vw - var(--railW) - 90px)); }
 body.ly.phone-l .ly-pt2 { font-size: 11px; }
-body.phone-l #camPanel { left: calc(var(--railW) + 12px + var(--safeL)); width: min(200px, 27vw); }
+body.phone-l #camPanel { left: calc(var(--railW) + 12px + var(--safeL)); width: clamp(158px, 27vw, 210px); bottom: var(--barH, 60px); }
+body.phone-l #camPanel.dual #camTitle::after { content: ''; }
+body.ly.phone-l:has(#camPanel:not(.hidden)) .ly-pill { left: calc(var(--railW) + 18px + var(--safeL) + clamp(158px, 27vw, 210px)); }
 body.phone-l #notesPanel { left: calc(var(--railW) + 12px + var(--safeL)) !important; width: min(320px, 46vw); top: calc(6px + var(--safeT) + var(--topH, 0px)) !important; bottom: var(--barH, 60px) !important; overflow-y: auto; }
 body.phone-l #notesPanel #npList { flex: none; overflow: visible; }
 body.phone-l #msPanel { right: calc(56px + var(--safeR)); width: min(300px, 40vw); top: auto; bottom: var(--barH, 60px); max-height: calc(100dvh - var(--barH, 60px) - 12px); min-height: 0; }

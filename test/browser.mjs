@@ -209,6 +209,18 @@ try {
     await page.waitForFunction(() => document.querySelector('#siteFacts').textContent.length > 0)
     assert.equal((await fetch(url + '/api/site').then((r) => r.json())).runs.length, 2)
     await visible('#focus .on')
+    // Exercise the two-camera layout using the fixture's own synthetic clip.
+    await page.route(
+      '**/data/track.js',
+      async (route) => {
+        const response = await route.fetch()
+        const body =
+          (await response.text()) +
+          '\nObject.assign(window.TOUR, {controller: TOUR.video, rear: TOUR.video, ctrlOffset: 0, rearOffset: 0});'
+        await route.fulfill({ response, body })
+      },
+      { times: 1 },
+    )
     await page.click('#focus .on')
     await page.waitForFunction(() => window.__viewer?.pv.readyState >= 2 && window.__runPanel?.run)
     const run = await page.evaluate(() => window.__runPanel.run)
@@ -217,6 +229,56 @@ try {
     await page.click('#rpInsBtn')
     await page.selectOption('#rpStops', '1')
     await page.waitForFunction((frame) => window.__viewer.st.frame === frame, run.stops[0].frame)
+    await page.click('#rpInsBtn')
+    const bounds = (selector) => page.locator(selector).boundingBox()
+    const rail = await bounds('#lyRail')
+    const timeline = await bounds('#timeline')
+    await page.click('.ly-pt')
+    await visible('#hud')
+    assert.deepEqual(await bounds('#lyRail'), rail)
+    const badge = await bounds('#badge')
+    assert.ok(Math.abs(badge.x + badge.width / 2 - page.viewportSize().width / 2) < 1)
+    await page.click('[data-cam=both]')
+    assert.ok((await bounds('#rearBox')).width < (await bounds('#ctrlBox')).width)
+    await page.click('#rearBox .camSwap')
+    assert.ok((await bounds('#ctrlBox')).width < (await bounds('#rearBox')).width)
+    assert.deepEqual(await bounds('#timeline'), timeline)
+
+    await page.waitForFunction(
+      () => window.__notes.storage === 'file' && !window.__viewer.pv.seeking,
+    )
+    await page.locator('#lyRail').getByRole('button', { name: /^Notes/ }).click()
+    await page.uncheck('#npShow')
+    await page.locator('#lyRail').getByRole('button', { name: /^Notes/ }).click()
+    await page.click('#lyNote')
+    for (const [x, y] of [
+      [460, 300],
+      [610, 330],
+      [500, 450],
+    ])
+      await page.mouse.click(x, y)
+    await page.keyboard.press('Enter')
+    await visible('#noteCard')
+    const id = await page.evaluate(() => window.__notes.card.edit.id)
+    const saved = page.waitForResponse(
+      (r) => r.url().endsWith('/api/notes') && r.request().method() === 'PUT',
+    )
+    await click('Save note')
+    assert.ok((await saved).ok())
+    const visibleShape = (id) =>
+      window.__notes?.shown.some((s) => s.n.id === id && s.g.kind === 'shape')
+    await page.waitForFunction(visibleShape, id)
+    await page.reload()
+    await page.waitForFunction(() => window.__notes?.storage === 'file')
+    await page.evaluate(
+      (id) =>
+        window.__notes.jumpTo(
+          window.__notes.doc.items.find((n) => n.id === id),
+          false,
+        ),
+      id,
+    )
+    await page.waitForFunction(visibleShape, id)
     const siteReady = Promise.withResolvers()
     await page.route(
       url + '/api/site',
@@ -247,6 +309,10 @@ try {
     await page.getByRole('heading', { name: 'Which floor?' }).waitFor()
     await page.click('#newsPill')
     await visible('#newsBox')
+    const history = await page.locator('#newsBox').innerText()
+    assert.match(history, /Original version/)
+    assert.match(history, /8 Dec 2026/)
+    assert.match(history, /Point cloud opens in robot view/)
     await page.keyboard.press('Escape')
     await page.click('#r360nav [data-place=site]:visible')
     await visible('#focus .on')

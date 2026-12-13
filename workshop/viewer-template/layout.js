@@ -173,7 +173,6 @@ const zSep = mk('div', 'ly-ssep'); strip.append(zSep, zIn, zOut);
 
 // ---------------- bottom: slim bar, run / moment pill ----------------
 $('barFold').before($('speedWrap'), $('mute'));
-$('time').after($('badge')); $('badge').classList.add('ly-q');   // the picture quality (2K video, 8K still) beside the time
 function homeBar() {   // full screen and help: the player's right end; on a phone the end of the rail
   const ph = document.body.classList.contains('phone');
   for (const id of ['fsBtn', 'helpBtn']) { const b = $(id); if (!b) continue;
@@ -204,8 +203,14 @@ const watchRp = new MutationObserver(() => { if ($('rpBar')) { watchRp.disconnec
 // the rail starts under the top-left rows and reaches down to the player; it scrolls if it must
 function placeRail() {
   if (document.body.classList.contains('phone')) { rail.style.top = ''; return; }
-  const b = topL.getBoundingClientRect().bottom; document.documentElement.style.setProperty('--railTop', Math.round((b > 0 ? b : 0) + 8) + 'px');
+  // The clock expands beside the visit chips. Only the chips determine where the rail starts.
+  const row = $('rpBar');
+  const bottom = row?.getBoundingClientRect().bottom || topL.getBoundingClientRect().bottom;
+  document.documentElement.style.setProperty('--railTop', Math.round(bottom + 8) + 'px');
 }
+new ResizeObserver(([entry]) => {
+  document.documentElement.style.setProperty('--camH', Math.ceil(entry.target.getBoundingClientRect().height) + 'px');
+}).observe($('camPanel'));
 new ResizeObserver(placeRail).observe(topL); addEventListener('resize', placeRail); homeAll();
 // bars that come and go at the top centre (measuring, drawing a note, the cloud's info, BIM): centred in the free
 // space between the top-left rows and the floor plan, or under the rows when they don't fit there, so they never
@@ -213,12 +218,19 @@ new ResizeObserver(placeRail).observe(topL); addEventListener('resize', placeRai
 function fitTop() {
   const ph = document.body.classList.contains('phone'), tl = topL.getBoundingClientRect(), mp = $('mapPanel'), pr = mp && !mp.classList.contains('hidden') && mp.getClientRects().length ? mp.getBoundingClientRect() : null;
   const L = tl.width ? tl.right + 10 : 10, R = (pr ? pr.left : innerWidth) - 10;
+  const badge = $('badge');
+  const center = innerWidth / 2;
+  // Keep the badge clear of navigation on narrow windows and reserve its space while drawing.
+  const badgeTop = center - 40 < (topL.querySelector('.r360bar')?.getBoundingClientRect().right || 0) ? tl.bottom + 8 : 10;
+  badge.style.top = ph ? '' : Math.round(badgeTop) + 'px';
   for (const e of document.querySelectorAll('#msBar, #noteBanner, #cloudBar, .ms-banner')) {
     const set = (l, t) => { if (e.style.left !== l) e.style.left = l; if (e.style.top !== t) e.style.top = t; };
     if (ph || !e.getClientRects().length) { set('', ''); continue; }
     const w = e.offsetWidth;
-    if (w <= R - L) set(Math.round((L + R) / 2) + 'px', '10px');
-    else set(Math.round(innerWidth / 2) + 'px', Math.round(tl.bottom + 8) + 'px');
+    const fits = w <= R - L, x = fits ? (L + R) / 2 : center;
+    let y = fits ? 10 : tl.bottom + 8;
+    if (badge.offsetHeight && Math.abs(x - center) < w / 2 + 40) y = Math.max(y, badgeTop + badge.offsetHeight + 6);
+    set(Math.round(x) + 'px', Math.round(y) + 'px');
   }
 }
 const fitRo = new ResizeObserver(fitTop); fitRo.observe(topL);

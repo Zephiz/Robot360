@@ -41,7 +41,9 @@ const setVar = (n, v) => { if (root.style.getPropertyValue(n) !== v) root.style.
 function measure() {
   setVar('--railH', px(rail && kind === 'phone-p' ? rail.offsetHeight : 0));
   setVar('--planW', px(plan && !plan.classList.contains('hidden') ? plan.offsetWidth : 0));
-  const rb = $('rpBar'); setVar('--topH', px(rb && kind && rb.getClientRects().length ? rb.offsetHeight + 6 : 0));
+  const rb = $('rpBar'), row = rb && kind && rb.getClientRects().length ? rb.offsetHeight + 6 : 0;
+  // Keep the portrait badge slot even in Cloud so the map and clock stay put.
+  setVar('--topH', px(row + (kind === 'phone-p' ? 26 : 0)));
   // the play bar moved (portrait: above the rail): tell everything that sits on it
   const h = Math.round(innerHeight - bar.getBoundingClientRect().top + 10);
   if (root.style.getPropertyValue('--barH') !== h + 'px') { setVar('--barH', h + 'px'); if (V.hooks.resize) V.hooks.resize(); }
