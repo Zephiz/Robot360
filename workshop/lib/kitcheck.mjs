@@ -5,7 +5,9 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, resolve, win32, posix } from 'node:path'
 
-const ABS = /["'`]((?:[A-Za-z]:\\\\|[A-Za-z]:\/|\/(?:home|Users|mnt)\/)[^"'`\r\n]*)["'`]/g
+// Paths in a user's folders (C:\\Users\\..., /home/..., /Users/...): where another app's checkout or data would be.
+// Fixed tool installs (C:/ffmpeg/bin, Program Files) are fine.
+const ABS = /["'`]((?:[A-Za-z]:(?:\\\\|\/)Users(?:\\\\|\/)|\/(?:home|Users)\/)[^"'`\r\n]*)["'`]/gi
 const norm = (p) =>
   (/^[A-Za-z]:/.test(p)
     ? win32.normalize(p.replace(/\\\\/g, '\\'))
