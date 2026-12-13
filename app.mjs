@@ -1,3 +1,4 @@
+import { linkCapture } from './core/capture.mjs'
 import { plan, stageRaw } from './core/field.mjs'
 import { sourceSites, bringSite } from './core/inspections.mjs'
 import { SESSIONS, DATA_ROOT } from './workshop/lib/paths.mjs'
@@ -12,6 +13,11 @@ import { atomic, lock, inspect, ingest, archive, library, verify } from './core/
 const [action = 'serve', input] = process.argv.slice(2)
 const home = resolve(process.env.R360_HOME || join(homedir(), '.robot360'))
 async function run() {
+  if (action === 'link-capture' && input) {
+    await linkCapture(input)
+    console.log('Capture Wizard linked. Open Wizard in Robot360 to start it.')
+    return
+  }
   if (action === 'plan' && input) return console.log(await plan(input))
   if (action === 'stage' && input) {
     let last = -1
@@ -84,7 +90,7 @@ async function run() {
       await archive(home, input, action === 'archive')
     else
       throw new Error(
-        'Use serve, connect DATA_FOLDER [SITE], review, sample, plan FOLDER, stage FOLDER, cloud FILE, preview FOLDER, import FOLDER, verify ID, archive ID or restore ID.',
+        'Use serve, link-capture INSTALL_FOLDER, connect DATA_FOLDER [SITE], review, sample, plan FOLDER, stage FOLDER, cloud FILE, preview FOLDER, import FOLDER, verify ID, archive ID or restore ID.',
       )
   } finally {
     close()

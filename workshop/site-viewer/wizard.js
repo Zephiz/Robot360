@@ -31,6 +31,79 @@ function mode(index) {
   })
 }
 mode(0)
+
+const captureStates = {
+  ready: ['Open capture station', 'The private Capture Wizard is running on this computer.'],
+  linked: [
+    'Start capture station',
+    'Opens the private Capture Wizard. Recording starts separately.',
+  ],
+  manual: [
+    'Check again',
+    'Start Capture Wizard.cmd in your private installation, or link it once for one-click startup.',
+  ],
+  invalid: [
+    'Check again',
+    'The linked installation is unavailable. Check the folder and link it again.',
+  ],
+  blocked: [
+    'Check again',
+    'Could not verify the Capture Wizard on port 8377. Check which app is using that port.',
+  ],
+  failed: [
+    'Try again',
+    'The station could not start. Open Capture Wizard.cmd directly to see the startup error.',
+  ],
+  timeout: ['Check again', 'The station is taking longer than expected. Check again in a moment.'],
+  starting: ['Open capture station', 'The private Capture Wizard is starting.'],
+  restart: [
+    'Check again',
+    'This viewer is running an older version. Close its terminal, then double-click Robot360.cmd again.',
+  ],
+  unavailable: ['Check again', 'Cannot reach the local viewer. Reopen Robot360.cmd and try again.'],
+}
+const captureButton = el('captureOpen')
+let captureState = 'checking',
+  checking = false
+async function checkCapture(launch = false) {
+  if (checking) return
+  checking = true
+  captureButton.disabled = true
+  if (launch) {
+    captureButton.textContent = captureState === 'linked' ? 'Starting station…' : 'Opening station…'
+    el('captureStatus').textContent = 'Waiting for the private Capture Wizard…'
+  }
+  try {
+    const response = await fetch('/api/capture-station', {
+      method: launch ? 'POST' : 'GET',
+      headers: launch ? { 'X-Robot360-Action': 'open-capture' } : {},
+      signal: AbortSignal.timeout(18000),
+      cache: 'no-store',
+    })
+    const result = response.ok
+      ? await response.json()
+      : { state: response.status === 404 ? 'restart' : 'unavailable' }
+    captureState = Object.hasOwn(captureStates, result.state) ? result.state : 'unavailable'
+    if (launch && captureState === 'ready' && result.url === 'http://127.0.0.1:8377/')
+      location.assign(result.url)
+  } catch {
+    captureState = 'unavailable'
+  } finally {
+    checking = false
+    const [title, description] = captureStates[captureState]
+    captureButton.textContent = title
+    captureButton.disabled = false
+    captureButton.classList.toggle('on', ['ready', 'linked', 'starting'].includes(captureState))
+    el('captureStatus').textContent = description
+    el('captureHelp').hidden = !['manual', 'invalid'].includes(captureState)
+  }
+}
+captureButton.onclick = () =>
+  checkCapture(['ready', 'linked', 'starting', 'failed'].includes(captureState))
+addEventListener('pageshow', (event) => {
+  if (event.persisted) checkCapture()
+})
+checkCapture()
 const off = { off: 'Connect a processed site first.' }
 const nav = R360Nav.mount(el('navSlot'), {
   page: 'wizard',

@@ -12,7 +12,17 @@ Open **Wizard → Check timing** before a review. Check that the panorama's fram
 
 **Wizard → Save stop files** creates `stops.json` in the selected local run and full panorama JPEGs in `stop-stills/`. The index includes the zero-based viewer frame, source frame, heading, offset from the stop and image hash. Missed stops have no picture. Use the current index to identify the corresponding files. Previous images can remain after a new export. The files contain private evidence.
 
-Live hardware operations still happen on the private capture station. Start it separately on this PC before using **Open capture station**. No camera credentials are required to view existing inspections.
+### Start a capture
+
+Use the private Capture Wizard on the same Windows PC. You can launch `Capture Wizard.cmd` yourself, or link a trusted installation once from the new Robot360 folder. Replace the example path with the folder that contains both `Capture Wizard.cmd` and `pipeline`.
+
+```powershell
+node app.mjs link-capture "C:\path\to\Robot360"
+```
+
+In **Wizard**, select **Start capture station**. Robot360 waits for the station to respond before opening it. If it's already running, select **Open capture station**. Recording is a separate step in the private wizard. Use its **Quit** button to stop the station when finished. Closing the viewer leaves the station running.
+
+If the viewer was open during the update, close its terminal and double-click `Robot360.cmd` again. If port 8377 is occupied by another app, close that app when safe and select **Check again**. Re-run the link command if you move the installation. The link stays in `capture-station.json` under `R360_HOME`. Delete that file to unlink it. You can review existing inspections without a station or camera credentials.
 
 ## Move safely
 

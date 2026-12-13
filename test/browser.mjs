@@ -43,7 +43,7 @@ async function advanced(file, args, run) {
     process.execPath,
     [file, ...(file === 'app.mjs' ? ['serve'] : []), '--port', String(port), ...args],
     {
-      env: { ...process.env, R360_PROJECT: root },
+      env: { ...process.env, R360_PROJECT: root, R360_HOME: home },
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'inherit'],
     },
@@ -212,7 +212,19 @@ try {
     await page.waitForFunction(() => window.__compare?.state().panes.every((p) => p.still))
     await page.click('#mReveal')
     await visible('#revealBar')
+    const action = { 'X-Robot360-Action': 'open-capture' }
+    for (const headers of [action, { Origin: url }, { ...action, Origin: 'https://example.org' }]) {
+      const response = await fetch(url + '/api/capture-station', { method: 'POST', headers })
+      assert.equal(response.status, 403)
+    }
+    await page.route('**/api/capture-station', (route) => route.fulfill({ status: 404 }), {
+      times: 1,
+    })
     await page.goto(url + '/wizard.html')
+    await visible('text=This viewer is running an older version')
+    await page.getByRole('button', { name: 'Check again', exact: true }).click()
+    await page.waitForFunction(() => !document.querySelector('#captureOpen').disabled)
+    assert.match(await page.locator('#captureStatus').innerText(), /Capture Wizard/i)
     await page.waitForFunction(() => document.querySelectorAll('#ready .station-run').length === 2)
     await page.getByText('Check timing', { exact: true }).first().click()
     await visible('text=Aligned frame counts')

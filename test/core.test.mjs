@@ -3,6 +3,9 @@ import { DatabaseSync } from 'node:sqlite'
 import { nearby } from '../web/near.js'
 import { plan, stageRaw } from '../core/field.mjs'
 import test from 'node:test'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
+import { captureStation, linkCapture } from '../core/capture.mjs'
 import assert from 'node:assert/strict'
 import { mkdtemp, writeFile, readFile, mkdir, readdir, rm, truncate, open } from 'node:fs/promises'
 import { spawnSync } from 'node:child_process'
@@ -391,4 +394,53 @@ test('cut video and motion samples share a zero-based clock and exclusive end fr
   assert.equal(Number(video.start_time), 0)
   assert.equal(Number(video.nb_frames), 51)
   assert.equal((await readFile(raw)).length, 51 * 64 * 32)
+})
+
+test('capture station refuses an occupied port, then starts once and reuses the linked wizard', async (t) => {
+  const dir = await scratch(t)
+  const other = createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html' })
+    res.end('<title>Unrelated app</title>')
+  }).listen(0, '127.0.0.1')
+  await once(other, 'listening')
+  const { port } = other.address()
+  const station = captureStation({ dir, port })
+  try {
+    assert.deepEqual(await station.open(), { state: 'blocked' })
+  } finally {
+    other.close()
+    await once(other, 'close')
+  }
+  assert.deepEqual(await station.open(), { state: 'manual' })
+  const wizard = join(dir, 'pipeline', 'wizard')
+  const html = '<title>Robot360 capture wizard</title><button id="quitPill">Quit</button>'
+  await mkdir(wizard, { recursive: true })
+  await writeFile(join(wizard, 'index.html'), html)
+  const script = join(wizard, 'server.mjs')
+  await writeFile(
+    script,
+    `
+    import { createServer } from 'node:http'
+    import { appendFileSync } from 'node:fs'
+    appendFileSync('starts', '1')
+    setTimeout(() => process.exit(1), 10000).unref()
+    createServer((req, res) => {
+      if (req.url === '/quit') res.once('finish', () => process.exit(0))
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+      res.end(${JSON.stringify(html)})
+    }).listen(Number(process.argv[3]), '127.0.0.1')
+  `,
+  )
+  await linkCapture(dir, dir)
+  assert.deepEqual(await station.status(), { state: 'linked' })
+  await assert.rejects(readFile(join(dir, 'starts')), { code: 'ENOENT' })
+  const ready = { state: 'ready', url: `http://127.0.0.1:${port}/` }
+  const results = await Promise.all([station.open(), station.open()])
+  assert.deepEqual(results, [ready, ready])
+  try {
+    assert.deepEqual(await station.open(), ready)
+    assert.equal(await readFile(join(dir, 'starts'), 'utf8'), '1')
+  } finally {
+    await fetch(ready.url + 'quit').then((r) => r.text())
+  }
 })

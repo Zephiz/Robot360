@@ -31,8 +31,13 @@
         <h2>New capture</h2>
         <div class="seg" id="kind"><button class="on" aria-pressed="true">Repeat route</button><button aria-pressed="false">Map a floor</button></div>
         <ol id="steps"></ol>
-        <a class="sv-btn" href="http://127.0.0.1:8377/" rel="noreferrer" target="_blank">Open capture station ↗</a>
-        <p class="hint">Start your existing private Capture Wizard on this PC first. It handles the robot and cameras.</p>
+        <button id="captureOpen" type="button" aria-describedby="captureStatus" disabled>Checking station…</button>
+        <p class="hint" id="captureStatus" role="status" aria-live="polite">Checking this computer…</p>
+        <details id="captureHelp" hidden>
+          <summary>Link your private Capture Wizard</summary>
+          <p class="hint">In a terminal in Robot360, run this command with the trusted folder containing the private Capture Wizard.cmd. Then select Check again.</p>
+          <code>node app.mjs link-capture "path/to/Robot360"</code>
+        </details>
       </article>
       <article class="sp-card"><h2>Working folder</h2><p id="space"></p><code id="path"></code>
       <p class="hint">Edits stay on this PC. Copy the working folder to a secure backup with Robot360 closed.</p></article>

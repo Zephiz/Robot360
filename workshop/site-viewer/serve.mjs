@@ -11,6 +11,7 @@
 // Videos and stills are read from each run's own session folder: nothing large is copied.
 import { command } from '../../core/media.mjs';
 import { saveStops } from './stops.mjs';
+import { captureStation } from '../../core/capture.mjs';
 import { station, connection } from './station.mjs';
 import { validName } from '../../core/inspections.mjs';
 import { pipeline } from 'node:stream';
@@ -60,6 +61,7 @@ function load(build = true) {
 }
 load(false);
 const wizard = station(SITE,load);
+const capture = captureStation();
 const issuesFile = join(SDIR, 'issues.json'), SNAPS = join(SDIR, 'snapshots');
 mkdirSync(SITE ? SNAPS : SITES, { recursive: true });
 let saving = Promise.resolve();
@@ -181,6 +183,12 @@ async function api(req, res, url) {
   const p = url.pathname, M = req.method;
 
   if (await feedbackApi(req, res, url, { dir: FEEDBACK, server: () => ({ app: 'site viewer', site: SITE, code: CODE }) })) return;
+  if (p === '/api/capture-station') {
+    if (M === 'GET') return json(res,200,await capture.status());
+    if (M !== 'POST') return json(res,405,{ error:'Use GET or POST.' });
+    if (!req.headers.origin || req.headers['x-robot360-action'] !== 'open-capture') return json(res,403,{error:'Open from the local Wizard.'});
+    return json(res,200,await capture.open());
+  }
   if (p === '/api/station' && M === 'GET') return json(res, 200, await wizard.status());
   if (p === '/api/station' && M === 'POST') {
     try { return json(res, 202, wizard.start(await bodyJson(req))); }
