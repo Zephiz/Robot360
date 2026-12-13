@@ -15,16 +15,21 @@
 //                    An item edited after its answer counts as open again (the answer is kept, marked earlier).
 //   deleted/         an item the person deleted, with its pictures and answer (moved, not erased: it can be put back)
 // Snips kept with + (one item can hold snips from the wizard, the site, the 360 view, compare) wait in
-// <temp>/robot360-feedback-kept/<device>/ until the note is sent: on this PC only, not on Drive, one list per device
+// <app home>/feedback-kept/<device>/ until the note is sent: on this PC only, not on Drive, one list per device
 // (this PC's browsers share one; a phone has its own), so a snip kept on the wizard is there on the site viewer.
 // Used by viewer-template/serve.mjs (copied with it into each session's viewer, so no imports outside this folder),
 // site-viewer/serve.mjs, the wizard (wizard/server.mjs) and "robot360 feedback" (pipeline/feedback.mjs).
 // The browser side is feedback.js.
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, renameSync, statSync, createReadStream, rmSync, unlinkSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import os from 'node:os';
+
+// This app's own folder on this PC (R360_HOME, else ~/.robot360). Machine-local things (kept snips, picture cache,
+// tools) live here, never in the system temp folder or %LOCALAPPDATA%\Robot360, which the original app also uses.
+export const APP = 'robot360';
+export const appHome = () => resolve(process.env.R360_HOME || join(os.homedir(), '.robot360'));
 
 // What an answer can say. "open" is no answer yet.
 export const STATUSES = {
@@ -215,7 +220,7 @@ export function deleteFeedback(dir, id) {
 }
 
 // ---------------------------------------------------------------- snips kept with + (not sent yet)
-export const keptRoot = () => process.env.R360_FEEDBACK_KEPT || join(os.tmpdir(), 'robot360-feedback-kept');
+export const keptRoot = () => process.env.R360_FEEDBACK_KEPT || join(appHome(), 'feedback-kept');
 // which device: this PC (any of its addresses on loopback), a phone or laptop on the network, an outside visitor
 export function deviceKey(req) {
   const cf = req.headers['cf-connecting-ip'];

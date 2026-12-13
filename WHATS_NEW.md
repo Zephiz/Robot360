@@ -2,6 +2,7 @@
 
 ## 14 Dec 2026
 
+- Robot360 no longer depends on the original app. It reads the device kit, the X5 Wi-Fi file and the Insta360 SDK from the workspace's Tools folder, downloads cloudflared by itself, and keeps its temp files in its own folder. Wizard's Check says what is missing on a new PC.
 - Issue pictures on the site page come from the run when the site's copy is missing. An issue with no picture now says "no picture" instead of showing an empty box.
 - Compare labels no longer say "4K export". Hover over the label to see where the picture comes from.
 - With the clock details open, the 360 button on the left works again.

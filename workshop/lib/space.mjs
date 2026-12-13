@@ -16,7 +16,7 @@ export function spacePlan({ tmp, tmpSource = 'default', tmpWanted = null, dir, x
   const needTmp = exported ? 3e9 : x5Bytes ? 2 * x5Bytes + 1e9 : 10e9, needSess = x5Bytes ? (exported ? 1 : 2) * x5Bytes + 2e9 : 10e9;
   const dT = driveOf(tmp), dS = driveOf(dir), fT = freeOf(tmp);
   const missing = tmpSource === 'missing' ? ` (the temp folder set for this computer, ${tmpWanted}, is not there now, so Windows' temp folder is used)` : '';
-  const tmpLine = `temp folder ${tmp}${tmpSource === 'setting' ? ' (set on this computer)' : tmpSource === 'env' ? ' (ROBOT360_WORK)' : ''}${missing}`;
+  const tmpLine = `temp folder ${tmp}${tmpSource === 'setting' ? ' (set on this computer)' : tmpSource === 'env' ? ' (R360_TEMP)' : ''}${missing}`;
   const toTmp = '. Free space there, or put the temp folder on a drive with more room';
   const toMirror = '. Free space there; or in Google Drive (Settings, Preferences, My Drive) move the My Drive folder to a bigger drive, or set the data folder on one';
   const row = (name, free, need, detail, hint, opts = {}) => ({ name, ok: free == null || free >= need, need: true, ...opts,

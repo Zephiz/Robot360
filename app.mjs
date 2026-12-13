@@ -1,6 +1,14 @@
 import { plan, stageRaw } from './core/field.mjs'
 import { sourceSites, bringSite } from './core/inspections.mjs'
-import { SESSIONS, DATA_ROOT, DATA_CONF, checkWorkspace } from './workshop/lib/paths.mjs'
+import {
+  SESSIONS,
+  DATA_ROOT,
+  DATA_CONF,
+  checkWorkspace,
+  markWorkspace,
+  shared,
+  workspaceMissing,
+} from './workshop/lib/paths.mjs'
 import { spawn } from 'node:child_process'
 import { sample } from './core/sample.mjs'
 import { resolve, join } from 'node:path'
@@ -26,6 +34,7 @@ async function run() {
       throw new Error('Choose a site after the folder. Available sites: ' + sites.join(', '))
     await mkdir(home, { recursive: true })
     await atomic(DATA_CONF, { root, site })
+    markWorkspace(root)
     console.log('Shared workspace selected. Site edits and feedback will use this folder.')
     return
   }
@@ -67,6 +76,13 @@ async function run() {
     return
   }
   if (action === 'serve') {
+    // Mark the shared workspace as this app's (once), so the original app refuses it.
+    if (shared && !workspaceMissing())
+      try {
+        markWorkspace(DATA_ROOT)
+      } catch (err) {
+        console.warn('Could not mark the workspace:', message(err))
+      }
     await import('./workshop/site-viewer/serve.mjs')
     return
   }
