@@ -96,12 +96,12 @@ async function runFiles(root, prefix, site) {
   if (master?.startsWith('../export/') && existsSync(join(root, prefix, master.slice(3)))) {
     files.push({ from: master.slice(3), to: master.slice(3) })
   }
-  const thumbs = existsSync(join(root, prefix, 'viewer/data/thumbs')) ? 'thumbs' : 'thumbs (1)'
   for (const dir of [
     'viewer/data',
     'viewer/media',
     'viewer/data/snapshots',
-    'viewer/data/' + thumbs,
+    'viewer/data/thumbs',
+    'viewer/data/thumbs (1)',
     'viewer/data/bim',
     'qa',
   ]) {
@@ -120,12 +120,12 @@ async function runFiles(root, prefix, site) {
 async function collect(root, prefix, dir, files, allow) {
   if (!existsSync(join(root, prefix, dir))) return
   const { file } = await local(root, prefix + '/' + dir, true)
+  // A synced visit can have some previews in each folder. Keep the standard copy on overlap.
+  const existing = dir === 'viewer/data/thumbs (1)' ? new Set(files.map((item) => item.to)) : null
   for (const child of await readdir(file, { withFileTypes: true })) {
     if (!child.isFile() || !allow.test(child.name) || child.name.endsWith('.local.json')) continue
-    files.push({
-      from: dir + '/' + child.name,
-      to: dir.replace('thumbs (1)', 'thumbs') + '/' + child.name,
-    })
+    const to = dir.replace('thumbs (1)', 'thumbs') + '/' + child.name
+    if (!existing?.has(to)) files.push({ from: dir + '/' + child.name, to })
   }
 }
 export async function bringSite(source, target, id, progress = (_step) => {}, signal = undefined) {

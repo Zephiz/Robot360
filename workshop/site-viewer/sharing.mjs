@@ -25,7 +25,7 @@ export function viewerRoute(path, method, edit) {
   if (/^api\/(?:notes|measurements|camera|rooms|snapshot\/[\w-]+\.jpg)$/.test(rest)) return true
   return (
     read &&
-    /^(?:|index\.html|[\w.-]+\.(?:js|css|svg|png)|still(?:\/info)?|(?:data|media)\/[\w. /-]+\.(?:png|jpe?g|webp|json|mp4|las|bin)|data\/track\.js)$/.test(
+    /^(?:|index\.html|[\w.-]+\.(?:js|css|svg|png)|thumb|still(?:\/info)?|(?:data|media)\/[\w. /-]+\.(?:png|jpe?g|webp|json|mp4|las|bin)|data\/track\.js)$/.test(
       rest,
     )
   )

@@ -71,8 +71,7 @@
   .seg button:first-child { border-radius: 7px 0 0 7px; }
   .seg button:last-child { border-radius: 0 7px 7px 0; border-left: none; }
   .seg button.on { background: var(--acc); color: #001522; border-color: var(--acc); }
-  #badge { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); padding: 3px 10px; border-radius: 20px; background: rgba(12, 16, 22, .5); border: 1px solid #ffffff30; font-size: 12px; color: #fffffff0; text-shadow: 0 1px 2px #000; pointer-events: none; }
-  #badge.hi { color: #9effa8; }
+  #badge { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); padding: 3px 10px; border-radius: 20px; background: rgba(16,18,24,.55); border: 1px solid rgba(255,255,255,.12); font-size: 12px; color: #cfd4dc; opacity: .7; pointer-events: none; }
   #tlTip { position: fixed; bottom: calc(var(--barH, 76px) - 4px); z-index: 8; background: #000d; padding: 4px; border-radius: 8px; font-size: 12px; pointer-events: none; display: none; white-space: nowrap; text-align: center; border: 1px solid var(--line); }
   #tlTip img, #tlTip canvas { display: block; width: 256px; height: 144px; object-fit: cover; border-radius: 5px; margin-bottom: 3px; background: #111; }
   #tlTip b { font-variant-numeric: tabular-nums; font-size: 13px; }
@@ -308,9 +307,9 @@ function draw() {
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   if (hooks.afterDraw) hooks.afterDraw();
   const b = $('badge');
-  if (useStill) { b.textContent = `${kLabel(stillW)} still`; b.className = 'hi'; b.title = 'Paused: the full-size still of this frame from the export'; }
-  else if (pv.paused && stillAvail && st.stillWanted === st.frame) { b.textContent = `${kLabel(stillW)}…`; b.className = ''; b.title = 'Loading the full-size still of this frame'; }
-  else { b.textContent = kLabel(pv.videoWidth); b.className = ''; b.title = `${kLabel(pv.videoWidth)} video${pv.paused && stillAvail ? '; the full-size still loads when you stay paused' : ''}`; }
+  if (useStill) { b.textContent = `${kLabel(stillW)} still`; b.title = 'Paused: the full-size still of this frame from the export'; }
+  else if (pv.paused && stillAvail && st.stillWanted === st.frame) { b.textContent = `${kLabel(stillW)}…`; b.title = 'Loading the full-size still of this frame'; }
+  else { b.textContent = kLabel(pv.videoWidth); b.title = `${kLabel(pv.videoWidth)} video${pv.paused && stillAvail ? '; the full-size still loads when you stay paused' : ''}`; }
 }
 
 // ---------------- video ----------------

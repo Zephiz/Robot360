@@ -28,6 +28,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import os from 'node:os';
 
+import { previewFile } from './preview.mjs';
 import { feedbackApi, feedbackDir, codeVersion } from './feedback-store.mjs';
 
 
@@ -104,7 +105,7 @@ function still(req, res, f) {
 // floor-plan hover preview for sessions processed before data/thumbs existed: one 768 x 384 frame per second of the
 // 4K video, made on demand (at most 2 ffmpeg at once) and kept in the stills cache
 const VIDEO = (() => { const d = join(DATA, 'media'); if (!existsSync(d)) return null; const v = readdirSync(d).filter(n => /\.mp4$/i.test(n)).sort((a, b) => (b.includes('4k') ? 1 : 0) - (a.includes('4k') ? 1 : 0))[0]; return v ? join(d, v) : null; })();
-const THUMB_KEY = VIDEO ? createHash('sha1').update(`${VIDEO}|${statSync(VIDEO).size}`).digest('hex').slice(0, 8) : '';
+const THUMB_KEY = VIDEO ? createHash('sha1').update(`${VIDEO}|${statSync(VIDEO).size}|${statSync(VIDEO).mtimeMs}`).digest('hex').slice(0, 8) : '';
 const thumbJobs = new Map(); let thumbRunning = 0; const thumbQueue = [];
 function thumb(req, res, s) {
   if (!VIDEO) { res.writeHead(404); return res.end('no video'); }
@@ -112,10 +113,13 @@ function thumb(req, res, s) {
   if (existsSync(out)) return sendFile(req, res, out, 'image/jpeg');
   let p = thumbJobs.get(s);
   if (!p) {
+    if (thumbQueue.length >= 12) { res.writeHead(503); return res.end('Preview queue full'); }
     p = new Promise((resolve, reject) => {
       const go = () => {
         thumbRunning++; const tmp = out + '.part.jpg';
         const proc = spawn('ffmpeg', ['-v', 'error', '-y', '-ss', String(s), '-i', VIDEO, '-frames:v', '1', '-vf', 'scale=768:384', '-q:v', '5', tmp], { windowsHide: true });
+        proc.stderr.resume();
+        proc.once('error', reject);
         proc.on('close', code => {
           thumbRunning--; thumbJobs.delete(s); if (thumbQueue.length) thumbQueue.shift()();
           if (code !== 0 || !existsSync(tmp)) return reject(new Error('decode failed'));
@@ -313,12 +317,14 @@ const server = http.createServer((req, res) => {
     return res.end(JSON.stringify({ root: ROOT, title: TITLE }));
   }
   if (url.pathname === '/site') return openSite(req, res);
-  if (url.pathname === '/thumb') return thumb(req, res, Math.max(0, Math.floor(Number(url.searchParams.get('s')) || 0)));
+  if (url.pathname === '/thumb') return thumb(req, res, Math.max(0, Number(url.searchParams.get('s')) || 0));
   if (url.pathname === '/still') {
     const f = Math.max(0, Math.floor(Number(url.searchParams.get('f')) || 0));
     return still(req, res, f);
   }
   const rel = normalize(decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname)).replace(/^[\\/]+/, '');
+  const preview = previewFile(DATA, rel);
+  if (preview) return sendFile(req, res, preview);
   const bm = /^data[\\/]bim[\\/](model\.json|model\.bin)$/.exec(rel);
   if (bm) return sendFile(req, res, join(bimDir(), bm[1]));
   const base = /^(data|media)[\\/]/.test(rel) ? DATA : ROOT;   // page files from here, recordings from the session

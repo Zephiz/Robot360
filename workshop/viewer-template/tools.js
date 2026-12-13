@@ -500,27 +500,44 @@ addEventListener('resize', drawRing);
 
 // ---------------- 2. floor-plan hover preview ----------------
 const TH = T.thumbs || null;   // { dir, fps, w, h, n } written by the pipeline
-const thumbUrl = k => TH ? `${TH.dir}/${String(k).padStart(5, '0')}.jpg` : `thumb?s=${k}`;
-const thumbMax = TH ? TH.n - 1 : Math.floor(T.duration);
+const thumbFps = TH?.fps || 1;
+const thumbMax = TH ? TH.n - 1 : Math.floor((T.frames - 1) / FPS);
 const prevCv = mk('canvas'); prevCv.width = 240; prevCv.height = 135; const pctx = prevCv.getContext('2d');
-const thumbs = new Map(); let thumbsBroken = 0, prevFrame = -1;
+const thumbs = new Map();
+let prevFrame = -1, activeThumb = -1;
 function loadThumb(k) {
-  if (thumbs.has(k)) return thumbs.get(k);
-  const e = { img: new Image(), data: null, failed: false }; thumbs.set(k, e);
+  const cached = thumbs.get(k);
+  if (cached && (!cached.retryAt || performance.now() < cached.retryAt)) return cached;
+  const e = { img: new Image(), data: null, missing: false, retryAt: 0 };
+  thumbs.set(k, e);
+  const refresh = () => { if (k === activeThumb && thumbs.get(k) === e) renderPreview(prevFrame); };
   e.img.onload = () => {
     const c = mk('canvas'); c.width = e.img.naturalWidth; c.height = e.img.naturalHeight; const x = c.getContext('2d', { willReadFrequently: true });
-    x.drawImage(e.img, 0, 0); e.data = x.getImageData(0, 0, c.width, c.height); if (prevFrame >= 0) renderPreview(prevFrame);
+    x.drawImage(e.img, 0, 0); e.data = x.getImageData(0, 0, c.width, c.height); refresh();
   };
-  e.img.onerror = () => { e.failed = true; if (++thumbsBroken >= 3) hooks.pathPreview = null; };
-  e.img.src = thumbUrl(k);
+  e.img.onerror = () => { e.missing = true; refresh(); };
+  if (TH) e.img.src = `${TH.dir}/${String(k).padStart(5, '0')}.jpg`;
+  else e.missing = true;
   if (thumbs.size > 40) thumbs.delete(thumbs.keys().next().value);
   return e;
 }
 function renderPreview(f) {
-  const fps = TH ? TH.fps || 1 : 1, k = clamp(Math.round(f / FPS * fps), 0, thumbMax), e = loadThumb(k);
-  for (const j of [k - 1, k + 1]) if (j >= 0 && j <= thumbMax) loadThumb(j);   // the next hover is probably close by
+  prevFrame = f;
+  const k = clamp(Math.round(f / FPS * thumbFps), 0, thumbMax);
+  activeThumb = k;
+  const e = loadThumb(k);
+  // Prefetch JPEGs only. A missing neighbour must never start a video decode.
+  if (TH) for (const j of [k - 1, k + 1]) if (j >= 0 && j <= thumbMax) loadThumb(j);
+  if (e.missing) {
+    e.missing = false;
+    e.img.onerror = () => {
+      e.retryAt = performance.now() + 5000;
+      if (activeThumb === k && thumbs.get(k) === e) renderPreview(prevFrame);
+    };
+    e.img.src = `thumb?s=${k / thumbFps}&decode=1`;
+  }
   const W = 240, H = 135;
-  if (!e.data) { pctx.fillStyle = '#15181f'; pctx.fillRect(0, 0, W, H); pctx.fillStyle = '#9aa1ad'; pctx.font = '12px Segoe UI'; pctx.textAlign = 'center'; pctx.fillText(e.failed ? 'no preview' : 'loading…', W / 2, H / 2); pctx.textAlign = 'start'; return; }
+  if (!e.data) { pctx.fillStyle = '#15181f'; pctx.fillRect(0, 0, W, H); pctx.fillStyle = '#9aa1ad'; pctx.font = '12px Segoe UI'; pctx.textAlign = 'center'; pctx.fillText(e.retryAt ? 'no preview' : 'loading…', W / 2, H / 2); pctx.textAlign = 'start'; return; }
   const { width: sw, height: sh, data: src } = e.data, out = pctx.createImageData(W, H), o = out.data;
   const y = V.viewLon(f) * D2R, p = clamp(st.pitch, -25, 25) * D2R, tx = Math.tan(45 * D2R), ty = tx * H / W;
   const cy = Math.cos(y), sy = Math.sin(y), cp = Math.cos(p), sp = Math.sin(p);
@@ -535,7 +552,7 @@ function renderPreview(f) {
   }
   pctx.putImageData(out, 0, 0);
 }
-hooks.pathPreview = f => { prevFrame = f; renderPreview(f); return prevCv; };
+hooks.pathPreview = f => { renderPreview(f); return prevCv; };
 hooks.roomAt = (x, y, sep) => { const r = roomAt(x, y); return r ? sep + r.name : ''; };
 
 // ---------------- keys, help ----------------

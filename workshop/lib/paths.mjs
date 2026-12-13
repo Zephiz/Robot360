@@ -84,6 +84,7 @@ export const VIEWER_FILES = [
   'notes.css',
   'notes.js',
   'rooms.js',
+  'preview.mjs',
   'serve.mjs',
   'tapecheck.js',
   'tools.css',

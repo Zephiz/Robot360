@@ -31,7 +31,9 @@ node app.mjs serve --open
 This selects the shared files directly. Edits and **Feedback → Team feedback** use that folder. Wait for Drive sync between computers. One person should edit a given visit or process a session at a time. If Drive is offline, reopen Wizard and choose **Try again** after sync. If the folder moved, use **Choose folder**, then **Quit** and reopen Robot360.cmd. The previous local copy stays available with `node app.mjs serve --local --open`. See [field setup, device requirements and sharing](docs/field.md).
 
 1. In **Site**, select an inspection time. The map, stop pictures and review count follow that visit. A missed stop can show a labelled image from another visit.
-2. Choose **Open 360**. Drag to look around and press Space to play. **Display → Stops on floor plan** shows reached stops in blue and missed stops in red. Each visit opens with the numbers hidden. Jump to a reached stop in **Inspection** with either setting.
+2. Choose **Open 360**. Drag to look around and press Space to play. Hover over the path on the floor plan or the timeline to preview a moment without moving playback. **Display → Stops on floor plan** shows reached stops in blue and missed stops in red. Each visit opens with the numbers hidden. Jump to a reached stop in **Inspection** with either setting.
+
+   The viewer checks both `thumbs` and `thumbs (1)` in the visit’s data folder. Leave synced folders in place. If a picture is missing, the viewer tries to make that preview from video.
 
    With two camera recordings, choose **Both** and click the small picture to swap the main view. Saving a new note turns **Show on view** back on. You can hide outlines again in **Notes**. On phones and tablets, tap the speech bubble above the right end of the timeline for **Feedback**. **P** switches between the panorama and point cloud. **D** starts a measurement. Check the mapping date before relying on the surface.
 3. **Review unchecked** opens the inspection list. Select **Next unchecked** to visit the highest severity outstanding items first. Mark what you can see. Closing an issue is a separate named action.

@@ -26,6 +26,7 @@ import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import { SESSIONS, SITES, DATA_ROOT, selectedSite, shared, workspaceMissing } from '../lib/paths.mjs';
 
+import { previewFile } from '../viewer-template/preview.mjs';
 import { feedbackApi, feedbackDir, codeVersion } from '../viewer-template/feedback-store.mjs';
 
 import { buildSite, listSites, loadIssues, readTour, stillSource, notesForRun, applyNotesFromRun, observe, closeIssue, reopenIssue, addComment,
@@ -112,8 +113,8 @@ const inside = (base, rel) => { const f = join(base, normalize(rel).replace(/^[\
 const CACHE = join(os.tmpdir(), 'robot360_stills', 'site_' + createHash('sha1').update(SDIR).digest('hex').slice(0, 10));
 mkdirSync(CACHE, { recursive: true });
 const jobs = new Map(); let running = 0; const queue = [];
-function extract(run, f, w) {   // -> Promise<file>; at most 2 ffmpeg at a time, the same request shared
-  const r = runs.get(run), src = r.src.master || r.src.video;
+function extract(run, f, w, preferVideo = false) {   // -> Promise<file>; at most 2 ffmpeg at a time, the same request shared
+  const r = runs.get(run), src = (preferVideo && r.src.video) || r.src.master || r.src.video;
   if (!src) return Promise.reject(new Error('no export or video for ' + run));
   const F0 = src === r.src.master ? (r.vj.masterFrame0 || 0) : 0;   // a run cut to its route: viewer frame f = export frame f + F0
   if (w && (!Number.isSafeInteger(w) || w < 1 || w > 7680)) return Promise.reject(new Error('Invalid still width'));
@@ -121,7 +122,7 @@ function extract(run, f, w) {   // -> Promise<file>; at most 2 ffmpeg at a time,
   if (existsSync(out)) return Promise.resolve(out);
   if (jobs.has(key)) return jobs.get(key);
   if (queue.length >= 12) return Promise.reject(new Error('Still queue full. Try again.'));
-  const fps = (r.vj.fps || r.T.fps), ss = Math.max(0, (f + F0 - 0.3) / fps).toFixed(4);
+  const fps = src === r.src.video ? r.T.fps : (r.vj.fps || r.T.fps), ss = Math.max(0, (f + F0 - 0.3) / fps).toFixed(4);
   const vf = (w ? `scale=${w}:-2,` : '') + 'scale=in_color_matrix=bt709:out_color_matrix=bt601:in_range=full:out_range=full,format=yuvj420p';
   const p = new Promise((resolve, reject) => {
     const go = () => {
@@ -396,13 +397,18 @@ async function runRoute(req, res, url, id, rest) {
       writeJsonAtomic(F, data, { backup: true }); return json(res, 200, { ok: true });
     }
   }
-  if (rest === 'thumb') {   // floor-plan hover preview for runs processed before data/thumbs existed: one frame per second
-    const s = Math.max(0, Math.floor(+url.searchParams.get('s') || 0)), f = Math.min(r.T.frames - 1, Math.round(s * r.T.fps));
-    const k = Math.min((r.T.thumbs?.n || 1)-1,Math.round(s*(r.T.thumbs?.fps||1)));
-    const preview = join(r.viewer,'data/thumbs',String(k).padStart(5,'0')+'.jpg');
-    if (r.T.thumbs && existsSync(preview)) return sendFile(req,res,preview);
-    try { return sendFile(req, res, await extract(id, f, 768), 'image/jpeg'); } catch (e) { if (res.headersSent || res.destroyed) return res.destroy(); res.writeHead(500); return res.end(String(e.message)); }
+  if (rest === 'thumb') {
+    const s = Math.max(0, Number(url.searchParams.get('s')) || 0);
+    const f = Math.min(r.T.frames - 1, Math.round(s * r.T.fps));
+    if (r.T.thumbs && !url.searchParams.has('decode')) {
+      const k = Math.min(r.T.thumbs.n - 1, Math.round(s * (r.T.thumbs.fps || 1)));
+      const file = previewFile(r.viewer, 'data/thumbs/' + String(k).padStart(5, '0') + '.jpg');
+      if (file) return sendFile(req, res, file);
+    }
+    try { return sendFile(req, res, await extract(id, f, 768, true), 'image/jpeg'); } catch (e) { if (res.headersSent || res.destroyed) return res.destroy(); res.writeHead(500); return res.end(String(e.message)); }
   }
+  const preview = previewFile(r.viewer, rest);
+  if (preview) return sendFile(req, res, preview);
   let m = /^api\/snapshot\/([A-Za-z0-9_-]{1,64})\.jpg$/.exec(rest);
   if (m && req.method === 'PUT') { mkdirSync(SNAPS,{recursive:true}); writeFileSync(join(SNAPS, m[1] + '.jpg'), await readBody(req, 8e6)); return json(res, 200, { ok: true }); }
   if (m && req.method === 'DELETE') { try { unlinkSync(join(SNAPS, m[1] + '.jpg')); } catch { } return json(res, 200, { ok: true }); }

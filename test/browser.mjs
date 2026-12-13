@@ -70,7 +70,7 @@ async function advanced(file, args, run, env = {}) {
   }
 }
 try {
-  const { dir, media } = await fixture(inbox, 'First', true)
+  const { dir, media, t } = await fixture(inbox, 'First', true)
   await page.goto(origin)
   await visible('#empty')
   const request = async (path, opts = {}) => fetch(origin + path, opts)
@@ -198,14 +198,49 @@ try {
     'Local import, range streaming, projection, notes, rollback, gaps, comparison and phone layout passed',
   )
   await page.setViewportSize({ width: 1280, height: 800 })
+  // Only the first picture synced. The requested second and its two neighbours are missing.
+  const data = join(dir, 'viewer/data')
+  const red = await page.evaluate(() => {
+    const image = document.createElement('canvas')
+    const ctx = image.getContext('2d')
+    ctx.fillStyle = 'red'
+    ctx.fillRect(0, 0, image.width, image.height)
+    return image.toDataURL('image/jpeg').split(',')[1]
+  })
+  await mkdir(join(data, 'thumbs (1)'))
+  await writeFile(join(data, 'thumbs (1)/00000.jpg'), Buffer.from(red, 'base64'))
+  t.thumbs = { dir: 'data/thumbs', fps: 1, n: 8 }
+  await writeFile(join(data, 'track.js'), 'window.TOUR = ' + JSON.stringify(t) + ';')
+  async function checkHover() {
+    await page.waitForFunction(() => window.__viewer?.mapImg && window.__viewer.pv.readyState >= 2)
+    const timeline = await page.evaluate(() => window.__viewer.timelineXY(4))
+    const decoded = page.waitForResponse((r) => r.url().includes('/thumb?s=4') && r.ok())
+    await page.mouse.move(timeline.x, timeline.y)
+    await decoded
+    await page.waitForFunction(() => {
+      const ctx = document.querySelector('#tlTip canvas')?.getContext('2d')
+      return ctx && new Set(ctx.getImageData(0, 0, 240, 1).data).size > 10
+    })
+    const point = await page.evaluate(() => window.__viewer.mapXY(0))
+    await page.mouse.move(point.x, point.y)
+    await page.waitForFunction(() => {
+      const ctx = document.querySelector('#mapTip canvas')?.getContext('2d')
+      const pixel = ctx?.getImageData(0, 0, 1, 1).data
+      return pixel && pixel[0] > 245 && pixel[1] < 10 && pixel[2] < 10
+    })
+    await page.mouse.move(0, 0)
+  }
   await advanced('workshop/viewer-template/serve.mjs', ['--session', dir], async (url) => {
     await page.goto(url)
     await page.waitForFunction(() => window.__viewer?.pv.readyState >= 2 && window.__tools)
     await visible('#pano')
+    await checkHover()
     assert.equal(await page.getByLabel('Stops on floor plan').count(), 0)
     assert.equal((await fetch(url + '/api/notes')).status, 200)
   })
   await advanced('app.mjs', ['--site', 'training'], async (url) => {
+    await page.goto(url + '/run/First/')
+    await checkHover()
     await page.goto(url)
     await page.waitForFunction(() => document.querySelector('#siteFacts').textContent.length > 0)
     assert.equal((await fetch(url + '/api/site').then((r) => r.json())).runs.length, 2)
@@ -368,6 +403,7 @@ try {
     try {
       await guest.goto(phone)
       await guest.waitForSelector('#focus .on')
+      assert.ok((await guest.request.get(new URL('/run/First/thumb?s=4', phone).href)).ok())
       for (const path of [
         '/api/feedback',
         '/wizard.html',

@@ -2,6 +2,8 @@
 
 ## 14 Dec 2026
 
+- Floor plan and timeline hover pictures work again when sync creates a second thumbnail folder. A missing picture can come from the video, and a failed preview no longer switches off the others.
+- The 4K and 4K still badges now use the same subtle styling as Feedback.
 - In 360 and Cloud, turn on Stops on floor plan in Display to see numbered stops. They start hidden each time you open a visit. Inspection still lets you jump to a stop.
 - In 360 and Cloud on phones and tablets, Feedback floats above the right end of the timeline, leaving more room for navigation.
 - Saving a new note makes its outline visible even if you previously hid notes. Turn off Show on view in Notes to hide them again.
