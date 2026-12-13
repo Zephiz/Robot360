@@ -3,7 +3,7 @@ Automated Site Inspection Robot
 
 Review a stitched 360° walkthrough, follow the robot’s route, compare visits and leave findings where you saw them. The application runs on your computer. The team can use a shared Drive folder for sessions and feedback. This is an exploratory release. The operator controls movement with the vendor controller and starts recording explicitly.
 
-[Quick start](#open-the-inspection-workspace) · [Training example](#training-and-standalone-recordings) · [Verified behavior](PROGRESS.md) · [Roadmap](#roadmap)
+[Quick start](#open-the-inspection-workspace) · [Training example](#training-and-standalone-recordings) · [Verified behavior](PROGRESS.md) · [Roadmap](#roadmap) · [Starting prompt for a new chat](STARTING_PROMPT.md)
 
 ## Open the inspection workspace
 
