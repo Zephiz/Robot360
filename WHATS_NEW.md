@@ -2,6 +2,7 @@
 
 ## 14 Dec 2026
 
+- The Feedback icon stays centred when you tap it on a phone or tablet.
 - Floor plan and timeline hover pictures work again when sync creates a second thumbnail folder. A missing picture can come from the video, and a failed preview no longer switches off the others.
 - The 4K and 4K still badges now use the same subtle styling as Feedback.
 - In 360 and Cloud, turn on Stops on floor plan in Display to see numbered stops. They start hidden each time you open a visit. Inspection still lets you jump to a stop.

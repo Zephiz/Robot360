@@ -352,8 +352,10 @@ try {
         const gap = player.y - feedback.y - feedback.height
         assert.ok(gap >= 0 && gap < 20)
       }
+      const icon = await touch.locator('#fbBtn svg').boundingBox()
       await touch.tap('#fbBtn')
-      await touch.waitForSelector('.fb-ov')
+      await touch.waitForSelector('#fbBtnBox')
+      assert.deepEqual(await touch.locator('#fbBtnBox svg').boundingBox(), icon)
       await touch.keyboard.press('Escape')
       await touch.waitForSelector('.fb-ov', { state: 'hidden' })
     } finally {

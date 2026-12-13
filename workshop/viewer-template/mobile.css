@@ -32,12 +32,14 @@ body.ly.phone .ly-strip { right: calc(6px + var(--safeR)); bottom: var(--barH, 6
 /* Keep the same Feedback button, draft and snip count as the bar folds or the screen turns. */
 body.ly:is(.phone, .touch) #fbBtn {
   position: fixed; right: calc(10px + var(--safeR)); bottom: var(--barH, 60px);
-  width: 44px; height: 44px; padding: 0; justify-content: center; border-radius: 50%;
+  width: 44px; height: 44px; padding: 0; border-radius: 50%;
   background: rgba(16,18,24,.83); color: #fff; opacity: 1;
 }
 body.ly.touch.phone #fbBtn { right: calc(12px + var(--safeR)); }
 body.ly.touch:not(.phone) #fbBtn { right: calc(16px + var(--safeR)); }
-body.ly:is(.phone, .touch) #fbBtn svg { width: 20px; height: 20px; }
+/* The feedback overlay puts its own button over the original. */
+body.ly:is(.phone, .touch) :is(#fbBtn, #fbBtnBox) { justify-content: center; }
+body.ly:is(.phone, .touch) :is(#fbBtn, #fbBtnBox) svg { width: 20px; height: 20px; }
 body.ly:is(.phone, .touch) #fbBtn .fb-btn-lab { display: none; }
 body.ly:is(.phone, .touch) #fbBtn .fb-btnbadge { position: absolute; right: 0; top: 0; }
 body.ly:is(.phone, .touch) #fbBtn.fb-draft::after { position: absolute; left: 5px; top: 4px; }
