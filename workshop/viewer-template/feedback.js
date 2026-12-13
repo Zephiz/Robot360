@@ -883,7 +883,7 @@ function form(b, opt = {}) {
   // where each picture button sits ("the placement is weird for + snip and retake area"): Reselect and
   // Remove area on the marked picture, under it; adding pictures in one row with the added ones under it
   more.append(mk('span', 'fb-morelab', 'Add pictures'), plus, attach, file, swapFile, mk('span', 'fb-dimtext fb-pastehint', 'or paste (Ctrl+V) or drop them here'));
-  body.append(kinds, ta, name, more, thumbs, msg);
+  body.append(ta, kinds, name, more, thumbs, msg);   // the kind chips under the note: type first, then pick (Feedback 921c: above it they were missed)
   paintExtras();
   card.append(body);
   const foot = mk('div', 'fb-foot');
@@ -1148,7 +1148,7 @@ function editItem(list, it) {
     } catch (e) { save.disabled = false; save.textContent = 'Save'; say('Not saved: ' + e.message, true); }
   };
   foot.append(save, no);
-  d.append(mk('b', '', 'Edit what you sent'), kinds, ta, name, mk('div', 'fb-dimtext', 'Pictures: a caption under each, × takes one off, ↺ keeps it after all'), grid, more, msg, foot);
+  d.append(mk('b', '', 'Edit what you sent'), ta, kinds, name, mk('div', 'fb-dimtext', 'Pictures: a caption under each, × takes one off, ↺ keeps it after all'), grid, more, msg, foot);
   list.replaceChildren(cancel, d); list.scrollTop = 0; paint(); setTimeout(() => ta.focus(), 30);
 }
 // a picture large, over everything; pics: [{ src, what }]

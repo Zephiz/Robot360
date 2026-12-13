@@ -390,8 +390,8 @@ function labels() {
     const showStill = p.stillRun === p.run && p.stillFrame === p.frame && !playing(p);
     const src = showStill ? p.src : p.vRun === p.run && p.video.videoWidth ? `video, ${p.video.videoWidth} px` : '';
     const far = view.where === 'route' ? (view.locked && i !== view.leader && p.away ? ` · ${p.away.toFixed(1)} m from ${panes[view.leader].key}'s place` : '') : p.d != null ? ` · ${(p.d * 100).toFixed(0)} cm from the ${spot ? 'spot' : 'stop'}` : '';
-    // the label says how far from the stop; where the picture comes from (still or video, its size) is its tooltip
-    const sEl = el.querySelector('.s'), sTxt = p.loading && view.where !== 'route' ? 'loading still…' : p.miss ? '' : [far.replace(/^ · /, ''), showStill ? r.still : ''].filter(Boolean).join(' · ');
+    // the label says only how far from the stop; where the picture comes from (4K export, video, its size) is its tooltip (Feedback 8976)
+    const sEl = el.querySelector('.s'), sTxt = p.loading && view.where !== 'route' ? 'loading still…' : p.miss ? '' : far.replace(/^ · /, '');
     if (sEl.textContent !== sTxt) sEl.textContent = sTxt;
     sEl.title = src ? `Shown: ${src}` : ''; sEl.hidden = !sTxt;
     const pos = shownPos(p, r), lk = lookOf(i);

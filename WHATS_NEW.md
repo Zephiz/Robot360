@@ -2,6 +2,9 @@
 
 ## 14 Dec 2026
 
+- Compare labels no longer say "4K export". Hover over the label to see where the picture comes from.
+- With the clock details open, the 360 button on the left works again.
+- In the Feedback box, write your note first, then choose Something is wrong, Idea or Question under it. The note and name boxes line up their text properly.
 - Process cuts a route run exactly: the 360 video starts when the robot reaches point 1 and ends when it stops at the last point, with no extra seconds. The QA report's Cut ends line shows how close each end is.
 - Start today fresh deletes a card clip or robot file only when a session that stays holds a matching copy, and a session only while its recordings are still on the card and the robot. Anything without a verified copy is kept and listed.
 - The Feedback icon stays centred when you tap it on a phone or tablet.

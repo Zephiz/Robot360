@@ -241,6 +241,14 @@ try {
   await advanced('app.mjs', ['--site', 'training'], async (url) => {
     await page.goto(url + '/run/First/')
     await checkHover()
+    // Feedback a461: with the run details open in Cloud mode, the rail's 360 button still takes the click.
+    if (await page.locator('#hud').evaluate((e) => e.classList.contains('hidden')))
+      await page.click('.ly-pt')
+    await page.click('#lySwCloud')
+    await page.waitForFunction(() => document.body.classList.contains('cloud-on'))
+    await page.click('#lySw360', { timeout: 3000 })
+    await page.waitForFunction(() => !document.body.classList.contains('cloud-on'))
+    await page.click('.ly-pt')
     await page.goto(url)
     await page.waitForFunction(() => document.querySelector('#siteFacts').textContent.length > 0)
     assert.equal((await fetch(url + '/api/site').then((r) => r.json())).runs.length, 2)
@@ -378,6 +386,8 @@ try {
       siteReady.resolve()
     }
     await page.waitForFunction(() => window.__compare?.state().panes.every((p) => p.still))
+    // Feedback 8976: the side labels say how far from the stop, not where the picture came from (that is the tooltip).
+    assert.doesNotMatch(await page.locator('#lblA .s').innerText(), /export|video/)
     await page.click('#mReveal')
     await visible('#revealBar')
     const action = { 'X-Robot360-Action': 'capture' }

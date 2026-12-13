@@ -81,6 +81,10 @@ body.touch .fb-ov .fb-b.fb-small { height: 32px; }
 .fb-ov .fb-kind.on { background: #ffe14d; border-color: #ffe14d; color: #1d1a00; font-weight: 600; }
 .fb-ov textarea.fb-note, .fb-ov .fb-card input.fb-name[type=text] { width: 100%; border-radius: 8px; border: 1px solid rgba(255,255,255,.2); background: #0d1016; color: #e8eaef; font: inherit; font-size: 16px; padding: 8px 10px; height: auto; }   /* 16 px: no zoom-in on iPhone */
 .fb-ov .fb-note { resize: vertical; min-height: 92px; }
+/* the text and placeholder sat high in the boxes on Windows (Feedback 921c): a set line height in the note, and the name box
+   a fixed height with no top/bottom padding so the browser centres the line whatever the font's metrics */
+.fb-ov textarea.fb-note { line-height: 1.4; padding: 10px 12px; }
+.fb-ov .fb-card input.fb-name[type=text] { height: 42px; padding: 0 12px; line-height: normal; }
 .fb-ov textarea.fb-note:focus, .fb-ov .fb-card input.fb-name[type=text]:focus { outline: 2px solid #4fb3ff; outline-offset: -1px; }
 .fb-ov .fb-msg { font-size: 12.5px; min-height: 0; }
 .fb-ov .fb-msg.err { color: #ff8a80; }
