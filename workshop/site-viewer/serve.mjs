@@ -413,7 +413,7 @@ async function runRoute(req, res, url, id, rest) {
   if (m && req.method === 'PUT') { mkdirSync(SNAPS,{recursive:true}); writeFileSync(join(SNAPS, m[1] + '.jpg'), await readBody(req, 8e6)); return json(res, 200, { ok: true }); }
   if (m && req.method === 'DELETE') { try { unlinkSync(join(SNAPS, m[1] + '.jpg')); } catch { } return json(res, 200, { ok: true }); }
   m = /^data\/snapshots\/([A-Za-z0-9_-]{1,64}\.jpg)$/.exec(rest);
-  if (m) return sendFile(req, res, join(SNAPS, m[1]), 'image/jpeg');
+  if (m) return sendFile(req, res, snapFile(r, m[1]), 'image/jpeg');
   if (rest === 'still/info') return json(res, 200, { available: !!r.src.master, width: r.vj.width || 7680, height: r.vj.height || 3840 });
   if (rest === 'still') {
     const f = Math.max(0, Math.min(r.T.frames - 1, Math.floor(Number(url.searchParams.get('f')) || 0)));
@@ -432,6 +432,13 @@ async function runRoute(req, res, url, id, rest) {
   return sendFile(req, res, f);
 }
 
+// An issue picture: the site's copy, else the one the run saved with its note (Feedback a932: after the 13 Dec move
+// the site's snapshots folder held only the newest picture, and the list showed empty boxes).
+function snapFile(r, name) {
+  const own = join(SNAPS, name), run = r ? join(r.viewer, 'data', 'snapshots', name) : null;
+  return !existsSync(own) && run && existsSync(run) ? run : own;
+}
+
 // The Robot360 bar (viewer-template/nav.js) on a served run report: ‹ Back · Wizard · Site · 360 · Compare · Report,
 // top left like every other page. The saved copy in sites\<site>\reports keeps its own row of links instead.
 // The downloaded report must work after this server closes. Only embed images the report owns.
@@ -442,7 +449,7 @@ async function portable(page, id) {
   for (const url of urls) {
     const thumb = /^\/thumb\/([^/]+)\/(\d+)\.jpg$/.exec(url);
     const snap = /^\/run\/([^/]+)\/data\/snapshots\/([\w-]{1,64}\.jpg)$/.exec(url);
-    const file = thumb?.[1] === id ? await extract(id, +thumb[2], 480) : snap?.[1] === id ? join(SNAPS,snap[2]) : null;
+    const file = thumb?.[1] === id ? await extract(id, +thumb[2], 480) : snap?.[1] === id ? snapFile(runs.get(id), snap[2]) : null;
     if (!file || !existsSync(file)) throw new Error('Missing evidence. Restore the snapshot and retry.');
     bytes += statSync(file).size;
     if (bytes > 24*1024*1024) throw new Error('Report exceeds 24 MB of evidence. Print it to PDF instead.');

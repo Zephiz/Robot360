@@ -415,7 +415,9 @@ function renderIssues() {
   const catCol = n => (issues.categories.find(c => c.name === n) || { color: '#cfd6e2' }).color;
   for (const it of list) {
     const tr = mk('tr'), th = mk('td', 'pic');
-    if (it.snapshot) { const img = mk('img'); img.src = `run/${it.firstRun}/${it.snapshot}?v=${it.snapVer || 0}`; img.loading = 'lazy'; img.alt = ''; th.append(img); } else th.append(mk('span', 'noimg'));
+    // a missing picture says so instead of an empty box (Feedback a932)
+    const noImg = why => { const n = mk('span', 'noimg', 'no picture'); n.title = why; return n; };
+    if (it.snapshot) { const img = mk('img'); img.src = `run/${it.firstRun}/${it.snapshot}?v=${it.snapVer || 0}`; img.loading = 'lazy'; img.alt = ''; img.onerror = () => img.replaceWith(noImg(`The picture file is missing: sites\\${S.id}\\snapshots\\${it.id}.jpg`)); th.append(img); } else th.append(noImg('This issue was saved without a picture'));
     const d = mk('td', 'what'), top = mk('div', 'h');
     const a = mk('a', 'num', '#' + it.num); a.href = `run/${it.latestRun}/#note=${it.num}`; a.title = 'Open at this issue in the latest run';
     const c = mk('span', 'dot'); c.style.background = catCol(it.category);
