@@ -21,6 +21,7 @@ The results below describe specific checks. The team records migration acceptanc
 | Area | Acceptance check | Evidence or remaining step |
 |---|---|---|
 | Ready locally | Default Site, 360, Compare, Report and preparation Wizard | Browser checks cover stop jumps, linked stills, reveal, timing, edit conflicts and offline report images. |
+| Phase 0 retest | Show and hide numbered stops in Display | The browser test checks the default, verifies that turning markers off restores the original map and jumps to a stop using Inspection while markers are hidden. |
 | Phase 0 retest | Save an outline with Show on view off, reload the visit, expand the clock and swap camera views | Browser checks cover the saved polygon and camera swap. On a disposable copy, switching to Cloud kept the timeline and toolbar in place. Phone and tablet browser emulation checks the floating Feedback button in both orientations. Check physical touch devices, Update & restart and the full release history on the team PCs. |
 | Ready locally | Copy indexed inspections while preserving local records | Interrupted import, retry, source isolation, no overwrite and content verification. |
 | Ready locally | Export per-session stop pictures | Wizard creates full-sized JPEGs and a hash index for reached stops. Missing stops have a record without a photograph. |

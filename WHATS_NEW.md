@@ -2,6 +2,7 @@
 
 ## 14 Dec 2026
 
+- In 360 and Cloud, turn on Stops on floor plan in Display to see numbered stops. They start hidden each time you open a visit. Inspection still lets you jump to a stop.
 - In 360 and Cloud on phones and tablets, Feedback floats above the right end of the timeline, leaving more room for navigation.
 - Saving a new note makes its outline visible even if you previously hid notes. Turn off Show on view in Notes to hide them again.
 - The video quality stays at the top. Switching between 360 and Cloud keeps the timeline in place. Opening the clock details leaves the navigation buttons where they are.

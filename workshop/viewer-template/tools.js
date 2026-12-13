@@ -302,6 +302,11 @@ const coverChk = chk('Cover the robot (logo)', 'Hide the robot under the camera 
 const pathChk = chk('Path on the floor (W)', 'The route drawn on the floor: walked part blue, the part ahead lighter', pathOn, setPath);
 dm.append(mk('div', 'tl-sep'));
 const planChk = chk('Floor plan (M)', 'Show or hide the floor plan', st.mapOn, v => { if (v !== st.mapOn) V.toggleMap(); });
+function addStopToggle(onChange) {
+  const input = chk('Stops on floor plan', 'Show numbered stops for this visit. Blue means reached and red means missed.', false, onChange);
+  planChk.parentElement.after(input.parentElement);
+  if (!dm.classList.contains('hidden')) placeMenu(dm);
+}
 const camChk = chk('Front camera (C)', 'Show or hide the robot front camera', st.camOn, v => { if (v !== st.camOn) V.toggleCam(); });
 const steadyChk = chk('Steady view', 'Turns the view smoothly with the robot instead of with every step. Measuring and notes are not affected.', st.steady, v => V.setSteady(v));
 const hudChk = chk('Info details', 'Show or hide the details (frame, route time, robot position, view) in the run box at the top left; a click on that box does the same', true, v => { $('hud').classList.toggle('hidden', !v); if (hooks.resize) hooks.resize(); });
@@ -553,5 +558,5 @@ helpRow('Tape check', 'Measurements list: type real lengths taped on site, see h
 helpRow('Display / Full', 'brightness, robot cover, path on the floor, panels on/off, camera height (if the X5 mast was moved) / full screen');
 if (touch) { helpRow('tablet', 'one finger turns, two fingers zoom, tap plays / pauses, double-tap goes there'); }
 
-window.__tools = { menuButton, menuItem: item, addMenu: m => menus.push(m), closeMenus, placeMenu, setCamHeight, get camHeight() { return camH.height; }, camFit, toast, logoCanvas, copyLink, viewHash, viewLink, applyHash, savePicture, save360, printView, printSheet, viewCanvas, planCrop, applyBright, autoBright, meanLuma, setCover, setPath, get pathOn() { return pathOn; }, pathPoints, toggleFs, floorPoint, nearestFrame, goTo, hooksPreview: () => hooks.pathPreview, renderPreview, get bright() { return bright; }, get ring() { return ring; } };
+window.__tools = { addStopToggle, menuButton, menuItem: item, addMenu: m => menus.push(m), closeMenus, placeMenu, setCamHeight, get camHeight() { return camH.height; }, camFit, toast, logoCanvas, copyLink, viewHash, viewLink, applyHash, savePicture, save360, printView, printSheet, viewCanvas, planCrop, applyBright, autoBright, meanLuma, setCover, setPath, get pathOn() { return pathOn; }, pathPoints, toggleFs, floorPoint, nearestFrame, goTo, hooksPreview: () => hooks.pathPreview, renderPreview, get bright() { return bright; }, get ring() { return ring; } };
 })();
