@@ -58,6 +58,11 @@ async function feedbackOverMenu(p, opener, menu) {
   await p.keyboard.press('Escape')
   await p.locator('.fb-ov').waitFor({ state: 'detached' })
   assert.ok(await shown(), menu + ' closed with the Feedback box')
+  // and Feedback can be pressed again with the menu still open (Hafiz 14 Dec: it was greyed out after closing)
+  await p.locator(copy ? '#fbBtnBox' : '#fbBtn').click({ timeout: 3000 })
+  await p.locator('.fb-ov').waitFor()
+  await p.keyboard.press('Escape')
+  await p.locator('.fb-ov').waitFor({ state: 'detached' })
   return copy
 }
 async function advanced(file, args, run, env = {}) {
