@@ -422,11 +422,11 @@ function close() {
     layer().append(ov); addEventListener('keydown', keys, true); paintFloat(); paintBtn(); ov.focus({ preventScroll: true });
     return;
   }
-  paintFloat();
   draft = null; carry = null; paintBtn();
   const el = away && away.el;   // the focus back where it was, the page not told it ever left (not to the button)
   try { if (el && el !== document.body && el !== btn && el.isConnected && el.focus) el.focus({ preventScroll: true }); } catch { }
   away = null;
+  paintFloat();   // after away is cleared: the copy back over a menu that is still open ("greyed out after closing", 14 Dec)
 }
 function keys(ev) {
   if (!ov) return;
