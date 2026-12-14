@@ -9,7 +9,7 @@ import { join, relative } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { checkWorkspace, findWorkspaces, LEGACY_MARK, WORKSPACE_MARK } from '../workshop/lib/paths.mjs'
-import { findSdk, x5Conf, robotConf, robotHost, robotLogin, robotTarget, robotCameraUrl, robotConfMissing, askpass, elevateScript } from '../workshop/lib/setup.mjs'
+import { findSdk, x5Conf, robotConf, robotHost, robotProtocolHost, robotLogin, robotTarget, robotCameraUrl, robotConfMissing, askpass, elevateScript } from '../workshop/lib/setup.mjs'
 import { keptRoot, appHome } from '../workshop/viewer-template/feedback-store.mjs'
 import { TOOL_DIR } from '../workshop/viewer-template/outside.mjs'
 
@@ -95,6 +95,7 @@ test('the robot settings, sudo password, X5 Wi-Fi file and SDK come from the wor
   assert.equal(x5Conf(root), join(root, 'Tools', 'Robot360', 'x5.local.json'))
   assert.equal(robotConf(root), join(root, 'Tools', 'Robot360', 'robot.local.json'))
   assert.equal(robotHost(root), null)
+  assert.equal(robotProtocolHost(root), null)
   assert.equal(robotLogin(root), null)
   assert.deepEqual(robotConfMissing(root), ['file'])
   assert.throws(() => askpass(root), /robot\.local\.json/)
@@ -114,8 +115,24 @@ test('the robot settings, sudo password, X5 Wi-Fi file and SDK come from the wor
       },
     }),
   )
+  assert.deepEqual(robotConfMissing(root), ['protocolHost'])
+  assert.equal(robotProtocolHost(root), '198.51.100.11')
+  await writeFile(
+    robotConf(root),
+    JSON.stringify({
+      host: '198.51.100.10',
+      protocolHost: '198.51.100.12',
+      user: 'operator',
+      password: "a'b&c$d",
+      cameras: {
+        front: 'rtsp://198.51.100.11:8554/video1',
+        rear: 'rtsp://198.51.100.11:8554/video2',
+      },
+    }),
+  )
   assert.deepEqual(robotConfMissing(root), [])
   assert.equal(robotHost(root), '198.51.100.10')
+  assert.equal(robotProtocolHost(root), '198.51.100.12')
   assert.equal(robotLogin(root), 'ssh operator@198.51.100.10')
   assert.deepEqual(robotTarget(root), {
     host: '198.51.100.10',

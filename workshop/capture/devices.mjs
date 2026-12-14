@@ -7,7 +7,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import os from 'node:os';
 import { DATA_ROOT } from '../lib/paths.mjs';
-import { askpass, elevateScript, robotHost as getRobotHost, robotLogin as getRobotLogin, robotTarget } from '../lib/setup.mjs';
+import { askpass, elevateScript, robotHost as getRobotHost, robotProtocolHost as getRobotProtocolHost, robotLogin as getRobotLogin, robotTarget } from '../lib/setup.mjs';
 function run(cmd, args, { cwd, env, timeoutMs = 120000, input, verbatim } = {}) {
   return new Promise(res => {
     let out = '', done = false;
@@ -25,13 +25,14 @@ function enable() { writeFileSync(ASKPASS, askpass(DATA_ROOT)); }
 const SSH_ENV = { SSH_ASKPASS: ASKPASS, SSH_ASKPASS_REQUIRE: 'force', DISPLAY: 'robot360' };
 const SSH_OPTS = ['-o', 'ConnectTimeout=20', '-o', 'StrictHostKeyChecking=accept-new'];
 const robotHost = () => getRobotHost(DATA_ROOT);
+const robotProtocolHost = () => getRobotProtocolHost(DATA_ROOT);
 const robotLogin = () => getRobotLogin(DATA_ROOT);
 const ssh = (cmd, timeoutMs = 60000) => {
   const { target } = robotTarget(DATA_ROOT);
   enable();
   return run('ssh', [...SSH_OPTS, target, cmd], { env: SSH_ENV, timeoutMs });
 };
-export { robotHost, robotLogin, ssh }
+export { robotHost, robotProtocolHost, robotLogin, ssh }
 export * from "../lib/x5wifi.mjs"
 export * as ble from "../lib/x5ble.mjs"
 export * as cams from "../lib/frontcam.mjs"

@@ -15,8 +15,9 @@ import { robotPrintScript, parseRobotPrints, x5Copy, robotCopy, sessionCopy, ses
 // Robot and X5 connections (capture/devices.mjs); R360_OFFLINE=1 switches them off (tests, review-only PCs)
 const device = process.env.R360_OFFLINE !== '1' ? await import(new URL('./devices.mjs', import.meta.url).href) : null
 const unavailable = async () => {throw new Error('Device access is off on this PC (R360_OFFLINE=1).')}
-const { robotHost, robotLogin, withX5, wlanSsid, LOCK, ble, cams, ssh } = device || {robotHost:()=>null,robotLogin:()=>null,ssh:unavailable,withX5:unavailable,wlanSsid:async()=>null,LOCK:'',ble:{op:unavailable,wifiOn:async()=>({ok:false,skipped:true}),hold:async()=>({ok:false})},cams:{}}
+const { robotHost, robotProtocolHost, robotLogin, withX5, wlanSsid, LOCK, ble, cams, ssh } = device || {robotHost:()=>null,robotProtocolHost:()=>null,robotLogin:()=>null,ssh:unavailable,withX5:unavailable,wlanSsid:async()=>null,LOCK:'',ble:{op:unavailable,wifiOn:async()=>({ok:false,skipped:true}),hold:async()=>({ok:false})},cams:{}}
 const hostOf = () => robotHost() || null;
+const protocolHostOf = () => robotProtocolHost() || null;
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PIPE = resolve(HERE, '..');
 const MAPS = '/var/opt/robot/data/maps';
@@ -476,8 +477,8 @@ esac`;
 let NAVLOG = null;
 async function navLogStart(dir) {
   await navLogStop();
-  const host = hostOf();
-  if (!host) return 'navigation state: not logged (robot.local.json has no host)';
+  const host = protocolHostOf();
+  if (!host) return 'navigation state: not logged (robot.local.json has no protocolHost)';
   try { NAVLOG = await startNavLog(join(dir, 'robot', 'navstate.jsonl'), {host}); return 'navigation state: logging (read-only) to robot\\navstate.jsonl'; }
   catch (e) { NAVLOG = null; return `navigation state: not logged (${e.message})`; }
 }
@@ -612,8 +613,8 @@ export const actions = {
   // robot check: answers on its app port (position, battery, localisation), read-only
   async check() {
     if(!device) return unavailable();
-    const host = hostOf();
-    if (!host) return { ok: false, result: 'FAIL', error: `No robot host in ${robotConf(DATA_ROOT)}`, out: `Put robot.local.json (with host, user, password and cameras) in ${dirname(robotConf(DATA_ROOT))}, let Drive sync, then try again.` };
+    const host = protocolHostOf();
+    if (!host) return { ok: false, result: 'FAIL', error: `No robot protocolHost in ${robotConf(DATA_ROOT)}`, out: `Put robot.local.json (with host, protocolHost, user, password and cameras) in ${dirname(robotConf(DATA_ROOT))}, let Drive sync, then try again.` };
     await afterHop();
     const r = await run(process.execPath, [join(PIPE, 'robot-check.mjs'), '--host', host], { timeoutMs: 90000 });
     const m = r.out.match(/RESULT: (PASS|WARN|FAIL)/);

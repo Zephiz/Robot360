@@ -2,6 +2,7 @@
 
 ## 14 Dec 2026
 
+- **Check robot** and navigation-state logging (`navstate.jsonl`) now use the robot's inspection-protocol address (`protocolHost`) from `Tools\Robot360\robot.local.json` instead of the Linux SSH host, fixing `ECONNREFUSED` while connected to robot Wi-Fi (Feedback `0618`).
 - **Site → Share** now shows the QR code immediately. Use **Stop phone sharing** to end view-only Wi-Fi access to the site.
 - Route-cut transcoding during Process now passes `-fps_mode passthrough` to the 4K video and raw motion/body-band outputs so FFmpeg 7/8 does not resample 24 fps raw streams to 25 fps and trigger a frame-count mismatch (Feedback `68bf`).
 - Reading on-board robot recordings (`.db3`) during Process now works on Node.js 22.5–22.12 (such as 22.9.0) by falling back from `StatementSync.iterate()` to `.all()` when `.iterate()` is absent (Feedback `d144`).

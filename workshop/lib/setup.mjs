@@ -20,7 +20,7 @@ export const robotConf = (root) =>
   process.env.R360_ROBOT_CONF || join(toolsOf(root), 'Robot360', 'robot.local.json')
 
 const robotConfHint = (root) =>
-  `put robot.local.json ({"host": "...", "user": "...", "password": "...", "cameras": {"front": "rtsp://...", "rear": "rtsp://..."}}) in ${join(toolsOf(root), 'Robot360')}, let Drive sync, then try again.`
+  `put robot.local.json ({"host": "...", "protocolHost": "...", "user": "...", "password": "...", "cameras": {"front": "rtsp://...", "rear": "rtsp://..."}}) in ${join(toolsOf(root), 'Robot360')}, let Drive sync, then try again.`
 
 export function readRobotConf(root) {
   const file = robotConf(root)
@@ -36,6 +36,22 @@ export function readRobotConf(root) {
 export function robotHost(root) {
   const host = readRobotConf(root)?.host
   return typeof host === 'string' && host.trim() ? host.trim() : null
+}
+
+// Robot inspection-protocol host (UDP 30000 / TCP 30001 for Check robot and navstate.jsonl).
+// Separate from the Linux NOS SSH host on Lynx M20 Pro; falls back to the front camera RTSP host
+// while an older robot.local.json is still syncing across PCs.
+export function robotProtocolHost(root) {
+  const c = readRobotConf(root)
+  if (typeof c?.protocolHost === 'string' && c.protocolHost.trim()) return c.protocolHost.trim()
+  const cam = c?.cameras?.front || c?.cameras?.rear
+  if (typeof cam === 'string') {
+    try {
+      const h = new URL(cam.trim()).hostname
+      if (h) return h
+    } catch {}
+  }
+  return null
 }
 
 export function robotUser(root) {
@@ -69,6 +85,7 @@ export function robotConfMissing(root) {
   if (!c) return ['file']
   const miss = []
   if (typeof c.host !== 'string' || !c.host.trim()) miss.push('host')
+  if (typeof c.protocolHost !== 'string' || !c.protocolHost.trim()) miss.push('protocolHost')
   if (typeof c.user !== 'string' || !c.user.trim()) miss.push('user')
   if (typeof c.password !== 'string' || !c.password) miss.push('password')
   if (typeof c.cameras?.front !== 'string' || !c.cameras.front.trim()) miss.push('cameras.front')
