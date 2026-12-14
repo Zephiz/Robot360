@@ -2,6 +2,7 @@
 
 ## 14 Dec 2026
 
+- Route-cut transcoding during Process now passes `-fps_mode passthrough` to the 4K video and raw motion/body-band outputs so FFmpeg 7/8 does not resample 24 fps raw streams to 25 fps and trigger a frame-count mismatch (Feedback `68bf`).
 - Reading on-board robot recordings (`.db3`) during Process now works on Node.js 22.5–22.12 (such as 22.9.0) by falling back from `StatementSync.iterate()` to `.all()` when `.iterate()` is absent (Feedback `d144`).
 - Every page (Wizard, Site, 360, Compare, Report) has ‹ Back in the same spot at the left of the bar when there is a page to go back to; otherwise the Robot360 name sits there. Both take the same width, so the tabs never move.
 - Feedback over a menu or a box such as What's new looks like the plain Feedback button, with no outline or glow.
