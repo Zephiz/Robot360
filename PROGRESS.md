@@ -1,10 +1,12 @@
 # Acceptance status
 
-**14 December 2026 · Phase 0** | [Latest application checks](https://github.com/Zephiz/Robot360/actions/runs/49251844238) passed on Node 22 and 24 for [3c145aa](https://github.com/Zephiz/Robot360/commit/3c145aa4298418600adb7f4b91957795c60dad8c). The team verified the Wizard mapping controls. Migration sign-off still requires both operators to review their everyday workflows.
+**The team signed off on Phase 0 on 14 December 2026.** UI improvements are the current priority. See the [README roadmap](README.md#roadmap) for the current phase and planned work.
 
 ## Phase 0 migration review
 
-**Team review pending.** Use familiar visits and compare with the original workflow. Keep the original installation and archive unchanged. Use disposable copies for edits and recovery tests.
+The team verified the Wizard mapping controls. Unchecked items remain open for field verification after sign-off.
+
+Use familiar visits and compare with the original workflow. Keep the original installation and archive unchanged. Use disposable copies for edits and recovery tests.
 
 - [x] Verify **Connect**, **Start mapping** and **Stop mapping** on the robot.
 - [ ] Check **Save the map** separately. Reconcile any library conflicts against the file manifest before relying on the saved map.
@@ -14,7 +16,7 @@
 - [ ] Follow the same visit through Site, 360, Compare and Report. Check Back, selected dates, missed stops and evidence after reopening.
 - [ ] Switch between 360 and Cloud. Check the toolbar, keyboard and pointer access to measurements, note positions and report pictures.
 - [ ] Check the daily developer controls, a missing workspace and recovery. Use approved test material for any sharing checks.
-- [ ] Retest each reported regression on the affected PC. Record open issues and the team's decision before starting Phase 1.
+- [ ] Retest each reported regression on the affected PC. Record the result and any remaining issues in Team feedback.
 
 Use **Feedback → Team feedback** for private examples. Include the revision, steps, expected and actual result, then add the retest outcome. Distinguish an intentional change, an existing issue and a migration regression.
 
@@ -22,7 +24,7 @@ Use **Feedback → Team feedback** for private examples. Include the revision, s
 
 On 14 December, browser tests with a disposable session checked that the collection log identified an absent X5 companion file in Wizard and terminal output, then recognized completion when the file appeared. They also checked release note formatting and password requirements without opening an outside link. Verify long searches on the field laptop during the next approved collection.
 
-The results below describe specific checks. The team records migration acceptance separately.
+[Automated checks](https://github.com/Zephiz/Robot360/actions/runs/49251844238) passed on Node 22 and 24 for [3c145aa](https://github.com/Zephiz/Robot360/commit/3c145aa4298418600adb7f4b91957795c60dad8c). The [checks for b324b2d](https://github.com/Zephiz/Robot360/actions/runs/49344331312) also passed. The table below distinguishes automated checks from tests on physical equipment.
 
 | Area | Acceptance check | Evidence or remaining step |
 |---|---|---|
@@ -55,4 +57,6 @@ The results below describe specific checks. The team records migration acceptanc
 | Field check | Camera recording, Drive propagation, real phone and outside delivery | Test the existing hardware kit, both synced computers and a trusted phone before field use. |
 | Outside this release | Autonomous dispatch | Operator-controlled movement only. |
 
-**Phase 1 is on hold until migration sign-off.** When it begins, use a **copied**, authorized raw session. Run `node app.mjs plan PATH` and follow [From raw recordings](docs/field.md#from-raw-recordings). Confirm pose alignment at two known landmarks, stop frames and the last point before any field cutover.
+## Phase 1 route timing and evidence
+
+Phase 1 follows the UI improvements. The exact route cut is implemented. Verify it against physical landmarks using a copy of an authorized raw session. Run `node app.mjs plan PATH` and follow [From raw recordings](docs/field.md#from-raw-recordings). Confirm pose alignment at two known landmarks, stop frames and the last point before any field cutover.
