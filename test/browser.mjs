@@ -675,22 +675,29 @@ try {
     await visible('#revealBar')
     await feedbackOverMenu(page, '#helpBtn', '.cp-help')
     // B missed A's opening stop and reaches its last frame while A is still running.
-    await page.route(url + '/api/site', async (route) => {
+    // No `times` here: when the last limited route expires while another is still in route.fetch(), Playwright turns
+    // interception off and continues that request itself, so its fulfill throws "Route is already handled!" (CI on
+    // Node 22). Unroute both once the panes show instead; unroute waits for handlers still running.
+    const missedSite = async (route) => {
       const site = await (await route.fetch()).json()
       site.runs.find((run) => run.id === 'Second').stops = []
       const first = site.runs.find((run) => run.id === 'First')
       Object.assign(first.stops[0], { frame: 0, from: 0, to: 1.5 })
       await route.fulfill({ json: site })
-    }, { times: 1 })
-    await page.route(url + '/api/track?*', async (route) => {
+    }
+    const missedTrack = async (route) => {
       const t = await (await route.fetch()).json()
       for (let f = 0; f < t.frames; f++) {
         t.rows[4 * f] = t.run === 'First' ? Math.min(600, Math.max(100, f * 10)) : 100 + 500 * f / 79
       }
       await route.fulfill({ json: t })
-    }, { times: 2 })
+    }
+    await page.route(url + '/api/site', missedSite)
+    await page.route(url + '/api/track?*', missedTrack)
     await page.goto(url + '/compare.html?a=First&run=Second&stop=1')
     await page.waitForFunction(() => window.__compare?.panes.every((p) => window.__compare.shown(p)))
+    await page.unroute(url + '/api/site', missedSite)
+    await page.unroute(url + '/api/track?*', missedTrack)
     assert.match(await page.locator('#msgB').innerText(), /missed.*First frame/)
     await page.click('#playAll')
     await page.waitForFunction(() => window.__compare.panes[0].frame > 1)
