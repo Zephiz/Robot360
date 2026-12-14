@@ -172,10 +172,18 @@ function renderDatePop() {
       cell.append(mk('span', '', String(d)));
       if (entry) {
         cell.classList.add('has');
-        if (entry.runs.length > 1) cell.append(mk('span', 'rp-cal-cnt', String(entry.runs.length)));
-        else cell.append(mk('span', 'rp-cal-dot'));
-        cell.title = `${entry.info.dayTitle}: ${entry.runs.length} run${entry.runs.length > 1 ? 's' : ''}`;
-        cell.onclick = () => { selDateKey = key; renderDatePop(); };
+        if (entry.runs.length > 1) {
+          cell.append(mk('span', 'rp-cal-cnt', String(entry.runs.length)));
+          cell.title = `${entry.info.dayTitle}: ${entry.runs.length} runs — click to pick`;
+          cell.onclick = () => { selDateKey = key; renderDatePop(); };
+        } else {
+          const only = entry.runs[0].r, isOnlyCur = only.id === R.id;
+          cell.append(mk('span', 'rp-cal-dot'));
+          cell.title = isOnlyCur
+            ? `${entry.info.dayTitle} · ${entry.runs[0].info.time || only.label} (current run)`
+            : `${entry.info.dayTitle} · ${entry.runs[0].info.time || only.label}${only.route ? ' · ' + only.route : ''} — click to open`;
+          cell.onclick = () => { if (isOnlyCur) toggleDatePop(false); else goRun(only); };
+        }
       } else {
         cell.disabled = true;
       }
@@ -187,8 +195,8 @@ function renderDatePop() {
   }
 
   const dayEntry = byDay.get(selDateKey);
-  const sec = mk('div', 'rp-dayruns');
-  if (dayEntry) {
+  if (dayEntry && (dayEntry.runs.length > 1 || calYear === 0)) {
+    const sec = mk('div', 'rp-dayruns');
     sec.append(mk('div', 'rp-day-hd', `${dayEntry.info.dayTitle} · ${dayEntry.runs.length} run${dayEntry.runs.length > 1 ? 's' : ''}`));
     const list = mk('div', 'rp-day-list');
     for (const { r, info } of [...dayEntry.runs].reverse()) {
@@ -214,8 +222,8 @@ function renderDatePop() {
       list.append(row);
     }
     sec.append(list);
+    datePop.append(sec);
   }
-  datePop.append(sec);
 }
 prevBtn.onclick = () => { const i = floorRuns.findIndex(r => r.id === R.id); if (i > 0) goRun(floorRuns[i - 1]); };
 nextRunBtn.onclick = () => { const i = floorRuns.findIndex(r => r.id === R.id); if (i >= 0 && i < floorRuns.length - 1) goRun(floorRuns[i + 1]); };

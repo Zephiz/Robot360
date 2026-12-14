@@ -2,6 +2,7 @@
 
 ## 14 Dec 2026
 
+- **Date picker one-click jump (#52):** Clicking a calendar date with a single run now opens that run immediately (no extra list below); the run list below the calendar only appears on dates with 2 or more runs.
 - **Floor jump targeting & smooth forward glide (#51):**
   - Off-path floor clicks now snap strictly perpendicularly to the nearest point on the blue ribbon (eliminating backward drift), shrink the off-path jump reach to `0.85 m`, snap cleanly into a single ring near the ribbon (no overlapping circles), and draw an unwarped arrow aimed directly at the landing spot.
   - Upgraded floor jumps to a smoother `550 ms` OpenSpace-style forward dolly-zoom crossfade toward the destination point.

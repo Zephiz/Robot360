@@ -212,6 +212,7 @@ table.iss tr.iss-det > td { padding: 4px 0 12px; border-top: 0; }
 .rp-cal-m { font-weight: 600; font-size: 12px; }
 .rp-cal-mv { width: 26px; height: 24px; padding: 0; font-size: 15px; line-height: 1; }
 .rp-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; margin-bottom: 10px; }
+.rp-cal-grid:last-child { margin-bottom: 0; }
 .rp-cal-wd { text-align: center; font-size: 10.5px; color: var(--dim); padding-bottom: 2px; }
 .rp-cal-d { position: relative; height: 30px; padding: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 12px; font-variant-numeric: tabular-nums; border: 1px solid transparent; background: transparent; border-radius: 7px; color: var(--dim); }
 .rp-cal-d:disabled { opacity: .35; cursor: default; }
