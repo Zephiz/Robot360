@@ -49,10 +49,17 @@ const shot = (p, name) =>
     : Promise.resolve()
 // The first spot of the bar is ‹ Back when there is a page to go back to, else the Robot360 name (Hafiz 14 Dec)
 async function firstSpot(p) {
-  return p.evaluate(() => ({
-    back: !document.querySelector('#r360Back').hidden,
-    brand: !document.querySelector('#r360Brand').hidden,
-  }))
+  return p.evaluate(() => {
+    const back = document.querySelector('#r360Back'),
+      brand = document.querySelector('#r360Brand'),
+      shown = back.hidden ? brand : back
+    // both take the same room, so the places do not move (Hafiz 14 Dec)
+    return {
+      back: !back.hidden,
+      brand: !brand.hidden,
+      width: Math.round(shown.getBoundingClientRect().width),
+    }
+  })
 }
 async function feedbackOverMenu(p, opener, menu, name) {
   await p.locator(opener).first().click()
@@ -497,7 +504,7 @@ try {
     }
     await page.goto(url + '/wizard.html')
     await visible('#sName')
-    assert.deepEqual(await firstSpot(page), { back: false, brand: true })
+    assert.deepEqual(await firstSpot(page), { back: false, brand: true, width: 90 })
     await shot(page, 'wizard-brand')
     await page.getByText('Map a floor', { exact: true }).first().click()
     await page.getByRole('heading', { name: 'Which floor?' }).waitFor()
@@ -629,7 +636,7 @@ try {
     await page.keyboard.press('Escape')
     await page.click('#r360nav [data-place=site]:visible')
     await visible('#focus .on')
-    assert.deepEqual(await firstSpot(page), { back: true, brand: false })
+    assert.deepEqual(await firstSpot(page), { back: true, brand: false, width: 90 })
     await shot(page, 'site-back')
     // Share is a modal dialog (nothing outside it takes a press): Feedback's copy and box open inside it
     assert.ok(await feedbackOverMenu(page, '#siteShare', '#shareDialog'))
