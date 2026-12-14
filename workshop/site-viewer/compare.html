@@ -162,12 +162,12 @@ function fillStopPicker(Rt) {
   const sel = $('stopSel'), stepper = $('stopStepper');
   sel.innerHTML = '';
   for (const s of Rt.stops) { const o = mk('option', '', `Stop ${s.n}${s.name ? ' · ' + s.name : ''}`); o.value = s.n; sel.append(o); }
-  const along = mk('option', '', 'Along the route'); along.value = 'route'; along.hidden = Rt.stops.length > 0 && !spot; sel.append(along);
+  const along = mk('option', '', 'Along the route'); along.value = 'route'; along.hidden = Rt.stops.length > 0 && !spot && stop != null; sel.append(along);
   if (spot) {
     const o = mk('option', '', `Spot x ${spot.x.toFixed(1)}, y ${spot.y.toFixed(1)}`); o.value = 'spot'; sel.prepend(o); sel.value = 'spot';
     stepper.hidden = false;
   } else if (Rt.stops.length) {
-    sel.value = stop;
+    sel.value = stop ?? 'route';
     stepper.hidden = false;
   } else {
     sel.value = 'route';
@@ -229,7 +229,8 @@ async function init() {
   alignment = B.alignment; floor = B.floor; route = B.route;
   const F = S.floors.find(f => f.id === floor), Rt = F.routes.find(x => x.id === route);
   if (Q.get('x') && Q.get('y')) { spot = { x: +Q.get('x'), y: +Q.get('y') }; view.where = 'spot'; }
-  else if (Rt && Rt.stops.length) { stop = +(Q.get('stop') || (B.stops[0] || {}).n || Rt.stops[0].n); view.where = 'stop'; }
+  // a run that reached no stop (and no stop asked for) opens along the route, not at a stop it never stood at
+  else if (Rt && Rt.stops.length && (Q.get('stop') || B.stops.length)) { stop = +(Q.get('stop') || B.stops[0].n); view.where = 'stop'; }
   else { stop = null; view.where = 'route'; }
   // Scope Compare strictly to the same floor + route + alignment so distinct half-runs are never mixed.
   // Only in spot mode with no peer on the same route, allow another aligned run on the same floor if it genuinely passed within 0.5 m.
