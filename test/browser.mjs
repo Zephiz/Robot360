@@ -302,7 +302,6 @@ try {
     await page.waitForFunction(() => window.__viewer?.pv.readyState >= 2 && window.__tools)
     await visible('#pano')
     await checkHover()
-    assert.equal(await page.getByLabel('Stops on floor plan').count(), 0)
     assert.equal((await fetch(url + '/api/notes')).status, 200)
   })
   await advanced('app.mjs', ['--site', 'training'], async (url, terminal) => {
@@ -397,14 +396,15 @@ try {
       await page.click(opener)
     }
     await feedbackOverMenu(page, '#dispBtn', '.tl-disp')
-    const markers = page.getByLabel('Stops on floor plan', { exact: true })
-    const plan = () => page.locator('#map').evaluate((canvas) => canvas.toDataURL())
-    assert.equal(await markers.isChecked(), false)
-    const hiddenPlan = await plan()
-    await markers.check()
-    assert.ok((await plan()) !== hiddenPlan)
-    await markers.uncheck()
-    assert.ok((await plan()) === hiddenPlan)
+    // Numbered stops are always on the floor plan, with no Display switch (Hafiz 14 Dec)
+    assert.equal(await page.getByLabel('Stops on floor plan').count(), 0)
+    // sample the disc beside the number, not the number itself
+    const stopPixel = await page.evaluate(() => {
+      const V = window.__viewer, s = window.__runPanel.run.stops[0], c = document.querySelector('#map')
+      const r = c.getBoundingClientRect(), k = c.width / r.width
+      return [...c.getContext('2d').getImageData(Math.round((V.msx(s.x) - 4) * k), Math.round(V.msy(s.y) * k), 1, 1).data]
+    })
+    assert.ok(stopPixel[2] > 200 && stopPixel[0] < 140, 'reached stop drawn in blue: ' + stopPixel)
     await page.click('#dispBtn')
     assert.equal(await page.locator('#rpStops').isVisible(), false)
     await page.click('#rpInsBtn')

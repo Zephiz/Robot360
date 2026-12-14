@@ -2,6 +2,7 @@
 
 ## 14 Dec 2026
 
+- Numbered stops show on the floor plan in 360 and Cloud again, reached in blue and missed in red. The Stops on floor plan switch in Display is gone.
 - **Field guide** now covers choosing the right session, checking map conflicts and reading the QA report. This documentation update also clarifies earlier changes listed below.
 
 ### Sharing and comparison
@@ -27,7 +28,6 @@
 ### 360, Cloud and Site
 
 - Floor plan and timeline hover pictures work again when sync creates a second thumbnail folder. A missing picture can come from the video, and a failed preview no longer switches off the others.
-- In 360 and Cloud, turn on Stops on floor plan in Display to see numbered stops. They start hidden each time you open a visit. Inspection still lets you jump to a stop.
 - Saving a new note makes its outline visible even if you previously hid notes. Turn off Show on view in Notes to hide them again.
 - The camera panel lines up with the left edge. Choose Both and click the small picture to swap the front and rear views.
 - The 4K and 4K still badges now use the same subtle styling as Feedback.

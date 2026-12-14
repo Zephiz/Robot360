@@ -18,7 +18,6 @@ const STATE_LBL = { new: 'new this run', present: 'still there', gone: 'gone', '
 const STATE_CLS = { new: 'new', present: 'present', gone: 'gone', 'not visible': 'notvisible', 'not checked': 'notchecked', closed: 'closed' };
 const SAME_SPOT = 0.5;
 let S = null, R = null, floorRuns = [], issues = [];
-let visibleStops = [];
 const msgEl = mk('div'); msgEl.id = 'rpMsg'; document.body.append(msgEl);
 let msgT = 0; const say = (t, ms = 4000) => { msgEl.textContent = t; msgEl.style.display = 'block'; clearTimeout(msgT); msgT = setTimeout(() => msgEl.style.display = 'none', ms); };
 
@@ -46,10 +45,6 @@ function renderBar() {
   const ins = mk('button', '', 'Inspection'); ins.id = 'rpInsBtn'; ins.title = 'Issues on this floor as of this run: mark each one, close with your name (I)'; ins.onclick = () => togglePanel();
   const route=F.routes.find(t=>t.id===R.route);
   if(route?.stops.length) {
-    window.__tools.addStopToggle(show => {
-      visibleStops = show ? route.stops : [];
-      V.drawMap();
-    });
     const pick=mk('select'); pick.id='rpStops';
     pick.setAttribute('aria-label','Jump to inspection stop');
     pick.append(mk('option','',`Stops ${R.stopsReached}/${route.stops.length}`));
@@ -228,7 +223,8 @@ if (helpT) for (const [k, t] of [['PageUp / PageDown', 'previous / next run on t
 const prevResize = V.hooks.resize; V.hooks.resize = () => { if (prevResize) prevResize(); if (!panel.classList.contains('hidden')) placePanel(); };
 const prevMap = V.hooks.afterMap; V.hooks.afterMap = ctx => { if (prevMap) prevMap(ctx); drawStops(ctx); scheduleFar(); };
 function drawStops(ctx) {   // the route's stops on the viewer's floor plan
-  for (const s of visibleStops) {
+  if (!S) return; const F = S.floors.find(f => f.id === R.floor), Rt = F.routes.find(x => x.id === R.route); if (!Rt) return;
+  for (const s of Rt.stops) {
     const X = V.msx(s.x), Y = V.msy(s.y), hit = R.stops.some(q => q.n === s.n);
     ctx.beginPath(); ctx.arc(X, Y, 6.5, 0, 7); ctx.fillStyle = hit ? 'rgba(79,179,255,.9)' : 'rgba(255,107,90,.9)'; ctx.fill();
     ctx.fillStyle = '#001522'; ctx.font = 'bold 9px Segoe UI'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(s.n, X, Y + .5); ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';

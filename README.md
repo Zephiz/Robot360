@@ -49,7 +49,7 @@ During collection, the timestamped log in Wizard and the terminal shows what is 
 If Wizard says the selected session has no viewer, the top links open the other visit named in the banner. Confirm the date and floor before adding evidence.
 
 1. In **Site**, select an inspection time. The map, stop pictures and review count follow that visit. A missed stop can show a labelled image from another visit.
-2. Choose **Open 360**. Drag to look around and press Space to play. Hover over the path on the floor plan or the timeline to preview a moment without moving playback. **Display → Stops on floor plan** shows reached stops in blue and missed stops in red. Each visit opens with the numbers hidden. Jump to a reached stop in **Inspection** with either setting.
+2. Choose **Open 360**. Drag to look around and press Space to play. Hover over the path on the floor plan or the timeline to preview a moment without moving playback. The floor plan shows the route's numbered stops, reached in blue and missed in red. Open **Inspection** for optional stop jumps.
 
    The viewer checks both `thumbs` and `thumbs (1)` in the visit’s data folder. Leave synced folders in place. If a picture is missing, the viewer tries to make that preview from video.
 
