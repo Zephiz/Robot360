@@ -2,6 +2,9 @@
 
 ## 14 Dec 2026
 
+- **Floor jump targeting & smooth forward glide (#51):**
+  - Off-path floor clicks now snap strictly perpendicularly to the nearest point on the blue ribbon (eliminating backward drift), shrink the off-path jump reach to `0.85 m`, snap cleanly into a single ring near the ribbon (no overlapping circles), and draw an unwarped arrow aimed directly at the landing spot.
+  - Upgraded floor jumps to a smoother `550 ms` OpenSpace-style forward dolly-zoom crossfade toward the destination point.
 - **Floor plan rotation, saved map view & menu cleanup:**
   - Replaced the minimap `＋` / `−` buttons with a **Rotate (↻)** button (90° clockwise; wheel/pinch still zooms), tightened the floor plan default framing to the mapped building core (trimming stray lidar window rays), fixed extra right padding on the floor dropdown, and persisted zoom, pan, rotation and panel size per floor across reloads and half-routes.
   - **Steady view** is now always on by default, removed the redundant **Steady view** and **Cover the robot (logo)** toggles from **Settings**, and renamed **Front camera (C)** to **Robot's camera (C)** in **Display**.

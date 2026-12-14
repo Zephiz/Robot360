@@ -388,31 +388,65 @@ for (const e of ['fullscreenchange', 'webkitfullscreenchange']) document.addEven
 // touch screens: the help box lists gestures, and the bar has room for fingers (tools.css)
 const touch = matchMedia('(pointer: coarse)').matches; if (touch) document.body.classList.add('touch');
 
-// ---------------- 5. floor path click & smooth fade transition ----------------
+// ---------------- 5. floor path click & smooth OpenSpace-style glide transition ----------------
 const fadeCv = mk('canvas'); fadeCv.id = 'panoFade'; $('pano').after(fadeCv);
 const tov = mk('canvas'); tov.id = 'tlOv'; fadeCv.after(tov);   // under the notes and measurements
-let fadeTimer = 0;
-function startFadeTransition() {
+let fadeTimer = 0, fadeSeek = null;
+function startFadeTransition(destX, destY) {
   if (cloudOn() || !cv.width || !cv.height) return;
   clearTimeout(fadeTimer);
+  if (fadeSeek) { pv.removeEventListener('seeked', fadeSeek); fadeSeek = null; }
+  cv.classList.remove('pano-glide', 'pano-glide-back', 'pano-gliding');
+  fadeCv.classList.remove('show', 'fading', 'fade-back');
+  // Determine screen focus point & forward/backward direction for dolly-zoom crossfade
+  let ox = 50, oy = 50, forward = true;
+  if (NT && Number.isFinite(destX) && Number.isFinite(destY)) {
+    const cam = NT.camAt(st.frame);
+    const vx = destX - cam.x, vy = destY - cam.y;
+    const vh = V.viewMapHeading(st.frame) * D2R;
+    forward = (vx * Math.cos(vh) + vy * Math.sin(vh)) >= 0;
+    const sc = NT.project([destX, destY, CAM.floorZ + 0.45]);
+    if (sc && innerWidth > 0 && innerHeight > 0) {
+      ox = Math.round(clamp(sc[0] / innerWidth * 100, 22, 78));
+      oy = Math.round(clamp(sc[1] / innerHeight * 100, 22, 78));
+    }
+  }
+  const origin = `${ox}% ${oy}%`;
   try {
     V.draw();
     fadeCv.width = cv.width; fadeCv.height = cv.height;
     fadeCv.getContext('2d').drawImage(cv, 0, 0);
   } catch { return; }
-  fadeCv.classList.remove('fading');
+  fadeCv.style.transformOrigin = origin;
+  cv.style.transformOrigin = origin;
+  if (!forward) fadeCv.classList.add('fade-back');
   fadeCv.classList.add('show');
+  cv.classList.add(forward ? 'pano-glide' : 'pano-glide-back');
+  let started = false;
   const finish = () => {
+    if (started) return;
+    started = true;
     clearTimeout(fadeTimer);
+    if (fadeSeek) { pv.removeEventListener('seeked', fadeSeek); fadeSeek = null; }
     if (!fadeCv.classList.contains('show')) return;
-    requestAnimationFrame(() => {
+    V.draw();   // ensure the destination frame is rendered on #pano before crossfading
+    requestAnimationFrame(() => requestAnimationFrame(() => {
       fadeCv.classList.add('fading');
-      fadeTimer = setTimeout(() => fadeCv.classList.remove('show', 'fading'), 300);
-    });
+      cv.classList.add('pano-gliding');
+      fadeTimer = setTimeout(() => {
+        fadeCv.classList.remove('show', 'fading', 'fade-back');
+        cv.classList.remove('pano-glide', 'pano-glide-back', 'pano-gliding');
+        fadeCv.style.transformOrigin = '';
+        cv.style.transformOrigin = '';
+      }, 580);
+    }));
   };
+  fadeSeek = finish;
   pv.addEventListener('seeked', finish, { once: true });
-  fadeTimer = setTimeout(finish, 140);
+  fadeTimer = setTimeout(finish, 260);
 }
+const MAX_JUMP_DIST = 0.85;   // max off-path distance (m) where double-clicking can jump onto the route
+const SNAP_PATH_DIST = 0.32;  // within this distance of the route centreline, snap directly onto the ribbon
 const dirToC = ([lon, lat]) => { const a = lon * D2R, b = lat * D2R; return [Math.cos(b) * Math.sin(a), Math.sin(b), Math.cos(b) * Math.cos(a)]; };
 const c2w = (cam, d) => { const s = Math.sin(cam.K), c = Math.cos(cam.K); return [s * d[0] + c * d[2], -c * d[0] + s * d[2], d[1]]; };
 function floorPoint(x, y, lidar) {   // screen point -> {x, y} on the plan: lidar surface (if asked) or the floor plane
@@ -423,20 +457,33 @@ function floorPoint(x, y, lidar) {   // screen point -> {x, y} on the plan: lida
   const t = (CAM.floorZ - cam.z) / u[2]; if (t > 25) return null;
   return { x: cam.x + u[0] * t, y: cam.y + u[1] * t, z: CAM.floorZ };
 }
-function nearestFrame(x, y, max = 1.5) {
+function nearestFrame(x, y, max = MAX_JUMP_DIST) {
   let d0 = 1e9; const d = new Float32Array(N);
   for (let i = 0; i < N; i++) { d[i] = Math.hypot(fx(i) - x, fy(i) - y); if (d[i] < d0) d0 = d[i]; }
   if (d0 > max) return { frame: -1, dist: d0 };
-  let best = -1, bt = 1e9;   // passed here more than once: the pass closest in time to now
-  for (let i = 0; i < N; i++) if (d[i] <= d0 + 0.3) { const dt = Math.abs(i - st.frame); if (dt < bt) { bt = dt; best = i; } }
+  // Group candidate frames into separate passes (> 2 s apart) and keep the exact geometric closest frame in each pass,
+  // so a single straight pass never drifts backward toward st.frame, while repeat loops still prefer the pass closest in time.
+  const gap = Math.max(8, Math.round(2 * FPS)), passes = [];
+  let cur = null;
+  for (let i = 0; i < N; i++) {
+    if (d[i] > d0 + 0.15) continue;
+    if (!cur || i - cur.last > gap) { cur = { best: i, dist: d[i], last: i }; passes.push(cur); }
+    else { cur.last = i; if (d[i] < cur.dist) { cur.best = i; cur.dist = d[i]; } }
+  }
+  let best = passes[0].best, bt = Math.abs(best - st.frame);
+  for (let k = 1; k < passes.length; k++) {
+    const dt = Math.abs(passes[k].best - st.frame);
+    if (dt < bt) { bt = dt; best = passes[k].best; }
+  }
   return { frame: best, dist: d[best] };
 }
 const busy = () => cloudOn() || (NT && (NT.drawing || NT.card)) || (MS && MS.mode);
 function goTo(p, first) {
   const nf = nearestFrame(p.x, p.y);
-  if (nf.frame < 0) { toast(`The robot never went near there (closest ${nf.dist.toFixed(1)} m)`); return false; }
-  const az = V.viewMapHeading(first ? first.frame : st.frame), moved = Math.hypot(fx(nf.frame) - fx(st.frame), fy(nf.frame) - fy(st.frame));
-  if (moved >= 0.3) startFadeTransition();
+  if (nf.frame < 0) { toast(`Too far from the path (closest ${nf.dist.toFixed(1)} m)`); return false; }
+  const tx = fx(nf.frame), ty = fy(nf.frame);
+  const az = V.viewMapHeading(first ? first.frame : st.frame), moved = Math.hypot(tx - fx(st.frame), ty - fy(st.frame));
+  if (moved >= 0.3) startFadeTransition(tx, ty);
   pv.pause(); V.seekFrame(nf.frame); V.lookAz(az, nf.frame); ring = null; drawRing();
   toast(moved < 0.3 ? 'Already here' : `Moved ${moved.toFixed(1)} m · ${fmt(nf.frame / FPS)}`, 1800);
   return true;
@@ -460,8 +507,13 @@ hooks.panoClick = ev => {
   if (prevPanoClick && prevPanoClick(ev)) return true;
   if (busy() || !pathOn) return false;
   const hit = pathHitAt(ev.clientX, ev.clientY);
-  if (!hit) return false;
-  return goTo(hit);
+  if (hit) return goTo(hit);
+  const p = floorPoint(ev.clientX, ev.clientY, false);
+  if (p && Math.hypot(p.x - fx(st.frame), p.y - fy(st.frame)) > 0.75) {
+    const nf = nearestFrame(p.x, p.y, SNAP_PATH_DIST);
+    if (nf.frame >= 0 && Math.hypot(fx(nf.frame) - fx(st.frame), fy(nf.frame) - fy(st.frame)) >= 0.45) return goTo(p);
+  }
+  return false;
 };
 hooks.panoDoubleTap = (ev, first) => {
   if (busy()) return false;
@@ -573,43 +625,52 @@ function drawFloorDisc(c, x, y, r, z, fill, stroke, lw) {
   if (stroke) { c.lineWidth = lw; c.strokeStyle = stroke; c.stroke(); }
   return true;
 }
-function drawFloorArrow(c, x, y, dir, scale, z) {
-  const [tx, ty] = dir, nx = -ty, ny = tx;
-  const arrow3 = [
-    [x + tx * 0.17 * scale, y + ty * 0.17 * scale, z],
-    [x - tx * 0.09 * scale + nx * 0.125 * scale, y - ty * 0.09 * scale + ny * 0.125 * scale, z],
-    [x - tx * 0.025 * scale, y - ty * 0.025 * scale, z],
-    [x - tx * 0.09 * scale - nx * 0.125 * scale, y - ty * 0.09 * scale - ny * 0.125 * scale, z],
-  ];
-  const ap = NT.projectPoly(arrow3);
-  if (!ap || ap.length < 3) return;
-  c.beginPath(); ap.forEach((q, k) => k ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1])); c.closePath();
+function drawScreenArrow(c, x0, y0, x1, y1, size) {
+  // Screen-space directional chevron/pointer aimed directly from (x0, y0) toward (x1, y1), avoiding floor-foreshortening illusions
+  const dx = x1 - x0, dy = y1 - y0, L = Math.hypot(dx, dy);
+  if (L < 1) return;
+  const ang = Math.atan2(dy, dx), s = clamp(size, 6, 15);
+  c.save();
+  c.translate(x0, y0);
+  c.rotate(ang);
+  c.beginPath();
+  c.moveTo(s * 0.9, 0);
+  c.lineTo(-s * 0.65, -s * 0.6);
+  c.lineTo(-s * 0.25, 0);
+  c.lineTo(-s * 0.65, s * 0.6);
+  c.closePath();
   c.fillStyle = 'rgba(255,255,255,.96)';
   c.fill();
+  c.restore();
 }
 function drawRing() {
   const dpr = Math.min(devicePixelRatio || 1, 2), W = innerWidth, H = innerHeight;
   if (tov.width !== Math.round(W * dpr) || tov.height !== Math.round(H * dpr)) { tov.width = Math.round(W * dpr); tov.height = Math.round(H * dpr); }
   const c = tov.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H);
   drawFloorPath(c);
-  if (!ring || !NT || !NT.projectPoly || busy()) return;
+  if (!ring || !ring.ok || !NT || !NT.projectPoly || busy()) return;
   const z = CAM.floorZ + 0.02;
   c.save();
   c.shadowColor = 'rgba(0,18,36,.45)'; c.shadowBlur = 6;
   if (ring.onPath) {
-    drawFloorDisc(c, ring.x, ring.y, 0.3, z, 'rgba(255,255,255,.22)', 'rgba(255,255,255,.95)', 2.5);
-    if (ring.dir) drawFloorArrow(c, ring.x, ring.y, ring.dir, 1, z);
-  } else {
-    // landing marker on the path so the user sees exactly where double-clicking will move them
-    if (ring.ok && ring.tx !== null && ring.ty !== null) {
-      drawFloorDisc(c, ring.tx, ring.ty, 0.22, z, 'rgba(255,255,255,.22)', 'rgba(255,255,255,.9)', 2);
-      drawFloorDisc(c, ring.tx, ring.ty, 0.06, z, 'rgba(255,255,255,.96)', null, 0);
+    drawFloorDisc(c, ring.x, ring.y, 0.24, z, 'rgba(255,255,255,.22)', 'rgba(255,255,255,.95)', 2.4);
+    if (ring.dir) {
+      const s0 = NT.project([ring.x, ring.y, z]), s1 = NT.project([ring.x + ring.dir[0] * 0.35, ring.y + ring.dir[1] * 0.35, z]);
+      const edge = NT.project([ring.x - ring.dir[1] * 0.24, ring.y + ring.dir[0] * 0.24, z]);
+      if (s0 && s1) drawScreenArrow(c, s0[0], s0[1], s1[0], s1[1], edge ? Math.hypot(edge[0] - s0[0], edge[1] - s0[1]) * 0.45 : 10);
     }
-    drawFloorDisc(c, ring.x, ring.y, 0.26, z,
-      ring.ok ? 'rgba(255,255,255,.16)' : 'rgba(255,255,255,.05)',
-      ring.ok ? 'rgba(255,255,255,.9)' : 'rgba(255,255,255,.32)',
-      2.1);
-    if (ring.ok && ring.dir) drawFloorArrow(c, ring.x, ring.y, ring.dir, 0.88, z);
+  } else if (ring.tx !== null && ring.ty !== null) {
+    // landing marker on the nearest point of the blue ribbon
+    drawFloorDisc(c, ring.tx, ring.ty, 0.14, z, 'rgba(255,255,255,.22)', 'rgba(255,255,255,.92)', 2);
+    drawFloorDisc(c, ring.tx, ring.ty, 0.045, z, 'rgba(255,255,255,.98)', null, 0);
+    // cursor ring with crisp arrow aimed directly at the landing marker on screen
+    drawFloorDisc(c, ring.x, ring.y, 0.16, z, 'rgba(255,255,255,.15)', 'rgba(255,255,255,.9)', 2);
+    const s0 = NT.project([ring.x, ring.y, z]), s1 = NT.project([ring.tx, ring.ty, z]);
+    if (s0 && s1) {
+      const edge = NT.project([ring.x + 0.16, ring.y, z]);
+      const rPx = edge ? Math.hypot(edge[0] - s0[0], edge[1] - s0[1]) : 18;
+      drawScreenArrow(c, s0[0], s0[1], s1[0], s1[1], rPx * 0.42);
+    }
   }
   c.restore();
 }
@@ -625,16 +686,27 @@ function updateRing() {
     if (!cv.style.cursor || cv.style.cursor === 'pointer') cv.style.cursor = 'pointer';
     drawRing(); return;
   }
-  if (cv.style.cursor === 'pointer' && !(NT && NT.shown.length && cv.title === '')) cv.style.cursor = '';
   const p = floorPoint(mouse.x, mouse.y, false);
-  if (p && Math.hypot(p.x - fx(st.frame), p.y - fy(st.frame)) > 1) {
-    const nf = nearestFrame(p.x, p.y), ok = nf.frame >= 0;
-    const tx = ok ? fx(nf.frame) : null, ty = ok ? fy(nf.frame) : null;
-    const dx = ok ? tx - p.x : 0, dy = ok ? ty - p.y : 0, L = Math.hypot(dx, dy);
-    ring = { ...p, ok, onPath: false, frame: nf.frame, tx, ty, dir: ok && L > 0.05 ? [dx / L, dy / L] : null };
+  if (p && Math.hypot(p.x - fx(st.frame), p.y - fy(st.frame)) > 0.75) {
+    const nf = nearestFrame(p.x, p.y, MAX_JUMP_DIST);
+    if (nf.frame >= 0 && Math.hypot(fx(nf.frame) - fx(st.frame), fy(nf.frame) - fy(st.frame)) >= 0.45) {
+      const tx = fx(nf.frame), ty = fy(nf.frame);
+      if (pathOn && nf.dist <= SNAP_PATH_DIST) {
+        // close to the ribbon: snap directly onto the line so two rings never overlap
+        ring = { x: tx, y: ty, z: p.z, ok: true, onPath: true, frame: nf.frame, tx, ty, dir: pathTangent(nf.frame) };
+        cv.title = `Click to jump here · ${fmt(nf.frame / FPS)}`;
+        if (!cv.style.cursor || cv.style.cursor === 'pointer') cv.style.cursor = 'pointer';
+        drawRing(); return;
+      }
+      const dx = tx - p.x, dy = ty - p.y, L = Math.hypot(dx, dy);
+      ring = { ...p, ok: true, onPath: false, frame: nf.frame, tx, ty, dir: L > 0.05 ? [dx / L, dy / L] : null };
+    } else {
+      ring = null;
+    }
   } else {
     ring = null;
   }
+  if (cv.style.cursor === 'pointer' && !(NT && NT.shown.length && cv.title === '')) cv.style.cursor = '';
   cv.title = ring && ring.ok ? `Double-click to jump to nearest point · ${fmt(ring.frame / FPS)}` : '';
   drawRing();
 }

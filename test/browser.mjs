@@ -562,9 +562,9 @@ try {
     if (pathPt) {
       const offPt = await page.evaluate(({ wx, wy }) => {
         const z = (window.__viewer.T.camera?.floorZ ?? 0) + 0.015
-        for (const dy of [0.85, -0.85]) {
+        for (const dy of [0.58, -0.58]) {
           const s = window.__notes.project([wx, wy + dy, z])
-          if (s && s[0] > 120 && s[0] < innerWidth - 120 && s[1] > 80 && s[1] < innerHeight - 120) return { x: s[0], y: s[1] }
+          if (s && s[0] > 120 && s[0] < innerWidth - 120 && s[1] > 80 && s[1] < innerHeight - 120) return { x: s[0], y: s[1], wx, wy }
         }
         return null
       }, pathPt)
@@ -572,6 +572,19 @@ try {
         await page.mouse.move(offPt.x, offPt.y)
         const offRing = await page.evaluate(() => window.__tools.ring)
         assert.ok(offRing && !offRing.onPath && offRing.ok && Array.isArray(offRing.dir) && Number.isFinite(offRing.tx) && Number.isFinite(offRing.ty), 'off-path floor ring points toward nearest ribbon jump target')
+        assert.ok(Math.abs(offRing.tx - offPt.wx) < 0.25, 'off-path target lands perpendicularly on nearest ribbon point (no backward drift)')
+      }
+      const farPt = await page.evaluate(({ wx, wy }) => {
+        const z = (window.__viewer.T.camera?.floorZ ?? 0) + 0.015
+        for (const dy of [1.3, -1.3]) {
+          const s = window.__notes.project([wx, wy + dy, z])
+          if (s && s[0] > 80 && s[0] < innerWidth - 80 && s[1] > 60 && s[1] < innerHeight - 100) return { x: s[0], y: s[1] }
+        }
+        return null
+      }, pathPt)
+      if (farPt) {
+        await page.mouse.move(farPt.x, farPt.y)
+        assert.equal(await page.evaluate(() => window.__tools.ring), null, 'far off-path floor (>0.85 m) does not offer a jump ring')
       }
       await page.mouse.move(pathPt.x, pathPt.y)
       const snapped = await page.evaluate(() => !!window.__tools.ring?.onPath)
