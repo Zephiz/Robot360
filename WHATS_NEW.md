@@ -3,7 +3,8 @@
 ## 14 Dec 2026
 
 - Reading on-board robot recordings (`.db3`) during Process now works on Node.js 22.5–22.12 (such as 22.9.0) by falling back from `StatementSync.iterate()` to `.all()` when `.iterate()` is absent (Feedback `d144`).
-- Every page (Wizard, Site, 360, Compare, Report) has ‹ Back in the same spot at the left of the bar when there is a page to go back to; otherwise the Robot360 name sits there. Both take the same width, so the tabs never move.
+- Every page (Wizard, Site, 360, Compare, Report) has ‹ Back in the same spot at the left of the bar when there is a page to go back to; otherwise the Robot360 name sits there, shrunk to the size of ‹ Back so the tabs never move.
+- ‹ Back works like the browser's back: it no longer bounces between two pages, and the page you first opened shows the Robot360 name again.
 - Feedback over a menu or a box such as What's new looks like the plain Feedback button, with no outline or glow.
 - Bluetooth wake-up of the X5 reads the camera's name from the workspace's Tools\Robot360\x5.local.json, not the original app's folder.
 - **Stitch** and **Process** no longer fail with `replaceFile is not defined` when saving the finished 360 video or hover previews; linting now checks all workshop scripts for undefined identifiers.

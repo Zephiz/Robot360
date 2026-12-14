@@ -33,8 +33,6 @@ body.touch .r360-brand { height: 34px; }
 .r360nav.folded .r360-places { display: none; }
 .r360nav.folded .r360-menuwrap { display: inline-flex; }
 .r360nav.folded .r360-back .r360-sub { display: none; }
-.r360-brand { margin-right: 5px; position: relative; }
-.r360-brand::after { content: ''; position: absolute; right: -6px; top: 6px; bottom: 6px; width: 1px; background: var(--nline); }
 body.touch .r360-back, body.touch .r360-i, body.touch .r360-menu { height: 34px; }
 @media print { .r360nav { display: none !important; } }
 /* the bar and, right after it, the Feedback pill (feedback.js): together, in the same place on every page (UI_SYSTEM.md) */
@@ -44,8 +42,11 @@ body.touch .r360-back, body.touch .r360-i, body.touch .r360-menu { height: 34px;
 .r360bar.folded .fb-quiet.fb-inline { padding: 0 7px; }
 @media print { .r360bar .fb-quiet { display: none !important; } }
 /* ‹ Back: a plain accent link, then a divider before the places */
-.r360-back { border: 0 !important; margin-right: 5px; position: relative; }
-.r360-back::after { content: ''; position: absolute; right: -6px; top: 6px; bottom: 6px; width: 1px; background: var(--nline); }
 .r360-back .r360-sub { display: none; }
-/* Back and the Robot360 name take the same room, so the places never move when one replaces the other (Hafiz 14 Dec) */
-.r360-back, .r360-brand { width: 90px; flex: none; box-sizing: border-box; justify-content: flex-start; padding: 0 8px; white-space: nowrap; }
+.r360-back { border: 0 !important; }
+/* one spot for ‹ Back or the Robot360 name, as wide as ‹ Back: the name shrinks to fit (nav.js), the places never move */
+.r360-first { display: inline-grid; flex: none; margin-right: 5px; position: relative; }
+.r360-first > * { grid-area: 1 / 1; }
+.r360-first::after { content: ''; position: absolute; right: -6px; top: 6px; bottom: 6px; width: 1px; background: var(--nline); }
+.r360-back.r360-ghost { visibility: hidden; }
+.r360-brand { width: 0; min-width: 100%; box-sizing: border-box; padding: 0 4px; justify-content: center; overflow: hidden; white-space: nowrap; }

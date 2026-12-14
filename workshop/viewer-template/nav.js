@@ -4,8 +4,10 @@
 //  - the first spot is ‹ Back when there is a page to go back to, else the Robot360 name in the same spot (Hafiz 14 Dec:
 //    "if there is a back to go to, it will be back button, otherwise it will be the logo/text"); pages show no name of their own
 //  - ‹ Back returns to the page you came from, at the same moment and looking the same way: every link of the bar
-//    carries ?back=<the page you leave, with its moment>&bk=<which page>; the page you arrive at keeps it for this
-//    browser tab (sessionStorage), so it is still there after a reload or a detour to a page that sends you back
+//    carries ?back=<the page you leave, with its moment>&bk=<which page>; the page you arrive at keeps it in its own
+//    browser history entry (history.state), so it is still there after a reload, and ‹ Back is the browser's own back:
+//    the page you return to shows its own way back again, and the page you first opened shows the Robot360 name
+//    (Hafiz 14 Dec: Back looped between two pages when it was kept per page for the whole tab)
 //  - Wizard opens the local inspection workspace on the site server.
 //  - narrow screens (phones): ‹ Back stays, the places fold into one "Pages" menu at the same spot
 //  - Feedback (feedback.js): its own small pill right after the bar, on every page (project notes, team
@@ -25,7 +27,7 @@ const NAME = { wizard: 'capture wizard', site: 'site page', '360': '360 view', c
 
 const LOCAL = h => /^(127\.\d+\.\d+\.\d+|localhost|\[::1\])$/.test(h);
 const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-const KEY = 'robot360.nav.back:' + location.port + location.pathname;
+const KEY = 'r360back';   // in history.state: { url, bk, bl, fwd } or null (opened here, nothing to go back to)
 
 // ---- where this page was opened from ----
 // a back address is only followed to a Robot360 page on this same computer (or this PC's pages when opened here)
@@ -40,16 +42,21 @@ function safe(b) {
 let came = null;
 {
   const q = new URLSearchParams(location.search), b = safe(q.get('back'));
-  if (b && b.split('#')[0] !== location.href.split('#')[0]) {
-    came = { url: b, bk: q.get('bk') || '', bl: (q.get('bl') || '').slice(0, 80) };
-    try { sessionStorage.setItem(KEY, JSON.stringify(came)); } catch { }
-  } else try { const j = JSON.parse(sessionStorage.getItem(KEY) || 'null'); if (j && safe(j.url)) came = { url: safe(j.url), bk: j.bk || '', bl: j.bl || '' }; } catch { }
-  if (q.has('back') || q.has('bk') || q.has('bl')) {   // tidy the address: the way back is kept for this tab
-    ['back', 'bk', 'bl'].forEach(k => q.delete(k));
-    const s = q.toString(); try { history.replaceState(history.state, '', location.pathname + (s ? '?' + s : '') + location.hash); } catch { }
+  const st = history.state && typeof history.state === 'object' ? history.state : null;
+  if (st && KEY in st) {   // this history entry already knows its way back (a reload, or returning here with Back)
+    const j = st[KEY]; if (j && safe(j.url)) came = { url: safe(j.url), bk: j.bk || '', bl: j.bl || '', fwd: !!j.fwd };
+  } else if (b && b.split('#')[0] !== location.href.split('#')[0]) {
+    // fwd: reached by a link of the bar in this tab, so the browser's back goes to that page; a link opened in a new
+    // tab has no page behind it and follows the address instead
+    came = { url: b, bk: q.get('bk') || '', bl: (q.get('bl') || '').slice(0, 80), fwd: history.length > 1 };
   }
+  const keep = st0 => Object.assign({}, st0 && typeof st0 === 'object' ? st0 : {}, { [KEY]: came });
+  const url = () => { ['back', 'bk', 'bl'].forEach(k => q.delete(k)); const s = q.toString(); return location.pathname + (s ? '?' + s : '') + location.hash; };
+  try { history.replaceState(keep(history.state), '', url()); } catch { }   // and tidy the address
+  // pages rewrite their address as you move (the moment in the hash): the way back stays with the entry
+  const rs = history.replaceState;
+  history.replaceState = function (s, t, u) { return rs.call(this, keep(s), t, u); };
 }
-
 function mount(host, cfg) {
   cfg = Object.assign({ theme: 'dark', links: {} }, cfg || {});
   const links = Object.assign({ wizard: !LOCAL(location.hostname) || cfg.page === '360' && !location.pathname.startsWith('/run/') ? null : { href: '/wizard.html', tip: 'Capture, import and review readiness' } }, cfg.links);
@@ -64,7 +71,14 @@ function mount(host, cfg) {
   // the bar and the pill travel together (r360bar), so it is in the same place on every page. feedback.js replaces
   // this slot with its button; on a page without feedback.js the empty slot is not shown
   const fbSlot = mk('span', 'r360-fbslot'); fbSlot.setAttribute('data-feedback-slot', '');
-  nav.append(back, brand, places, wrapMenu);
+  // Back and the name share one spot as wide as ‹ Back, so the places never move; the name shrinks to fit (Hafiz 14 Dec)
+  const first = mk('span', 'r360-first'); first.append(back, brand);
+  back.replaceChildren(mk('span', 'r360-arrow', '‹'), mk('span', 'r360-bt', 'Back'));
+  back.addEventListener('click', ev => {
+    if (!came || !came.fwd || ev.button || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+    ev.preventDefault(); history.back();   // the browser's own back: that page as you left it, with its own way back
+  });
+  nav.append(first, places, wrapMenu);
   const box = mk('div', 'r360bar'); box.append(nav, fbSlot);
   if (cfg.prepend) host.prepend(box); else host.append(box);
 
@@ -105,9 +119,10 @@ function mount(host, cfg) {
   for (const t of ['pointerup', 'pointercancel']) addEventListener(t, () => { if (!holding) return; holding = false; if (pending) { pending = false; setTimeout(render, 0); } }, true);
   function render() {
     if (holding) { pending = true; return; }
-    back.hidden = !came; brand.hidden = !!came;
-    if (came) {
-      back.href = came.url; back.replaceChildren(mk('span', 'r360-arrow', '‹'), mk('span', 'r360-bt', 'Back'));
+    brand.hidden = !!came; back.classList.toggle('r360-ghost', !came);
+    if (!came) { back.removeAttribute('href'); back.tabIndex = -1; back.setAttribute('aria-hidden', 'true'); back.removeAttribute('title'); }
+    else {
+      back.href = came.url; back.removeAttribute('tabindex'); back.removeAttribute('aria-hidden');
       // the page and moment it returns to are in the tooltip only (UI_SYSTEM.md: say a thing once, short labels)
       back.title = `Back to the ${NAME[came.bk] || 'page you came from'}${came.bl ? ' (' + came.bl + ')' : ''}, where you were`;
     }
@@ -118,8 +133,14 @@ function mount(host, cfg) {
     const curName = (PLACES.find(([k]) => k === cfg.page) || [])[1] || 'Pages';
     menuBtn.replaceChildren(mk('span', 'r360-mt', curName), mk('span', 'r360-caret', '▾'));
     menuBtn.title = 'Robot360 pages: wizard, site, 360 view, compare, report';
-    fold();
+    fold(); fitBrand();
   }
+  function fitBrand() {   // the name as large as fits in the room of ‹ Back
+    if (brand.hidden || !brand.isConnected) return;
+    let fs = 14.5; brand.style.fontSize = fs + 'px';
+    while (brand.scrollWidth > brand.clientWidth + 0.5 && fs > 8) brand.style.fontSize = (fs -= 0.5) + 'px';
+  }
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => fitBrand());
   function fold() {
     const f = cfg.fold ? !!cfg.fold() : innerWidth < 760;
     nav.classList.toggle('folded', f); box.classList.toggle('folded', f); if (!f) closeMenu();

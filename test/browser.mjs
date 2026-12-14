@@ -47,17 +47,19 @@ const shot = (p, name) =>
   process.env.R360_SHOTS
     ? p.screenshot({ path: join(process.env.R360_SHOTS, name + '.png') })
     : Promise.resolve()
-// The first spot of the bar is ‹ Back when there is a page to go back to, else the Robot360 name (Hafiz 14 Dec)
+// The first spot of the bar is ‹ Back when there is a page to go back to, else the Robot360 name, shrunk to the room
+// of ‹ Back so the places never move (Hafiz 14 Dec)
 async function firstSpot(p) {
   return p.evaluate(() => {
     const back = document.querySelector('#r360Back'),
       brand = document.querySelector('#r360Brand'),
-      shown = back.hidden ? brand : back
-    // both take the same room, so the places do not move (Hafiz 14 Dec)
+      shown = !back.classList.contains('r360-ghost')
     return {
-      back: !back.hidden,
+      back: shown,
       brand: !brand.hidden,
-      width: Math.round(shown.getBoundingClientRect().width),
+      same: shown || Math.abs(brand.getBoundingClientRect().width - back.getBoundingClientRect().width) < 1,
+      fits: brand.hidden || brand.scrollWidth <= brand.clientWidth + 1,
+      places: Math.round(document.querySelector('#r360nav .r360-places').getBoundingClientRect().left - document.querySelector('#r360nav').getBoundingClientRect().left),
     }
   })
 }
@@ -504,7 +506,8 @@ try {
     }
     await page.goto(url + '/wizard.html')
     await visible('#sName')
-    assert.deepEqual(await firstSpot(page), { back: false, brand: true, width: 90 })
+    const opened = await firstSpot(page)
+    assert.deepEqual({ ...opened, places: 0 }, { back: false, brand: true, same: true, fits: true, places: 0 })
     await shot(page, 'wizard-brand')
     await page.getByText('Map a floor', { exact: true }).first().click()
     await page.getByRole('heading', { name: 'Which floor?' }).waitFor()
@@ -636,8 +639,24 @@ try {
     await page.keyboard.press('Escape')
     await page.click('#r360nav [data-place=site]:visible')
     await visible('#focus .on')
-    assert.deepEqual(await firstSpot(page), { back: true, brand: false, width: 90 })
+    assert.deepEqual(await firstSpot(page), { ...opened, back: true, brand: false })
     await shot(page, 'site-back')
+    // ‹ Back goes back, it does not loop: Wizard → Site → Wizard, then Back, Back ends on the Wizard as it was opened,
+    // with the name and no Back (Hafiz 14 Dec: "it loops back to back to back")
+    await page.click('#r360nav [data-place=wizard]:visible')
+    await visible('#sName')
+    assert.equal((await firstSpot(page)).back, true)
+    await page.click('#r360Back')
+    await visible('#focus .on')
+    assert.equal((await firstSpot(page)).back, true)
+    await page.click('#r360Back')
+    await visible('#sName')
+    assert.deepEqual(await firstSpot(page), opened)
+    await page.reload()
+    await visible('#sName')
+    assert.deepEqual(await firstSpot(page), opened)
+    await page.click('#r360nav [data-place=site]:visible')
+    await visible('#focus .on')
     // Share is a modal dialog (nothing outside it takes a press): Feedback's copy and box open inside it
     assert.ok(await feedbackOverMenu(page, '#siteShare', '#shareDialog'))
     await page.getByText('Show QR code', { exact: true }).click()
