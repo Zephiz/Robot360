@@ -916,6 +916,19 @@ try {
         ],
       }
       await halfPage.route(url + '/api/site', (route) => route.fulfill({ json: mockSite }))
+      // Inspections (Hafiz 14 Dec): one box per day, then each floor, then its runs, newest first
+      await halfPage.goto(url + '/site.html')
+      await halfPage.locator('#visits .visit h4').first().waitFor()
+      assert.deepEqual(
+        await halfPage.evaluate(() =>
+          [...document.querySelectorAll('#visits .visit')].map((v) => ({
+            day: v.querySelector('h3').textContent,
+            rows: [...v.querySelectorAll('h4, .run .when')].map((e) => e.textContent),
+          })),
+        ),
+        [{ day: 'Mon 14 Dec 2026', rows: ['Level 2', '16:54', '14:55', 'Level 3', '10:33'] }],
+      )
+      await shot(halfPage, 'inspections-by-day')
       await halfPage.route(url + '/api/spot*', (route) =>
         route.fulfill({
           json: {

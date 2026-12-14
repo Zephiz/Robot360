@@ -100,6 +100,7 @@ table.iss tr.iss-det > td { padding: 4px 0 12px; border-top: 0; }
 /* inspections */
 .visit + .visit { margin-top: 16px; }
 .visit h3 { font-size: 12px; margin: 0 0 4px; font-weight: 600; display: flex; gap: 8px; align-items: baseline; } .visit h3 .dim { font-weight: 400; }
+.visit h4.floor-head { font-size: 12px; font-weight: 500; color: var(--dim); margin: 10px 0 4px; } .visit h3 + h4.floor-head { margin-top: 2px; }
 .run { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 4px 10px; padding: 10px 0; border-top: 1px solid var(--line); }
 .run .when { font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 20px; }
 .run .facts .l1 { font-size: 13px; line-height: 20px; } .run .facts .l1 b { font-weight: 600; }

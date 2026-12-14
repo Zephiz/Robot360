@@ -45,7 +45,7 @@
     </div>
   </section>
   <aside class="sp-side">
-    <div class="sp-card"><h2 title="Newest first. Runs recorded within 4 hours of each other form one inspection.">Inspections</h2><div id="visits"></div></div>
+    <div class="sp-card"><h2 title="Newest first, one box per day, then each floor inspected that day.">Inspections</h2><div id="visits"></div></div>
     <details class="sp-card" id="skipCard" hidden><summary>Excluded from the source index</summary><div id="skipped" class="dim"></div></details>
   </aside>
 </main>
@@ -150,40 +150,53 @@ function renderSkipped() {
   $('skipCard').hidden = !S.skipped.length; $('skipped').innerHTML = '';
   for (const s of S.skipped) $('skipped').append(mk('div', '', `${s.id}: ${s.reason}`));
 }
-function renderVisits() {   // one card per inspection (runs within 4 h), newest first; each run: when, what, the numbers that matter, then its actions
+function runsByDay() {   // [{day, floors: [{floor, runs}]}]: days newest first, floors by their newest run, runs newest first
+  const days = new Map();
+  for (const R of [...S.runs].sort((a, b) => b.start.localeCompare(a.start))) {
+    const day = R.start.slice(0, 10);
+    if (!days.has(day)) days.set(day, new Map());
+    const floors = days.get(day);
+    if (!floors.has(R.floor)) floors.set(R.floor, []);
+    floors.get(R.floor).push(R);
+  }
+  return [...days].map(([day, floors]) => ({ day, floors: [...floors].map(([floor, runs]) => ({ floor, runs })) }));
+}
+function renderVisits() {   // one card per calendar day (Hafiz 14 Dec), then a heading per floor, then its runs; each run: when, what, the numbers that matter, then its actions
   const box = $('visits'); box.innerHTML = '';
   if (!S.runs.length) { box.append(mk('div', 'empty', 'No processed runs say they belong to this site yet.')); return; }
-  for (const v of [...S.visits].reverse()) {
-    const runsV = v.runs.map(runById), floors = [...new Set(runsV.map(r => floorOf(r.floor).name))];
-    const card = mk('div', 'visit'), h = mk('h3', '', dayLabel(v.start)); h.append(mk('span', 'dim', floors.join(', '))); card.append(h);
-    for (const R of [...runsV].reverse()) {
-      const row = mk('div', 'run'), when = mk('button', 'when', R.start.slice(11, 16));
-      when.title='Show this route and coverage on the map';
-      when.setAttribute('aria-label','Select '+R.label);
-      when.setAttribute('aria-pressed',String(selected===R));
-      row.onclick = ev => { if (!ev.target.closest('a') && selected !== R) selectFloor(R.floor,R.id); };
-      const F = floorOf(R.floor), Rt = F.routes.find(x => x.id === R.route), I = R.issues;
-      const facts = mk('div', 'facts'), l1 = mk('div', 'l1');
-      // the floor is in the inspection's heading; named here only when the inspection covered more than one floor
-      l1.append(mk('b', '', `${R.kind} run`), mk('span', 'dim', ` · ${floors.length > 1 ? F.name + ' · ' : ''}${Rt.name} · ${fmtDur(R.duration)}`));
-      const l2 = mk('div', 'l2'), stat = (txt, cls, tip) => { const c = mk('span', 'chip ' + (cls || ''), txt); if (tip) c.title = tip; l2.append(c); };
-      stat(`Stops ${R.stopsReached}/${R.stopsTotal}`, R.stopsReached < R.stopsTotal ? 'warn' : '', R.stopsReached < R.stopsTotal ? `${R.stopsTotal - R.stopsReached} stop(s) missed` : 'Every stop of the route reached');
-      if (I.new) stat(`${I.new} new`, 'new', 'Issues first noted in this run');
-      if (I.open) stat(`${I.open} open`, 'present', 'Issues from earlier runs still open in this run');
-      if (I.unchecked) stat(`${I.unchecked} not checked`, 'notchecked', 'Open issues nobody has marked for this run yet (Inspection in its 360 view)');
-      if (I.closed) stat(`${I.closed} closed`, 'closed');
-      if (!I.new && !I.open && !I.closed) stat('No issues');
-      if (/synthetic/i.test(R.title + ' ' + (R.verdict || ''))) stat('synthetic test run', 'synth');
-      if (selected === R) row.classList.add('selected');
-      facts.append(l1, l2);
-      const sameRoute = S.runs.filter(r => r.floor === R.floor && r.route === R.route && r.alignment === R.alignment);
-      const acts = mk('div', 'acts');
-      const a = (text, href, title) => { const e = mk('a', 'sv-btn small', text); e.href = href; if (title) e.title = title; return e; };
-      const open = a('Open 360', `run/${R.id}/`, 'Open this run in the 360 viewer, from its start'); open.classList.add('pri');
-      acts.append(open);
-      if (sameRoute.length > 1 && R.stops.length) acts.append(a('Compare', `compare.html?run=${encodeURIComponent(R.id)}&stop=${preferredStop(R).n}`, 'Stand at a stop and compare with another run'));
-      acts.append(a('Report', `report/${R.id}`, 'Printable one-page report of this run'));
-      row.append(when, facts, acts); card.append(row);
+  for (const D of runsByDay()) {
+    const card = mk('div', 'visit'); card.append(mk('h3', '', dayLabel(D.day)));
+    for (const G of D.floors) {
+      card.append(mk('h4', 'floor-head', floorOf(G.floor).name));
+      for (const R of G.runs) {
+        const row = mk('div', 'run'), when = mk('button', 'when', R.start.slice(11, 16));
+        when.title='Show this route and coverage on the map';
+        when.setAttribute('aria-label','Select '+R.label);
+        when.setAttribute('aria-pressed',String(selected===R));
+        row.onclick = ev => { if (!ev.target.closest('a') && selected !== R) selectFloor(R.floor,R.id); };
+        const F = floorOf(R.floor), Rt = F.routes.find(x => x.id === R.route), I = R.issues;
+        const facts = mk('div', 'facts'), l1 = mk('div', 'l1');
+        // the floor is the heading above the run
+        l1.append(mk('b', '', `${R.kind} run`), mk('span', 'dim', ` · ${Rt.name} · ${fmtDur(R.duration)}`));
+        const l2 = mk('div', 'l2'), stat = (txt, cls, tip) => { const c = mk('span', 'chip ' + (cls || ''), txt); if (tip) c.title = tip; l2.append(c); };
+        stat(`Stops ${R.stopsReached}/${R.stopsTotal}`, R.stopsReached < R.stopsTotal ? 'warn' : '', R.stopsReached < R.stopsTotal ? `${R.stopsTotal - R.stopsReached} stop(s) missed` : 'Every stop of the route reached');
+        if (I.new) stat(`${I.new} new`, 'new', 'Issues first noted in this run');
+        if (I.open) stat(`${I.open} open`, 'present', 'Issues from earlier runs still open in this run');
+        if (I.unchecked) stat(`${I.unchecked} not checked`, 'notchecked', 'Open issues nobody has marked for this run yet (Inspection in its 360 view)');
+        if (I.closed) stat(`${I.closed} closed`, 'closed');
+        if (!I.new && !I.open && !I.closed) stat('No issues');
+        if (/synthetic/i.test(R.title + ' ' + (R.verdict || ''))) stat('synthetic test run', 'synth');
+        if (selected === R) row.classList.add('selected');
+        facts.append(l1, l2);
+        const sameRoute = S.runs.filter(r => r.floor === R.floor && r.route === R.route && r.alignment === R.alignment);
+        const acts = mk('div', 'acts');
+        const a = (text, href, title) => { const e = mk('a', 'sv-btn small', text); e.href = href; if (title) e.title = title; return e; };
+        const open = a('Open 360', `run/${R.id}/`, 'Open this run in the 360 viewer, from its start'); open.classList.add('pri');
+        acts.append(open);
+        if (sameRoute.length > 1 && R.stops.length) acts.append(a('Compare', `compare.html?run=${encodeURIComponent(R.id)}&stop=${preferredStop(R).n}`, 'Stand at a stop and compare with another run'));
+        acts.append(a('Report', `report/${R.id}`, 'Printable one-page report of this run'));
+        row.append(when, facts, acts); card.append(row);
+      }
     }
     box.append(card);
   }
