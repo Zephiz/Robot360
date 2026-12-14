@@ -5,6 +5,7 @@ import { plan, stageRaw } from '../core/field.mjs'
 import test from 'node:test'
 import { once } from 'node:events'
 import { makeGate } from '../workshop/viewer-template/outside.mjs'
+import { answerFeedback, deleteFeedback, editFeedback, listFeedback, saveFeedback } from '../workshop/viewer-template/feedback-store.mjs'
 import { viewerRoute } from '../workshop/site-viewer/sharing.mjs'
 import assert from 'node:assert/strict'
 import { mkdtemp, writeFile, readFile, mkdir, readdir, rm, truncate, open } from 'node:fs/promises'
@@ -38,6 +39,25 @@ async function scratch(t) {
   t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }))
   return root
 }
+test('feedback numbers survive replies, edits and deletion, including older and offline items', async (t) => {
+  const dir = await scratch(t)
+  const legacy = 'fb-20250101-000000-abcd'
+  const original = JSON.stringify({ id: legacy, note: 'Earlier note', created: '2025-01-01' })
+  await writeFile(join(dir, legacy + '.json'), original)
+  const second = saveFeedback(dir, { note: 'Second note' })
+  assert.equal(second.number, 2)
+  assert.equal(answerFeedback(dir, legacy, { status: 'fixed', reply: 'Done' }).number, 1)
+  assert.equal(await readFile(join(dir, legacy + '.json'), 'utf8'), original)
+  deleteFeedback(dir, legacy)
+  assert.equal(editFeedback(dir, second.id, { note: 'Edited' }).number, 2)
+  assert.equal(saveFeedback(dir, { note: 'Third note' }).number, 3)
+  const offline = { ...second, id: 'fb-20250102-000000-bbbb' }
+  await writeFile(join(dir, offline.id + '.json'), JSON.stringify(offline))
+  answerFeedback(dir, offline.id, { status: 'fixed', reply: 'Done' })
+  const pair = listFeedback(dir).filter((item) => item.number === 2)
+  assert.equal(new Set(pair.map((item) => item.numberSuffix)).size, 2)
+  assert.ok(listFeedback(dir, { status: 'answered' })[0].numberSuffix)
+})
 test('legacy payloads are never executed, frame count, drift and nonfinite poses fail closed', () => {
   const data = { frames: 100, fps: 10, rows: Array(400).fill(0) }
   const source = 'window.TOUR = ' + JSON.stringify(data) + ';'

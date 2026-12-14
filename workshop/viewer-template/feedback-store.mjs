@@ -70,6 +70,13 @@ function newId(d = new Date()) {
 }
 function writeAtomic(file, data) { const tmp = file + '.part'; writeFileSync(tmp, data); renameSync(tmp, file); }
 const readJson = f => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return null; } };
+// IDs sort by submission time. Count deleted slots too, without reading deleted notes
+// or writing a shared counter that two Drive clients could overwrite.
+function feedbackIds(dir, active = readdirSync(dir)) {
+  const deleted = join(dir, 'deleted');
+  const files = existsSync(deleted) ? active.concat(readdirSync(deleted)) : active;
+  return [...new Set(files.filter(f => f.endsWith('.json')).map(f => f.slice(0, -5)).filter(isId))].sort();
+}
 const str = (v, n) => String(v == null ? '' : v).replace(/\r\n/g, '\n').slice(0, n);
 // the page's context: plain values only, kept small
 function cleanContext(c, depth = 0) {
@@ -113,7 +120,7 @@ export function saveFeedback(dir, body, server = {}) {
   mkdirSync(dir, { recursive: true });
   let id = newId(); while (existsSync(join(dir, id + '.json'))) id = newId();
   const item = {
-    version: 1, id, created: new Date().toISOString(),
+    version: 1, id, number: feedbackIds(dir).length + 1, created: new Date().toISOString(),
     kind: KINDS[body.kind] ? body.kind : 'problem',
     note, name: str(body.name, 80).trim(),   // typed by the person, never filled in
     image: image ? id + '.jpg' : null,
@@ -134,10 +141,16 @@ export function saveFeedback(dir, body, server = {}) {
 export function listFeedback(dir, { status = 'all' } = {}) {
   if (!existsSync(dir)) return [];
   const out = [];
-  for (const n of readdirSync(dir)) {
-    const m = /^(fb-[0-9a-z-]+)\.json$/.exec(n); if (!m || !isId(m[1])) continue;
-    const it = readJson(join(dir, n)); if (!it || it.id !== m[1]) continue;
-    const r = readJson(join(dir, m[1] + '.reply.json'));
+  const groups = new Map(), files = readdirSync(dir);
+  const slots = new Map(feedbackIds(dir, files).map((id, i) => [id + '.json', i + 1]));
+  for (const file of files) {
+    if (!slots.has(file)) continue;
+    const it = readJson(join(dir, file)); if (!it || it.id !== file.slice(0, -5)) continue;
+    // Older submissions have no stored number. Leave their files and replies untouched.
+    if (!Number.isSafeInteger(it.number) || it.number < 1) it.number = slots.get(file);
+    if (!groups.has(it.number)) groups.set(it.number, []);
+    groups.get(it.number).push(it);
+    const r = readJson(join(dir, it.id + '.reply.json'));
     it.status = r && STATUSES[r.status] ? r.status : 'open';
     it.answer = r && STATUSES[r.status] ? r : null;
     // edited after its answer: open again, the answer kept as the earlier one
@@ -145,6 +158,12 @@ export function listFeedback(dir, { status = 'all' } = {}) {
     if (it.image && !existsSync(join(dir, it.image))) it.image = null;
     it.attachments = (Array.isArray(it.attachments) ? it.attachments : []).filter(a => PIC.test(a) && a.startsWith(it.id + '.') && existsSync(join(dir, a)));
     out.push(it);
+  }
+  // Offline PCs can independently reserve the same number. Disambiguate before filtering.
+  for (const group of groups.values()) {
+    if (group.length === 1) continue;
+    const short = new Set(group.map(it => it.id.slice(-4))).size === group.length;
+    for (const it of group) it.numberSuffix = short ? it.id.slice(-4) : it.id.slice(3);
   }
   out.sort((a, b) => String(b.created).localeCompare(String(a.created)));
   return out.filter(it => status === 'all' || (status === 'answered' ? it.status !== 'open' : it.status === status));
@@ -262,7 +281,7 @@ export function dropKept(key, sid) {
 }
 
 // What the browser's list shows (no server facts, no context beyond the place).
-const brief = it => ({ id: it.id, created: it.created, kind: it.kind, note: it.note, name: it.name, image: !!it.image, attachments: it.attachments.length, status: it.status,
+const brief = it => ({ id: it.id, number: it.number, numberSuffix: it.numberSuffix, created: it.created, kind: it.kind, note: it.note, name: it.name, image: !!it.image, attachments: it.attachments.length, status: it.status,
   pics: [...(it.image ? [it.image] : []), ...it.attachments], imageName: it.image || null,
   picInfo: Object.fromEntries(it.attachments.map(a => { const { context, ...f } = (it.pictures && it.pictures[a]) || {}; return [a, f]; })),   // not the stored context
   captions: Object.fromEntries([...(it.image && it.imageCaption ? [[it.image, it.imageCaption]] : []), ...it.attachments.filter(a => it.pictures && it.pictures[a] && it.pictures[a].caption).map(a => [a, it.pictures[a].caption])]),
@@ -307,7 +326,7 @@ export async function feedbackApi(req, res, url, { dir, server = {}, noDir = '' 
       const s = typeof server === 'function' ? server() : server;
       const it = saveFeedback(D, body, { ...s, client: String(req.socket.remoteAddress || '').replace(/^::ffff:/, ''), userAgent: str(req.headers['user-agent'], 300) });
       console.log(`Feedback saved: ${it.id}${it.note ? ' - ' + it.note.split('\n')[0].slice(0, 70) : ''}`);
-      return json(200, { ok: true, id: it.id, folder: D }), true;
+      return json(200, { ok: true, id: it.id, number: it.number, folder: D }), true;
     }
     if (p === '/api/feedback' && req.method === 'GET') {
       const items = listFeedback(D).map(brief);

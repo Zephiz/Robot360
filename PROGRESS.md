@@ -43,6 +43,7 @@ The results below describe specific checks. The team records migration acceptanc
 | Field check | Freshly recorded Lynx M20 Pro and X5 session | Keep the vendor controller and existing capture workflow. Check navigation timestamps, device IDs, disconnects, recording stop acknowledgements and retrieval on the bench. |
 | Field check | Large or long runs on operator hardware | Measure a full shift, low battery, cold disk, GPU frame drops, retention and power interruption with disposable data. Keep original media. |
 | Checked in isolation | Integrated Wizard, team feedback, guest access, restart and quit | Two test servers shared a folder. Phone links used loopback, the outside transport was simulated, and update used a disposable Git remote. |
+| Phase 0 retest | Numbered team feedback | Browser checks cover an older item on a phone layout and a new submission in Wizard. Temporary files cover replies, edits, deletion and duplicate numbers after offline submissions. Check matching references on both PCs after Drive sync. |
 | Field check | Camera recording, Drive propagation, real phone and outside delivery | Test the existing hardware kit, both synced computers and a trusted phone before field use. |
 | Outside this release | Autonomous dispatch | Operator-controlled movement only. |
 

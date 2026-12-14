@@ -111,6 +111,7 @@ async function advanced(file, args, run, env = {}) {
         ...process.env,
         R360_PROJECT: root,
         R360_HOME: home,
+        R360_FEEDBACK: join(root, 'feedback'),
         R360_OFFLINE: '1',
         R360_SHARE_TEST: '1',
         ...env,
@@ -473,6 +474,15 @@ try {
       await touch.waitForSelector('.fb-ov', { state: 'hidden' })
       // on a phone the open menu covers the Feedback bubble: its copy sits on top
       await touch.setViewportSize({ width: 390, height: 844 })
+      const legacy = { id: 'fb-20250101-000000-0001', created: '2025-01-01', note: 'Check the map.' }
+      await mkdir(join(root, 'feedback'), { recursive: true })
+      await writeFile(join(root, 'feedback', legacy.id + '.json'), JSON.stringify(legacy))
+      await touch.tap('#fbBtn')
+      await touch.tap('.fb-earlier')
+      assert.equal(await touch.locator('.fb-item .fb-number').innerText(), '#1')
+      await shot(touch, 'feedback-phone')
+      await touch.keyboard.press('Escape')
+      await touch.waitForSelector('.fb-ov', { state: 'hidden' })
       assert.ok(await feedbackOverMenu(touch, '#dispBtn', '.tl-disp'))
     } finally {
       await touch.close()
@@ -509,6 +519,19 @@ try {
     const opened = await firstSpot(page)
     assert.deepEqual({ ...opened, places: 0 }, { back: false, brand: true, same: true, fits: true, places: 0 })
     await shot(page, 'wizard-brand')
+    await page.click('#fbBtn')
+    await page.click('.fb-whole')
+    await page.fill('.fb-note', 'Please check the map labels.')
+    await page.click('.fb-send')
+    assert.equal(await page.locator('.fb-thanks').innerText(), 'Feedback #2 saved.')
+    await page.locator('.fb-foot .fb-link').click()
+    await page.locator('.fb-item .fb-number').first().waitFor()
+    assert.deepEqual(await page.locator('.fb-item .fb-number').allInnerTexts(), ['#2', '#1'])
+    await shot(page, 'feedback-number')
+    await page.locator('.fb-item .fb-number').first().click()
+    assert.equal(await page.locator('.fb-detail .fb-number').innerText(), '#2')
+    await page.click('.fb-foot .fb-prim')
+    await page.locator('.fb-ov').waitFor({ state: 'detached' })
     await page.getByText('Map a floor', { exact: true }).first().click()
     await page.getByRole('heading', { name: 'Which floor?' }).waitFor()
     const mapSteps = await page.locator('#nav button').allInnerTexts()

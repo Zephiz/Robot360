@@ -30,6 +30,8 @@ node app.mjs serve --open
 
 This selects the shared files directly. Edits and **Feedback → Team feedback** use that folder. Wait for Drive sync between computers. One person should edit a given visit or process a session at a time. If Drive is offline, reopen Wizard and choose **Try again** after sync. If the folder moved, use **Choose folder**, then **Quit** and reopen Robot360.cmd. The previous local copy stays available with `node app.mjs serve --local --open`. See [field setup, device requirements and sharing](docs/field.md).
 
+To assign a follow-up, use the number beside the status in **Team feedback**, such as **Feedback #12**. After Drive syncs, reopen the list on both PCs. If a number has a suffix, include it too.
+
 1. In **Site**, select an inspection time. The map, stop pictures and review count follow that visit. A missed stop can show a labelled image from another visit.
 2. Choose **Open 360**. Drag to look around and press Space to play. Hover over the path on the floor plan or the timeline to preview a moment without moving playback. **Display → Stops on floor plan** shows reached stops in blue and missed stops in red. Each visit opens with the numbers hidden. Jump to a reached stop in **Inspection** with either setting.
 

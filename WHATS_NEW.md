@@ -2,6 +2,7 @@
 
 ## 14 Dec 2026
 
+- **Team feedback** now shows a number on each submission, including older items. Use it to tell a teammate which issue to tackle.
 - **Check robot** and navigation-state logging (`navstate.jsonl`) now use the robot's inspection-protocol address (`protocolHost`) from `Tools\Robot360\robot.local.json` instead of the Linux SSH host, fixing `ECONNREFUSED` while connected to robot Wi-Fi (Feedback `0618`).
 - **Site → Share** now shows the QR code immediately. Use **Stop phone sharing** to end view-only Wi-Fi access to the site.
 - Route-cut transcoding during Process now passes `-fps_mode passthrough` to the 4K video and raw motion/body-band outputs so FFmpeg 7/8 does not resample 24 fps raw streams to 25 fps and trigger a frame-count mismatch (Feedback `68bf`).

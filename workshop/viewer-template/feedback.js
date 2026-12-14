@@ -959,7 +959,7 @@ function form(b, opt = {}) {
       const j = await r.json().catch(() => ({}));
       if (!r.ok || !j.ok) throw new Error(j.error || 'HTTP ' + r.status);
       if (extras.some(e => e.kid)) await dropKept(null);   // sent: the kept snips are on the item now
-      done(j.id);
+      done(j);
     } catch (e) {
       send.disabled = false; send.textContent = 'Send';
       msg.className = 'fb-msg err'; msg.textContent = `Not sent: ${e.message}. `;
@@ -969,10 +969,13 @@ function form(b, opt = {}) {
     }
   };
 }
-function done(id) {
+const feedbackNumber = it => '#' + (it.number || it.id.slice(-4)) + (it.numberSuffix ? '-' + it.numberSuffix : '');
+function done(it) {
   const card = ov && ov.querySelector('.fb-card'); if (!card) return;
   for (const b of card.querySelectorAll('.fb-head .fb-plus, .fb-head .fb-hide')) b.remove();   // nothing to snip or hide now (feedback 5fca)
-  card.querySelector('.fb-body').replaceChildren(mk('div', 'fb-thanks', 'Thank you, it is saved.'), mk('div', 'fb-dimtext', `We will look at it and answer here, under "Team feedback" (${id}).`));
+  card.querySelector('.fb-body').replaceChildren(mk('div', 'fb-thanks', `Feedback ${feedbackNumber(it)} saved.`), mk('div', 'fb-dimtext', 'Find this item and its reply in Team feedback.'), mk('div', 'fb-dimtext fb-did', it.id));
+  const list = card.querySelector('.fb-list');
+  if (!list.hidden) loadList(list);
   const foot = card.querySelector('.fb-foot'); foot.querySelector('.fb-send').remove(); const rt = foot.querySelector('.fb-b:not(.fb-link)'); if (rt) rt.remove();
   const ok = mk('button', 'fb-b fb-prim', 'Close'); ok.type = 'button'; ok.onclick = close; foot.append(ok); ok.focus();
 }
@@ -1043,6 +1046,12 @@ const picsOf = it => Array.isArray(it.pics)
   : [...(it.image ? [{ name: it.id + '.jpg', src: `${API}/${it.id}.jpg`, what: 'the marked part of the screen' }] : []),
     ...Array.from({ length: it.attachments || 0 }, (_, i) => ({ name: `${it.id}.a${i + 1}.jpg`, src: `${API}/${it.id}.a${i + 1}.jpg`, what: `added picture ${i + 1}` }))];
 const stPill = it => { const st = mk('span', 'fb-st st-' + it.status, it.status === 'open' ? 'waiting' : it.status.replace('-', ' ')); st.title = it.statusText || ''; return st; };
+function itemHeading(it) {
+  const top = mk('div', 'fb-itop'), ref = mk('b', 'fb-number', feedbackNumber(it));
+  ref.title = it.id;
+  top.append(ref, stPill(it));
+  return top;
+}
 function showList(list) {
   const items = list._items || []; list._open = null;
   list.replaceChildren();
@@ -1058,7 +1067,7 @@ function showList(list) {
       im.onclick = e => { e.stopPropagation(); lightbox(pics, 0); }; row.append(im);
     }
     const tx = mk('div', 'fb-itx');
-    const top = mk('div', 'fb-itop'); top.append(stPill(it), mk('span', 'fb-dimtext', `${when(it.created)}${it.name ? ' · ' + it.name : ''}${it.page ? ' · ' + it.page : ''}${it.edited ? ' · edited' : ''}`), mk('span', 'fb-grow'), mk('span', 'fb-openhint', 'Open ›'));
+    const top = itemHeading(it); top.append(mk('span', 'fb-dimtext', `${when(it.created)}${it.name ? ' · ' + it.name : ''}${it.page ? ' · ' + it.page : ''}${it.edited ? ' · edited' : ''}`), mk('span', 'fb-grow'), mk('span', 'fb-openhint', 'Open ›'));
     tx.append(top, mk('div', 'fb-inote fb-clamp', it.note));
     if (it.attachments) tx.append(mk('div', 'fb-dimtext', `+ ${it.attachments} more picture${it.attachments > 1 ? 's' : ''}`));
     if (it.answer && it.answer.earlier) tx.append(mk('div', 'fb-dimtext', 'Edited after the answer: waiting for a new one'));
@@ -1073,7 +1082,7 @@ function showItem(list, it) {
   list._scroll = list.scrollTop; list._open = it.id;
   const back = mk('button', 'fb-b fb-link fb-allsent', '‹ All sent'); back.type = 'button'; back.onclick = () => showList(list);
   const d = mk('div', 'fb-detail');
-  const top = mk('div', 'fb-itop'); top.append(stPill(it), mk('span', 'fb-dimtext', `${it.statusText ? it.statusText + ' · ' : ''}sent ${when(it.created)}${it.name ? ' by ' + it.name : ''}${it.edited ? ' · edited ' + when(it.edited) : ''}`));
+  const top = itemHeading(it); top.append(mk('span', 'fb-dimtext', `${it.statusText ? it.statusText + ' · ' : ''}sent ${when(it.created)}${it.name ? ' by ' + it.name : ''}${it.edited ? ' · edited ' + when(it.edited) : ''}`));
   d.append(top);
   if (it.page || it.where) d.append(mk('div', 'fb-dimtext', [it.page, it.where].filter(Boolean).join(' · ')));
   d.append(mk('div', 'fb-dnote', it.note || '(no note)'));
@@ -1184,7 +1193,7 @@ function editItem(list, it) {
     } catch (e) { save.disabled = false; save.textContent = 'Save'; say('Not saved: ' + e.message, true); }
   };
   foot.append(save, no);
-  d.append(mk('b', '', 'Edit what you sent'), ta, kinds, name, mk('div', 'fb-dimtext', 'Pictures: a caption under each, × takes one off, ↺ keeps it after all'), grid, more, msg, foot);
+  d.append(mk('b', '', 'Edit feedback ' + feedbackNumber(it)), ta, kinds, name, mk('div', 'fb-dimtext', 'Pictures: a caption under each, × takes one off, ↺ keeps it after all'), grid, more, msg, foot);
   list.replaceChildren(cancel, d); list.scrollTop = 0; paint(); setTimeout(() => ta.focus(), 30);
 }
 // a picture large, over everything; pics: [{ src, what }]
