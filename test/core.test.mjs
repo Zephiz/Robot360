@@ -1,4 +1,4 @@
-import { readBagPoses } from '../workshop/lib/bag.mjs'
+import { readBagPoses, queryRows } from '../workshop/lib/bag.mjs'
 import { DatabaseSync } from 'node:sqlite'
 import { nearby } from '../web/near.js'
 import { plan, stageRaw } from '../core/field.mjs'
@@ -329,6 +329,24 @@ test('onboard odometry is read in timestamp order and rejects bad frames and rot
   )
   assert.ok(Math.abs(result.samples[0].yaw - 90) < 0.001)
   assert.equal(result.bad, 2)
+  // Node 22.5-22.12 StatementSync lacks .iterate(); queryRows must fall back to .all()
+  assert.deepEqual([...queryRows({ all: (id) => [{ id }] }, 7)], [{ id: 7 }])
+  assert.deepEqual(
+    [
+      ...queryRows(
+        {
+          *iterate(id) {
+            yield { id }
+          },
+          all() {
+            throw new Error('should prefer iterate when available')
+          },
+        },
+        9,
+      ),
+    ],
+    [{ id: 9 }],
+  )
 })
 
 // checkWorkspace itself: test/independence.test.mjs

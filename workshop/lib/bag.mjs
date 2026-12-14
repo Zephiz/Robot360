@@ -56,6 +56,9 @@ function readInChild(file) {
   return JSON.parse(r.stdout);
 }
 
+// StatementSync.iterate() was added in Node 22.13; Node 22.5-22.12 only has .all().
+export const queryRows = (stmt, ...params) => typeof stmt.iterate === 'function' ? stmt.iterate(...params) : stmt.all(...params);
+
 // { files, samples: [{ t, x, y, z, yaw (deg), loc: undefined }], nav: [], headers, footers, bad, source, planner }
 export async function readBagPoses(file) {
   const sqlite = await loadSqlite();
@@ -64,7 +67,7 @@ export async function readBagPoses(file) {
   const db = new sqlite.DatabaseSync(file, { readOnly: true });
   try {
     const topic = name => db.prepare('SELECT id FROM topics WHERE name = ?').get(name)?.id;
-    const rows = id => id === undefined ? [] : db.prepare('SELECT data FROM messages WHERE topic_id = ? ORDER BY timestamp').iterate(id);
+    const rows = id => id === undefined ? [] : queryRows(db.prepare('SELECT data FROM messages WHERE topic_id = ? ORDER BY timestamp'), id);
     const samples = []; let bad = 0, source = '/ODOM';
     for (const r of rows(topic('/ODOM'))) {
       try { const d = new Cdr(Buffer.from(r.data)), h = d.header(); d.str();
