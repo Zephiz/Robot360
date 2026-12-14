@@ -2,6 +2,7 @@
 
 ## 14 Dec 2026
 
+- Numbered stops show on the floor plan in 360 and Cloud again, reached in blue and missed in red. The Stops on floor plan switch in Display is gone.
 - **360 → Share → Share on Wi-Fi or outside** shows the QR code immediately. Switch to **Outside this network** in the same panel, just like Site.
 - **Map a floor** adds Connect, Start mapping and Stop mapping. The Wizard waits for the robot to report Building map and checks the new map before collection. Manual SSH remains available.
 - **Phone or tablet** has a clearer address field and a **Copy link** button beneath the QR code.
@@ -39,7 +40,6 @@
 - The Feedback icon stays centred when you tap it on a phone or tablet.
 - Floor plan and timeline hover pictures work again when sync creates a second thumbnail folder. A missing picture can come from the video, and a failed preview no longer switches off the others.
 - The 4K and 4K still badges now use the same subtle styling as Feedback.
-- In 360 and Cloud, turn on Stops on floor plan in Display to see numbered stops. They start hidden each time you open a visit. Inspection still lets you jump to a stop.
 - In 360 and Cloud on phones and tablets, Feedback floats above the right end of the timeline, leaving more room for navigation.
 - Saving a new note makes its outline visible even if you previously hid notes. Turn off Show on view in Notes to hide them again.
 - The video quality stays at the top. Switching between 360 and Cloud keeps the timeline in place. Opening the clock details leaves the navigation buttons where they are.
