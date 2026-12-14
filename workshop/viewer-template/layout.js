@@ -1,15 +1,12 @@
 // layout.js - the viewer's screen layout (loaded last): the 360 view gets nearly the whole screen. One layout system
-// for every page (project notes, ), five regions, each with one job:
-//  - top left, the Robot360 bar (nav.js): ‹ Back · Wizard · Site · 360 · Compare · Report · Feedback, as buttons
-//  - under it, what you are looking at: the run box (the run, the clock time; its details open on a click), and in
-//    the site viewer the run bar (the floor, a chip per run, Inspection) beside it
-//  - left icon rail, under those: how you look (360 | Cloud, then that mode's view buttons), the notes list, Share,
-//    Display. The same number of buttons in 360 and Cloud.
-//  - bottom right, the tools you use on the picture: Note, Measure, then zoom + and −. Measure is the button right
-//    above zoom in both 360 and Cloud.
-//  - bottom, the player: play, time and picture quality, timeline with its seek preview, speed, sound, full screen,
-//    help, hide controls. On a phone full screen and help go to the end of the rail.
-//  - Tab (or the ▾ at the end of the bar) hides all of it except a thin timeline
+// for every page, five regions, each with one job:
+//  - top left, the single Robot360 bar (nav.js): ‹ Back · Wizard · Site · 360 · Compare · Report · Feedback
+//  - left icon rail, pinned directly under the single top bar: 360 | Cloud, view buttons, Notes (with Inspect tab in
+//    site mode), Share, Display. Never pushed down by run chips or info details.
+//  - bottom right, the tools you use on the picture: Note, Measure, then zoom + and −.
+//  - bottom, the player: play, time, date/run picker (in site mode), timeline with seek preview, speed, sound,
+//    run info (ⓘ floating popover), full screen, help, hide controls. On a phone info/full/help move to the rail.
+//  - Tab (or ▾ at the end of the bar) hides all of it except a thin timeline.
 // Buttons whose text other scripts change (notes count, "Finish", point cloud / 360 view) stay where they were,
 // hidden, and the rail buttons stand in for them: a click is passed on, and their "on" state and text are mirrored.
 (() => {
@@ -30,6 +27,7 @@ const ICON = {
   share: '<circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="M8.2 10.8l7.6-4.4M8.2 13.2l7.6 4.4"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
   full: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>',
   help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7M12 17h.01"/>',
   plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>',
   ruler: '<path d="M3 17L17 3l4 4L7 21z"/><path d="M7 13l2 2M10 10l2 2M13 7l2 2"/>',
@@ -119,21 +117,19 @@ if (C && TL && TL.menuButton) {
 const gNotes = group();
 const noteP = proxy($('addNote'), 'note', 'Note', 'Add a note: click around the object on the view (N)', o => /Finish/.test(o.textContent) ? { label: 'Finish' } : { label: 'Note' });
 noteP.classList.add('ly-360only'); noteP.id = 'lyNote';
-const listP = proxy($('notesBtn'), 'list', 'Notes', 'Show / hide the notes list (L)', o => { const m = /\((\d+)\)/.exec(o.textContent); return { label: m ? `Notes ${m[1]}` : 'Notes' }; });
+const listP = proxy($('notesBtn'), 'list', 'Notes', 'Show / hide notes & inspection (L)', o => { const m = /\((\d+)\)/.exec(o.textContent); return { label: m ? `Notes ${m[1]}` : 'Notes' }; });
+listP.id = 'lyNotesBtn';
 gNotes.append(listP);
 const gOut = group();
 for (const [id, icon, label] of [['shareBtn', 'share', 'Share'], ['dispBtn', 'sun', 'Display']]) { const b = $(id); if (b) { dress(b, icon, label); gOut.append(b.parentElement); } }
-// full screen and help: in the player (where video players have them); on a phone at the end of the rail (homeBar)
+// run info, full screen and help: in the player on desktop; on a phone at the end of the rail (homeBar)
+const infoBtn = dress(mk('button'), 'info', 'Info', 'Run info: frame, route time, robot position, view');
+infoBtn.id = 'infoBtn'; infoBtn.type = 'button'; infoBtn.setAttribute('aria-expanded', 'false');
 if ($('fsBtn')) dress($('fsBtn'), 'full', 'Full');
 dress($('helpBtn'), 'help', 'Help', 'Help and keys (H)');
-// The Robot360 bar (nav.js, the same navigation on every page): top left, "‹ Back · Wizard · Site · 360 ·
-// Compare · Report", with the run box and Feedback after it. On a phone it is the rail's first group, folded into
-// ‹ Back and one Pages menu. Its links carry this moment and direction, so Back on the next page returns here; the
-// moment also goes into this page's own address before leaving, so the browser's Back returns to it too.
-// In a run's own viewer the site's places go through this viewer's /site (serve.mjs: finds or starts the site
-// viewer); inside the site viewer (/run/<id>/) the run bar (site-viewer/run-panel.js) fills them in.
+// The Robot360 bar (nav.js, the same navigation on every page): single row top left, "‹ Back · Wizard · Site · 360 ·
+// Compare · Report · Feedback". On a phone it is the rail's first group, folded into ‹ Back and one Pages menu.
 const topL = mk('div', 'ly-topl'); topL.id = 'lyTopL'; document.body.append(topL);
-const ctx = mk('div', 'ly-ctx'); ctx.id = 'lyCtx'; topL.append(ctx);   // under the bar: the run box (and the site's run bar)
 const inSite = /^\/run\//.test(location.pathname);
 const viewHere = () => { const h = window.__tools ? window.__tools.viewHash() : ''; return { h, url: location.origin + location.pathname + location.search + (h ? '#' + h : '') }; };
 const gNav = mk('div', 'ly-grp ly-phoneonly ly-navgrp'); rail.prepend(gNav);
@@ -171,50 +167,31 @@ strip.append(noteP);
 if ($('measureBtn')) strip.append(dress($('measureBtn'), 'ruler', 'Measure', 'Measure between two points on the 360 view or the cloud (D)'));
 const zSep = mk('div', 'ly-ssep'); strip.append(zSep, zIn, zOut);
 
-// ---------------- bottom: slim bar, run / moment pill ----------------
-$('barFold').before($('speedWrap'), $('mute'));
-function homeBar() {   // full screen and help: the player's right end; on a phone the end of the rail
+// ---------------- bottom: slim bar & floating info popover ----------------
+$('barFold').before($('speedWrap'), $('mute'), infoBtn);
+function homeBar() {   // info, full screen and help: the player's right end; on a phone the end of the rail
   const ph = document.body.classList.contains('phone');
-  for (const id of ['fsBtn', 'helpBtn']) { const b = $(id); if (!b) continue;
+  for (const id of ['infoBtn', 'fsBtn', 'helpBtn']) { const b = $(id); if (!b) continue;
     if (ph && b.parentElement !== gOut) gOut.append(b);
     if (!ph && b.parentElement !== $('barTop')) $('barFold').before(b);
   }
 }
 $('barBtns').classList.add('ly-hidden');
-// the run box sits top left, in the row with "‹ Site" and Feedback (its details pushed the notes list off
-// the bottom), so the rail has the whole left edge down to the bar. On a phone mobile.css places it (body child).
-const pill = mk('div', 'panel ly-pill'); pill.id = 'lyPill'; document.body.append(pill);
-const homePill = () => {
-  if (document.body.classList.contains('phone')) { if (pill.parentElement !== document.body) document.body.append(pill); return; }
-  if (pill.parentElement !== ctx) ctx.prepend(pill);
-};
-// the site viewer's run bar (run-panel.js, added after this script): in the row under the bar, before the run box; on a
-// phone it stays a row of its own along the top (mobile.css)
-const homeRp = () => {
-  const rb = $('rpBar'); if (!rb) return;
-  const ph = document.body.classList.contains('phone');
-  if (ph && rb.parentElement !== document.body) document.body.append(rb);
-  if (!ph && rb.parentElement !== ctx) ctx.prepend(rb);
-  document.body.classList.toggle('ly-site', true);
-};
-const homeAll = () => { homeNav(); homePill(); homeRp(); homeBar(); placeRail(); };
+if (inSite) document.body.classList.add('ly-site');
+const homeAll = () => { homeNav(); homeBar(); placeRail(); placeHud(); };
 new MutationObserver(homeAll).observe(document.body, { attributes: true, attributeFilter: ['class'] });
-const watchRp = new MutationObserver(() => { if ($('rpBar')) { watchRp.disconnect(); homeAll(); } }); watchRp.observe(document.body, { childList: true });
-// the rail starts under the top-left rows and reaches down to the player; it scrolls if it must
+// the rail starts directly under the single top-left navigation bar and reaches down to the player
 function placeRail() {
   if (document.body.classList.contains('phone')) { rail.style.top = ''; return; }
-  // The clock expands beside the visit chips. Only the chips determine where the rail starts.
-  const row = $('rpBar');
-  const bottom = row?.getBoundingClientRect().bottom || topL.getBoundingClientRect().bottom;
-  document.documentElement.style.setProperty('--railTop', Math.round(bottom + 8) + 'px');
+  const bottom = topL.getBoundingClientRect().bottom;
+  document.documentElement.style.setProperty('--railTop', Math.round((bottom || 10) + 8) + 'px');
 }
 new ResizeObserver(([entry]) => {
   document.documentElement.style.setProperty('--camH', Math.ceil(entry.target.getBoundingClientRect().height) + 'px');
 }).observe($('camPanel'));
-new ResizeObserver(placeRail).observe(topL); addEventListener('resize', placeRail); homeAll();
+new ResizeObserver(placeRail).observe(topL); addEventListener('resize', () => { placeRail(); placeHud(); });
 // bars that come and go at the top centre (measuring, drawing a note, the cloud's info, BIM): centred in the free
-// space between the top-left rows and the floor plan, or under the rows when they don't fit there, so they never
-// cover the Robot360 bar, Feedback or the run box (UI_SYSTEM.md rule 2)
+// space between the top-left bar and the floor plan, or under the bar when they don't fit there
 function fitTop() {
   const ph = document.body.classList.contains('phone'), tl = topL.getBoundingClientRect(), mp = $('mapPanel'), pr = mp && !mp.classList.contains('hidden') && mp.getClientRects().length ? mp.getBoundingClientRect() : null;
   const L = tl.width ? tl.right + 10 : 10, R = (pr ? pr.left : innerWidth) - 10;
@@ -238,50 +215,53 @@ new MutationObserver(muts => { if (muts.some(m => m.target.id === 'msBar' || m.t
   .observe(document.body, { attributes: true, attributeFilter: ['class', 'hidden'], subtree: true });
 for (const id of ['msBar', 'noteBanner', 'cloudBar']) if ($(id)) fitRo.observe($(id));
 addEventListener('resize', fitTop);
-const prev = mk('button', 'ly-arrow', '‹'), next = mk('button', 'ly-arrow', '›'), pt = mk('div', 'ly-pt'), pt1 = mk('div', 'ly-pt1'), pt2 = mk('div', 'ly-pt2');
-prev.type = next.type = 'button'; pt.append(pt1, pt2); pill.append(prev, pt, next);
 const runPanel = () => window.__runPanel && window.__runPanel.site && window.__runPanel.run ? window.__runPanel : null;
 function floorRuns() { const P = runPanel(); return P ? P.site.runs.filter(r => r.floor === P.run.floor) : []; }
 function step(d) { const P = runPanel(), list = floorRuns(), i = P ? list.findIndex(r => r.id === P.run.id) : -1, r = list[i + d]; if (r) P.goRun(r); }
-prev.onclick = () => step(-1); next.onclick = () => step(1);
-const clock = iso => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }); };
-let lastPill = '';
-function paintPill() {
-  const P = runPanel(), list = floorRuns(), i = P ? list.findIndex(r => r.id === P.run.id) : -1, t = st.frame / FPS;
-  let when = '';
-  if (P && P.run.start) { const d = new Date(new Date(P.run.start).getTime() + t * 1000); when = isNaN(d) ? '' : d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' }); }
-  const l1 = P ? `${P.run.label}${P.site.floors ? ' · ' + (P.site.floors.find(f => f.id === P.run.floor) || {}).name : ''}` : T.title;
-  // the player shows the video time: here only the clock time of this moment and which run of the floor it is
-  const inRow = $('rpBar') && $('rpBar').parentElement === ctx;   // the run bar beside it already names the floor and the run
-  const l2 = [when, list.length > 1 && !inRow ? `run ${i + 1} of ${list.length} here` : ''].filter(Boolean).join(' · ');
-  const key = l1 + l2 + i + inRow; if (key === lastPill) return; lastPill = key;
-  pt1.classList.toggle('ly-hidden', !!inRow);
-  pt1.textContent = l1; pt2.textContent = l2; pt2.classList.toggle('ly-hidden', !l2);
-  prev.disabled = !(i > 0); next.disabled = !(i >= 0 && i < list.length - 1);
-  prev.title = i > 0 ? `Previous run here: ${list[i - 1].label} (PageUp)` : 'No earlier run on this floor';
-  next.title = i >= 0 && i < list.length - 1 ? `Next run here: ${list[i + 1].label} (PageDown)` : 'No later run on this floor';
-  pill.classList.toggle('one', list.length < 2);
-}
-const prevMap = V.hooks.afterMap; V.hooks.afterMap = ctx => { if (prevMap) prevMap(ctx); paintPill(); };
-setInterval(paintPill, 1000); paintPill();
 
-// ---------------- the plan and the info panel ----------------
-// One info box (the run name was shown twice): the pill top left says the run and the moment; its
-// details (video time and frame, route time and keyframe, robot position and heading, view, room) open inside the
-// same pill, under the name. They are for us, not reviewer: closed until a click on the pill or the ☀ menu opens them
-// (remembered).
+// ---------------- floating run-info popover (#hud anchored above #infoBtn) ----------------
 const hud = $('hud'), hudOn = localStorage.getItem('robot360.hud') === '1';
-hud.classList.remove('compact', 'panel'); hud.classList.add('ly-hud'); pt.append(hud);
+hud.classList.remove('compact'); hud.classList.add('panel', 'ly-hud', 'ly-info-pop');
+if (hud.parentElement !== document.body) document.body.append(hud);
 hud.classList.toggle('hidden', !hudOn);
-const paintDetails = () => { const on = !hud.classList.contains('hidden'); pill.classList.toggle('open', on); pt.title = on ? 'Hide the details' : 'Show the details: video frame, route time, robot position, view'; };
-pt.onclick = ev => { if (ev.target.closest('button, a')) return; hud.classList.toggle('hidden'); if (V.hooks.resize) V.hooks.resize(); };
-new MutationObserver(paintDetails).observe(hud, { attributes: true, attributeFilter: ['class'] }); paintDetails();
-let lastPillH = -1;   // the notes list starts under the top-left row, so it follows the run box opening and closing
-new ResizeObserver(() => { const h = pill.offsetHeight; document.documentElement.style.setProperty('--pillH', h + 'px'); if (h !== lastPillH) { lastPillH = h; if (V.hooks.resize) V.hooks.resize(); } }).observe(pill);
-new MutationObserver(() => { try { localStorage.setItem('robot360.hud', $('hud').classList.contains('hidden') ? '0' : '1'); } catch { } }).observe($('hud'), { attributes: true, attributeFilter: ['class'] });
+function placeHud() {
+  if (hud.classList.contains('hidden')) return;
+  if (document.body.classList.contains('phone')) { hud.style.left = ''; hud.style.right = ''; return; }
+  const br = infoBtn.getClientRects().length ? infoBtn.getBoundingClientRect() : null;
+  if (!br) { hud.style.right = '12px'; hud.style.left = ''; return; }
+  const right = Math.max(12, Math.round(innerWidth - br.right));
+  hud.style.left = ''; hud.style.right = right + 'px';
+}
+function toggleHud(on) {
+  const show = on === undefined ? hud.classList.contains('hidden') : !!on;
+  hud.classList.toggle('hidden', !show);
+  if (show) placeHud();
+  if (V.hooks.resize) V.hooks.resize();
+}
+const paintHudState = () => {
+  const on = !hud.classList.contains('hidden');
+  infoBtn.classList.toggle('on', on);
+  infoBtn.setAttribute('aria-expanded', String(on));
+  infoBtn.title = on ? 'Hide run info' : 'Run info: frame, route time, robot position, view';
+  if (on) placeHud();
+  try { localStorage.setItem('robot360.hud', on ? '1' : '0'); } catch { }
+};
+infoBtn.onclick = ev => { ev.stopPropagation(); toggleHud(); infoBtn.blur(); };
+document.addEventListener('pointerdown', ev => {
+  if (hud.classList.contains('hidden')) return;
+  if (hud.contains(ev.target) || infoBtn.contains(ev.target) || ev.target.closest('.tl-disp, .fb-ov, #fbBtn, #fbBtnBox')) return;
+  toggleHud(false);
+});
+const prevHudKey = V.hooks.keydown;
+V.hooks.keydown = ev => {
+  if (ev.key === 'Escape' && !hud.classList.contains('hidden')) { toggleHud(false); return true; }
+  return prevHudKey ? prevHudKey(ev) : false;
+};
+new MutationObserver(paintHudState).observe(hud, { attributes: true, attributeFilter: ['class'] });
+homeAll(); paintHudState();
 $('mapHint').textContent = '';
 document.body.classList.add('ly');
 V.sizeMap(); V.drawMap(); if (V.hooks.resize) V.hooks.resize();
 dispatchEvent(new Event('resize'));
-window.__layout = { rail, strip, pill, paintPill, step, nav: NAV };
+window.__layout = { rail, strip, infoBtn, toggleHud, step, nav: NAV, placeRail };
 })();

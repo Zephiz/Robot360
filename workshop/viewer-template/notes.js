@@ -874,18 +874,62 @@ function jumpTo(n, withCard) {
   if (withCard) openCard(n); else { render(); placeCard(); refreshList(); V.drawMap(); V.drawTimeline(); }
 }
 
-// ---------------- notes list ----------------
+// ---------------- notes & inspection drawer ----------------
+const SS_TAB = 'robot360.drawerTab';
+let inspectHost = null, activeTab = 'notes';
 const panel = mk('div', 'panel hidden'); panel.id = 'notesPanel';
-panel.innerHTML = `<div class="hdr"><span>Notes <span class="hint" id="npCount"></span></span><button class="np-x" id="npClose" title="Hide (L)">×</button></div>
+panel.innerHTML = `<div class="hdr"><span id="npHeadTitle">Notes <span class="hint" id="npCount"></span></span><div class="seg np-tabs hidden" id="npTabs" role="tablist"><button type="button" id="npTabNotes" data-tab="notes" class="on" role="tab" aria-selected="true">Notes <span class="np-tcnt" id="npTabNotesCnt"></span></button><button type="button" id="npTabInspect" data-tab="inspect" role="tab" aria-selected="false">Inspect <span class="np-tbadge" id="npTabInsBadge"></span></button></div><button class="np-x" id="npClose" title="Hide (L)">×</button></div>
+<div class="np-pane" id="npPaneNotes">
 <div class="np-row"><input id="npSearch" type="text" placeholder="Search notes"></div>
 <div class="np-row np-filters" id="npFilters"></div>
 <div class="np-row np-sel"><select id="npCat" title="Category"></select><select id="npSev" title="Severity"></select><select id="npRoom" title="Room"></select><select id="npSort" title="Order"></select></div>
 <div id="npList"></div>
 <div class="np-foot"><label class="np-chk"><input type="checkbox" id="npShow"> Show on view</label><button id="npPrint" title="Printable report of the notes listed (with the filters above): print or save as PDF">Print</button><button id="npCsv" title="Download all notes as a spreadsheet (CSV)">CSV</button></div>
-<div class="np-store" id="npStore"></div>`;
+<div class="np-store" id="npStore"></div>
+</div>
+<div class="np-pane hidden" id="npPaneInspect"></div>`;
 document.body.insertBefore(panel, cardEl);
 panel.addEventListener('keydown', ev => ev.stopPropagation());
-const npList = $('npList');
+const npList = $('npList'), npPaneNotes = $('npPaneNotes'), npPaneInspect = $('npPaneInspect');
+function setDrawerTab(tab, remember = true) {
+  activeTab = inspectHost && tab === 'inspect' ? 'inspect' : 'notes';
+  npPaneNotes.classList.toggle('hidden', activeTab !== 'notes');
+  npPaneInspect.classList.toggle('hidden', activeTab !== 'inspect');
+  const bn = $('npTabNotes'), bi = $('npTabInspect');
+  if (bn) { bn.classList.toggle('on', activeTab === 'notes'); bn.setAttribute('aria-selected', String(activeTab === 'notes')); }
+  if (bi) { bi.classList.toggle('on', activeTab === 'inspect'); bi.setAttribute('aria-selected', String(activeTab === 'inspect')); }
+  const open = !panel.classList.contains('hidden');
+  document.body.classList.toggle('inspecting', open && activeTab === 'inspect');
+  if (remember && inspectHost) { try { sessionStorage.setItem(SS_TAB, activeTab); } catch { } }
+  if (open) {
+    if (activeTab === 'inspect') { if (inspectHost && inspectHost.onOpen) inspectHost.onOpen(); }
+    else refreshList();
+  }
+}
+function attachInspect(el, opts = {}) {
+  inspectHost = { count: 0, ...opts };
+  npPaneInspect.innerHTML = '';
+  npPaneInspect.append(el);
+  panel.classList.add('np-unified');
+  $('npHeadTitle').classList.add('hidden');
+  $('npTabs').classList.remove('hidden');
+  $('npTabNotes').onclick = () => setDrawerTab('notes', true);
+  $('npTabInspect').onclick = () => setDrawerTab('inspect', true);
+  setDrawerTab(activeTab, false);
+  refreshList();
+}
+function setInspectBadge(count) {
+  const n = Math.max(0, Number(count) || 0);
+  if (inspectHost) inspectHost.count = n;
+  const b = $('npTabInsBadge'); if (b) b.textContent = n ? String(n) : '';
+  const rb = $('lyNotesBtn');
+  if (rb) {
+    let dot = rb.querySelector('.ly-badge');
+    if (!dot) { dot = mk('span', 'ly-badge'); rb.append(dot); }
+    dot.textContent = n ? String(n) : '';
+    dot.title = n ? `${n} unchecked issue${n === 1 ? '' : 's'} in this run` : '';
+  }
+}
 $('npClose').onclick = () => toggleList(false);
 $('npSearch').oninput = e => { filter.q = e.target.value.trim(); refreshList(); };
 $('npShow').checked = showOnView;
@@ -922,10 +966,10 @@ function listedItems() {   // the list with its filters, in its order (also what
 }
 const chips = ['', ...STATUSES].map(s => { const b = mk('button', 'np-chip'); b.type = 'button'; b.onclick = () => { filter.status = s; refreshList(); }; $('npFilters').append(b); return { s, b }; });
 function placeList() {
-  // under the top-left row (layout.js: "‹ Site", the run box and its details, Feedback), else under the info box
-  const tl = $('lyTopL'), hud = $('hud'), cam = $('camPanel');
-  const above = tl && tl.childElementCount && tl.getClientRects().length ? tl : hud.closest('.ly-pill') ? null : hud;
-  const top = Math.max(10, above ? above.getBoundingClientRect().bottom + 10 : 10);
+  // under the single top-left navigation row
+  const tl = $('lyTopL'), cam = $('camPanel');
+  const above = tl && tl.childElementCount && tl.getClientRects().length ? tl : null;
+  const top = Math.max(10, above ? above.getBoundingClientRect().bottom + 8 : 10);
   panel.style.top = top + 'px';
   if (document.body.classList.contains('ly') && !document.body.classList.contains('phone')) {   // the list takes the left side down to the bar; the robot camera moves beside it
     panel.style.bottom = V.barH() + 'px'; cam.style.left = Math.round(panel.getBoundingClientRect().right + 10) + 'px'; return;
@@ -936,11 +980,27 @@ function placeList() {
   if (innerHeight - top - bottom < 200) bottom = V.barH();   // not enough room: cover the front-camera panel
   panel.style.bottom = bottom + 'px';
 }
-function toggleList(on) {
-  on = on === undefined ? panel.classList.contains('hidden') : on;
+function toggleList(on, tab) {
+  const wasOpen = !panel.classList.contains('hidden');
+  if (tab && on === undefined) {
+    on = !(wasOpen && activeTab === tab);
+  } else {
+    on = on === undefined ? !wasOpen : !!on;
+  }
   panel.classList.toggle('hidden', !on); listBtn.classList.toggle('on', on);
-  if (!on) $('camPanel').style.left = '';   // back to its place under the rail
-  if (on) { placeList(); refreshList(); }
+  if (!on) {
+    $('camPanel').style.left = '';   // back to its place under the rail
+    document.body.classList.remove('inspecting');
+    if (inspectHost && inspectHost.onClose) inspectHost.onClose();
+  } else {
+    let pick = tab;
+    if (!pick && inspectHost) {
+      let saved = ''; try { saved = sessionStorage.getItem(SS_TAB) || ''; } catch { }
+      pick = saved === 'notes' || saved === 'inspect' ? saved : (inspectHost.count > 0 ? 'inspect' : 'notes');
+    }
+    placeList();
+    setDrawerTab(pick || 'notes', !!tab);
+  }
   if (card) placeCard();
 }
 new MutationObserver(() => { if (!panel.classList.contains('hidden')) placeList(); }).observe($('camPanel'), { attributes: true, attributeFilter: ['class'] });
@@ -973,6 +1033,7 @@ function itemEl(n) {
 function refreshList() {
   const cnt = doc.items.length;
   listBtn.textContent = cnt ? `Notes (${cnt})` : 'Notes';
+  const tcnt = $('npTabNotesCnt'); if (tcnt) tcnt.textContent = cnt ? String(cnt) : '';
   if (panel.classList.contains('hidden')) return;
   const open = doc.items.filter(n => n.status !== 'Closed').length;
   $('npCount').textContent = cnt ? `· ${cnt}, ${open} not closed` : '';
@@ -984,8 +1045,9 @@ function refreshList() {
   for (const n of items) npList.append(itemEl(n));
   const sel = npList.querySelector('.sel'); if (sel) sel.scrollIntoView({ block: 'nearest' });
   const stEl = $('npStore');
+  const inSite = /^\/run\//.test(location.pathname) || !!(window.__runPanel && window.__runPanel.site);
   stEl.className = 'np-store' + (storage === 'browser' ? ' warn' : '');
-  stEl.textContent = storage === 'file' ? 'Saved on this computer: viewer\\data\\annotations.json'
+  stEl.textContent = storage === 'file' ? (inSite ? 'Saved to site issues (shared across runs on this floor)' : 'Saved on this computer: viewer\\data\\annotations.json')
     : storage === 'browser' ? '⚠ Saved in this browser only. Close the viewer\'s black window and open "Open 360 Viewer.cmd" again to save notes to the notes file.' : 'Loading…';
 }
 
@@ -1243,7 +1305,7 @@ window.__notes = { get doc() { return doc; }, get wallGrid() { return wallGrid; 
   // the lidar cloud (Float32Array x, y, z in metres, map frame) once loaded, for measure.js
   get cloud() { return cloud; },
   // lidar points within r of p (measure.js: is there really a surface there?)
-  pointsNear(p, r) { if (!cloud) return 0; let n = 0; const r2 = r * r; for (let k = 0; k < cloud.length; k += 3) { const dx = cloud[k] - p[0], dy = cloud[k + 1] - p[1], dz = cloud[k + 2] - p[2]; if (dx * dx + dy * dy + dz * dz < r2) n++; } return n; }, startDrawing, finishDrawing, addVertex, jumpTo, openCard, commitCard, toggleList, exportCsv, render, flush,
+  pointsNear(p, r) { if (!cloud) return 0; let n = 0; const r2 = r * r; for (let k = 0; k < cloud.length; k += 3) { const dx = cloud[k] - p[0], dy = cloud[k + 1] - p[1], dz = cloud[k + 2] - p[2]; if (dx * dx + dy * dy + dz * dz < r2) n++; } return n; }, startDrawing, finishDrawing, addVertex, jumpTo, openCard, commitCard, toggleList, attachInspect, setDrawerTab, setInspectBadge, get activeTab() { return activeTab; }, get drawerOpen() { return !panel.classList.contains('hidden'); }, exportCsv, render, flush,
   project(p, i = st.frame) { const P = viewParams(), cam = camAt(i), v = c2v(P, w2c(cam, p[0] - cam.x, p[1] - cam.y, p[2] - cam.z)); return v[2] > ZN ? v2s(P, v) : null; },
   screenToDir(x, y) { return cToDir(s2c(viewParams(), x, y)); } };
 load();

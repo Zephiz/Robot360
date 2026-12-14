@@ -41,9 +41,8 @@ const setVar = (n, v) => { if (root.style.getPropertyValue(n) !== v) root.style.
 function measure() {
   setVar('--railH', px(rail && kind === 'phone-p' ? rail.offsetHeight : 0));
   setVar('--planW', px(plan && !plan.classList.contains('hidden') ? plan.offsetWidth : 0));
-  const rb = $('rpBar'), row = rb && kind && rb.getClientRects().length ? rb.offsetHeight + 6 : 0;
-  // Keep the portrait badge slot even in Cloud so the map and clock stay put.
-  setVar('--topH', px(row + (kind === 'phone-p' ? 26 : 0)));
+  // Keep the portrait badge slot even in Cloud so the map stays put.
+  setVar('--topH', px(kind === 'phone-p' ? 26 : 0));
   // the play bar moved (portrait: above the rail): tell everything that sits on it
   const h = Math.round(innerHeight - bar.getBoundingClientRect().top + 10);
   if (root.style.getPropertyValue('--barH') !== h + 'px') { setVar('--barH', h + 'px'); if (V.hooks.resize) V.hooks.resize(); }
@@ -51,9 +50,6 @@ function measure() {
 const ro = new ResizeObserver(() => measure());
 for (const el of [rail, plan, bar]) if (el) ro.observe(el);
 new MutationObserver(() => measure()).observe(plan, { attributes: true, attributeFilter: ['class'] });
-// the site viewer's run bar (run-panel.js) is added after this script
-const watchRp = new MutationObserver(() => { const rb = $('rpBar'); if (rb) { ro.observe(rb); watchRp.disconnect(); measure(); } });
-watchRp.observe(body, { childList: true });
 
 function relayout() {
   V.sizeMap(); V.drawMap();

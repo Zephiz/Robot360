@@ -399,14 +399,15 @@ try {
     await page.click('#shareBack')
     await visible('text=Save picture of the view')
     await page.click('#shareBtn')
-    // Feedback a461: with the run details open in Cloud mode, the rail's 360 button still takes the click.
+    // Feedback a461: with the floating run info popover open in Cloud mode, the rail's 360 button still takes the click.
     if (await page.locator('#hud').evaluate((e) => e.classList.contains('hidden')))
-      await page.click('.ly-pt')
+      await page.click('#infoBtn')
     await page.click('#lySwCloud')
     await page.waitForFunction(() => document.body.classList.contains('cloud-on'))
     await page.click('#lySw360', { timeout: 3000 })
     await page.waitForFunction(() => !document.body.classList.contains('cloud-on'))
-    await page.click('.ly-pt')
+    if (!(await page.locator('#hud').evaluate((e) => e.classList.contains('hidden'))))
+      await page.click('#infoBtn')
     // Feedback a932: an issue picture missing from the site falls back to the run's own copy, else says so.
     const siteDir = join(root, 'sites/training'),
       issuesFile = join(siteDir, 'issues.json'),
@@ -480,17 +481,77 @@ try {
     })
     assert.ok(stopPixel[2] > 200 && stopPixel[0] < 140, 'reached stop drawn in blue: ' + stopPixel)
     await page.click('#dispBtn')
+    // Single top row: no top-left run bar (#rpBar) or pill (#lyPill); unified Notes | Inspect drawer & bottom date picker
+    assert.equal(await page.locator('#rpBar').count(), 0)
+    assert.equal(await page.locator('#lyPill').count(), 0)
     assert.equal(await page.locator('#rpStops').isVisible(), false)
-    await page.click('#rpInsBtn')
+    // Open unified drawer directly on Inspect tab (I) and jump to stop 1
+    await page.keyboard.press('i')
+    await visible('#notesPanel')
+    await visible('#rpStops')
     await page.selectOption('#rpStops', '1')
     await page.waitForFunction((frame) => window.__viewer.st.frame === frame, run.stops[0].frame)
-    await page.click('#rpInsBtn')
+    // Switch to Notes tab inside the same drawer and check site storage message
+    await page.click('#npTabNotes')
+    await visible('#npShow')
+    assert.match(await page.locator('#npStore').innerText(), /site issues/i)
+    await page.click('#npClose')
+    await page.waitForFunction(() => document.querySelector('#notesPanel').classList.contains('hidden'))
+    // Bottom-bar Date & Run picker opens upward and lists both same-day runs
+    await visible('#rpDateWrap')
+    await page.click('#rpDateBtn')
+    await visible('#rpDatePop')
+    assert.equal(await page.locator('#rpDatePop .rp-runrow').count(), 2)
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => document.querySelector('#rpDatePop').classList.contains('hidden'))
     const bounds = (selector) => page.locator(selector).boundingBox()
     const rail = await bounds('#lyRail')
+    const topNav = await bounds('#lyTopL')
+    assert.ok(rail.y - (topNav.y + topNav.height) <= 14, 'rail sits directly under the single top bar')
     const timeline = await bounds('#timeline')
-    await page.click('.ly-pt')
+    await page.click('#infoBtn')
     await visible('#hud')
+    assert.equal(await page.locator('#hud .hud-vtime').isVisible(), false)
     assert.deepEqual(await bounds('#lyRail'), rail)
+    // Display: path opacity & width sliders adjust floor path style
+    await page.click('#dispBtn')
+    await page.locator('#pathOpacity').fill('60')
+    await page.locator('#pathOpacity').dispatchEvent('input')
+    await page.locator('#pathWidth').fill('150')
+    await page.locator('#pathWidth').dispatchEvent('input')
+    const pStyle = await page.evaluate(() => ({ ...window.__tools.pathStyle }))
+    assert.deepEqual(pStyle, { opacity: 0.6, width: 1.5 })
+    await page.click('#dispBtn')
+    // Floor path hover snap + single-click jump
+    await page.evaluate(() => { window.__viewer.pv.pause(); window.__viewer.seekFrame(0); window.__viewer.lookAhead(); window.__viewer.draw(); })
+    const pathPt = await page.evaluate(() => {
+      const pts = window.__tools.pathPoints(), z = (window.__viewer.T.camera?.floorZ ?? 0) + 0.02
+      for (let k = pts.length - 1; k >= 0; k--) {
+        const p = pts[k]; if (!p || !p.seen || p.i < 8) continue
+        const s = window.__notes.project([p.x, p.y, z])
+        if (s && s[0] > 200 && s[0] < innerWidth - 200 && s[1] > 100 && s[1] < innerHeight - 120) return { x: s[0], y: s[1], i: p.i }
+      }
+      return null
+    })
+    if (pathPt) {
+      await page.mouse.move(pathPt.x, pathPt.y)
+      const snapped = await page.evaluate(() => !!window.__tools.ring?.onPath)
+      assert.equal(snapped, true, 'hovering over floor ribbon snaps target ring to path')
+      await page.mouse.click(pathPt.x, pathPt.y)
+      await page.waitForFunction(() => window.__viewer.st.frame >= 5 && window.__viewer.pv.paused)
+    }
+    // Minimap bottom-left corner drag resize & double-click reset
+    const mapBefore = await bounds('#mapPanel')
+    const grip = await bounds('#mapResize')
+    await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(grip.x - 80, grip.y + 60, { steps: 4 })
+    await page.mouse.up()
+    const mapAfter = await bounds('#mapPanel')
+    assert.ok(mapAfter.width > mapBefore.width + 40, 'dragging bottom-left corner widens minimap')
+    await page.locator('#mapResize').dblclick()
+    const mapReset = await bounds('#mapPanel')
+    assert.ok(Math.abs(mapReset.width - mapBefore.width) < 4, 'double-clicking resize grip resets minimap size')
     const badge = await bounds('#badge')
     assert.ok(Math.abs(badge.x + badge.width / 2 - page.viewportSize().width / 2) < 1)
     await page.click('[data-cam=both]')
@@ -509,6 +570,7 @@ try {
       .locator('#lyRail')
       .getByRole('button', { name: /^Notes/ })
       .click()
+    if (!(await page.locator('#npShow').isVisible())) await page.click('#npTabNotes')
     await page.uncheck('#npShow')
     await page
       .locator('#lyRail')

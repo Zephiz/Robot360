@@ -5,8 +5,8 @@ body.touch button, body.touch a, body.touch select { touch-action: manipulation;
 /* ---------- both phone orientations ---------- */
 body.phone { font-size: 12.5px; }
 body.phone .panel { backdrop-filter: none; background: rgba(16,18,24,.9); }
-body.phone .tl-menu, body.phone #helpBox, body.phone #notesPanel, body.phone #msPanel, body.phone #rpPanel, body.phone #noteCard { background: rgba(18,21,28,.97); }
-body.phone #notesPanel, body.phone #msPanel, body.phone #rpPanel { z-index: 8; }
+body.phone .tl-menu, body.phone #helpBox, body.phone #notesPanel, body.phone #msPanel, body.phone #noteCard, body.phone #rpDatePop, body.phone #hud.ly-info-pop { background: rgba(18,21,28,.97); }
+body.phone #notesPanel, body.phone #msPanel, body.phone #rpDatePop, body.phone #hud.ly-info-pop { z-index: 8; }
 body.phone #helpBox { z-index: 20; }
 body.phone:has(#measureBtn.on) #msPanel { display: none; }   /* while measuring the list would cover the view: it shows when you stop */   /* (a blur would also trap the menus below) */
 body.phone #bar { left: calc(6px + var(--safeL)); right: calc(6px + var(--safeR)); bottom: calc(6px + var(--safeB)); padding: 3px 6px; }
@@ -44,12 +44,13 @@ body.ly:is(.phone, .touch) #fbBtn .fb-btn-lab { display: none; }
 body.ly:is(.phone, .touch) #fbBtn .fb-btnbadge { position: absolute; right: 0; top: 0; }
 body.ly:is(.phone, .touch) #fbBtn.fb-draft::after { position: absolute; left: 5px; top: 4px; }
 body.ly:is(.phone, .touch):has(#fbBtn) .ly-strip { bottom: calc(var(--barH, 60px) + 50px); }
-body.ly.phone-p:has(#fbBtn) :is(#msPanel, #notesPanel, #rpPanel) { bottom: calc(var(--barH, 60px) + 50px) !important; }
+body.ly.phone-p:has(#fbBtn) :is(#msPanel, #notesPanel, #rpDatePop, #hud.ly-info-pop) { bottom: calc(var(--barH, 60px) + 50px) !important; }
 body.phone #badge { top: calc(6px + var(--safeT) + var(--topH, 0px)); font-size: 11px; padding: 2px 8px; }
-body.ly.phone .ly-pill { max-width: min(520px, 70vw); }
-body.ly.phone .ly-pt { overflow: hidden; flex: 1; }
-body.ly.phone .ly-pt2 { overflow: hidden; text-overflow: ellipsis; }
-body.ly.phone #hud.ly-hud .row { white-space: normal; }
+body.ly.phone #hud.ly-info-pop { left: calc(8px + var(--safeL)); right: calc(8px + var(--safeR)); min-width: 0; max-width: none; }
+body.ly.phone #hud.ly-info-pop .row { white-space: normal; }
+body.phone .rp-datewrap > .rp-step, body.phone .rp-droute { display: none; }
+body.phone .rp-datebtn { border-radius: 8px !important; border-left: 1px solid var(--line) !important; border-right: 1px solid var(--line) !important; padding: 0 7px; font-size: 11px; max-width: 116px; }
+body.phone #rpDatePop { left: calc(8px + var(--safeL)) !important; right: calc(8px + var(--safeR)) !important; width: auto; }
 /* menus from the rail (Share, Display): fixed sheets that never run off the screen */
 body.ly.phone .ly-rail .tl-menu { position: fixed; max-height: calc(100dvh - var(--barH, 60px) - 16px); overflow-y: auto; min-width: 0; }
 body.phone .tl-disp { min-width: 0; }
@@ -62,16 +63,12 @@ body.phone #cloudBar .cb-hint, body.phone #cloudBar .cb-sub { display: none; }
 body.phone .ms-banner { top: auto; bottom: calc(var(--barH, 60px) + 30px); max-width: calc(100vw - 24px); }
 body.phone #helpBox { width: calc(100vw - 16px); max-height: calc(100dvh - 16px); padding: 12px 14px; }
 body.phone #helpBox td:first-child { white-space: normal; }
-/* the site viewer's run bar: one row along the top that scrolls sideways */
-body.phone #rpBar { top: calc(4px + var(--safeT)); left: calc(6px + var(--safeL)); right: calc(6px + var(--safeR)); transform: none; min-width: 0; max-width: none; flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; padding: 4px 6px; }
-body.phone #rpBar > * { flex: none; }
-body.phone #rpPanel { width: auto; left: calc(8px + var(--safeL)); right: calc(8px + var(--safeR)) !important; }
 body.phone #rpMsg { top: calc(8px + var(--topH, 0px)); max-width: calc(100vw - 24px); }
 
-/* ---------- phone portrait: tab-bar rail at the bottom, play bar above it, run box top left ---------- */
+/* ---------- phone portrait: tab-bar rail at the bottom, play bar above it ---------- */
 body.ly.phone-p .ly-rail { top: auto; transform: none; left: calc(6px + var(--safeL)); right: calc(6px + var(--safeR)); bottom: calc(4px + var(--safeB)); width: auto; max-height: none;
   flex-direction: row; gap: 2px; padding: 3px 4px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
-body.ly.phone-p .ly-rail::-webkit-scrollbar, body.phone #rpBar::-webkit-scrollbar { display: none; }
+body.ly.phone-p .ly-rail::-webkit-scrollbar { display: none; }
 body.ly.phone-p .ly-grp { flex-direction: row; flex: none; gap: 1px; }
 body.ly.phone-p .ly-grp + .ly-grp { border-top: none; padding-top: 0; margin-top: 0; border-left: 1px solid var(--line); padding-left: 3px; margin-left: 1px; }
 body.ly.phone-p .ly-rail .ly-btn { width: 46px !important; min-height: 44px; padding: 4px 0 2px !important; }
@@ -79,20 +76,17 @@ body.ly.phone-p .ly-rail .ly-lab { display: block; font-size: 9.5px; }
 body.ly.phone-p .ly-rail .ly-sw { flex-direction: row; }
 body.phone-p #bar { bottom: calc(var(--railH, 50px) + 8px + var(--safeB)); }
 body.ly.phone-p .ly-rail .tl-menu { left: 8px !important; right: 8px !important; top: auto !important; bottom: var(--barH, 60px) !important; }
-body.ly.phone-p .ly-pill { top: calc(6px + var(--safeT) + var(--topH, 0px)); bottom: auto; left: calc(6px + var(--safeL)); max-width: calc(100vw - var(--planW, 0px) - 20px); }
 body.ly.phone-p.ui-folded .ly-rail { display: none !important; }
 body.phone-p.ui-folded #bar { bottom: calc(6px + var(--safeB)); }
 body.phone-p #mute { display: none; }
 body.phone-p #badge { top: calc(3px + var(--safeT)); }
-body.phone-p #rpBar { top: calc(30px + var(--safeT)); }
 body.phone-p #camPanel.dual #camTitle { display: none; }
 body.phone-p #camBtns { margin: auto; }
 body.phone-p #camPanel { left: calc(6px + var(--safeL)); bottom: var(--barH, 60px); width: max(158px, 42vw); }
-body.phone-p #notesPanel, body.phone-p #msPanel { left: calc(6px + var(--safeL)) !important; right: calc(6px + var(--safeR)) !important; width: auto; top: auto !important; bottom: var(--barH, 60px) !important; height: min(52dvh, 420px); max-height: none; }
+body.phone-p #notesPanel, body.phone-p #msPanel { left: calc(6px + var(--safeL)) !important; right: calc(6px + var(--safeR)) !important; width: auto; top: auto !important; bottom: var(--barH, 60px) !important; height: min(55dvh, 440px); max-height: none; }
 body.phone-p #msPanel { height: auto; max-height: 40dvh; min-height: 0; }
 body.phone-p .ms-banner { top: calc(58px + var(--safeT) + var(--topH, 0px)); bottom: auto; }
 body.phone-p #cloudBar { top: calc(58px + var(--safeT) + var(--topH, 0px)); }
-body.phone-p #rpPanel { top: auto !important; bottom: var(--barH, 60px) !important; height: min(55dvh, 440px); }
 body.phone-p #noteCard { left: 8px !important; width: calc(100vw - 16px); }
 
 /* ---------- phone landscape: slim rail on the left, plan top right ---------- */
@@ -103,15 +97,11 @@ body.ly.phone-l .ly-rail .ly-btn { width: 40px !important; min-height: 38px; pad
 body.ly.phone-l .ly-rail .ly-lab { display: none; }
 body.ly.phone-l .ly-sw .ly-btn { width: 38px !important; }
 body.ly.phone-l .ly-rail .tl-menu { left: calc(var(--railW) + 14px + var(--safeL)) !important; top: calc(6px + var(--safeT)) !important; bottom: auto !important; right: auto !important; }
-body.ly.phone-l .ly-pill { left: calc(var(--railW) + 12px + var(--safeL)); max-width: min(420px, calc(100vw - var(--railW) - 90px)); }
-body.ly.phone-l .ly-pt2 { font-size: 11px; }
 body.phone-l #camPanel { left: calc(var(--railW) + 12px + var(--safeL)); width: clamp(158px, 27vw, 210px); bottom: var(--barH, 60px); }
 body.phone-l #camPanel.dual #camTitle::after { content: ''; }
-body.ly.phone-l:has(#camPanel:not(.hidden)) .ly-pill { left: calc(var(--railW) + 18px + var(--safeL) + clamp(158px, 27vw, 210px)); }
-body.phone-l #notesPanel { left: calc(var(--railW) + 12px + var(--safeL)) !important; width: min(320px, 46vw); top: calc(6px + var(--safeT) + var(--topH, 0px)) !important; bottom: var(--barH, 60px) !important; overflow-y: auto; }
-body.phone-l #notesPanel #npList { flex: none; overflow: visible; }
+body.phone-l #notesPanel { left: calc(var(--railW) + 12px + var(--safeL)) !important; width: min(332px, 48vw); top: calc(6px + var(--safeT) + var(--topH, 0px)) !important; bottom: var(--barH, 60px) !important; overflow-y: auto; }
+body.phone-l #notesPanel #npList, body.phone-l #notesPanel #rpList { flex: none; overflow: visible; }
 body.phone-l #msPanel { right: calc(56px + var(--safeR)); width: min(300px, 40vw); top: auto; bottom: var(--barH, 60px); max-height: calc(100dvh - var(--barH, 60px) - 12px); min-height: 0; }
 body.phone-l .ms-banner { top: calc(6px + var(--safeT) + var(--topH, 0px)); bottom: auto; }
 body.phone-l #cloudBar { left: calc(var(--railW) + 12px + var(--safeL)); }
-body.phone-l #rpPanel { width: min(330px, 46vw); left: auto; right: calc(56px + var(--safeR)) !important; top: calc(6px + var(--topH, 0px)) !important; }
 body.phone-l #noteCard { max-height: calc(100dvh - var(--barH, 60px) - 8px); }

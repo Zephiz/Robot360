@@ -71,7 +71,7 @@ addEventListener('error', e => { if (e.message) pushErr('error', e.message + (e.
 addEventListener('unhandledrejection', e => pushErr('promise', e.reason && (e.reason.message || e.reason)));
 { const ce = console.error; console.error = function (...a) { pushErr('console', a.map(x => x && x.message ? x.message : typeof x === 'object' ? (() => { try { return JSON.stringify(x); } catch { return String(x); } })() : String(x)).join(' ')); return ce.apply(this, a); }; }
 // what is open on the page (menus, panels, popovers), so the spot can be reopened as it was
-const OPEN = ['.tl-menu:not(.hidden)', '#speedMenu:not(.hidden)', '.r360-drop:not([hidden])', '#helpBox:not(.hidden)', '#notesPanel:not(.hidden)', '#rpPanel:not(.hidden)',
+const OPEN = ['.tl-menu:not(.hidden)', '#speedMenu:not(.hidden)', '.r360-drop:not([hidden])', '#helpBox:not(.hidden)', '#notesPanel:not(.hidden)', '#rpPanel:not(.hidden)', '#rpDatePop:not(.hidden)', '#hud:not(.hidden)',
   '#msPanel:not(.hidden)', '#tcPanel:not(.hidden)', '#noteCard', '#phoneBox:not([hidden])', '.cp-help:not([hidden])', '#newsBox:not([hidden])', '[aria-expanded="true"]', 'dialog[open]'];
 function openThings() {
   const out = [];

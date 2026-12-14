@@ -20,8 +20,14 @@ const $ = id => document.getElementById(id);
 const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const LS_BRIGHT = 'robot360.brightness', LS_COVER = 'robot360.robotCover';
-const LS_PATH = 'robot360.floorPath', MP = T.map;
-let pathOn = localStorage.getItem(LS_PATH) !== '0', pathCache = { frame: -1, pts: [] };   // path on the floor (section 5)
+const LS_PATH = 'robot360.floorPath', LS_PATH_STYLE = 'robot360.floorPathStyle', LS_MAP_SIZE = 'robot360.mapSize', MP = T.map;
+let pathOn = localStorage.getItem(LS_PATH) !== '0', pathCache = { frame: -1, pts: [] }, pathScreen = [];   // path on the floor
+const pathStyle = (() => {
+  try {
+    const s = JSON.parse(localStorage.getItem(LS_PATH_STYLE) || '{}');
+    return { opacity: clamp(Number(s.opacity) || 0.85, 0.2, 1), width: clamp(Number(s.width) || 1, 0.5, 2) };
+  } catch { return { opacity: 0.85, width: 1 }; }
+})();
 const COVER_DEG = T.coverDeg || 38;   // robot cover radius from straight down (test capture: the legs reach 35 deg)
 const roomAt = (x, y) => window.__rooms ? window.__rooms.at(x, y) : null;
 const stampName = () => (T.id || 'robot360').replace(/[^\w.-]+/g, '_');
@@ -298,12 +304,24 @@ const autoChk = chk('Auto brightness', 'Brighten dark places automatically', bri
 const bReset = mk('button', 'tl-small', 'Normal'); bReset.type = 'button'; bReset.onclick = () => { bright.auto = false; autoChk.checked = false; applyBright(1); }; bRow.append(bReset);
 dm.append(mk('div', 'tl-sep'));
 const coverChk = chk('Cover the robot (logo)', 'Hide the robot under the camera with the Robot360 logo', coverOn, setCover);
-const pathChk = chk('Path on the floor (W)', 'The route drawn on the floor: walked part blue, the part ahead lighter', pathOn, setPath);
+const pathChk = chk('Path on the floor (W)', 'The route drawn on the floor: hover snaps to the ribbon and click jumps there', pathOn, setPath);
+const pOpRow = mk('div', 'tl-row tl-sub'), pOpLab = mk('span', 'tl-sublab', 'Opacity'), pOpSlider = mk('input'), pOpVal = mk('span', 'tl-val');
+pOpSlider.type = 'range'; pOpSlider.id = 'pathOpacity'; pOpSlider.min = 20; pOpSlider.max = 100; pOpSlider.step = 5; pOpSlider.value = Math.round(pathStyle.opacity * 100);
+pOpVal.textContent = `${Math.round(pathStyle.opacity * 100)}%`;
+pOpSlider.oninput = () => setPathStyle({ opacity: pOpSlider.value / 100 });
+pOpRow.append(pOpLab, pOpSlider, pOpVal); dm.append(pOpRow);
+const pWRow = mk('div', 'tl-row tl-sub'), pWLab = mk('span', 'tl-sublab', 'Width'), pWSlider = mk('input'), pWVal = mk('span', 'tl-val');
+pWSlider.type = 'range'; pWSlider.id = 'pathWidth'; pWSlider.min = 50; pWSlider.max = 200; pWSlider.step = 10; pWSlider.value = Math.round(pathStyle.width * 100);
+pWVal.textContent = `${Math.round(pathStyle.width * 100)}%`;
+pWSlider.oninput = () => setPathStyle({ width: pWSlider.value / 100 });
+pWRow.append(pWLab, pWSlider, pWVal); dm.append(pWRow);
+const syncPathSub = () => { pOpRow.classList.toggle('dimmed', !pathOn); pWRow.classList.toggle('dimmed', !pathOn); pOpSlider.disabled = pWSlider.disabled = !pathOn; };
+syncPathSub();
 dm.append(mk('div', 'tl-sep'));
 const planChk = chk('Floor plan (M)', 'Show or hide the floor plan', st.mapOn, v => { if (v !== st.mapOn) V.toggleMap(); });
 const camChk = chk('Front camera (C)', 'Show or hide the robot front camera', st.camOn, v => { if (v !== st.camOn) V.toggleCam(); });
 const steadyChk = chk('Steady view', 'Turns the view smoothly with the robot instead of with every step. Measuring and notes are not affected.', st.steady, v => V.setSteady(v));
-const hudChk = chk('Info details', 'Show or hide the details (frame, route time, robot position, view) in the run box at the top left; a click on that box does the same', true, v => { $('hud').classList.toggle('hidden', !v); if (hooks.resize) hooks.resize(); });
+const hudChk = chk('Run info', 'Show or hide the floating run info popover (frame, route time, robot position, view)', false, v => { if (window.__layout && window.__layout.toggleHud) window.__layout.toggleHud(v); else { $('hud').classList.toggle('hidden', !v); if (hooks.resize) hooks.resize(); } });
 if (!T.controller) camChk.parentElement.classList.add('hidden');
 dm.onopen = () => { steadyChk.checked = st.steady; planChk.checked = st.mapOn; camChk.checked = st.camOn; hudChk.checked = !$('hud').classList.contains('hidden'); };
 applyBright(bright.b); if (coverOn) setCover(true);
@@ -383,10 +401,6 @@ if (!fsOk) fsBtn.classList.add('hidden');
 for (const e of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(e, () => { fsBtn.classList.toggle('on', isFs()); fsBtn.title = isFs() ? 'Leave full screen' : 'Full screen'; });
 // touch screens: the help box lists gestures, and the bar has room for fingers (tools.css)
 const touch = matchMedia('(pointer: coarse)').matches; if (touch) document.body.classList.add('touch');
-// the info panel folds to its title (tap the title); it starts folded on small screens
-$('title').style.cursor = 'pointer'; $('title').title = 'Fold / unfold this panel';
-$('title').onclick = () => { $('hud').classList.toggle('compact'); if (hooks.resize) hooks.resize(); };
-if (innerWidth < 900) $('hud').classList.add('compact');
 
 // ---------------- 5. double-click the floor: go there ----------------
 const tov = mk('canvas'); tov.id = 'tlOv'; $('pano').after(tov);   // under the notes and measurements
@@ -417,6 +431,28 @@ function goTo(p, first) {
   toast(moved < 0.3 ? 'Already here' : `Moved ${moved.toFixed(1)} m · ${fmt(nf.frame / FPS)}`, 1800);
   return true;
 }
+function pathHitAt(x, y) {
+  if (!pathOn || !NT || !pathScreen.length) return null;
+  let best = null, bestScore = Infinity;
+  for (const s of pathScreen) {
+    const dist = Math.hypot(s.sx - x, s.sy - y), hitR = Math.max(16, s.w * 0.85 + 8);
+    if (dist <= hitR && dist < bestScore) { bestScore = dist; best = s; }
+  }
+  if (!best) return null;
+  // prefer a frame closest in time when the route passes the same spot twice
+  const near = nearestFrame(best.x, best.y, 0.9);
+  const f = near.frame >= 0 ? near.frame : best.i;
+  if (Math.hypot(fx(f) - fx(st.frame), fy(f) - fy(st.frame)) < 0.6) return null;
+  return { frame: f, x: fx(f), y: fy(f), z: CAM.floorZ };
+}
+const prevPanoClick = hooks.panoClick;
+hooks.panoClick = ev => {
+  if (prevPanoClick && prevPanoClick(ev)) return true;
+  if (busy() || !pathOn) return false;
+  const hit = pathHitAt(ev.clientX, ev.clientY);
+  if (!hit) return false;
+  return goTo(hit);
+};
 hooks.panoDoubleTap = (ev, first) => {
   if (busy()) return false;
   const p = floorPoint(ev.clientX, ev.clientY, true); if (!p) return false;
@@ -443,48 +479,134 @@ function pathPoints() {   // per frame: points of the route near the camera, eac
   for (let i = 0; i < N; i += 3) {
     let x = 0, y = 0, m = 0; for (let j = Math.max(0, i - 9); j <= Math.min(N - 1, i + 9); j++) { x += fx(j); y += fy(j); m++; }   // smoothed: the track wobbles by a few cm
     x /= m; y /= m; const d = Math.hypot(x - cx, y - cy);
-    pts.push(d < 0.9 || d > 14 ? null : { x, y, d, walked: i <= i0, seen: lineOfSight(cx, cy, x, y) });
+    pts.push(d < 0.9 || d > 14 ? null : { i, x, y, d, walked: i <= i0, seen: lineOfSight(cx, cy, x, y) });
   }
   pathCache = { frame: i0, walls: !!(NT && NT.wallGrid), pts }; return pts;
 }
 function drawFloorPath(c) {
+  pathScreen = [];
   if (!pathOn || !NT || cloudOn()) return;
   const pts = pathPoints(), z = CAM.floorZ + 0.02, segs = [];
+  const a = pathStyle.opacity, ws = pathStyle.width;
   for (let k = 1; k < pts.length; k++) {
-    const a = pts[k - 1], b = pts[k]; if (!a || !b || !a.seen || !b.seen) continue;
-    const pa = NT.project([a.x, a.y, z]), pb = NT.project([b.x, b.y, z]); if (!pa || !pb) continue;
-    segs.push({ pa, pb, w: Math.max(2, Math.min(14, 20 / ((a.d + b.d) / 2))), walked: b.walked });
+    const p0 = pts[k - 1], p1 = pts[k]; if (!p0 || !p1 || !p0.seen || !p1.seen) continue;
+    const pa = NT.project([p0.x, p0.y, z]), pb = NT.project([p1.x, p1.y, z]); if (!pa || !pb) continue;
+    const w = Math.max(2, Math.min(28, (22 / ((p0.d + p1.d) / 2)) * ws));
+    segs.push({ pa, pb, w, walked: p1.walked });
+    pathScreen.push({ i: p1.i, x: p1.x, y: p1.y, sx: pb[0], sy: pb[1], w, d: p1.d });
   }
   // joined into runs of up to 8 segments of the same kind (one stroke each: no seams), width by distance
   const runs = [];
   for (const q of segs) { const r = runs[runs.length - 1]; if (r && r.walked === q.walked && r.n < 8 && r.end[0] === q.pa[0] && r.end[1] === q.pa[1]) { r.pts.push(q.pb); r.w += q.w; r.n++; r.end = q.pb; } else runs.push({ walked: q.walked, pts: [q.pa, q.pb], w: q.w, n: 1, end: q.pb }); }
   c.lineJoin = 'round'; c.lineCap = 'round';
-  for (const pass of [0, 1]) for (const r of runs) {   // a dark edge first, so the line reads on light floors
+  for (const pass of [0, 1]) for (const r of runs) {   // subtle dark halo first, then translucent blue ribbon
     c.beginPath(); r.pts.forEach((p, k) => k ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1]));
-    const w = r.w / r.n; c.lineWidth = pass ? w : w + 3; c.strokeStyle = pass ? (r.walked ? '#2f8fe0' : '#9ad6ff') : 'rgba(0,20,40,.3)'; c.stroke();
+    const w = r.w / r.n; c.lineWidth = pass ? w : w + 3.5;
+    c.strokeStyle = pass ? (r.walked ? `rgba(47,143,224,${a.toFixed(2)})` : `rgba(148,214,255,${(a * 0.88).toFixed(2)})`) : `rgba(0,20,40,${(a * 0.35).toFixed(2)})`;
+    c.stroke();
   }
 }
-function setPath(on) { pathOn = on; pathChk.checked = on; try { localStorage.setItem(LS_PATH, on ? '1' : '0'); } catch { } drawRing(); }
+function setPath(on) { pathOn = on; pathChk.checked = on; syncPathSub(); try { localStorage.setItem(LS_PATH, on ? '1' : '0'); } catch { } drawRing(); }
+function setPathStyle(patch) {
+  if (patch.opacity !== undefined) { pathStyle.opacity = clamp(patch.opacity, 0.2, 1); pOpSlider.value = Math.round(pathStyle.opacity * 100); pOpVal.textContent = `${Math.round(pathStyle.opacity * 100)}%`; }
+  if (patch.width !== undefined) { pathStyle.width = clamp(patch.width, 0.5, 2); pWSlider.value = Math.round(pathStyle.width * 100); pWVal.textContent = `${Math.round(pathStyle.width * 100)}%`; }
+  try { localStorage.setItem(LS_PATH_STYLE, JSON.stringify(pathStyle)); } catch { }
+  drawRing();
+}
 
-// the ring on the floor under the mouse (drawn on the same overlay as the path)
+// the ring on the floor under the mouse (snaps to the ribbon with a direction arrow when hovering the path)
 let ring = null, mouse = null;
+function pathTangent(f) {
+  const a = clampF(f - 6), b = clampF(f + 6), dx = fx(b) - fx(a), dy = fy(b) - fy(a), L = Math.hypot(dx, dy);
+  return L > 0.02 ? [dx / L, dy / L] : [Math.cos(fh(f) * D2R), Math.sin(fh(f) * D2R)];
+}
 function drawRing() {
   const dpr = Math.min(devicePixelRatio || 1, 2), W = innerWidth, H = innerHeight;
   if (tov.width !== Math.round(W * dpr) || tov.height !== Math.round(H * dpr)) { tov.width = Math.round(W * dpr); tov.height = Math.round(H * dpr); }
   const c = tov.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H);
   drawFloorPath(c);
   if (!ring || !NT || busy()) return;
-  const pts = []; for (let k = 0; k <= 32; k++) { const a = k / 32 * 2 * Math.PI, q = NT.project([ring.x + 0.28 * Math.cos(a), ring.y + 0.28 * Math.sin(a), CAM.floorZ + 0.01]); if (!q) return; pts.push(q); }
+  const r = ring.onPath ? 0.3 : 0.26, z = CAM.floorZ + 0.025, pts = [];
+  for (let k = 0; k <= 32; k++) { const a = k / 32 * 2 * Math.PI, q = NT.project([ring.x + r * Math.cos(a), ring.y + r * Math.sin(a), z]); if (!q) return; pts.push(q); }
   c.beginPath(); pts.forEach((q, k) => k ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1])); c.closePath();
-  c.fillStyle = ring.ok ? 'rgba(79,179,255,.18)' : 'rgba(255,255,255,.06)'; c.fill();
-  c.lineWidth = 2.5; c.strokeStyle = ring.ok ? 'rgba(255,255,255,.9)' : 'rgba(255,255,255,.35)'; c.stroke();
+  c.fillStyle = ring.onPath ? 'rgba(79,179,255,.32)' : ring.ok ? 'rgba(79,179,255,.16)' : 'rgba(255,255,255,.05)'; c.fill();
+  c.lineWidth = ring.onPath ? 3 : 2.2; c.strokeStyle = ring.onPath ? '#fff' : ring.ok ? 'rgba(255,255,255,.82)' : 'rgba(255,255,255,.32)'; c.stroke();
+  if (ring.onPath && ring.dir) {
+    // forward chevron on the floor pointing along the route
+    const [tx, ty] = ring.dir, nx = -ty, ny = tx;
+    const tip = NT.project([ring.x + tx * 0.16, ring.y + ty * 0.16, z]);
+    const left = NT.project([ring.x - tx * 0.08 + nx * 0.12, ring.y - ty * 0.08 + ny * 0.12, z]);
+    const right = NT.project([ring.x - tx * 0.08 - nx * 0.12, ring.y - ty * 0.08 - ny * 0.12, z]);
+    if (tip && left && right) {
+      c.beginPath(); c.moveTo(left[0], left[1]); c.lineTo(tip[0], tip[1]); c.lineTo(right[0], right[1]);
+      c.lineWidth = 2.6; c.lineCap = 'round'; c.lineJoin = 'round'; c.strokeStyle = '#fff'; c.stroke();
+    }
+  }
 }
 function updateRing() {
-  if (!mouse || busy() || drawingDrag) { ring = null; drawRing(); return; }
+  if (!mouse || busy() || drawingDrag) {
+    if (ring && ring.onPath && cv.style.cursor === 'pointer') cv.style.cursor = '';
+    ring = null; drawRing(); return;
+  }
+  const hit = pathOn ? pathHitAt(mouse.x, mouse.y) : null;
+  if (hit) {
+    ring = { x: hit.x, y: hit.y, z: hit.z, ok: true, onPath: true, frame: hit.frame, dir: pathTangent(hit.frame) };
+    cv.title = `Click to jump here · ${fmt(hit.frame / FPS)}`;
+    if (!cv.style.cursor || cv.style.cursor === 'pointer') cv.style.cursor = 'pointer';
+    drawRing(); return;
+  }
+  if (cv.style.cursor === 'pointer' && !(NT && NT.shown.length && cv.title === '')) cv.style.cursor = '';
   const p = floorPoint(mouse.x, mouse.y, false);
-  ring = p && Math.hypot(p.x - fx(st.frame), p.y - fy(st.frame)) > 1 ? { ...p, ok: nearestFrame(p.x, p.y).frame >= 0 } : null;
+  ring = p && Math.hypot(p.x - fx(st.frame), p.y - fy(st.frame)) > 1 ? { ...p, ok: nearestFrame(p.x, p.y).frame >= 0, onPath: false } : null;
   cv.title = ring && ring.ok ? 'Double-click to go here' : '';
   drawRing();
+}
+
+// ---------------- minimap bottom-left corner drag resize ----------------
+const mapResize = $('mapResize');
+if (mapResize && V.mv) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(LS_MAP_SIZE) || 'null');
+    if (saved && Number.isFinite(saved.w) && Number.isFinite(saved.h)) {
+      V.mv.custom = { w: saved.w, h: saved.h };
+      V.sizeMap(); V.drawMap();
+    }
+  } catch { }
+  let rDrag = null;
+  mapResize.addEventListener('pointerdown', ev => {
+    if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+    ev.preventDefault(); ev.stopPropagation();
+    const r = $('map').getBoundingClientRect();
+    rDrag = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, w: r.width, h: r.height };
+    mapResize.classList.add('active');
+    try { mapResize.setPointerCapture(ev.pointerId); } catch { }
+  });
+  mapResize.addEventListener('pointermove', ev => {
+    if (!rDrag || ev.pointerId !== rDrag.id) return;
+    const maxW = Math.max(180, innerWidth - 24), maxH = Math.max(120, innerHeight - V.barH() - 56);
+    const w = Math.round(clamp(rDrag.w + (rDrag.x - ev.clientX), 160, maxW));
+    const h = Math.round(clamp(rDrag.h + (ev.clientY - rDrag.y), 120, maxH));
+    V.mv.big = false; V.mv.custom = { w, h };
+    V.sizeMap(); V.drawMap();
+    if (V.updateMapBtns) V.updateMapBtns();
+    if (hooks.resize) hooks.resize();
+  });
+  const endResize = ev => {
+    if (!rDrag || ev.pointerId !== rDrag.id) return;
+    rDrag = null; mapResize.classList.remove('active');
+    try { if (V.mv.custom) localStorage.setItem(LS_MAP_SIZE, JSON.stringify(V.mv.custom)); } catch { }
+  };
+  mapResize.addEventListener('pointerup', endResize);
+  mapResize.addEventListener('pointercancel', endResize);
+  mapResize.addEventListener('dblclick', ev => {
+    ev.stopPropagation();
+    V.mv.big = false; V.mv.custom = null;
+    try { localStorage.removeItem(LS_MAP_SIZE); } catch { }
+    V.sizeMap(); V.drawMap();
+    if (V.updateMapBtns) V.updateMapBtns();
+    if (hooks.resize) hooks.resize();
+    toast('Floor plan size reset', 1500);
+  });
 }
 let drawingDrag = false;
 cv.addEventListener('pointermove', ev => { if (ev.pointerType !== 'mouse') return; drawingDrag = !!ev.buttons; mouse = { x: ev.clientX, y: ev.clientY }; updateRing(); });
@@ -561,13 +683,13 @@ hooks.keydown = ev => {
 };
 const helpT = $('helpBox').querySelector('table');
 const helpRow = (k, t) => { const tr = mk('tr'); tr.append(mk('td', '', k), mk('td', '', t)); helpT.append(tr); };
-helpRow('double-click', 'go to that spot (floor or a thing in the view): the nearest moment the robot was there, looking the same way');
+helpRow('path click', 'click anywhere on the blue floor ribbon to jump there (double-click off-path floor to jump to the nearest point)');
 helpRow('S', 'save a picture of the view (Share menu: link to this view, full 360 frame, one-page PDF)');
-helpRow('plan', 'wheel or pinch zooms, drag pans, ⤢ enlarges; hover the path for a picture of that spot');
-helpRow('W', 'show / hide the robot\'s path on the floor (walked part blue, the part ahead lighter)');
+helpRow('plan', 'wheel or pinch zooms, drag pans, ⤢ enlarges, drag the bottom-left corner to resize; hover the path for a picture of that spot');
+helpRow('W', 'show / hide the robot\'s path on the floor (opacity & width in Display)');
 helpRow('Tape check', 'Measurements list: type real lengths taped on site, see how far off the viewer is, print a tape sheet');
 helpRow('Display / Full', 'brightness, robot cover, path on the floor, panels on/off, camera height (if the X5 mast was moved) / full screen');
 if (touch) { helpRow('tablet', 'one finger turns, two fingers zoom, tap plays / pauses, double-tap goes there'); }
 
-window.__tools = { menuButton, menuItem: item, addMenu: m => menus.push(m), closeMenus, placeMenu, setCamHeight, get camHeight() { return camH.height; }, camFit, toast, logoCanvas, copyLink, viewHash, viewLink, applyHash, savePicture, save360, printView, printSheet, viewCanvas, planCrop, applyBright, autoBright, meanLuma, setCover, setPath, get pathOn() { return pathOn; }, pathPoints, toggleFs, floorPoint, nearestFrame, goTo, hooksPreview: () => hooks.pathPreview, renderPreview, get bright() { return bright; }, get ring() { return ring; } };
+window.__tools = { menuButton, menuItem: item, addMenu: m => menus.push(m), closeMenus, placeMenu, setCamHeight, get camHeight() { return camH.height; }, camFit, toast, logoCanvas, copyLink, viewHash, viewLink, applyHash, savePicture, save360, printView, printSheet, viewCanvas, planCrop, applyBright, autoBright, meanLuma, setCover, setPath, setPathStyle, get pathStyle() { return pathStyle; }, get pathOn() { return pathOn; }, pathPoints, pathHitAt, toggleFs, floorPoint, nearestFrame, goTo, hooksPreview: () => hooks.pathPreview, renderPreview, get bright() { return bright; }, get ring() { return ring; } };
 })();

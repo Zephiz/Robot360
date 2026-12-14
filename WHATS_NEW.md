@@ -2,6 +2,8 @@
 
 ## 14 Dec 2026
 
+- **360 Viewer UI overhaul:** removed the second top-left run bar so the left rail stays pinned under the single navigation row; moved run switching to a bottom-bar Date & Run calendar picker (supporting multiple runs and half-routes per day); moved run info to a floating **ⓘ** popover above the player bar (without duplicate clock time); combined **Notes** and **Inspect** into one tabbed left drawer with an unchecked-issue badge; added single-click jump with a hover-snapped target ring on the 3D floor path (with opacity and width sliders in **Display**) and a draggable bottom-left corner to resize the floor plan.
+
 - **Continue** now shows only route sessions in **Route capture** and mapping sessions in **Map a floor**. Switch tabs to return to the last selection in each. All session folders stay where they are.
 
 - The **QA report** shows its pictures again, and its tables fit the page: long results wrap, **What it means** keeps its room, and on a phone each check reads as a short card. Reports made earlier get the same fix when opened.

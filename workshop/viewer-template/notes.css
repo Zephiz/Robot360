@@ -68,10 +68,19 @@
 .nc-hist-s { line-height: 1.35; word-break: break-word; }
 .nc-hist-m { color: var(--dim); font-size: 11px; margin-top: 2px; }
 
-/* list */
-#notesPanel { left: 12px; width: 300px; display: flex; flex-direction: column; z-index: 3; }
-#notesPanel .hdr { align-items: center; }
-.np-x { height: 22px; width: 22px; padding: 0; line-height: 1; }
+/* list & unified Notes | Inspect drawer */
+#notesPanel { left: 12px; width: 300px; display: flex; flex-direction: column; z-index: 5; }
+#notesPanel.np-unified { width: 332px; }
+#notesPanel .hdr { align-items: center; gap: 8px; }
+.np-tabs { flex: 1; display: flex; }
+.np-tabs button { flex: 1; height: 26px; padding: 0 8px; font-size: 12px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+.np-tabs button.on { font-weight: 600; }
+.np-tcnt { font-size: 11px; opacity: .8; }
+.np-tbadge { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 9px; background: #ff6b5a; color: #fff; font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; }
+.np-tbadge:empty { display: none; }
+.np-tabs button.on .np-tbadge { background: #1d1200; color: #ff8a80; }
+.np-pane { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.np-x { height: 22px; width: 22px; padding: 0; line-height: 1; flex: none; }
 .np-row { padding: 0 10px 6px; }
 .np-filters { display: flex; gap: 4px; flex-wrap: wrap; }
 .np-chip { height: 24px; padding: 0 8px; font-size: 12px; border-radius: 12px; }

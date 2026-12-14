@@ -94,7 +94,7 @@
 
 <div id="hud" class="panel">
   <div class="title" id="title"></div>
-  <div class="row">Video <b id="hT"></b> &nbsp;·&nbsp; frame <b id="hF"></b></div>
+  <div class="row"><span class="hud-vtime">Video <b id="hT"></b> &nbsp;·&nbsp; </span><span class="hud-flab">Frame</span> <b id="hF"></b></div>
   <div class="row"><span id="hMk">Mapping</span> <b id="hM"></b> &nbsp;·&nbsp; keyframe <b id="hK"></b></div>
   <div class="row">Robot <b id="hP"></b> &nbsp;·&nbsp; heading <b id="hH"></b></div>
   <div class="row">View <b id="hV"></b> &nbsp;·&nbsp; FOV <b id="hFov"></b></div>
@@ -104,6 +104,7 @@
   <div class="hdr"><span class="mapTitle"><span class="hint" id="mapHint"></span></span>
     <span class="mapBtns" id="mapBtns"><button id="mapIn" title="Zoom in (or the mouse wheel, or pinch)">＋</button><button id="mapOut" title="Zoom out">−</button><button id="mapReset" title="Whole route">⟲</button><button id="mapBig" title="Enlarge the plan">⤢</button></span></div>
   <canvas id="map"></canvas>
+  <div id="mapResize" role="separator" aria-label="Resize floor plan" title="Drag to resize the floor plan (double-click to reset)"></div>
 </div>
 <div id="mapTip"></div>
 
@@ -470,11 +471,15 @@ const gx = x => (x - MP.origin[0]) / MP.res, gy = y => MP.h - (y - MP.origin[1])
     x.putImageData(d, 0, 0); mapImg = c; sizeMap(); drawMap();
   };
 }
-// zoom and pan: mv.z (1 = whole route) and an offset in CSS px; "big" enlarges the panel
-const mv = { z: 1, ox: 0, oy: 0, big: false, follow: true };   // follow: keep the robot in view while zoomed in (off after a pan by hand)
-function mapBox() {   // room for the plan: normal (top right) or enlarged
+// zoom and pan: mv.z (1 = whole route) and an offset in CSS px; "big" enlarges the panel; "custom" is user-dragged size
+const mv = { z: 1, ox: 0, oy: 0, big: false, follow: true, custom: null };   // follow: keep the robot in view while zoomed in (off after a pan by hand)
+function mapBox() {   // room for the plan: normal (top right), dragged custom size, or enlarged
   const small = innerWidth < 900, W = innerWidth, H = innerHeight;
   if (Math.min(W, H) < 520) return mv.big ? { w: W - 20, h: H * (H > W ? 0.62 : 0.74) } : H > W ? { w: W * 0.4, h: H * 0.26 } : { w: W * 0.26, h: H * 0.36 };   // phones (mobile.js)
+  if (mv.custom && !mv.big) {
+    const maxW = Math.max(180, W - 24), maxH = Math.max(120, H - barH() - 56);
+    return { w: Math.max(160, Math.min(maxW, mv.custom.w)), h: Math.max(120, Math.min(maxH, mv.custom.h)) };
+  }
   return mv.big ? { w: Math.min(innerWidth * (small ? 0.92 : 0.5), 760), h: innerHeight * (small ? 0.6 : 0.72) } : { w: small ? Math.min(220, innerWidth * 0.34) : 260, h: innerHeight * (small ? 0.38 : 0.5) };
 }
 function sizeMap() {
@@ -796,9 +801,8 @@ document.addEventListener('keydown', ev => {
 
 // height taken by the control bar (it wraps onto two rows on narrow screens and tablets): panels sit above it
 const barTop = () => Math.round(innerHeight - $('bar').getBoundingClientRect().top + 10);
-// room the panels leave at the bottom: the bar, and the run pill when it is above the bar (layout.js, phone on its side)
-const barH = () => { const p = $('lyPill'), r = p && p.getClientRects().length ? p.getBoundingClientRect() : null;   // the pill counts only where it sits low (phone on its side)
-  return Math.max(barTop(), r && r.top + r.height / 2 > innerHeight / 2 ? Math.round(innerHeight - r.top + 8) : 0); };
+// room the panels leave at the bottom: the bar
+const barH = () => barTop();
 let lastBarH = 0;
 new ResizeObserver(() => { const h = barTop(); if (h === lastBarH) return; lastBarH = h; document.documentElement.style.setProperty('--barH', h + 'px'); sizeTl(); drawTimeline(); if (hooks.resize) hooks.resize(); }).observe($('bar'));
 window.addEventListener('resize', () => { sizeTl(); if (crop) sizeMap(); st.dirty = true; updateHud(); if (hooks.resize) hooks.resize(); });
@@ -819,7 +823,7 @@ window.__viewer = { st, pv, ctrl, rearV, seekTime, setMode, setSteady, steadyTra
   get mScale() { return mScale; }, get occRaw() { return occRaw; }, get crop() { return crop; },
   seekFrame, setView, togglePlay, updateHud, draw, drawMap, drawTimeline, toggleCam, help,
   // used by tools.js and rooms.js
-  look, setLogo, barH, foldBar, lookAz, relToRobot, mv, zoomMap, resetMap, enlargeMap, mapToWorld, pickPath, sizeMap, gx, gy, get mapImg() { return mapImg; }, toggleMap, lookAhead, zoom };
+  look, setLogo, barH, foldBar, lookAz, relToRobot, mv, zoomMap, resetMap, enlargeMap, updateMapBtns, mapToWorld, pickPath, sizeMap, gx, gy, get mapImg() { return mapImg; }, toggleMap, lookAhead, zoom };
 </script>
 <link rel="stylesheet" href="notes.css">
 <link rel="stylesheet" href="measure.css">

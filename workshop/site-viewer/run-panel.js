@@ -1,12 +1,10 @@
 // run-panel.js - added by the site viewer (site-viewer/serve.mjs) to a run's 360 viewer. Not part of single-run viewers.
-//  - the Robot360 bar top left (nav.js, made by layout.js): Site, Compare (the split view at the nearest stop, or at
-//    this spot) and Report of this run; their Back returns to this run at this moment
-//  - the floor, on the floor plan's header (feedback 6d7d): with more than one floor it is a menu that opens the
-//    newest run of the floor you pick
-//  - run bar: one chip per run on this floor (labelled by start time). Choosing a run opens it at the same
-//    spot looking the same way in the building (#at=x,y,az,pitch,fov); PageUp / PageDown step runs.
-//  - inspection panel: the floor's issues as of this run; mark each still there / gone / not visible, close or reopen,
-//    always with a typed name (never filled in or remembered)
+//  - the Robot360 bar top left (nav.js, made by layout.js): Site, Compare and Report of this run
+//  - the floor selector on the floor plan's header (#rpFloor)
+//  - bottom-bar Date & Run stepper (#rpDateWrap) + upward calendar & per-day multi-run popover (#rpDatePop);
+//    choosing a run opens it at the same spot looking the same way (#at=x,y,az,pitch,fov); PageUp / PageDown step runs.
+//  - inspection tab docked inside the unified Notes | Inspect left drawer (#notesPanel via window.__notes.attachInspect):
+//    floor issues as of this run; mark each still there / gone / not visible, close or reopen with a typed name.
 (() => {
 'use strict';
 const V = window.__viewer; if (!V) return;
@@ -17,58 +15,36 @@ const post = (url, body) => fetch(url, { method: 'POST', headers: { 'Content-Typ
 const STATE_LBL = { new: 'new this run', present: 'still there', gone: 'gone', 'not visible': 'not visible', 'not checked': 'not checked yet', closed: 'closed' };
 const STATE_CLS = { new: 'new', present: 'present', gone: 'gone', 'not visible': 'notvisible', 'not checked': 'notchecked', closed: 'closed' };
 const SAME_SPOT = 0.5;
-let S = null, R = null, floorRuns = [], issues = [];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const CAL_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg>';
+let S = null, R = null, floorRuns = [], alignedRuns = [], issues = [];
+const farMap = new Map();
 const msgEl = mk('div'); msgEl.id = 'rpMsg'; document.body.append(msgEl);
 let msgT = 0; const say = (t, ms = 4000) => { msgEl.textContent = t; msgEl.style.display = 'block'; clearTimeout(msgT); msgT = setTimeout(() => msgEl.style.display = 'none', ms); };
 
-// ---------------- run bar ----------------
-const bar = mk('div', 'panel'); bar.id = 'rpBar'; document.body.append(bar);
-function renderBar() {
-  bar.innerHTML = '';
-  const F = S.floors.find(f => f.id === R.floor);
-  // the site, Compare and Report are in the Robot360 bar top left (nav.js, one standard bar on every page)
-  const nav = window.__layout && window.__layout.nav, others = floorRuns.filter(r => r.id !== R.id);
-  if (nav) nav.update({
-    site: { href: `/?floor=${encodeURIComponent(R.floor)}&run=${encodeURIComponent(R.id)}`, tip: `${S.name}: every run, compare at the stops, issues across runs, run reports` },
-    compare: others.length ? { go: compareUrl, tip: 'This spot side by side with another run on this floor' } : { off: 'Only one run on this floor so far: nothing to compare yet' },
-    report: { href: `/report/${encodeURIComponent(R.id)}`, tip: `The printable report of ${R.label}` },
-  });
-  floorPick(F);
-  if (floorRuns.length < 2) bar.append(mk('span', 'dim', 'Only run on this floor so far'));
-  else for (const r of floorRuns) {
-    const b = mk('button', 'runchip' + (r.id === R.id ? ' cur' : ''), r.label); b.dataset.run = r.id;
-    b.title = r.id === R.id ? 'This run' : `Open ${r.label} at this spot (PageUp / PageDown)`;
-    b.onclick = () => { if (r.id !== R.id) goRun(r); };
-    bar.append(b);
+function parseRunDate(r) {
+  const d = r && r.start ? new Date(r.start) : null;
+  if (!d || isNaN(d.getTime())) {
+    return { key: 'other', year: 0, month: 0, day: 0, time: '', shortDate: r ? r.label : '', dayTitle: 'Other runs' };
   }
-  bar.append(mk('span', 'sep'));
-  const ins = mk('button', '', 'Inspection'); ins.id = 'rpInsBtn'; ins.title = 'Issues on this floor as of this run: mark each one, close with your name (I)'; ins.onclick = () => togglePanel();
-  const route=F.routes.find(t=>t.id===R.route);
-  if(route?.stops.length) {
-    const pick=mk('select'); pick.id='rpStops';
-    pick.setAttribute('aria-label','Jump to inspection stop');
-    pick.append(mk('option','',`Stops ${R.stopsReached}/${route.stops.length}`));
-    for(const stop of route.stops){
-      const match=R.stops.find(s=>s.n===stop.n);
-      const label=stop.name||'Stop '+stop.n;
-      const option=mk('option','',label+(match?' · '+Math.floor(match.t/60)+':'+String(Math.floor(match.t%60)).padStart(2,'0'):' · missed'));
-      option.value=String(stop.n);option.disabled=!match;pick.append(option);
-    }
-    pick.onchange=()=>{
-      const stop=R.stops.find(s=>s.n===Number(pick.value));pick.selectedIndex=0;pick.blur();
-      if(!stop)return;
-      V.pv.pause(); V.seekFrame(stop.frame); V.setMode('world'); V.st.M=V.wrap180(stop.heading);
-      V.st.pitch=-5; V.st.fov=90; V.st.dirty=true; V.updateHud();
-      say(`Stop ${stop.n} · ${Math.round(stop.d*100)} cm from target`,2400);
-    };
-    panel.querySelector('#rpStops')?.remove();
-    panel.querySelector('.hdr').after(pick);
-  }
-  bar.append(ins);
-  updateFar();
+  const y = d.getFullYear(), m = d.getMonth(), day = d.getDate();
+  const pad = n => String(n).padStart(2, '0');
+  const time = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return {
+    key: `${y}-${pad(m + 1)}-${pad(day)}`,
+    year: y, month: m, day, time,
+    shortDate: `${day} ${MONTHS[m]}`,
+    dayTitle: `${DAYS[d.getDay()]} ${day} ${MONTHS[m]} ${y}`,
+  };
 }
-// the floor on the plan's header, where the plan is (feedback 6d7d: "include floor level so later we could jump between
-// floors"); with more floors, pick one to open its newest run (at its start: another floor has no same spot)
+function fmtDur(s) {
+  if (!Number.isFinite(s) || s <= 0) return '';
+  const m = Math.floor(s / 60), r = Math.round(s - 60 * m);
+  return `${m}:${String(r).padStart(2, '0')}`;
+}
+
+// ---------------- floor picker on minimap header ----------------
 function floorPick(F) {
   const host = document.querySelector('#mapPanel .mapTitle'); if (!host) return;
   let el = $('rpFloor'); if (el) el.remove();
@@ -82,19 +58,188 @@ function floorPick(F) {
   }
   el.id = 'rpFloor'; host.prepend(el);
 }
+
+// ---------------- bottom-bar Date & Run picker ----------------
+const dateWrap = mk('div', 'rp-datewrap hidden'); dateWrap.id = 'rpDateWrap';
+const prevBtn = mk('button', 'rp-step', '‹'); prevBtn.id = 'rpPrev'; prevBtn.type = 'button';
+const dateBtn = mk('button', 'rp-datebtn'); dateBtn.id = 'rpDateBtn'; dateBtn.type = 'button'; dateBtn.setAttribute('aria-expanded', 'false');
+const nextRunBtn = mk('button', 'rp-step', '›'); nextRunBtn.id = 'rpNextRun'; nextRunBtn.type = 'button';
+dateWrap.append(prevBtn, dateBtn, nextRunBtn);
+
+const datePop = mk('div', 'panel hidden'); datePop.id = 'rpDatePop';
+document.body.append(datePop);
+let calYear = 0, calMonth = 0, selDateKey = '';
+
+function mountDateWrap() {
+  const timeEl = $('time'), barTop = $('barTop');
+  if (timeEl && timeEl.parentElement === barTop) timeEl.after(dateWrap);
+  else if (barTop) barTop.prepend(dateWrap);
+}
+function runsByDay() {
+  const byDay = new Map();
+  for (const r of floorRuns) {
+    const info = parseRunDate(r);
+    if (!byDay.has(info.key)) byDay.set(info.key, { info, runs: [] });
+    byDay.get(info.key).runs.push({ r, info });
+  }
+  return byDay;
+}
+function updateDateTrigger() {
+  if (!R || floorRuns.length < 2) { dateWrap.classList.add('hidden'); return; }
+  dateWrap.classList.remove('hidden');
+  const idx = floorRuns.findIndex(r => r.id === R.id);
+  const info = parseRunDate(R);
+  const byDay = runsByDay();
+  const sameDay = (byDay.get(info.key)?.runs || []).length > 1;
+  const multiRoute = new Set(floorRuns.map(r => r.route).filter(Boolean)).size > 1;
+  const showRoute = (sameDay || multiRoute) && R.route;
+  dateBtn.innerHTML = `${CAL_SVG}<span class="rp-dmain"></span>${showRoute ? '<span class="rp-droute"></span>' : ''}<span class="rp-dcar">▾</span>`;
+  dateBtn.querySelector('.rp-dmain').textContent = info.time ? `${info.shortDate} · ${info.time}` : R.label;
+  if (showRoute) dateBtn.querySelector('.rp-droute').textContent = R.route;
+  dateBtn.title = `${R.label}${R.route ? ' · ' + R.route : ''} — click to switch date or run on this floor`;
+  prevBtn.disabled = idx <= 0;
+  nextRunBtn.disabled = idx < 0 || idx >= floorRuns.length - 1;
+  prevBtn.title = idx > 0 ? `Previous run: ${floorRuns[idx - 1].label}${floorRuns[idx - 1].route ? ' · ' + floorRuns[idx - 1].route : ''} (PageUp)` : 'First run on this floor';
+  nextRunBtn.title = idx >= 0 && idx < floorRuns.length - 1 ? `Next run: ${floorRuns[idx + 1].label}${floorRuns[idx + 1].route ? ' · ' + floorRuns[idx + 1].route : ''} (PageDown)` : 'Latest run on this floor';
+}
+function placeDatePop() {
+  if (datePop.classList.contains('hidden')) return;
+  if (document.body.classList.contains('phone')) { datePop.style.left = ''; datePop.style.right = ''; return; }
+  const r = dateWrap.getBoundingClientRect(), w = datePop.offsetWidth || 300;
+  const left = Math.max(8, Math.min(innerWidth - w - 8, Math.round(r.left)));
+  datePop.style.left = left + 'px';
+  datePop.style.right = '';
+}
+function toggleDatePop(on) {
+  if (!R || floorRuns.length < 2) return;
+  const show = on === undefined ? datePop.classList.contains('hidden') : !!on;
+  datePop.classList.toggle('hidden', !show);
+  dateBtn.classList.toggle('on', show);
+  dateBtn.setAttribute('aria-expanded', String(show));
+  if (show) {
+    const info = parseRunDate(R);
+    selDateKey = info.key;
+    calYear = info.year || new Date().getFullYear();
+    calMonth = info.year ? info.month : new Date().getMonth();
+    renderDatePop();
+    placeDatePop();
+    updateFar(true);
+  }
+}
+function renderDatePop() {
+  if (!R || !S) return;
+  const F = S.floors.find(f => f.id === R.floor);
+  const byDay = runsByDay();
+  const curInfo = parseRunDate(R);
+  if (!byDay.has(selDateKey)) selDateKey = curInfo.key;
+  datePop.innerHTML = '';
+
+  const top = mk('div', 'rp-dp-top');
+  top.append(mk('span', 'rp-dp-floor', `${F ? F.name : R.floor} · ${floorRuns.length} runs`));
+  const x = mk('button', 'rp-dp-x', '×'); x.type = 'button'; x.setAttribute('aria-label', 'Close date picker'); x.onclick = () => toggleDatePop(false);
+  top.append(x);
+  datePop.append(top);
+
+  if (calYear > 0) {
+    const nav = mk('div', 'rp-cal-nav');
+    const pm = mk('button', 'rp-cal-mv', '‹'); pm.type = 'button'; pm.title = 'Previous month';
+    pm.onclick = () => { calMonth--; if (calMonth < 0) { calMonth = 11; calYear--; } renderDatePop(); };
+    const nm = mk('button', 'rp-cal-mv', '›'); nm.type = 'button'; nm.title = 'Next month';
+    nm.onclick = () => { calMonth++; if (calMonth > 11) { calMonth = 0; calYear++; } renderDatePop(); };
+    nav.append(pm, mk('span', 'rp-cal-m', `${MONTHS[calMonth]} ${calYear}`), nm);
+    datePop.append(nav);
+
+    const grid = mk('div', 'rp-cal-grid');
+    for (const d of ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su']) grid.append(mk('span', 'rp-cal-wd', d));
+    const first = new Date(calYear, calMonth, 1);
+    const startOff = (first.getDay() + 6) % 7;
+    const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
+    for (let i = 0; i < startOff; i++) grid.append(mk('span', 'rp-cal-pad'));
+    const pad = n => String(n).padStart(2, '0');
+    for (let d = 1; d <= daysInMonth; d++) {
+      const key = `${calYear}-${pad(calMonth + 1)}-${pad(d)}`;
+      const entry = byDay.get(key);
+      const cell = mk('button', 'rp-cal-d'); cell.type = 'button';
+      cell.dataset.date = key;
+      cell.append(mk('span', '', String(d)));
+      if (entry) {
+        cell.classList.add('has');
+        if (entry.runs.length > 1) cell.append(mk('span', 'rp-cal-cnt', String(entry.runs.length)));
+        else cell.append(mk('span', 'rp-cal-dot'));
+        cell.title = `${entry.info.dayTitle}: ${entry.runs.length} run${entry.runs.length > 1 ? 's' : ''}`;
+        cell.onclick = () => { selDateKey = key; renderDatePop(); };
+      } else {
+        cell.disabled = true;
+      }
+      if (key === curInfo.key) cell.classList.add('cur-day');
+      if (key === selDateKey) cell.classList.add('sel');
+      grid.append(cell);
+    }
+    datePop.append(grid);
+  }
+
+  const dayEntry = byDay.get(selDateKey);
+  const sec = mk('div', 'rp-dayruns');
+  if (dayEntry) {
+    sec.append(mk('div', 'rp-day-hd', `${dayEntry.info.dayTitle} · ${dayEntry.runs.length} run${dayEntry.runs.length > 1 ? 's' : ''}`));
+    const list = mk('div', 'rp-day-list');
+    for (const { r, info } of [...dayEntry.runs].reverse()) {
+      const isCur = r.id === R.id;
+      const diffAlign = r.alignment !== R.alignment;
+      const far = !isCur && (diffAlign || (farMap.has(r.id) && farMap.get(r.id) < 0));
+      const row = mk('button', 'rp-runrow' + (isCur ? ' cur' : '') + (far ? ' far' : ''));
+      row.type = 'button'; row.dataset.run = r.id;
+      const main = mk('div', 'rp-rr-main');
+      main.append(mk('span', 'rp-rr-t', info.time || r.label));
+      const name = r.route && r.route !== r.id ? r.route : (info.time ? r.id : '');
+      if (name) main.append(mk('span', 'rp-rr-name', name));
+      const dur = fmtDur(r.duration);
+      if (dur) main.append(mk('span', 'rp-rr-dur', dur));
+      row.append(main);
+      const tags = mk('div', 'rp-rr-tags');
+      if (isCur) tags.append(mk('span', 'chip here', 'Current'));
+      else if (far) tags.append(mk('span', 'chip', diffAlign ? 'different map' : 'not at this spot'));
+      if (r.issues && r.issues.open) tags.append(mk('span', 'chip present', `${r.issues.open} open`));
+      if (tags.childElementCount) row.append(tags);
+      row.title = isCur ? 'Currently viewing this run' : far ? 'Never within 0.5 m of this spot — opens at start' : `Open ${r.label} at this spot`;
+      row.onclick = () => { if (!isCur) goRun(r); else toggleDatePop(false); };
+      list.append(row);
+    }
+    sec.append(list);
+  }
+  datePop.append(sec);
+}
+prevBtn.onclick = () => { const i = floorRuns.findIndex(r => r.id === R.id); if (i > 0) goRun(floorRuns[i - 1]); };
+nextRunBtn.onclick = () => { const i = floorRuns.findIndex(r => r.id === R.id); if (i >= 0 && i < floorRuns.length - 1) goRun(floorRuns[i + 1]); };
+dateBtn.onclick = ev => { ev.stopPropagation(); toggleDatePop(); dateBtn.blur(); };
+document.addEventListener('pointerdown', ev => {
+  if (datePop.classList.contains('hidden')) return;
+  if (datePop.contains(ev.target) || dateWrap.contains(ev.target) || ev.target.closest('.fb-ov, #fbBtn, #fbBtnBox')) return;
+  toggleDatePop(false);
+});
+
 function here() { const i = V.st.frame; return { x: V.fx(i), y: V.fy(i), az: V.viewMapHeading(i), pitch: V.st.pitch, fov: V.st.fov }; }
-function goRun(r) { const h = here(); location.href = `/run/${encodeURIComponent(r.id)}/#at=${h.x.toFixed(3)},${h.y.toFixed(3)},${h.az.toFixed(1)},${h.pitch.toFixed(1)},${h.fov.toFixed(0)}`; }
+function goRun(r) {
+  if (R && r.alignment !== R.alignment) { location.href = `/run/${encodeURIComponent(r.id)}/`; return; }
+  const h = here();
+  location.href = `/run/${encodeURIComponent(r.id)}/#at=${h.x.toFixed(3)},${h.y.toFixed(3)},${h.az.toFixed(1)},${h.pitch.toFixed(1)},${h.fov.toFixed(0)}`;
+}
 let farCache = { frame: -1 };
-async function updateFar() {   // grey out runs that never passed within 0.5 m of where we are now
-  if (floorRuns.length < 2 || farCache.frame === V.st.frame) return; farCache.frame = V.st.frame;
-  const h = here(), request=farCache.frame;
+async function updateFar(force = false) {   // mark runs that never passed within 0.5 m of where we are now
+  if (!R || alignedRuns.length < 2) return;
+  if (!force && farCache.frame === V.st.frame) return;
+  if (!force && datePop.classList.contains('hidden')) return;
+  farCache.frame = V.st.frame;
+  const h = here(), request = farCache.frame;
   try {
     const j = await fetch(`/api/spot?floor=${encodeURIComponent(R.floor)}&x=${h.x}&y=${h.y}`).then(r => r.json());
-    if(request!==farCache.frame)return;
-    for (const b of bar.querySelectorAll('.runchip')) { const s = j.items.find(q => q.run === b.dataset.run); b.classList.toggle('far', !!s && s.frame < 0 && b.dataset.run !== R.id); if (s && s.frame < 0 && b.dataset.run !== R.id) b.title = 'Never within 0.5 m of this spot'; }
+    if (request !== farCache.frame) return;
+    farMap.clear();
+    for (const q of j.items || []) farMap.set(q.run, q.frame);
+    if (!datePop.classList.contains('hidden')) renderDatePop();
   } catch { }
 }
-let farTimer = 0; const scheduleFar = () => { clearTimeout(farTimer); farTimer = setTimeout(updateFar, 400); };
+let farTimer = 0; const scheduleFar = () => { if (datePop.classList.contains('hidden')) return; clearTimeout(farTimer); farTimer = setTimeout(() => updateFar(false), 350); };
 function compareUrl() {   // this run at the nearest stop (within 1 m), else at this spot, looking the same way
   const h = here();
   let best = null; for (const q of R.stops) { const d = Math.hypot(q.x - h.x, q.y - h.y); if (d < 1.0 && (!best || d < best.d)) best = { q, d }; }
@@ -102,7 +247,7 @@ function compareUrl() {   // this run at the nearest stop (within 1 m), else at 
     : `/compare.html?run=${encodeURIComponent(R.id)}&x=${h.x.toFixed(3)}&y=${h.y.toFixed(3)}&az=${h.az.toFixed(1)}`;
 }
 function compareHere() {
-  if (!floorRuns.some(r => r.id !== R.id)) { say('Only one run on this floor so far: nothing to compare yet'); return; }
+  if (!alignedRuns.some(r => r.id !== R.id)) { say('Only one aligned run on this floor so far: nothing to compare yet'); return; }
   const nav = window.__layout && window.__layout.nav, b = nav && nav.el.querySelector('[data-place="compare"]');
   if (b) b.click(); else location.href = compareUrl();
 }
@@ -120,52 +265,96 @@ function arrive() {
   say(`${R.label}: same spot (${(best * 100).toFixed(0)} cm away), looking the same way in the building`, 3000);
 }
 
-// ---------------- inspection panel ----------------
-const panel = mk('div', 'panel hidden'); panel.id = 'rpPanel';
-panel.innerHTML = `<div class="hdr"><span id="rpProgress">Inspection</span><button type="button" id="rpNext">Next unchecked</button><button type="button" aria-label="Close inspection" id="rpDone">×</button></div>
+// ---------------- inspection pane (docked inside unified Notes | Inspect drawer) ----------------
+const panel = mk('div', 'rp-docked'); panel.id = 'rpPanel';
+panel.innerHTML = `<div class="rp-subhdr"><span id="rpProgress">Inspection</span><button type="button" id="rpNext">Next unchecked</button></div>
 <div class="rp-name" id="rpName"><input type="text" id="rpWho" placeholder="Your name (typed by you, needed to mark or close)" autocomplete="off">
 <div class="why">Mark what you see in <b>this</b> run. "Gone" does not close an issue; closing is separate.</div></div>
 <div style="display:flex;gap:4px;padding:0 10px 6px" id="rpFilt"><button data-f="todo" class="on">Needs a look</button><button data-f="open">Open</button><button data-f="all">All</button></div>
 <div id="rpList"></div>`;
-document.body.append(panel);
-let pfilter = 'todo', cursor=null;
-const pending = () => issues.filter(it=>stateHere(it)==='not checked' && it.closed?.run!==R.id).sort((a,b)=>b.severity-a.severity || a.num-b.num);
-$('rpDone').onclick=()=>togglePanel(false);
+let pfilter = 'todo', cursor = null;
+const pending = () => issues.filter(it => stateHere(it) === 'not checked' && it.closed?.run !== R.id).sort((a, b) => b.severity - a.severity || a.num - b.num);
 function inspect(it) {
-  const note=window.__notes?.doc.items.find(n=>n.id===it.id);
-  if(!note){say('This issue has no matching location in this visit.');return;}
-  if(window.__cloud?.on)window.__cloud.show(false);
-  window.__notes.jumpTo(note,false);
-  cursor=it.id; renderPanel();
-  $('rpList').querySelector('.reviewing')?.scrollIntoView({block:'nearest'});
+  const note = window.__notes?.doc.items.find(n => n.id === it.id);
+  if (!note) { say('This issue has no matching location in this visit.'); return; }
+  if (window.__cloud?.on) window.__cloud.show(false);
+  window.__notes.jumpTo(note, false);
+  cursor = it.id; renderPanel();
+  $('rpList').querySelector('.reviewing')?.scrollIntoView({ block: 'nearest' });
 }
-$('rpNext').onclick=()=>{
-  const todo=pending();
-  if(!todo.length)return;
-  $('rpFilt').querySelector('[data-f="todo"]').click();
-  inspect(todo[(todo.findIndex(it=>it.id===cursor)+1)%todo.length]);
+panel.querySelector('#rpNext').onclick = () => {
+  const todo = pending();
+  if (!todo.length) return;
+  panel.querySelector('#rpFilt [data-f="todo"]').click();
+  inspect(todo[(todo.findIndex(it => it.id === cursor) + 1) % todo.length]);
 };
 panel.querySelectorAll('#rpFilt button').forEach(b => b.onclick = () => { pfilter = b.dataset.f; panel.querySelectorAll('#rpFilt button').forEach(x => x.classList.toggle('on', x === b)); renderPanel(); });
-function placePanel() {
-  const mp = $('mapPanel'), top = mp && !mp.classList.contains('hidden') ? mp.getBoundingClientRect().bottom + 10 : 12;
-  const bh = V.barH ? V.barH() : 76;
-  panel.style.top = (innerHeight - top - bh < 240 ? 12 : top) + 'px'; panel.style.bottom = bh + 'px';
+
+function renderControls() {
+  const F = S.floors.find(f => f.id === R.floor);
+  const nav = window.__layout && window.__layout.nav, others = alignedRuns.filter(r => r.id !== R.id);
+  if (nav) nav.update({
+    site: { href: `/?floor=${encodeURIComponent(R.floor)}&run=${encodeURIComponent(R.id)}`, tip: `${S.name}: every run, compare at the stops, issues across runs, run reports` },
+    compare: others.length ? { go: compareUrl, tip: 'This spot side by side with another run on this floor' } : { off: 'Only one aligned run on this floor so far: nothing to compare yet' },
+    report: { href: `/report/${encodeURIComponent(R.id)}`, tip: `The printable report of ${R.label}` },
+  });
+  floorPick(F);
+  mountDateWrap();
+  updateDateTrigger();
+  const titleEl = $('title');
+  if (titleEl) titleEl.textContent = [R.label, F ? F.name : R.floor, R.route].filter(Boolean).join(' · ');
+
+  const route = F && F.routes.find(t => t.id === R.route);
+  panel.querySelector('#rpStops')?.remove();
+  if (route?.stops.length) {
+    const pick = mk('select'); pick.id = 'rpStops';
+    pick.setAttribute('aria-label', 'Jump to inspection stop');
+    pick.append(mk('option', '', `Stops ${R.stopsReached}/${route.stops.length}`));
+    for (const stop of route.stops) {
+      const match = R.stops.find(s => s.n === stop.n);
+      const label = stop.name || 'Stop ' + stop.n;
+      const option = mk('option', '', label + (match ? ' · ' + Math.floor(match.t / 60) + ':' + String(Math.floor(match.t % 60)).padStart(2, '0') : ' · missed'));
+      option.value = String(stop.n); option.disabled = !match; pick.append(option);
+    }
+    pick.onchange = () => {
+      const stop = R.stops.find(s => s.n === Number(pick.value)); pick.selectedIndex = 0; pick.blur();
+      if (!stop) return;
+      V.pv.pause(); V.seekFrame(stop.frame); V.setMode('world'); V.st.M = V.wrap180(stop.heading);
+      V.st.pitch = -5; V.st.fov = 90; V.st.dirty = true; V.updateHud();
+      say(`Stop ${stop.n} · ${Math.round(stop.d * 100)} cm from target`, 2400);
+    };
+    panel.querySelector('.rp-subhdr').after(pick);
+  }
 }
-function togglePanel(on) { const show = on ?? panel.classList.contains('hidden'); panel.classList.toggle('hidden', !show); document.body.classList.toggle('inspecting',show); $('rpInsBtn') && $('rpInsBtn').classList.toggle('on', show); if (show) { placePanel(); loadIssues(); } }
-async function loadIssues() { const j = await fetch(`/api/issues?floor=${encodeURIComponent(R.floor)}`).then(r => r.json()); issues = j.items; renderPanel(); }
+
+function togglePanel(on) {
+  if (window.__notes && window.__notes.toggleList) {
+    window.__notes.toggleList(on, 'inspect');
+  }
+}
+async function loadIssues() {
+  if (!R) return;
+  const j = await fetch(`/api/issues?floor=${encodeURIComponent(R.floor)}`).then(r => r.json());
+  issues = j.items;
+  renderPanel();
+}
 const stateHere = it => (it.perRun.find(p => p.run === R.id) || {}).state;
 function renderPanel() {
-  const list = $('rpList'); list.innerHTML = '';
-  const left=pending().length; $('rpProgress').textContent=left ? left+' unchecked' : 'All checked'; $('rpNext').disabled=!left;
-  const vis = issues.filter(it => stateHere(it)).filter(it => { const s = stateHere(it); return pfilter === 'all' || (pfilter === 'open' ? s !== 'closed' && !(it.closed && it.closed.run === R.id) : s === 'not checked' && it.closed?.run!==R.id); }).sort((a, b) => (pfilter==='todo' ? b.severity-a.severity:0) || a.num - b.num);
+  const list = panel.querySelector('#rpList'); if (!list) return;
+  list.innerHTML = '';
+  const left = pending().length;
+  panel.querySelector('#rpProgress').textContent = left ? left + ' unchecked' : 'All checked';
+  panel.querySelector('#rpNext').disabled = !left;
+  if (window.__notes && window.__notes.setInspectBadge) window.__notes.setInspectBadge(left);
+  const vis = issues.filter(it => stateHere(it)).filter(it => { const s = stateHere(it); return pfilter === 'all' || (pfilter === 'open' ? s !== 'closed' && !(it.closed && it.closed.run === R.id) : s === 'not checked' && it.closed?.run !== R.id); }).sort((a, b) => (pfilter === 'todo' ? b.severity - a.severity : 0) || a.num - b.num);
   if (!vis.length) list.append(mk('div', 'dim', pfilter === 'todo' ? 'Nothing left to check in this run.' : 'No issues on this floor as of this run.'));
   for (const it of vis) {
     const s = stateHere(it), el = mk('div', 'rp-it'), h = mk('div', 'h');
     h.append(mk('b', '', '#' + it.num), mk('span', '', it.category), mk('span', 'chip ' + (STATE_CLS[s] || ''), STATE_LBL[s] || s));
     if (it.closed) h.append(mk('span', 'chip closed', it.closed.run === R.id ? 'closed here' : 'closed'));
-    el.classList.toggle('reviewing',cursor===it.id);
-    h.title = 'Show it in this run'; h.tabIndex=0; h.setAttribute('role','button');
-    h.onclick=()=>inspect(it); h.onkeydown=e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault();inspect(it); } };
+    el.classList.toggle('reviewing', cursor === it.id);
+    h.title = 'Show it in this run'; h.tabIndex = 0; h.setAttribute('role', 'button');
+    h.onclick = () => inspect(it); h.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); inspect(it); } };
     const cCnt = (it.comments || []).length;
     el.append(h, mk('div', 'txt', `${it.notes || ''}${it.firstRun !== R.id ? ` · since ${it.firstLabel}` : ''}${cCnt ? ` · ${cCnt} comment${cCnt === 1 ? '' : 's'}` : ''}`));
     const acts = mk('div', 'acts');
@@ -177,9 +366,10 @@ function renderPanel() {
   }
 }
 function who() {
-  const w = $('rpWho').value.trim();
-  $('rpName').classList.toggle('need', !w);
-  if (!w) { $('rpWho').focus(); say('Type your name first: it is never filled in for you'); }
+  const input = panel.querySelector('#rpWho');
+  const w = input.value.trim();
+  panel.querySelector('#rpName').classList.toggle('need', !w);
+  if (!w) { input.focus(); say('Type your name first: it is never filled in for you'); }
   return w;
 }
 function closeFlow(it, el) {
@@ -193,7 +383,6 @@ async function act(it, what, extra) {
   const by = who(); if (!by) return;
   try {
     const j = await post(`/api/issues/${it.id}/${what}`, { run: R.id, by, ...extra });
-    // keep the viewer's own copy in step, so a later save from a note card can't undo this
     const n = window.__notes && window.__notes.doc.items.find(x => x.id === it.id);
     if (n) {
       for (const k of ['status', 'updated', 'history', 'observations', 'closed', 'comments']) {
@@ -210,6 +399,7 @@ async function act(it, what, extra) {
 // ---------------- keys, start ----------------
 const prevKey = V.hooks.keydown;
 V.hooks.keydown = ev => {
+  if (ev.key === 'Escape' && !datePop.classList.contains('hidden')) { toggleDatePop(false); return true; }
   if (ev.key === 'PageUp' || ev.key === 'PageDown') {
     ev.preventDefault(); const i = floorRuns.findIndex(r => r.id === R.id), n = floorRuns[i + (ev.key === 'PageUp' ? -1 : 1)];
     if (n) goRun(n); else say(ev.key === 'PageUp' ? 'This is the first run on this floor' : 'This is the latest run on this floor'); return true;
@@ -217,10 +407,9 @@ V.hooks.keydown = ev => {
   if ((ev.key === 'i' || ev.key === 'I') && !ev.ctrlKey) { togglePanel(); return true; }
   return prevKey ? prevKey(ev) : false;
 };
-// help rows for the site viewer's keys (the help box is in index.html)
 const helpT = document.querySelector('#helpBox table');
-if (helpT) for (const [k, t] of [['PageUp / PageDown', 'previous / next run on this floor, at the same spot looking the same way (or ‹ › on the run pill)'], ['I', 'inspection: mark each open issue still there / gone / not visible for this run, close or reopen (name typed)']]) { const tr = mk('tr'); tr.append(mk('td', '', k), mk('td', '', t)); helpT.append(tr); }
-const prevResize = V.hooks.resize; V.hooks.resize = () => { if (prevResize) prevResize(); if (!panel.classList.contains('hidden')) placePanel(); };
+if (helpT) for (const [k, t] of [['PageUp / PageDown', 'previous / next run on this floor, at the same spot looking the same way (or the date picker on the bottom bar)'], ['I', 'inspection tab in the Notes drawer: mark each open issue still there / gone / not visible for this run, close or reopen (name typed)']]) { const tr = mk('tr'); tr.append(mk('td', '', k), mk('td', '', t)); helpT.append(tr); }
+const prevResize = V.hooks.resize; V.hooks.resize = () => { if (prevResize) prevResize(); placeDatePop(); };
 const prevMap = V.hooks.afterMap; V.hooks.afterMap = ctx => { if (prevMap) prevMap(ctx); drawStops(ctx); scheduleFar(); };
 function drawStops(ctx) {   // the route's stops on the viewer's floor plan
   if (!S) return; const F = S.floors.find(f => f.id === R.floor), Rt = F.routes.find(x => x.id === R.route); if (!Rt) return;
@@ -232,12 +421,20 @@ function drawStops(ctx) {   // the route's stops on the viewer's floor plan
 }
 async function start() {
   S = await fetch('/api/site').then(r => r.json()); R = S.runs.find(r => r.id === RUN); if (!R) return;
-  floorRuns = S.runs.filter(r => r.floor === R.floor && r.alignment===R.alignment);
+  floorRuns = S.runs.filter(r => r.floor === R.floor);
+  alignedRuns = floorRuns.filter(r => r.alignment === R.alignment);
   document.title = `${R.label} · ${S.floors.find(f => f.id === R.floor).name} - ${S.name}`;
-  renderBar(); V.drawMap();
+  if (window.__notes && window.__notes.attachInspect) {
+    window.__notes.attachInspect(panel, { onOpen: () => loadIssues() });
+  } else {
+    document.body.append(panel);
+  }
+  renderControls();
+  V.drawMap();
+  await loadIssues();
   if (new URLSearchParams(location.search).get('inspect') === '1') togglePanel(true);
   if (V.pv.readyState >= 1) arrive(); else V.pv.addEventListener('loadedmetadata', arrive, { once: true });
 }
-window.__runPanel = { get site() { return S; }, get run() { return R; }, togglePanel, goRun, compareHere, loadIssues };
+window.__runPanel = { get site() { return S; }, get run() { return R; }, get floorRuns() { return floorRuns; }, togglePanel, toggleDatePop, goRun, compareHere, loadIssues };
 start().catch(e => console.warn('run panel', e));
 })();
