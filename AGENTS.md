@@ -14,7 +14,7 @@ For a configured team installation, `workspace.json` in `R360_HOME` (default `~/
 - Plan before large changes; show the plan when a task changes how the workflow is operated.
 - Cloud threads: branch from `main`, one pull request per thread, then merge it yourself without asking and report what changed or what problem you hit.
 - Threads on the user's computer: `git pull` first; commit and push to `main` when the check passes.
-- Minor fixes (labels, wording, small styling, one-file UI tweaks): skip the full `npm run check`. Run only the tests that cover the change (for example `node --test test/<area>.test.mjs`, or `npx eslint <file>` for a markup or style edit) and let GitHub CI run the full check on the pull request. Large, multi-file or pipeline changes (capture, import, processing, storage, recovery) still run the full `npm run check` before pushing.
+- Targeted checks only: do not run checks for areas you did not touch. Run only the commands that actually cover your edits (for example `npx eslint <changed files>` + `npm run test:browser` for viewer/UI edits, `node --test test/<area>.test.mjs` for targeted logic, or skip tests for docs-only edits) and let GitHub CI run the full suite. Reserve the full `npm run check` for broad cross-cutting or pipeline changes (capture, import, processing, storage, recovery).
 - Number every question to the user (`Q1`, `Q2`…) so each one can be answered by number.
 - Done means evidence: the command run and its output, or a viewer screenshot. Decode-check every encode.
 - Commit and push work in progress on long tasks.
