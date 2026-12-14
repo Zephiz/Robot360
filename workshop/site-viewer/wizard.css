@@ -57,8 +57,11 @@
   .where { display:inline-block; font-size:12px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; padding:3px 8px; border-radius:6px; background:var(--chip); color:var(--muted) }
   .where.other { background:#e0f4f4; color:#11605f } .where.gaming { background:#e8e8e8; color:#333 }
   .bar { height:10px; background:var(--chip); border-radius:5px; overflow:hidden; margin:6px 0 } .bar > div { height:100%; background:var(--accent) }
+  .bar.indet > div { width:35%; animation:indet 1.4s ease-in-out infinite }
+  @keyframes indet { 0% { transform:translateX(-100%) } 100% { transform:translateX(386%) } }
   table.st { border-collapse:collapse; margin:8px 0; width:100% } table.st td { padding:5px 8px; border-bottom:1px solid var(--line); vertical-align:top }
-  table.st td.mk { width:28px; font-weight:700 } .yes { color:var(--ok) } .no { color:var(--bad) } .opt { color:var(--muted) }
+  table.st td.mk { width:28px; font-weight:700 } .yes { color:var(--ok) } .no { color:var(--bad) } .opt { color:var(--muted) } .busy { color:var(--accent) }
+  table.st td.mk.busy .spin::before { margin-right:0 }
   img.frame { max-width:100%; border-radius:6px; margin:8px 0 }
   .where.laptop { background:#e3eefc; color:#1a4d8f } .where.controller { background:#fdf0d9; color:#8a5300 } .where.x5 { background:#f0e5fb; color:#6a2fa0 } .where.robot { background:#fbe3e1; color:#8f1d16 }
   h2 { margin:8px 0 10px; font-size:22px }
