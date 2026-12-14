@@ -3,6 +3,7 @@
 ## 15 Dec 2026
 
 - **4× playback speed:** The speed menu under the 360 view now offers 4× next to 0.25×, 0.5×, 1× and 2×, for skimming long runs.
+- **Site Inspections grouped by day:** The Inspections list on the site page now shows one box per date, with each floor (Level 2, Level 3…) as a heading inside it and that floor's runs under it, newest first.
 - **Static precomputed floor ribbon:** Precomputed the smoothed floor ribbon centerline and corner curves once per run in world coordinates (instead of re-smoothing the visible slice on every frame) so corners stay completely rock-solid with zero wiggle as the robot approaches or the camera pans.
 - **Stay near the same place when jumping between dates:** Switching runs via the Date & Run picker now stays at the closest matching position up to `3 m` away (instead of snapping back to the start whenever a route shifted more than `0.5 m`), keeps the exact building compass direction with Steady view active, and opens at the start only when there is a full location mismatch (`> 3 m` or different map).
 
