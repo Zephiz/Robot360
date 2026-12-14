@@ -33,7 +33,7 @@ To assign a follow-up, use the number and any suffix beside the status in **Team
 
 ## Capture and mapping
 
-**Continue** lists both kinds of sessions. Selecting one opens its matching tab. The **Recent sessions** list on each tab is filtered. Check the session, site and floor before you start.
+Choose **Route capture** or **Map a floor** first. **Continue** lists all sessions for that tab and **Recent sessions** shows the latest four. Each tab remembers its own selection. Check the session, site and floor before you start.
 
 | Wizard tab | Workflow |
 | --- | --- |

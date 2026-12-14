@@ -71,11 +71,20 @@ const val = v => typeof v === 'function' ? v() : v;
 const steps = () => STEPS.filter(s => !s.when || s.when());
 // Two tabs: Route capture and Map a floor. Each keeps its own run, step, session, ticks and results.
 const TAB_KEYS = ['run', 'step', 'session', 'checks', 'outputs', 'mapName'];
+const inCurrentTab = session => /-mapping$/.test(session.route || '') === isMap();
+function checkSelection() {
+  if (S.session && !ST.offline && !ST.sessions.some(x => x.name === S.session && inCurrentTab(x))) {
+    S.session = null;
+    S.step = 0;
+    save();
+  }
+}
 S.tabs ||= {};
 function setTab(t) {
   if (t === S.tab) return;
   S.tabs[S.tab] = Object.fromEntries(TAB_KEYS.map(k => [k, S[k]]));
   Object.assign(S, S.tabs[t] || { run: { site: (S.run || {}).site, floor: (S.run || {}).floor }, step: 0, session: null, checks: {}, outputs: {}, mapName: '' }, { tab: t });
+  checkSelection();
   save(); render(); window.scrollTo(0, 0);
 }
 function renderTabs() {
@@ -99,13 +108,6 @@ async function refresh() {
     if(next.error)throw new Error(next.error)
     ST=next
     ST.offline=false
-    const picker=document.getElementById('sessionList')
-    const names=JSON.stringify(ST.sessions.map(s=>s.name))
-    if(picker.dataset.items!==names){
-      picker.dataset.items=names
-      picker.replaceChildren(new Option('Choose a session…',''), ...ST.sessions.map(s=>new Option(s.name,s.name)))
-    }
-    picker.value=S.session||''
     const root=document.getElementById('rootKind')
     root.textContent=ST.dataSource==='shared'?'Shared workspace':'On this PC'
     root.title=ST.dataRoot
@@ -114,13 +116,7 @@ async function refresh() {
   finally{refreshing=false}
   header();liveUpdate()
 }
-document.getElementById('sessionList').onchange=e=>{
-  const name=e.target.value
-  if(!name)return
-  const s=ST.sessions.find(x=>x.name===name)
-  setTab(/-mapping$/.test(s?.route||'')?'map':'route')
-  pickSession(name)
-}
+document.getElementById('sessionList').onchange = e => pickSession(e.target.value);
 setInterval(()=>{if(!document.hidden)refresh()},2500)
 addEventListener('pageshow',e=>{if(e.persisted)refresh()})
 
@@ -263,7 +259,7 @@ function liveUpdate() {
   }
   const jb = document.getElementById('jobBox'); if (jb) jb.innerHTML = jobHtml(ST.job && (!ST.job.session || ST.job.session === S.session) ? ST.job : null);
   if (colBusy && colBusy === S.session && ST.collecting?.session === colBusy) drawCollect();
-  const sl = document.getElementById('sessList'); if (sl && sl.dataset.n !== JSON.stringify((ST.sessions || []).map(s => s.name))) renderSessions();
+  renderSessions();
 }
 // Process, stage by stage, from its log ([3/11] Syncing the X5 to the robot …): done, running (with %), and the line that
 // says what came out of each stage. The whole log stays below it.
@@ -546,19 +542,34 @@ async function saveSite(btn) {
   });
 }
 function renderSessions() {
+  const sessions = ST.sessions.filter(inCurrentTab);
+  const picker = document.getElementById('sessionList');
+  const names = JSON.stringify([S.tab, ...sessions.map(x => x.name)]);
+  if (picker.dataset.items !== names) {
+    picker.dataset.items = names;
+    const kind = isMap() ? 'mapping' : 'route';
+    const prompt = new Option(sessions.length ? `Choose a ${kind} session…` : `No ${kind} sessions yet`, '');
+    prompt.disabled = true;
+    picker.replaceChildren(prompt, ...sessions.map(x => new Option(x.name, x.name)));
+    picker.disabled = !sessions.length;
+  }
+  picker.value = S.session || '';
   const el = document.getElementById('sessList'); if (!el) return;
-  const all=ST.sessions||[],list=all.filter(x=>/-mapping$/.test(x.route||'')===isMap()).slice(0,4);
-  el.dataset.n = JSON.stringify(all.map(s => s.name));
+  const list = sessions.slice(0, 4);
+  const recent = JSON.stringify(list);
+  if (el.dataset.n === recent) return;
+  el.dataset.n = recent;
   el.innerHTML = list.length ? list.map(x => `<div class="sess ${x.name === S.session ? 'sel' : ''}" onclick="pickSession('${esc(x.name)}')">
       <input type="radio" ${x.name === S.session ? 'checked' : ''}> <b>${esc(x.name)}</b>
       <span class="note">${esc([x.site, x.floor, x.route].filter(Boolean).join(' / '))}${x.maps.length ? ` · ${esc(x.maps.join(', '))}` : ''}</span></div>`).join('')
     : `<div class="note">No sessions yet.</div>`;
 }
 function pickSession(n) {
+  const x = ST.sessions.find(v => v.name === n && inCurrentTab(v));
+  if (!x) return;
   delete S.outputs.editSite;
-  const x = (ST.sessions || []).find(v => v.name === n);
-  if (x && x.site) S.run = { ...(S.run || {}), site: x.site, floor: x.floor || '', ...(isMap() || /-mapping$/.test(x.route || '') ? {} : { route: x.route || '' }) };
-  S.session = n; document.getElementById('sessionList').value=n; save(); render();
+  if (x.site) S.run = { ...(S.run || {}), site: x.site, floor: x.floor || '', ...(isMap() ? {} : { route: x.route || '' }) };
+  S.session = n; save(); render();
 }
 // Where the sessions go on this computer. Not found or found more than once: a one-time setup (saved for this computer).
 const needsSetup = () => ST.dataSource === 'none' || ST.dataSource === 'choose';
@@ -984,7 +995,7 @@ async function openF(what, btn) {
 }
 function nextRun() { if (!confirm('Start another run? Ticks on this page are cleared (files stay).')) return; Object.assign(S, { step: 0, session: null, checks: {}, mapName: '', outputs: {}, folderHtml: '', rec: null, run: { site: (S.run || {}).site, floor: (S.run || {}).floor } }); EXPORT_FRAME = null; COL = null; PRE = null; save(); render(); }
 
-refresh().then(() => {if(S.session&&!ST.offline&&!ST.sessions.some(x=>x.name===S.session)){S.session=null;S.step=0;save()} render()});
+refresh().then(() => { checkSelection(); render(); });
 // Update & restart: git pull on the server, the server starts again, this page reloads and says what changed
 async function restartWizard(el) {
   if (el.dataset.busy) return;

@@ -602,6 +602,8 @@ try {
     await page.locator('.fb-ov').waitFor({ state: 'detached' })
     await page.getByText('Map a floor', { exact: true }).first().click()
     await page.getByRole('heading', { name: 'Which floor?' }).waitFor()
+    assert.ok(await page.locator('#sessionList').isDisabled())
+    assert.equal(await page.locator('#sessionList option').innerText(), 'No mapping sessions yet')
     const mapSteps = await page.locator('#nav button').allInnerTexts()
     assert.deepEqual(
       mapSteps.map((t) => t.replace(/^\d+\s*/, '').trim()),
@@ -621,7 +623,10 @@ try {
         message: phase === 'building' ? 'Building map. Walk the route with the controller.' : phase })
       await mapping.route('**/api/capture/status', async route => {
         const status = await (await route.fetch()).json()
-        status.sessions.push({ name: 'demo', site: 'demo', floor: 'L1', route: 'l1-mapping', maps: [] })
+        status.sessions.unshift(
+          { name: 'walk', site: 'demo', floor: 'L1', route: 'l1-loop', maps: [] },
+          { name: 'demo', site: 'demo', floor: 'L1', route: 'l1-mapping', maps: [] },
+        )
         await route.fulfill({ json: { ...status, devices: true, mapping: state() } })
       })
       const commands = []
@@ -632,7 +637,24 @@ try {
         await route.fulfill({ json: { ok: true, mapping: state() } })
       })
       await mapping.goto(url + '/wizard.html')
-      await mapping.locator('#sessionList').selectOption('demo')
+      const picker = mapping.locator('#sessionList')
+      const choices = () => picker.locator('option:not([disabled])').allTextContents()
+      const recent = () => mapping.locator('#sessList .sess b').allTextContents()
+      await picker.selectOption('walk')
+      assert.ok(!(await choices()).includes('demo'))
+      assert.ok(!(await recent()).includes('demo'))
+      await mapping.click('[data-tab=map]')
+      assert.deepEqual(await choices(), ['demo'])
+      assert.deepEqual(await recent(), ['demo'])
+      await picker.selectOption('demo')
+      await mapping.click('[data-tab=route]')
+      assert.equal(await picker.inputValue(), 'walk')
+      await mapping.click('[data-tab=map]')
+      assert.equal(await picker.inputValue(), 'demo')
+      await mapping.reload()
+      await mapping.locator('#sessList .sess.sel').waitFor()
+      assert.equal(await picker.inputValue(), 'demo')
+      assert.deepEqual(await choices(), ['demo'])
       await mapping.locator('#nav button', { hasText: 'Map the floor' }).click()
       const control = name => mapping.locator('#mappingControls').getByRole('button', { name, exact: true })
       await control('Connect').click()

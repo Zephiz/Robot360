@@ -10,7 +10,7 @@
 - [ ] Check **Save the map** separately. Reconcile any library conflicts against the file manifest before relying on the saved map.
 - [ ] Check **QA report** before accepting route timing. Investigate any ambiguous matches on a copy and compare the start, a turn and the end against landmarks.
 - [ ] On both PCs, open Wizard, confirm the intended workspace and visits, then check shared feedback and replies after sync.
-- [ ] Verify session selection in both Wizard tabs. **Continue** currently lists both kinds of sessions. **Recent sessions** filters by tab.
+- [ ] Verify session selection on both PCs. **Continue** and **Recent sessions** now filter by Wizard tab. Switch tabs and reload to check that each remembers its own session.
 - [ ] Follow the same visit through Site, 360, Compare and Report. Check Back, selected dates, missed stops and evidence after reopening.
 - [ ] Switch between 360 and Cloud. Check the toolbar, keyboard and pointer access to measurements, note positions and report pictures.
 - [ ] Check the daily developer controls, a missing workspace and recovery. Use approved test material for any sharing checks.
