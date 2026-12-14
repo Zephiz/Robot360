@@ -22,7 +22,7 @@ The separate standalone review library and raw processor retain their own storag
 
 ## Boundaries for two maintainers
 
-A laptop receives completed recordings. One operator imports and checks them. A reviewer navigates the route, compares visits and records findings. Only the separate workshop needs to understand vendor formats.
+The capture PC runs Wizard. It drives the robot and X5 (`workshop/capture`), collects the recordings into a session in the shared workspace, stitches and processes them (`workshop`), and serves Site, 360, Compare and Report. The standalone review library (`core/`, `web/`, `server.mjs`) is a separate, local-only reader of finished runs. Only the workshop needs to understand vendor formats.
 
 | Choice | Reason and trade-off |
 |---|---|
@@ -30,9 +30,24 @@ A laptop receives completed recordings. One operator imports and checks them. A 
 | Immutable capture directory and JSON sidecars | Media dominates volume. Directory rename inside a single local filesystem gives a clear commit point. JSON is inspectable and easy to copy. Library enumeration is linear in run count. |
 | One writer with a SQLite transaction as a process lock | The OS releases the owner after a process crash. A second importer receives a conflict and Stop stays available. There is no persistent task queue, daemon or database migration. A large library or many simultaneous editors would justify revisiting this. |
 | Separate workshop | Keeps proven field algorithms, the original measurement UI and file formats. It adds maintenance cost and its own mutable stores. The simple reviewer never serves imported HTML or runs a session’s script. |
-| Explicit identity and limited local access | Browser routes serve known files by 64-digit hex IDs. JSON writes require matching origin. Both servers bind to loopback. There is no account authentication, disk encryption or network sharing service in the app. Use trusted operator-owned OS accounts. |
+| Explicit identity and limited local access | Browser routes serve known files by 64-digit hex IDs. JSON writes require matching origin. The site server and the review library bind to loopback. Phone sharing opens a separate view-only listener on the local network only when started, and outside sharing runs a cloudflared tunnel only when started, with an optional password. There is no account authentication or disk encryption. Use trusted operator-owned OS accounts. |
 
-## Data flow
+## Where the code lives
+
+| Folder | What it holds |
+|---|---|
+| `app.mjs`, `Robot360.cmd` | Entry point and Windows launcher. `serve` (the default) opens Wizard on the site server. An unknown command prints the list of commands. |
+| `workshop/capture` | Wizard capture steps: robot and X5 control, recording, mapping and collection. |
+| `workshop/lib` | Processing and device libraries: X5 (`x5*.mjs`, `insv.mjs`), robot bags and maps, sync, cut, stitch, calibration, QA, LAS and PCD, workspace paths (`paths.mjs`) and private settings (`setup.mjs`). |
+| `workshop/process-session.mjs` | Stitch and process one session into its viewer and QA report. |
+| `workshop/viewer-template` | The 360 and Cloud viewer, notes, measurements, feedback and sharing. |
+| `workshop/site-viewer` | Site server, Wizard, Site page, Compare and phone sharing. |
+| `workshop/maps.mjs`, `site.mjs`, `bim.mjs`, `pcd-to-las.mjs` | Map library, site index, IFC import and LAS export. |
+| `core/`, `web/`, `server.mjs` | Standalone review library (`node app.mjs review`) and raw staging (`plan`, `stage`). |
+| `test/`, `workshop/test` | Unit, recovery and browser tests, and synthetic or fake-device checks. |
+| `tools/` | Build, compatibility and benchmark scripts. |
+
+## Data flow (standalone review library)
 
 1. `core/field.mjs` inventories the raw recording folders. The staging path verifies copies against input digests, writes a source receipt and moves the finished copy into workshop sessions.
 2. The optional workshop reads the X5 and robot recording, aligns signals, fits the camera, creates playback and QA outputs, and builds a packed tour. Use the workshop with trusted copied inputs only. Its existing step cache and output updates have different durability from library import.
