@@ -51,7 +51,7 @@ body.ly.phone #hud.ly-info-pop .row { white-space: normal; }
 body.phone .rp-datewrap { left: calc(6px + var(--safeL)); bottom: calc(var(--barH, 60px) + 2px); height: auto; padding: 3px; }
 body.phone-l .rp-datewrap { left: calc(var(--railW) + 12px + var(--safeL)); }
 body.phone .rp-datewrap > .rp-step, body.phone .rp-droute { display: none; }
-body.phone .rp-datebtn { height: 28px; border-radius: 7px !important; padding: 0 8px; font-size: 11px; max-width: 132px; }
+body.phone .rp-datebtn { height: 28px; border-radius: 8px !important; border-left: 1px solid var(--line) !important; border-right: 1px solid var(--line) !important; padding: 0 8px; font-size: 11px; max-width: 132px; }
 body.phone #rpDatePop { left: calc(8px + var(--safeL)) !important; right: calc(8px + var(--safeR)) !important; width: auto; }
 /* menus from the rail (Share, Display): fixed sheets that never run off the screen */
 body.ly.phone .ly-rail .tl-menu { position: fixed; max-height: calc(100dvh - var(--barH, 60px) - 16px); overflow-y: auto; min-width: 0; }

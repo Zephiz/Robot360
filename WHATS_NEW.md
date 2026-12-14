@@ -2,7 +2,6 @@
 
 ## 14 Dec 2026
 
-- **Bottom-left Date & Run pill cleanup:** Removed the nested inner button box border and faded seam on disabled `‹`/`›` arrows so the Date & Run stepper renders as one clean pill matching the player bar, with a `·` separator before the route name.
 - **Floor target arrow sizing restored:** Restored the 3D floor-projected target arrow so it keeps its original shape and scales 1:1 with the floor ring at every distance instead of shrinking up close.
 - **Update & restart works like the original wizard again:** it does a plain `git pull` and keeps local edits on this computer. It only stops when the update would overwrite one of those edited files, and then names the file.
 - **Date picker one-click jump (#52):** Clicking a calendar date with a single run now opens that run immediately (no extra list below); the run list below the calendar only appears on dates with 2 or more runs.
