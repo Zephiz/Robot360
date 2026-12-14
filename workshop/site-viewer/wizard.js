@@ -176,7 +176,10 @@ function header() {
     const ls = String(Pr.tail || '').split('\n'), st = [...ls].reverse().find(l => /^\[\d+\/\d+\]/.test(l)), pc = /(\d+)%\s*$/.exec(ls.at(-1) || '');
     J.push([Pr.only ? `Stitching ${pc ? pc[1] + '%' : '…'}` : `Processing${st ? ' ' + st.match(/^\[(\d+\/\d+)\]/)[1] : ''}${pc ? ' · ' + pc[1] + '%' : ''}`, Pr.only ? 'stitch' : 'process', Pr.session]);
   }
-  if (COL_ON && COL_DONE !== COL_ON && COL_ON === S.session) J.push([ST.job && ST.job.state === 'copying' ? `Collecting · copying ${ST.job.pct}%` : 'Collecting the files', 'collect', COL_ON]);
+  if (COL_ON && COL_DONE !== COL_ON && COL_ON === S.session) {
+    const mj = ST.job && ST.job.state === 'copying' && (!ST.job.session || ST.job.session === S.session) ? ST.job : null;
+    J.push([mj ? (mj.total > 0 ? `Collecting · copying ${mj.pct}%` : `Collecting · ${mj.stage || 'preparing copy…'}`) : 'Collecting the files', 'collect', COL_ON]);
+  }
   jp.style.display = J.length && !ST.offline ? '' : 'none';
   jp.innerHTML = J.map(([t, step, s]) => `<span style="cursor:pointer" onclick="goStep('${step}')" title="${esc(s)}: runs on while other steps are open. Click to see it.">● ${esc(t)}</span>`).join(' · ');
   const rp = document.getElementById('recPill');
@@ -217,8 +220,17 @@ function setBox(box, head, text) {
   }
 }
 function jobHtml(J) {
-  return J ? `<div class="label">Copy</div><div>${esc(J.files.join(' + '))}: ${J.state === 'copying' ? `${J.pct}% of ${(J.total / 1e9).toFixed(1)} GB, ${J.secs} s` : esc(J.state)}</div>
-    <div class="bar"><div style="width:${J.pct}%"></div></div>${J.state === 'failed' ? fixHtml(J.out, 'copy') : ''}${J.out ? `<pre class="out">${esc(J.out)}</pre>` : ''}` : '';
+  if (!J) return '';
+  const copying = J.state === 'copying';
+  const prep = copying && !(J.total > 0);
+  const summary = prep
+    ? `${esc(J.stage || 'Preparing copy…')} · ${J.secs} s`
+    : copying
+      ? `${J.pct}% of ${(J.total / 1e9).toFixed(1)} GB${J.stage ? ` · ${esc(J.stage)}` : ''}, ${J.secs} s`
+      : esc(J.state);
+  const bar = prep ? '<div class="bar indet"><div></div></div>' : `<div class="bar"><div style="width:${J.pct}%"></div></div>`;
+  return `<div class="label">Copy</div><div${prep ? ' class="spin"' : ''}>${esc(J.files.join(' + '))}: ${summary}</div>
+    ${bar}${J.state === 'failed' ? fixHtml(J.out, 'copy') : ''}${J.out ? `<pre class="out">${esc(J.out)}</pre>` : ''}`;
 }
 function liveUpdate() {
   const pb = document.getElementById('procBox'), Pr = ST.processing;
@@ -238,7 +250,7 @@ function liveUpdate() {
     if (sb.dataset.running === 'true' && !Pr?.running) { if (mine && Pr.exit === 0) autoCheckExport(); else render(); }
     sb.dataset.running = String(!!(mine && Pr.running));
   }
-  const jb = document.getElementById('jobBox'); if (jb) jb.innerHTML = jobHtml(ST.job);
+  const jb = document.getElementById('jobBox'); if (jb) jb.innerHTML = jobHtml(ST.job && (!ST.job.session || ST.job.session === S.session) ? ST.job : null);
   const sl = document.getElementById('sessList'); if (sl && sl.dataset.n !== JSON.stringify((ST.sessions || []).map(s => s.name))) renderSessions();
 }
 // Process, stage by stage, from its log ([3/11] Syncing the X5 to the robot …): done, running (with %), and the line that
@@ -318,8 +330,11 @@ function syncHtml(R) {
   return '<div class="label">How it lines up</div><table class="st">' + rows.map(([a, b]) => `<tr><td><b>${esc(a)}</b></td><td class="note">${esc(b)}</td></tr>`).join('') + '</table>';
 }
 function statusTable(r) {
-  return `<table class="st">` + r.rows.map(x =>
-    `<tr><td class="mk ${x.ok ? 'yes' : x.need ? 'no' : 'opt'}">${x.ok ? '✓' : x.need ? '…' : '–'}</td><td><b>${esc(x.name)}</b>${x.need ? '' : ' <span class="note">(optional)</span>'}</td><td class="note">${esc(x.detail)}</td></tr>`).join('') + '</table>';
+  return `<table class="st">` + r.rows.map(x => {
+    const cls = x.ok ? 'yes' : x.active ? 'busy' : x.waiting ? 'opt' : x.need ? 'no' : 'opt';
+    const mk = x.ok ? '✓' : x.active ? '<span class="spin"></span>' : x.waiting ? '…' : x.need ? '…' : '–';
+    return `<tr><td class="mk ${cls}">${mk}</td><td><b>${esc(x.name)}</b>${x.need ? '' : ' <span class="note">(optional)</span>'}</td><td class="${x.active ? '' : 'note'}">${esc(x.detail)}</td></tr>`;
+  }).join('') + '</table>';
 }
 function drawCollect() {
   const el = document.getElementById('collectBox'); if (!el) return;
@@ -334,10 +349,12 @@ function drawCollect() {
   if (!COL) { el.innerHTML = `<div class="waiting spin">${mapOnly ? 'Looking for the finished map on the robot…' : 'Looking for the files… (robot, X5 card, Downloads)'}</div>`; return; }
   if (COL.error) { el.innerHTML = `<div class="warnbox">${esc(COL.error)}</div>`; return; }
   const w = COL.window, f = t => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-  const need = COL.status.rows.filter(r => r.need && !/export/.test(r.name)), done = need.every(r => r.ok);
-  el.innerHTML = `<div class="verdict ${done ? 'ok' : 'warn'}">${done ? (mapOnly ? 'Map collected and saved' : 'All files of the run are in the session') : 'Collecting… (checks every 5 s)'}</div>
+  const mineJob = COL.job && (!COL.job.session || COL.job.session === S.session) ? COL.job : null;
+  const copying = !!(mineJob && mineJob.state === 'copying');
+  const need = COL.status.rows.filter(r => r.need && !/export/.test(r.name)), done = need.every(r => r.ok) && !copying;
+  el.innerHTML = `<div class="verdict ${done ? 'ok' : 'warn'}">${done ? (mapOnly ? 'Map collected and saved' : 'All files of the run are in the session') : copying && mineJob.stage ? esc(mineJob.stage) : 'Collecting… (checks every 5 s)'}</div>
     ${mapOnly ? '' : `<div class="note">Run: ${w.known ? `${f(w.from)} – ${f(w.to)} (from the on-board recording)` : `since the session was made, ${f(w.from)} (no recording start noted)`}</div>`}
-    ${statusTable(COL.status)}${COL.log.length ? `<div class="tbl-log">${COL.log.map(esc).join('<br>')}</div>` : ''}${jobHtml(COL.job)}`;
+    ${statusTable(COL.status)}${COL.log.length ? `<div class="tbl-log">${COL.log.map(esc).join('<br>')}</div>` : ''}${jobHtml(mineJob)}`;
 }
 function renderNav() {
   const list = steps(); if (S.step >= list.length) S.step = list.length - 1;

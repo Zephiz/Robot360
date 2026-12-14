@@ -52,24 +52,28 @@ async function ensureProfile({ ssid, password }) {
   try { await run('netsh', ['wlan', 'add', 'profile', `filename="${f}"`, 'user=current'], true); } finally { try { unlinkSync(f); } catch {} }
 }
 
-async function lock(waitMs) {
+async function lock(waitMs, onWait) {
   const until = Date.now() + waitMs;
+  let waited = false;
   for (;;) {
     try { const fd = openSync(LOCK, 'wx'); writeFileSync(fd, `${process.pid} ${new Date().toISOString()}\n`); closeSync(fd); return; } catch {}
     try { if (Date.now() - statSync(LOCK).mtimeMs > 180000) { unlinkSync(LOCK); continue; } } catch { continue; }
     if (Date.now() > until) throw new Error(`The laptop Wi-Fi is busy with another X5 command (${LOCK}).`);
+    if (!waited) { waited = true; onWait?.(); }
     await sleep(1000);
   }
 }
 
 // fn gets the x5osc module. Returns { out, log, secs }. Throws with err.log set on failure.
-export async function withX5(fn, { waitMs = 60000 } = {}) {
+export async function withX5(fn, { waitMs = 60000, onStage = null } = {}) {
+  const stage = (s) => { try { onStage?.(s); } catch {} };
   let conf;
   try { conf = JSON.parse(readFileSync(X5_CONF, 'utf8')); } catch {}
   if (!conf?.ssid) throw new Error(`No X5 Wi-Fi details: create ${X5_CONF} with {"ssid": "...", "password": "..."} (shown on the X5 under Settings > Wi-Fi Settings).`);
-  await lock(waitMs);
+  await lock(waitMs, () => stage('Waiting for another X5 command…'));
   const t0 = Date.now(), back = await wlanSsid(), log = [`laptop Wi-Fi was: ${back || 'not connected'}`];
   try {
+    stage('Joining X5 Wi-Fi…');
     if (conf.password) await ensureProfile(conf);
     if (!await wlanJoin(conf.ssid, (ip) => ip.startsWith('192.168.42.'))) throw new Error(`Could not join "${conf.ssid}": is the X5 on with Wi-Fi switched on?`);
     log.push(`joined ${conf.ssid}`);
@@ -78,7 +82,10 @@ export async function withX5(fn, { waitMs = 60000 } = {}) {
   } catch (e) {
     e.log = log; throw e;
   } finally {
-    if (back && back !== conf.ssid) log.push(await wlanJoin(back, (ip) => !!ip && !ip.startsWith('192.168.42.')) ? `back on ${back}` : `NOT back on ${back}: reconnect the laptop Wi-Fi by hand`);
+    if (back && back !== conf.ssid) {
+      stage('Reconnecting previous Wi-Fi…');
+      log.push(await wlanJoin(back, (ip) => !!ip && !ip.startsWith('192.168.42.')) ? `back on ${back}` : `NOT back on ${back}: reconnect the laptop Wi-Fi by hand`);
+    }
     try { unlinkSync(LOCK); } catch {}
   }
 }

@@ -15,7 +15,7 @@ import { robotPrintScript, parseRobotPrints, x5Copy, robotCopy, sessionCopy, ses
 // Robot and X5 connections (capture/devices.mjs); R360_OFFLINE=1 switches them off (tests, review-only PCs)
 const device = process.env.R360_OFFLINE !== '1' ? await import(new URL('./devices.mjs', import.meta.url).href) : null
 const unavailable = async () => {throw new Error('Device access is off on this PC (R360_OFFLINE=1).')}
-const { robotHost, robotLogin, withX5, wlanSsid, LOCK, ble, cams, ssh } = device || {robotHost:()=>null,robotLogin:()=>null,ssh:unavailable,withX5:unavailable,wlanSsid:async()=>null,LOCK:'',ble:{op:unavailable},cams:{}}
+const { robotHost, robotLogin, withX5, wlanSsid, LOCK, ble, cams, ssh } = device || {robotHost:()=>null,robotLogin:()=>null,ssh:unavailable,withX5:unavailable,wlanSsid:async()=>null,LOCK:'',ble:{op:unavailable,wifiOn:async()=>({ok:false,skipped:true}),hold:async()=>({ok:false})},cams:{}}
 const hostOf = () => robotHost() || null;
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PIPE = resolve(HERE, '..');
@@ -90,18 +90,25 @@ const BLE_SETUP = device ? ble.available() : {ok:false,why:'Device support is no
 
 const bleNote = r => r.unavailable ? `(Bluetooth not set up on this computer: ${r.error})` : `Bluetooth: ${r.error}. Trying the X5 Wi-Fi instead.`;
 async function withX5s(fn, opts = {}) {
+  const { onStage, ble: bleImpl = ble, withX5: wifiImpl = withX5, hotspotWaitMs = 8000, ...wifiOpts } = opts;
+  const stage = (s) => { try { onStage?.(s); } catch { } };
   // the X5 hotspot switches itself off ~2 min after the last Bluetooth session: switch it on first and hold the link for
   // the whole hop (a download takes minutes), then let it go
-  const b = await ble.wifiOn();
-  if (b.ok) await new Promise(r => setTimeout(r, 8000));      // the hotspot takes a few seconds to appear
+  stage('Waking X5 Wi-Fi over Bluetooth…');
+  const b = await bleImpl.wifiOn();
+  if (b.ok) {
+    stage('Waiting for X5 hotspot…');
+    await new Promise(r => setTimeout(r, hotspotWaitMs));      // the hotspot takes a few seconds to appear
+  }
+  stage('Joining X5 Wi-Fi…');
   try {
-    const r = await withX5(async (osc) => { const out = await fn(osc); try { const st = await osc.state(); if (Number.isFinite(st.state?.batteryLevel)) X5S.battery = st.state.batteryLevel; } catch { } return out; }, opts);
+    const r = await wifiImpl(async (osc) => { const out = await fn(osc); try { const st = await osc.state(); if (Number.isFinite(st.state?.batteryLevel)) X5S.battery = st.state.batteryLevel; } catch { } return out; }, { ...wifiOpts, onStage: stage });
     Object.assign(X5S, { ok: true, at: Date.now(), err: null, via: 'Wi-Fi' }); if (b.ok) r.log.unshift(b.out); return r;
   } catch (e) {
     if (!/busy with another X5 command/.test(e.message)) Object.assign(X5S, { ok: false, at: Date.now(), err: e.message });
     if (b.ok) e.message += ' (X5 Wi-Fi was switched on over Bluetooth first)';
     throw e;
-  } finally { if (b.ok) ble.hold(0); }
+  } finally { if (b.ok) bleImpl.hold(0); }
 }
 
 // Free space on the robot where a run is recorded (~/robot360_cams and ~/robot360_bags; the smaller of the two).
@@ -337,8 +344,8 @@ const procView = () => {
   return { running: !!proc.proc, session: proc.session, only: proc.only || null, secs: Math.round((Date.now() - proc.started) / 1000), exit: proc.exit, result: proc.result, tail: lines.slice(-400).join('\n') };
 };
 let job = null;
-const jobView = () => job && { state: job.state, what: job.what, files: job.files, done: job.done, total: job.total,
-  pct: job.total ? Math.round(100 * job.done / job.total) : 0, secs: Math.round((Date.now() - job.started) / 1000), out: job.out };
+const jobView = (j = job) => j && { state: j.state, what: j.what, session: j.session || null, stage: j.stage || null, files: j.files, done: j.done, total: j.total,
+  pct: j.total ? Math.round(100 * j.done / j.total) : 0, secs: Math.round((Date.now() - j.started) / 1000), out: j.out };
 async function copyFiles(files, destDir, j) {
   const { createReadStream, createWriteStream } = await import('node:fs');
   const { pipeline } = await import('node:stream/promises');
@@ -347,6 +354,7 @@ async function copyFiles(files, destDir, j) {
     for (const f of files) {
       const to = join(destDir, basename(f)), size = statSync(f).size;
       if (existsSync(to) && statSync(to).size === size) { j.done += size; j.out += `${basename(f)}: already there (same size), skipped\n`; continue; }
+      j.stage = `Copying ${basename(f)}…`;
       const part = to + '.part';
       const rs = createReadStream(f, { highWaterMark: 4 << 20 }); rs.on('data', c => { j.done += c.length; });
       await pipeline(rs, createWriteStream(part));      // original opened read-only
@@ -355,10 +363,10 @@ async function copyFiles(files, destDir, j) {
       (await import('node:fs')).renameSync(part, to);
       j.out += `${basename(f)}: ${gb(size)} copied, size matches\n`;
     }
-    j.state = 'done'; j.out += 'MATCH - copy complete.';
-  } catch (e) { j.state = 'failed'; j.out += `FAILED: ${e.message}`; }
+    j.state = 'done'; j.stage = 'Copy complete'; j.out += 'MATCH - copy complete.';
+  } catch (e) { j.state = 'failed'; j.stage = 'Copy failed'; j.out += `FAILED: ${e.message}`; }
 }
-function folderStatus(dir) {
+function folderStatus(dir, activeJob = job) {
   const meta = readJson(join(dir, 'session.json')) || {}, inputs = meta.inputs || {};
   const files = sub => safeList(join(dir, sub)).filter(e => e.isFile() && !/^README\.txt$|\.part$/i.test(e.name)).map(e => e.name);
   const dirs = sub => safeList(join(dir, sub)).filter(e => e.isDirectory()).map(e => e.name);
@@ -373,27 +381,53 @@ function folderStatus(dir) {
   const exp = files('export').filter(f => /\.mp4$/i.test(f));
   const meta2 = meta.run || {};
   const exportFile = exp.length ? join(dir, 'export', exp[0]) : inp('export') && existsSync(inp('export')) ? inp('export') : null;
-  const row = (name, ok, detail, need = true) => ({ name, ok, detail, need });
+  const row = (name, ok, detail, need = true, extra = null) => extra ? { name, ok, detail, need, ...extra } : { name, ok, detail, need };
   const mapping = /-mapping$/.test(meta.route || '');
+  const sessName = basename(dir);
+  const hasMap = maps.length > 0 || !!(inp('map') && existsSync(inp('map')));
+  const hasInsv = insv.length > 0 || !!(inp('insv') && existsSync(inp('insv')));
+  const hasLrv = lrv.length > 0 || !!(inp('lrv') && existsSync(inp('lrv')));
+  const hasFront = front.length > 0 || !!(inp('frontcam') && existsSync(inp('frontcam')));
+  const hasRear = rear.length > 0;
+  const robotDone = hasMap && bags.length > 0 && (!meta2.cams || (hasFront && hasRear));
+  const x5Active = !!(activeJob && activeJob.state === 'copying' && activeJob.what === 'x5' && activeJob.session === sessName);
+  const x5Failed = !!(activeJob && activeJob.state === 'failed' && activeJob.what === 'x5' && activeJob.session === sessName);
+  const x5WaitingRobot = !x5Active && !x5Failed && !!meta2.x5File && !robotDone;
+  const x5Pct = x5Active && activeJob.total > 0 ? Math.round(100 * activeJob.done / activeJob.total) : null;
+  const x5Stage = x5Active ? (activeJob.stage || 'Downloading over X5 Wi-Fi…') : '';
+  const x5Progress = x5Pct !== null ? `${x5Stage} (${x5Pct}% of ${gb(activeJob.total)})` : x5Stage;
+  const x5InsvDetail = hasInsv ? (insv.join(', ') || basename(inp('insv')))
+    : x5Active ? x5Progress
+    : x5WaitingRobot ? `waiting for robot files first: ${meta2.x5File} will download over X5 Wi-Fi next (or copy from card)`
+    : meta2.x5File ? `missing: ${meta2.x5File} downloads over the X5 Wi-Fi (or copy it from the card)`
+    : 'missing: copy from the X5 card';
+  const x5LrvDetail = hasLrv ? (lrv.join(', ') || basename(inp('lrv')))
+    : x5Active ? (hasInsv ? x5Progress : `${x5Stage} (copied together with the 360 original)`)
+    : x5WaitingRobot ? 'waiting for robot files first: copied together with the 360 original'
+    : 'missing: copied together with the 360 original';
+  const frontActive = !!(activeJob && activeJob.state === 'copying' && activeJob.what === 'frontcam' && activeJob.session === sessName);
+  const frontDetail = hasFront ? (front.join(', ') || basename(inp('frontcam')))
+    : frontActive ? (activeJob.stage || 'Copying front camera…')
+    : meta2.cams ? 'missing: copied from the robot' : 'missing: copy from the controller';
   const rows = mapping ? [
-    row('robot\\ map', maps.length > 0 || !!(inp('map') && existsSync(inp('map'))), maps.join(', ') || 'missing: run Collect the map once mapping has stopped'),
+    row('robot\\ map', hasMap, maps.join(', ') || 'missing: run Collect the map once mapping has stopped'),
     row('extras\\ notes.txt', files('extras').includes('notes.txt'), files('extras').join(', ') || 'none', false),
     row('session.json site/floor/route', !!(meta.site && meta.floor && meta.route), [meta.site, meta.floor, meta.route].filter(Boolean).join(' / ') || 'missing', false),
   ] : [
-    row('robot\\ map', maps.length > 0 || !!(inp('map') && existsSync(inp('map'))), maps.join(', ') || 'missing: "Copy map into session"'),
+    row('robot\\ map', hasMap, maps.join(', ') || 'missing: "Copy map into session"'),
     row('robot\\ path (on-board recording)', poseLogs.length > 0 || bags.length > 0,
       [poseLogs.length ? `pose log: ${poseLogs.join(', ')}` : '', bags.length ? `on-board: ${bags.join(', ')} (used first when it covers the video)` : ''].filter(Boolean).join(' · ') || 'missing'),
-    row('x5\\ 360 original', insv.length > 0 || !!(inp('insv') && existsSync(inp('insv'))), insv.join(', ') || (meta2.x5File ? `missing: ${meta2.x5File} downloads over the X5 Wi-Fi (or copy it from the card)` : 'missing: copy from the X5 card')),
-    row('x5\\ .lrv', lrv.length > 0 || !!(inp('lrv') && existsSync(inp('lrv'))), lrv.join(', ') || 'missing: copied together with the 360 original'),
-    row('frontcam\\ front camera', front.length > 0 || !!(inp('frontcam') && existsSync(inp('frontcam'))), front.join(', ') || (meta2.cams ? 'missing: copied from the robot' : 'missing: copy from the controller')),
-    row('rearcam\\ rear camera', rear.length > 0, rear.join(', ') || (meta2.cams ? 'missing: copied from the robot' : 'not recorded'), !!meta2.cams),
+    row('x5\\ 360 original', hasInsv, x5InsvDetail, true, !hasInsv && x5Active ? { active: true } : !hasInsv && x5WaitingRobot ? { waiting: true } : null),
+    row('x5\\ .lrv', hasLrv, x5LrvDetail, true, !hasLrv && x5Active ? { active: true } : !hasLrv && x5WaitingRobot ? { waiting: true } : null),
+    row('frontcam\\ front camera', hasFront, frontDetail, true, !hasFront && frontActive ? { active: true } : null),
+    row('rearcam\\ rear camera', hasRear, rear.join(', ') || (meta2.cams ? 'missing: copied from the robot' : 'not recorded'), !!meta2.cams),
     row('export\\ stitched .mp4', !!exportFile, exportFile ? basename(exportFile) : 'none yet: Process stitches it (Insta360 MediaSDK, 4K)', false),
     row('extras\\ notes.txt', files('extras').includes('notes.txt'), files('extras').join(', ') || 'none', false),
     row('session.json site/floor/route', !!(meta.site && meta.floor && meta.route), [meta.site, meta.floor, meta.route].filter(Boolean).join(' / ') || 'missing', false),
   ];
   const has = mapping
     ? { map: rows[0].ok, bag: false, insv: false, front: false, rear: false, export: false }
-    : { map: rows[0].ok, bag: bags.length > 0, insv: rows[2].ok, front: rows[4].ok, rear: rear.length > 0, export: !!exportFile };
+    : { map: rows[0].ok, bag: bags.length > 0, insv: rows[2].ok, front: rows[4].ok, rear: hasRear, export: !!exportFile };
   return { ok: rows.every(r => r.ok || !r.need), rows, has, insvName: mapping ? null : (insv[0] || (inp('insv') ? basename(inp('insv')) : null)), exportFile: mapping ? null : exportFile, dir };
 }
 
@@ -485,12 +519,19 @@ const fmtTime = ms => new Date(ms).toLocaleTimeString('en-GB', { hour12: false }
 const lastRobotTry = new Map();
 // X5 original over the camera's Wi-Fi (when the wizard started the X5 that way): the laptop stays on the X5 Wi-Fi for the
 // whole download (~30 s per GB, 7 Dec), so this runs only after everything from the robot is in.
-function x5WifiDownload(dir, name) {
+function x5WifiDownload(dir, name, opts = {}) {
   const dest = join(dir, 'x5'); mkdirSync(dest, { recursive: true });
   const lrvName = name.replace(/^VID_/i, 'LRV_').replace(/_00_(\d+)\.(mp4|insv)$/i, '_01_$1.lrv');
-  job = { state: 'copying', what: 'x5', files: [name, lrvName], done: 0, total: 0, started: Date.now(), out: 'over the X5 Wi-Fi (the laptop is off the robot Wi-Fi until this ends)\n' };
-  const j = job;
-  withX5s(async (osc) => {
+  const j = { state: 'copying', what: 'x5', session: basename(dir), stage: 'Waking X5 Wi-Fi over Bluetooth…', files: [name, lrvName], done: 0, total: 0, started: Date.now(), out: 'over the X5 Wi-Fi (the laptop is off the robot Wi-Fi until this ends)\n' };
+  job = j;
+  const setStage = (text) => {
+    if (!text) return;
+    j.stage = text;
+    const line = `${text}\n`;
+    if (!j.out.endsWith(line)) j.out += line;
+  };
+  return withX5s(async (osc) => {
+    setStage('Listing X5 card…');
     const all = await osc.listAll(), want = [name, lrvName].map(n => all.find(e => e.name === n)).filter(Boolean);
     if (!want.length) throw new Error(`${name} is not on the X5 card`);
     j.total = want.reduce((s, e) => s + e.size, 0);
@@ -498,11 +539,12 @@ function x5WifiDownload(dir, name) {
     for (const e of want) {
       const to = join(dest, e.name);
       if (existsSync(to)) { j.out += `${e.name}: already here\n`; before += e.size; j.done = before; continue; }
+      setStage(`Downloading ${e.name}…`);
       const r = await osc.download(e.fileUrl, to, { onProgress: (n) => { j.done = before + n; } });   // checks bytes against Content-Length
-      before += r.bytes; j.out += `${e.name}: ${gb(r.bytes)} in ${Math.round(r.secs)} s, size matches\n`;
+      before += r.bytes; j.done = before; j.out += `${e.name}: ${gb(r.bytes)} in ${Math.round(r.secs)} s, size matches\n`;
     }
-  }, { waitMs: 5000 }).then(r => { j.state = 'done'; j.out += `MATCH - download complete.\n${r.log.join('\n')}`; })
-    .catch(e => { j.state = 'failed'; j.out += `FAILED: ${e.message}${e.log ? '\n' + e.log.join('\n') : ''}`; });
+  }, { waitMs: 5000, ...opts, onStage: setStage }).then(r => { j.state = 'done'; j.stage = 'Download complete'; j.out += `MATCH - download complete.\n${r.log.join('\n')}`; })
+    .catch(e => { j.state = 'failed'; j.stage = 'Download failed'; j.out += `FAILED: ${e.message}${e.log ? '\n' + e.log.join('\n') : ''}`; });
 }
 
 async function collect(dir, { robot = true, parts = ['robot', 'x5', 'front', 'export'] } = {}) {
@@ -879,7 +921,7 @@ export const actions = {
     const files = [path]; if (what === 'x5') { const l = lrvFor(path); if (l) files.push(l); }
     const total = files.reduce((s, f) => s + statSync(f).size, 0), free = await freeBytes(SESSIONS);
     if (free !== null && free < total + 2e9) throw new Error(`Not enough disk space: need ${gb(total)} plus 2 GB, ${gb(free)} free.`);
-    job = { state: 'copying', what, files: files.map(f => basename(f)), done: 0, total, started: Date.now(), out: '' };
+    job = { state: 'copying', what, session: basename(dir), stage: `Copying ${basename(files[0])}…`, files: files.map(f => basename(f)), done: 0, total, started: Date.now(), out: '' };
     copyFiles(files, dest, job);                       // runs in the background; the page polls status
     return { ok: true, job: jobView() };
   },
@@ -1119,3 +1161,4 @@ const RISKY_NAME = { collect: 'collecting the files', copyIn: 'a copy into the s
 const riskyNow = () => [...INFLIGHT.keys()].filter(k => !HARMLESS.has(k));
 export const busyNow = () => proc.proc ? `${proc.only ? 'Stitching' : 'Processing'} ${proc.session} is running` : job && job.state === 'copying' ? 'Files are being copied into the session'
   : CONN.recording || X5S.recording ? 'A run is recording' : riskyNow().length ? `The wizard is still busy with ${riskyNow().map(k => RISKY_NAME[k] || k).join(', ')}` : null;
+export { withX5s, x5WifiDownload, folderStatus, jobView };

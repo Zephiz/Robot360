@@ -490,6 +490,111 @@ try {
     const routeSteps = await page.locator('#nav button').allInnerTexts()
     assert.ok(routeSteps.some((t) => /Stitch the 360 video/.test(t)))
     assert.ok(routeSteps.some((t) => /Process and view/.test(t)))
+    // Collect UI: active X5 Bluetooth wake / Wi-Fi download renders live stages & spinner instead of red missing: or 0% of 0.0 GB
+    const collectUi = await page.evaluate(() => {
+      const box = document.createElement('div')
+      document.body.appendChild(box)
+      try {
+        box.innerHTML =
+          window.statusTable({
+            rows: [
+              { name: 'robot\\ map', ok: true, detail: 'map-1', need: true },
+              {
+                name: 'x5\\ 360 original',
+                ok: false,
+                active: true,
+                detail: 'Waking X5 Wi-Fi over Bluetooth…',
+                need: true,
+              },
+              {
+                name: 'x5\\ .lrv',
+                ok: false,
+                active: true,
+                detail: 'Waking X5 Wi-Fi over Bluetooth… (copied together with the 360 original)',
+                need: true,
+              },
+            ],
+          }) +
+          window.jobHtml({
+            state: 'copying',
+            what: 'x5',
+            session: '2026-12-14_office_l3_route',
+            stage: 'Waking X5 Wi-Fi over Bluetooth…',
+            files: ['VID_20261214_100000_00_001.insv', 'LRV_20261214_100000_01_001.lrv'],
+            done: 0,
+            total: 0,
+            pct: 0,
+            secs: 7,
+            out: 'over the X5 Wi-Fi\nWaking X5 Wi-Fi over Bluetooth…\n',
+          })
+        const wake = {
+          text: box.innerText,
+          redCount: box.querySelectorAll('td.mk.no').length,
+          busySpinCount: box.querySelectorAll('td.mk.busy .spin').length,
+          indetBar: box.querySelectorAll('.bar.indet').length,
+        }
+        box.innerHTML = window.jobHtml({
+          state: 'copying',
+          what: 'x5',
+          session: '2026-12-14_office_l3_route',
+          stage: 'Downloading VID_20261214_100000_00_001.insv…',
+          files: ['VID_20261214_100000_00_001.insv', 'LRV_20261214_100000_01_001.lrv'],
+          done: 1_200_000_000,
+          total: 2_400_000_000,
+          pct: 50,
+          secs: 32,
+          out: '',
+        })
+        const progress = {
+          text: box.innerText,
+          indetBar: box.querySelectorAll('.bar.indet').length,
+          barWidth: box.querySelector('.bar > div')?.style.width,
+        }
+        box.innerHTML =
+          window.statusTable({
+            rows: [
+              {
+                name: 'x5\\ 360 original',
+                ok: false,
+                detail: 'missing: VID_20261214_100000_00_001.insv downloads over the X5 Wi-Fi (or copy it from the card)',
+                need: true,
+              },
+            ],
+          }) +
+          window.jobHtml({
+            state: 'failed',
+            what: 'x5',
+            session: '2026-12-14_office_l3_route',
+            stage: 'Download failed',
+            files: ['VID_20261214_100000_00_001.insv'],
+            done: 0,
+            total: 0,
+            pct: 0,
+            secs: 18,
+            out: 'FAILED: Could not join "X5": is the X5 on with Wi-Fi switched on?',
+          })
+        const failed = {
+          text: box.innerText,
+          redCount: box.querySelectorAll('td.mk.no').length,
+          fixCount: box.querySelectorAll('.fix').length,
+        }
+        return { wake, progress, failed }
+      } finally {
+        box.remove()
+      }
+    })
+    assert.equal(collectUi.wake.redCount, 0)
+    assert.equal(collectUi.wake.busySpinCount, 2)
+    assert.equal(collectUi.wake.indetBar, 1)
+    assert.match(collectUi.wake.text, /Waking X5 Wi-Fi over Bluetooth… · 7 s/)
+    assert.doesNotMatch(collectUi.wake.text, /0% of 0\.0 GB/)
+    assert.doesNotMatch(collectUi.wake.text, /missing:/i)
+    assert.equal(collectUi.progress.indetBar, 0)
+    assert.equal(collectUi.progress.barWidth, '50%')
+    assert.match(collectUi.progress.text, /50% of 2\.4 GB · Downloading VID_20261214_100000_00_001\.insv…, 32 s/)
+    assert.equal(collectUi.failed.redCount, 1)
+    assert.equal(collectUi.failed.fixCount, 1)
+    assert.match(collectUi.failed.text, /missing: VID_20261214_100000_00_001\.insv/)
     // What's new dims the whole page: Feedback's copy sits over it
     assert.ok(await feedbackOverMenu(page, '#newsPill', '#newsBox'))
     const history = await page.locator('#newsBox').innerText()
