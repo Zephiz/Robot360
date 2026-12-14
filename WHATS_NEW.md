@@ -2,6 +2,7 @@
 
 ## 14 Dec 2026
 
+- **Update & restart lists changes made on this computer:** when a fix was committed in this folder before you pressed Update & restart, it now says "Updated to …" and shows What's new, instead of "Already up to date."
 - **Floor target arrow sizing restored:** Restored the 3D floor-projected target arrow so it keeps its original shape and scales 1:1 with the floor ring at every distance instead of shrinking up close.
 - **Update & restart works like the original wizard again:** it does a plain `git pull` and keeps local edits on this computer. It only stops when the update would overwrite one of those edited files, and then names the file.
 - **Date picker one-click jump (#52):** Clicking a calendar date with a single run now opens that run immediately (no extra list below); the run list below the calendar only appears on dates with 2 or more runs.

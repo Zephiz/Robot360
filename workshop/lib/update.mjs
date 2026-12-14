@@ -16,9 +16,11 @@ export const gitIn = async (cwd, ...args) =>
     })
   ).stdout.trim()
 
-export async function pullUpdate(cwd) {
+// `running` is the commit the server started on. Sessions often commit in this same folder and push from it, so
+// HEAD is already new before the pull: measuring from the running commit still reports (and lists) those changes.
+export async function pullUpdate(cwd, running) {
   const g = (...args) => gitIn(cwd, ...args)
-  const from = await g('rev-parse', 'HEAD')
+  const from = running || (await g('rev-parse', 'HEAD'))
   try {
     await g('pull', '--ff-only')
   } catch (e) {

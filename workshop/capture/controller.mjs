@@ -20,6 +20,8 @@ import { actions, busyNow, INFLIGHT, mappingBusy } from './operations.mjs'
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const exec = promisify(execFile)
 const git = (...args) => gitIn(root, ...args)
+// the commit this server's code was loaded from, so Update & restart can tell what changed since then
+const running = git('rev-parse', 'HEAD').catch(() => null)
 
 function entries(markdown) {
   const items = []
@@ -57,7 +59,7 @@ async function update() {
   if (!process.env.R360_LAUNCHER)
     throw new Error('Start this workspace with Robot360.cmd to enable Update & restart.')
   // a plain git pull, as in the original wizard: local edits are kept unless the update would overwrite one
-  return pullUpdate(root)
+  return pullUpdate(root, await running)
 }
 
 async function pickFolder(startDir) {

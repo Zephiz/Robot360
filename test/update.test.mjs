@@ -25,7 +25,7 @@ async function repos(t) {
     await gitIn(team, ...id, 'commit', '-q', '-am', 'change ' + file)
     await gitIn(team, 'push', '-q', 'origin', 'HEAD:main')
   }
-  return { laptop, publish }
+  return { laptop, publish, id }
 }
 
 test('nothing new: already up to date, even with a local edit', async (t) => {
@@ -58,4 +58,16 @@ test('local edit in a file the update changes: refuses, names the file, changes 
   })
   assert.equal(await gitIn(laptop, 'rev-parse', 'HEAD'), before)
   assert.equal(await readFile(join(laptop, 'tools.js'), 'utf8'), 'my local edit\n')
+})
+
+test('commit made and pushed from this folder: reports the update since the running code', async (t) => {
+  const { laptop, id } = await repos(t)
+  const running = await gitIn(laptop, 'rev-parse', 'HEAD')
+  await writeFile(join(laptop, 'wizard.js'), 'wizard v2\n')
+  await gitIn(laptop, ...id, 'commit', '-q', '-am', 'fix made on the laptop')
+  await gitIn(laptop, 'push', '-q', 'origin', 'HEAD:main')
+  const r = await pullUpdate(laptop, running)
+  assert.equal(r.from, running)
+  assert.match(r.out, /^Updated to [0-9a-f]{8}$/)
+  assert.equal(r.out.slice(11), (await gitIn(laptop, 'rev-parse', 'HEAD')).slice(0, 8))
 })
