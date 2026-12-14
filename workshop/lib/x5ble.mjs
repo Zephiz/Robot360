@@ -12,6 +12,8 @@ import { existsSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
+import { DATA_ROOT } from './paths.mjs';
+import { x5Conf } from './setup.mjs';
 
 const PY_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'x5ble.py');
 let py = undefined, why = '', proc = null, nextId = 1, lastFail = 0;
@@ -36,7 +38,8 @@ export function available() { return findPython() ? { ok: true, python: py } : {
 
 function start() {
   if (proc) return proc;
-  const p = spawn(py, ['-u', PY_SCRIPT, 'serve'], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  // the X5's Bluetooth name comes from the X5 Wi-Fi file in the workspace (lib/setup.mjs x5Conf)
+  const p = spawn(py, ['-u', PY_SCRIPT, 'serve'], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, R360_X5_CONF: x5Conf(DATA_ROOT) } });
   let buf = '';
   p.stdout.on('data', d => {
     buf += d; let i;

@@ -359,11 +359,9 @@ function paintFloat() {
   floatBtn.className = btn.className.replace(/\bfb-bl\b/, '') + ' fb-float';
   floatBtn.innerHTML = `${ICON}<span class="fb-btn-lab">Feedback</span>`;
   const r = btn.getBoundingClientRect(), cs = getComputedStyle(btn), lab = btn.querySelector('.fb-btn-lab');
-  // looks as the button does where it is; over a dimmed page it is solid and lit, so it plainly still works
-  // ("it looks like its greyed out")
-  floatBtn.classList.toggle('fb-over', !onBox);
-  for (const k of onBox ? ['backgroundColor', 'color', 'border', 'borderRadius', 'padding', 'font', 'opacity', 'boxShadow'] : ['borderRadius', 'padding', 'font']) floatBtn.style[k] = cs[k];
-  if (!onBox) for (const k of ['backgroundColor', 'color', 'border', 'opacity', 'boxShadow']) floatBtn.style[k] = '';
+  // looks exactly as the button does where it is, also over a menu or a dimmed page: plain, no outline or glow
+  // (Hafiz 14 Dec: "make the feedback without any outline or highlighted", as it shows with its own box open)
+  for (const k of ['backgroundColor', 'color', 'border', 'borderRadius', 'padding', 'font', 'opacity', 'boxShadow']) floatBtn.style[k] = cs[k];
   floatBtn.querySelector('.fb-btn-lab').hidden = !!lab && getComputedStyle(lab).display === 'none';   // icon only where the button is (a phone's rail)
   // where the button is; where the box covers it (a phone's rail under the box), the top left corner instead
   const card = ov && ov.querySelector('.fb-card'), cr = card && card.getBoundingClientRect();

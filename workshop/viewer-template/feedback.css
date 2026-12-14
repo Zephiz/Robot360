@@ -200,11 +200,8 @@ body.touch .fb-ov .fb-inktools .fb-shape { width: 34px; height: 32px; }
 /* the Feedback button over the open box, where the button is: feedback on the box itself */
 #fbBtnBox.fb-float { position: fixed; z-index: 2147483001; margin: 0; box-sizing: border-box; }
 #fbBtnBox[hidden] { display: none !important; }
+#fbBtnBox:focus { outline: none; }   /* plain like the button it copies */
 /* over a menu or a dimmed page: solid and lit, not greyed out with the page */
-#fbBtnBox.fb-over { opacity: 1; background: #1f2a38; color: #fff; border: 1px solid rgba(255,255,255,.6); box-shadow: 0 0 0 3px rgba(88,166,255,.45), 0 4px 14px rgba(0,0,0,.5); }
-#fbBtnBox.fb-over:hover, #fbBtnBox.fb-over:focus-visible { background: #2b3a4d; }
-#fbBtnBox.fb-over.fb-light { background: #fff; color: #1d2320; border-color: #8f9aa5; }
-#fbBtnBox.fb-over.fb-light:hover { background: #f2f5f7; }   /* under a large picture */
 #fbBtnBox.fb-float-free { width: auto; height: 26px; }
 .fb-ov .fb-inktools .fb-inkhint { flex-basis: 100%; order: 5; font-size: 12px; }   /* the hint on its own line under the pens and shapes */
 /* the copied picture, straight in (feedback d662): a pill under the bar with its preview */

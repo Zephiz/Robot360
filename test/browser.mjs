@@ -42,7 +42,19 @@ const videoReady = () =>
 // Feedback stays usable over every menu, box and dialog a page opens (Hafiz 13 Dec: with Share open, Feedback could
 // not be pressed). The press reaches Feedback (the button, or its copy over whatever covers it), the box opens, and
 // the menu is still open while marking (so it is in the picture) and after the box closes.
-async function feedbackOverMenu(p, opener, menu) {
+// R360_SHOTS: a folder to save evidence screenshots in (left out, none are taken)
+const shot = (p, name) =>
+  process.env.R360_SHOTS
+    ? p.screenshot({ path: join(process.env.R360_SHOTS, name + '.png') })
+    : Promise.resolve()
+// The first spot of the bar is ‹ Back when there is a page to go back to, else the Robot360 name (Hafiz 14 Dec)
+async function firstSpot(p) {
+  return p.evaluate(() => ({
+    back: !document.querySelector('#r360Back').hidden,
+    brand: !document.querySelector('#r360Brand').hidden,
+  }))
+}
+async function feedbackOverMenu(p, opener, menu, name) {
   await p.locator(opener).first().click()
   const shown = () => p.locator(menu).first().isVisible()
   await p.locator(menu).first().waitFor()
@@ -52,8 +64,19 @@ async function feedbackOverMenu(p, opener, menu) {
     return b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
   })
   const copy = (await p.locator('#fbBtnBox').count()) > 0
+  // the copy looks like the plain pill: no outline or glow of its own (Hafiz 14 Dec)
+  if (copy) {
+    const look = await p.evaluate(() => {
+      const c = getComputedStyle(document.querySelector('#fbBtnBox')),
+        b = getComputedStyle(document.querySelector('#fbBtn'))
+      return ['backgroundColor', 'color', 'border', 'boxShadow', 'opacity'].filter((k) => c[k] !== b[k])
+    })
+    assert.deepEqual(look, [], 'Feedback copy differs from the Feedback pill')
+  }
+  if (name) await shot(p, name)
   await p.locator(copy ? '#fbBtnBox' : '#fbBtn').click({ timeout: 3000 })
   await p.locator('.fb-ov').waitFor()
+  if (name) await shot(p, name + '-box')
   assert.ok(await shown(), menu + ' closed when Feedback was pressed')
   await p.keyboard.press('Escape')
   await p.locator('.fb-ov').waitFor({ state: 'detached' })
@@ -474,6 +497,8 @@ try {
     }
     await page.goto(url + '/wizard.html')
     await visible('#sName')
+    assert.deepEqual(await firstSpot(page), { back: false, brand: true })
+    await shot(page, 'wizard-brand')
     await page.getByText('Map a floor', { exact: true }).first().click()
     await page.getByRole('heading', { name: 'Which floor?' }).waitFor()
     const mapSteps = await page.locator('#nav button').allInnerTexts()
@@ -596,7 +621,7 @@ try {
     assert.equal(collectUi.failed.fixCount, 1)
     assert.match(collectUi.failed.text, /missing: VID_20261214_100000_00_001\.insv/)
     // What's new dims the whole page: Feedback's copy sits over it
-    assert.ok(await feedbackOverMenu(page, '#newsPill', '#newsBox'))
+    assert.ok(await feedbackOverMenu(page, '#newsPill', '#newsBox', 'whatsnew-feedback'))
     const history = await page.locator('#newsBox').innerText()
     assert.match(history, /Original version/)
     assert.match(history, /8 Dec 2026/)
@@ -604,6 +629,8 @@ try {
     await page.keyboard.press('Escape')
     await page.click('#r360nav [data-place=site]:visible')
     await visible('#focus .on')
+    assert.deepEqual(await firstSpot(page), { back: true, brand: false })
+    await shot(page, 'site-back')
     // Share is a modal dialog (nothing outside it takes a press): Feedback's copy and box open inside it
     assert.ok(await feedbackOverMenu(page, '#siteShare', '#shareDialog'))
     await page.getByText('Show QR code', { exact: true }).click()

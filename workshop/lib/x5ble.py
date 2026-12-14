@@ -21,7 +21,7 @@ Use (Python 3.10+ with `pip install bleak`; close the Insta360 phone app first, 
   python x5ble.py serve      JSON lines on stdin/stdout, for the wizard (keeps the link and its keep-alive):
                              {"id":1,"op":"status"} -> {"id":1,"ok":true,"recording":false,"battery":87,"out":"..."}
                              ops: status, start, stop, wifi-on, wifi-off, hold {"secs":N}, disconnect
-The camera name defaults to the X5 Wi-Fi name in wizard/x5.local.json without ".OSC" (BLE name "X5 <code>").
+The camera name defaults to the X5 Wi-Fi name in R360_X5_CONF (Tools/Robot360/x5.local.json) without ".OSC" (BLE name "X5 <code>").
 """
 import asyncio, json, os, re, struct, sys, threading, time
 
@@ -86,8 +86,8 @@ def file_name(body: bytes):
 
 def default_name():
     try:
-        here = os.path.dirname(os.path.abspath(__file__))
-        c = json.load(open(os.path.join(here, "..", "wizard", "x5.local.json"), encoding="utf-8"))
+        # the X5 Wi-Fi file in the workspace (Tools/Robot360/x5.local.json), passed in by x5ble.mjs as R360_X5_CONF
+        c = json.load(open(os.environ["R360_X5_CONF"], encoding="utf-8"))
         return c.get("ble_name") or re.sub(r"\.OSC$", "", c.get("ssid", "")) or None
     except Exception:
         return None
