@@ -547,8 +547,9 @@ try {
     const dispBox = await bounds('#dispBtn'), setBox = await bounds('#settingsBtn')
     assert.ok(setBox.y > dispBox.y, 'Settings sits below Display on the left rail')
     await page.click('#settingsBtn')
-    // #42 & #47: Floor path hover snap + off-path target arrow toward nearest ribbon point + single-click jump
+    // #42 & #47: Floor path hover snap + off-path target arrow + single-click jump + fade canvas stays behind UI panels
     assert.equal(await page.locator('#panoFade').count(), 1)
+    assert.equal(await page.locator('#panoFade').evaluate((e) => getComputedStyle(e).zIndex), 'auto', 'panoFade stays behind UI panels like #mapPanel')
     await page.evaluate(() => { window.__viewer.pv.pause(); window.__viewer.seekFrame(0); window.__viewer.lookAhead(); window.__viewer.draw(); })
     const pathPt = await page.evaluate(() => {
       const pts = window.__tools.pathPoints(), z = (window.__viewer.T.camera?.floorZ ?? 0) + 0.015
@@ -573,6 +574,10 @@ try {
         const offRing = await page.evaluate(() => window.__tools.ring)
         assert.ok(offRing && !offRing.onPath && offRing.ok && Array.isArray(offRing.dir) && Number.isFinite(offRing.tx) && Number.isFinite(offRing.ty), 'off-path floor ring points toward nearest ribbon jump target')
         assert.ok(Math.abs(offRing.tx - offPt.wx) < 0.25, 'off-path target lands perpendicularly on nearest ribbon point (no backward drift)')
+        // Single-clicking an off-path floor target jumps straight there without toggling Play
+        await page.mouse.click(offPt.x, offPt.y)
+        await page.waitForFunction(() => window.__viewer.st.frame >= 5 && window.__viewer.pv.paused)
+        await page.evaluate(() => { window.__viewer.pv.pause(); window.__viewer.seekFrame(0); window.__viewer.lookAhead(); window.__viewer.draw(); })
       }
       const farPt = await page.evaluate(({ wx, wy }) => {
         const z = (window.__viewer.T.camera?.floorZ ?? 0) + 0.015

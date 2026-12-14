@@ -32,13 +32,13 @@
 .tl-camh.set { color: var(--warm); }
 .tl-small:disabled { opacity: .45; cursor: default; }
 #shareBtn.on, #dispBtn.on, #settingsBtn.on, #fsBtn.on { background: var(--acc); color: #001522; border-color: var(--acc); }
-#panoFade { position: fixed; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; z-index: 1; opacity: 0; transform: scale(1); transform-origin: center center; will-change: opacity, transform; }
+#panoFade { position: fixed; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; opacity: 0; transform: scale(1); transform-origin: center center; will-change: opacity, transform; }
 #panoFade.show { opacity: 1; transition: none; transform: scale(1); }
-#panoFade.show.fading { opacity: 0; transform: scale(1.22); transition: opacity .55s cubic-bezier(.22,.61,.36,1), transform .55s cubic-bezier(.22,.61,.36,1); }
-#panoFade.show.fade-back.fading { transform: scale(.88); }
-#pano.pano-glide { transform: scale(.94); transition: none; will-change: transform; }
-#pano.pano-glide-back { transform: scale(1.06); transition: none; will-change: transform; }
-#pano.pano-gliding { transform: scale(1); transition: transform .55s cubic-bezier(.22,.61,.36,1); }
+#panoFade.show.fading { opacity: 0; transform: scale(1.18); transition: opacity .48s cubic-bezier(.22,.61,.36,1), transform .48s cubic-bezier(.22,.61,.36,1); }
+#panoFade.show.fade-back.fading { transform: scale(.9); }
+#pano.pano-glide { transform: scale(.95); transition: none; will-change: transform; }
+#pano.pano-glide-back { transform: scale(1.05); transition: none; will-change: transform; }
+#pano.pano-gliding { transform: scale(1); transition: transform .48s cubic-bezier(.22,.61,.36,1); }
 #tlOv { position: fixed; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
 body.cloud-on #tlOv { display: none; }
 #mapResize { position: absolute; left: 0; bottom: 0; width: 18px; height: 18px; cursor: nesw-resize; touch-action: none; z-index: 3; }

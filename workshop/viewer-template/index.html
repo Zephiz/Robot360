@@ -812,15 +812,18 @@ tl.addEventListener('pointerleave', () => { if (tlDrag) return; showTlTip(0, nul
 // spot on the floor (hooks.panoDoubleTap, tools.js); hooks.panoGrab(ev) can take a press instead (it returns
 // { move(ev), end(ev, done) }: measure.js drags a measurement's end or middle up and down)
 let drag = null, lastTap = null, panoGrab = null;
+const vel = { yaw: 0, pitch: 0 };   // smooth inertial pan velocity (deg/ms)
+const stopCoast = () => { vel.yaw = 0; vel.pitch = 0; };
 const panoPtrs = new Map();
 cv.addEventListener('pointerdown', ev => {
   if (panoGrab) return;
+  stopCoast();
   if (!panoPtrs.size && hooks.panoGrab) {
     const g = hooks.panoGrab(ev);
     if (g) { panoGrab = { id: ev.pointerId, ...g }; try { cv.setPointerCapture(ev.pointerId); } catch { } return; }
   }
   panoPtrs.set(ev.pointerId, { x: ev.clientX, y: ev.clientY }); try { cv.setPointerCapture(ev.pointerId); } catch { }
-  if (panoPtrs.size === 1) { drag = { x: ev.clientX, y: ev.clientY, moved: 0 }; cv.classList.add('drag'); }
+  if (panoPtrs.size === 1) { drag = { x: ev.clientX, y: ev.clientY, moved: 0, t: performance.now() }; cv.classList.add('drag'); }
   else { const [a, b] = [...panoPtrs.values()]; drag = { pinch: Math.hypot(a.x - b.x, a.y - b.y), fov: st.fov, moved: 99 }; }
 });
 cv.addEventListener('pointermove', ev => {
@@ -833,17 +836,28 @@ cv.addEventListener('pointermove', ev => {
     st.fov = Math.max(30, Math.min(120, drag.fov * drag.pinch / Math.max(10, d))); st.dirty = true; updateHud(); return;
   }
   drag.moved += Math.abs(dx) + Math.abs(dy);
-  const k = st.fov / cv.clientWidth;
-  turn(-dx * k); st.pitch = Math.max(-85, Math.min(85, st.pitch + dy * k));
+  const k = st.fov / cv.clientWidth, dYaw = -dx * k, dPitch = dy * k;
+  const now = performance.now(), dt = Math.max(4, Math.min(40, now - (drag.t || now)));
+  drag.t = now;
+  vel.yaw = vel.yaw * 0.45 + (dYaw / dt) * 0.55;
+  vel.pitch = vel.pitch * 0.45 + (dPitch / dt) * 0.55;
+  turn(dYaw); st.pitch = Math.max(-85, Math.min(85, st.pitch + dPitch));
   st.dirty = true; updateHud();
 });
 const panoUp = ev => {
   if (panoGrab && ev.pointerId === panoGrab.id) { const g = panoGrab; panoGrab = null; g.end(ev, ev.type === 'pointerup'); return; }
   if (!panoPtrs.delete(ev.pointerId)) return;
   const d = drag;
-  if (panoPtrs.size) { if (d && d.pinch) drag = { pinch: 0, moved: 99 }; return; }   // one finger of a pinch lifted: no tap, no turn
+  if (panoPtrs.size) { if (d && d.pinch) drag = { pinch: 0, moved: 99 }; stopCoast(); return; }   // one finger of a pinch lifted: no tap, no turn
   drag = null; cv.classList.remove('drag');
-  if (ev.type !== 'pointerup' || !d || d.moved >= (ev.pointerType === 'mouse' ? 4 : 10)) return;
+  if (ev.type !== 'pointerup' || !d) { stopCoast(); return; }
+  const minMove = ev.pointerType === 'mouse' ? 4 : 10;
+  if (d.moved >= minMove) {
+    if (d.pinch || performance.now() - (d.t || 0) > 75) stopCoast();
+    else { vel.yaw = Math.max(-0.35, Math.min(0.35, vel.yaw)); vel.pitch = Math.max(-0.25, Math.min(0.25, vel.pitch)); }
+    return;
+  }
+  stopCoast();
   if (hooks.panoClick && hooks.panoClick(ev)) { lastTap = null; return; }
   const now = performance.now();
   if (lastTap && now - lastTap.t < 380 && Math.hypot(ev.clientX - lastTap.x, ev.clientY - lastTap.y) < 30 && hooks.panoDoubleTap && hooks.panoDoubleTap(ev, lastTap)) { lastTap = null; return; }
@@ -866,11 +880,13 @@ function setSteady(on) {   // keeps looking where it looks now
   st.dirty = true; updateHud();
 }
 function setView(lon, pitch, fov) {   // point the view at an equirect longitude / pitch (deg) in the current frame
+  stopCoast();
   aimAt(lon);
   if (pitch !== undefined) st.pitch = Math.max(-85, Math.min(85, pitch)); if (fov !== undefined) st.fov = Math.max(30, Math.min(120, fov));
   st.dirty = true; updateHud();
 }
 function lookAz(az, i = st.frame) {   // look towards a direction in the building (deg CCW from map +x), whatever the mode
+  stopCoast();
   aimAt(fh(i) + ffwd(i) - az, i);   // the exact camera of that frame puts direction az at this longitude
   st.dirty = true; updateHud();
 }
@@ -938,7 +954,19 @@ new ResizeObserver(() => { const h = barTop(); if (h === lastBarH) return; lastB
 window.addEventListener('resize', () => { sizeTl(); if (crop) sizeMap(); st.dirty = true; updateHud(); if (hooks.resize) hooks.resize(); });
 
 // ---------------- loop ----------------
-function loop() {
+let lastLoopT = performance.now();
+function loop(now = performance.now()) {
+  const dt = Math.max(1, Math.min(40, now - lastLoopT));
+  lastLoopT = now;
+  if (!drag && (Math.abs(vel.yaw) > 0.0008 || Math.abs(vel.pitch) > 0.0008)) {
+    turn(vel.yaw * dt);
+    st.pitch = Math.max(-85, Math.min(85, st.pitch + vel.pitch * dt));
+    const decay = Math.exp(-dt / 145);
+    vel.yaw *= decay; vel.pitch *= decay;
+    if (Math.abs(vel.yaw) <= 0.0008) vel.yaw = 0;
+    if (Math.abs(vel.pitch) <= 0.0008) vel.pitch = 0;
+    st.dirty = true; updateHud();
+  }
   if (!pv.paused && (useRAFUpload || performance.now() - lastVFC > 300)) onFrame(pv.currentTime); // fallback if frame callbacks do not fire
   if (st.dirty) { st.dirty = false; draw(); }
   requestAnimationFrame(loop);

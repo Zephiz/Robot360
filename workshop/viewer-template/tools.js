@@ -438,7 +438,7 @@ function startFadeTransition(destX, destY) {
         cv.classList.remove('pano-glide', 'pano-glide-back', 'pano-gliding');
         fadeCv.style.transformOrigin = '';
         cv.style.transformOrigin = '';
-      }, 580);
+      }, 520);
     }));
   };
   fadeSeek = finish;
@@ -510,7 +510,7 @@ hooks.panoClick = ev => {
   if (hit) return goTo(hit);
   const p = floorPoint(ev.clientX, ev.clientY, false);
   if (p && Math.hypot(p.x - fx(st.frame), p.y - fy(st.frame)) > 0.75) {
-    const nf = nearestFrame(p.x, p.y, SNAP_PATH_DIST);
+    const nf = nearestFrame(p.x, p.y, MAX_JUMP_DIST);
     if (nf.frame >= 0 && Math.hypot(fx(nf.frame) - fx(st.frame), fy(nf.frame) - fy(st.frame)) >= 0.45) return goTo(p);
   }
   return false;
@@ -687,6 +687,9 @@ function updateRing() {
       }
       const dx = tx - p.x, dy = ty - p.y, L = Math.hypot(dx, dy);
       ring = { ...p, ok: true, onPath: false, frame: nf.frame, tx, ty, dir: L > 0.05 ? [dx / L, dy / L] : null };
+      cv.title = `Click to jump to nearest point · ${fmt(nf.frame / FPS)}`;
+      if (!cv.style.cursor || cv.style.cursor === 'pointer') cv.style.cursor = 'pointer';
+      drawRing(); return;
     } else {
       ring = null;
     }
@@ -694,7 +697,7 @@ function updateRing() {
     ring = null;
   }
   if (cv.style.cursor === 'pointer' && !(NT && NT.shown.length && cv.title === '')) cv.style.cursor = '';
-  cv.title = ring && ring.ok ? `Double-click to jump to nearest point · ${fmt(ring.frame / FPS)}` : '';
+  cv.title = '';
   drawRing();
 }
 
@@ -815,7 +818,7 @@ hooks.keydown = ev => {
 };
 const helpT = $('helpBox').querySelector('table');
 const helpRow = (k, t) => { const tr = mk('tr'); tr.append(mk('td', '', k), mk('td', '', t)); helpT.append(tr); };
-helpRow('path click', 'click anywhere on the blue floor ribbon to jump there (double-click off-path floor to jump to the nearest point)');
+helpRow('path click', 'click anywhere on or near the blue floor ribbon to jump straight there');
 helpRow('S', 'save a picture of the view (Share menu: link to this view, full 360 frame, one-page PDF)');
 helpRow('plan', 'wheel or pinch zooms, drag pans, ↻ rotates 90°, ⤢ enlarges, drag the bottom-left corner to resize; hover the path for a picture of that spot');
 helpRow('W', 'show / hide the robot\'s path on the floor (opacity & width in Display)');
