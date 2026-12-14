@@ -505,15 +505,16 @@ const LS_MAP_VIEW = 'robot360.mapView:' + [MP.w, MP.h, MP.res, MP.origin[0], MP.
 const mv = { z: 1, ox: 0, oy: 0, rot: 0, big: false, follow: true, custom: null };   // follow: keep the robot in view while zoomed in (off after a pan by hand)
 let mapW = 260, mapH = 260, viewX0 = 0, viewY0 = 0, pendingMapCenter = null, saveMapT = 0;
 function mapMinW() {
-  if (document.body.classList.contains('phone')) return 0;
   const hdr = $('mapPanel').querySelector('.hdr'); if (!hdr) return 0;
   const titleEl = hdr.querySelector('.mapTitle'), btnsEl = hdr.querySelector('.mapBtns');
-  return Math.ceil((titleEl ? titleEl.scrollWidth : 0) + (btnsEl ? btnsEl.scrollWidth : 0) + 28);
+  const phone = document.body.classList.contains('phone');
+  const w = Math.ceil((titleEl ? titleEl.scrollWidth : 0) + (btnsEl ? btnsEl.scrollWidth : 0) + (phone ? 18 : 28));
+  return phone ? Math.min(Math.max(120, innerWidth - 16), w) : w;
 }
 function mapBox() {   // room for the plan: normal (top right), dragged custom size, or enlarged
   const small = innerWidth < 900, W = innerWidth, H = innerHeight;
-  if (Math.min(W, H) < 520) return mv.big ? { w: W - 20, h: H * (H > W ? 0.62 : 0.74) } : H > W ? { w: W * 0.4, h: H * 0.26 } : { w: W * 0.26, h: H * 0.36 };   // phones (mobile.js)
-  const minW = Math.max(160, mapMinW());
+  const minW = Math.max(Math.min(W, H) < 520 ? 120 : 160, mapMinW());
+  if (Math.min(W, H) < 520) return mv.big ? { w: W - 16, h: H * (H > W ? 0.62 : 0.74) } : H > W ? { w: Math.max(minW, Math.round(W * 0.44)), h: Math.round(H * 0.26) } : { w: Math.max(minW, Math.round(W * 0.28)), h: Math.round(H * 0.38) };   // phones (mobile.js)
   if (mv.custom && !mv.big) {
     const maxW = Math.max(minW, W - 24), maxH = Math.max(120, H - barH() - 56);
     return { w: Math.max(minW, Math.min(maxW, mv.custom.w)), h: Math.max(120, Math.min(maxH, mv.custom.h)) };

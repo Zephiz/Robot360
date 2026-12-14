@@ -684,6 +684,15 @@ try {
     const touch = await browser.newPage({ hasTouch: true, viewport: { width: 390, height: 844 } })
     try {
       await touch.goto(page.url())
+      await touch.waitForFunction(() => window.__viewer?.mapImg)
+      // Mobile portrait layout: no Back/brand logo in bottom rail, page menu button matches rail button height, minimap canvas fills panel width
+      assert.equal(await touch.locator('#lyRail .r360-first').isVisible(), false, 'mobile rail omits Back and Robot360 brand')
+      const mMenuBox = await touch.locator('#lyRail .r360-menu').boundingBox()
+      const mRailBtn = await touch.locator('#lyRail .ly-btn:visible').first().boundingBox()
+      assert.ok(mMenuBox && mRailBtn && Math.abs(mMenuBox.height - mRailBtn.height) <= 4, 'mobile page menu button matches rail button height')
+      const mMapPanel = await touch.locator('#mapPanel').boundingBox()
+      const mMapCv = await touch.locator('#map').boundingBox()
+      assert.ok(mMapPanel && mMapCv && Math.abs(mMapPanel.width - mMapCv.width) <= 4, 'mobile minimap canvas fills #mapPanel width')
       for (const [width, height] of [
         [390, 844],
         [844, 390],

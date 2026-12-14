@@ -19,11 +19,13 @@ body.phone #timeline { min-width: 60px; }
 body.phone.ui-folded #bar { left: calc(6px + var(--safeL)); right: calc(6px + var(--safeR)); }
 /* floor plan: top right, only its enlarge / whole-route buttons (pinch zooms); Rooms when enlarged */
 body.phone #mapPanel { top: calc(6px + var(--safeT) + var(--topH, 0px)); right: calc(6px + var(--safeR)); }
-body.phone #mapPanel .hdr { padding: 3px 4px 3px 8px; }
+body.phone #mapPanel .hdr { padding: 4px 5px 4px 6px; gap: 4px; }
 body.phone #mapPanel .hdr > span:first-child { font-size: 11px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+body.phone #mapPanel select.rp-floor { height: 26px; font-size: 11.5px; padding: 0 3px 0 6px; max-width: 96px; }
 body.phone #mapHint { display: none; }
 body.phone #mapPanel:not(:has(#mapBig.on)) #mapRooms { display: none; }
-body.phone .mapBtns button { height: 28px; min-width: 30px; }
+body.phone .mapBtns { gap: 2px; }
+body.phone .mapBtns button { height: 26px; min-width: 26px; padding: 0 4px; font-size: 12px; }
 /* zoom buttons: a pinch does it; the measure button stays */
 body.phone.touch #lyStrip > button:not(#measureBtn):not(#lyNote), body.phone.touch #lyStrip > .ly-ssep { display: none; }
 body.phone #lyStrip .ly-lab { display: none; }
@@ -67,15 +69,20 @@ body.phone #helpBox { width: calc(100vw - 16px); max-height: calc(100dvh - 16px)
 body.phone #helpBox td:first-child { white-space: normal; }
 body.phone #rpMsg { top: calc(8px + var(--topH, 0px)); max-width: calc(100vw - 24px); }
 
+/* on a phone rail: no Back link or Robot360 brand logo, and match the page-menu button height to the rail buttons */
+body.ly.phone .ly-rail .r360-first { display: none !important; }
+body.ly.phone .ly-rail .r360nav { gap: 0; }
+
 /* ---------- phone portrait: tab-bar rail at the bottom, play bar above it ---------- */
 body.ly.phone-p .ly-rail { top: auto; transform: none; left: calc(6px + var(--safeL)); right: calc(6px + var(--safeR)); bottom: calc(4px + var(--safeB)); width: auto; max-height: none;
-  flex-direction: row; gap: 2px; padding: 3px 4px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+  flex-direction: row; align-items: center; gap: 2px; padding: 3px 4px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 body.ly.phone-p .ly-rail::-webkit-scrollbar { display: none; }
-body.ly.phone-p .ly-grp { flex-direction: row; flex: none; gap: 1px; }
-body.ly.phone-p .ly-grp + .ly-grp { border-top: none; padding-top: 0; margin-top: 0; border-left: 1px solid var(--line); padding-left: 3px; margin-left: 1px; }
+body.ly.phone-p .ly-grp { flex-direction: row; align-items: center; flex: none; gap: 1px; }
+body.ly.phone-p .ly-grp + .ly-grp { border-top: none; padding-top: 0; margin-top: 0; border-left: 1px solid var(--line); padding-left: 3px; margin-left: 1px; align-self: stretch; }
 body.ly.phone-p .ly-rail .ly-btn { width: 46px !important; min-height: 44px; padding: 4px 0 2px !important; }
 body.ly.phone-p .ly-rail .ly-lab { display: block; font-size: 9.5px; }
 body.ly.phone-p .ly-rail .ly-sw { flex-direction: row; }
+body.ly.phone-p .ly-rail .r360nav .r360-menu { height: 44px; min-height: 44px; padding: 0 11px; border-radius: 9px; font-size: 13px; }
 body.phone-p #bar { bottom: calc(var(--railH, 50px) + 8px + var(--safeB)); }
 body.ly.phone-p .ly-rail .tl-menu { left: 8px !important; right: 8px !important; top: auto !important; bottom: var(--barH, 60px) !important; }
 body.ly.phone-p.ui-folded .ly-rail { display: none !important; }
@@ -96,6 +103,7 @@ body.phone-l { --railW: 52px; }
 body.ly.phone-l .ly-rail { left: calc(6px + var(--safeL)); top: calc(6px + var(--safeT) + var(--topH, 0px)); bottom: var(--barH, 60px); transform: none; width: 48px; max-height: none; padding: 3px; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; }
 body.ly.phone-l .ly-rail::-webkit-scrollbar { display: none; }
 body.ly.phone-l .ly-rail .ly-btn { width: 40px !important; min-height: 38px; padding: 3px 0 !important; }
+body.ly.phone-l .ly-rail .r360nav .r360-menu { width: 40px; height: 38px; min-height: 38px; padding: 0; border-radius: 8px; }
 body.ly.phone-l .ly-rail .ly-lab { display: none; }
 body.ly.phone-l .ly-sw .ly-btn { width: 38px !important; }
 body.ly.phone-l .ly-rail .tl-menu { left: calc(var(--railW) + 14px + var(--safeL)) !important; top: calc(6px + var(--safeT)) !important; bottom: auto !important; right: auto !important; }
