@@ -110,7 +110,8 @@
   .sess { padding:8px 12px; border:1px solid var(--line); border-radius:8px; margin:4px 0; cursor:pointer; display:flex; gap:10px; align-items:center }
   .sess.sel { border-color:var(--accent); background:#f3f8f5 }
   .warnbox { background:#fff6e5; border:1px solid #f0d49b; border-radius:8px; padding:8px 12px; margin:10px 0 }
-  .tbl-log { font:12.5px/1.45 Consolas, monospace; color:var(--muted); margin:6px 0 }
+  #collectBox > pre.out { background:#14231f; color:#dcf2e9; max-height:160px; margin-top:10px; overflow-wrap:anywhere; line-height:1.55 }
+  .newsbox code, .news code { background:var(--chip); border-radius:4px; padding:1px 4px; font-size:.92em; overflow-wrap:anywhere }
 
 .hdr-app{flex-wrap:wrap}
 .brand{font-weight:720;color:var(--accent);font-size:17px;letter-spacing:-.5px}

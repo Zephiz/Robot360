@@ -50,7 +50,7 @@ const STEPS = [
   { id: 'collect', where: 'laptop', title: () => isMap() ? 'Collect the map' : 'Collect the files', kind: 'collect',
     what: () => isMap()
       ? 'Press <b>Collect the map</b>: the wizard copies the new map from the robot into this session while this page is open (checking every 5 s until it is in) and saves a dated copy in the map library (never overwriting older maps). No X5 or robot camera files are recorded or copied for floor mapping. Then put the laptop on a Wi-Fi with internet so Google Drive uploads the map.'
-      : 'Press <b>Collect the files</b>: the wizard then fills the session by itself while this page is open (it looks every 5 s, also while another step is open, until everything is in). It only copies; originals stay where they are.<ul>' +
+      : 'Press <b>Collect the files</b> to start. The log shows which files are present and where the wizard is looking. It checks every 5 seconds while this page is open, even on another step.<ul>' +
         '<li><b>Map and on-board recording</b>: copied from the robot while the laptop is still on the robot Wi-Fi.</li>' +
         '<li><b>Robot front and rear cameras</b>: copied from the robot at the same time, checked, then deleted on the robot.</li>' +
         '<li><b>X5</b>: downloaded over the X5 Wi-Fi after the robot files (about 30 s per GB; the laptop switches the X5 Wi-Fi on over Bluetooth, then leaves the robot Wi-Fi meanwhile). Or put the X5 card in a card reader and it is copied from there. The card is never wiped.</li></ul>' +
@@ -127,14 +127,22 @@ addEventListener('pageshow',e=>{if(e.persisted)refresh()})
 // collect: one pass every 5 s while the step is open
 // COL_ON: the session the operator pressed Collect for. Collecting goes on whichever step is open (and after a reload)
 // until every file of the run is in (COL_DONE).
-let COL = null, colBusy = false, COL_ON = sessionStorage.getItem('r360Collect'), COL_DONE = null;
+let COL = null, colBusy = null, COL_ON = sessionStorage.getItem('r360Collect'), COL_DONE = null;
+let collectHistory = [];
 async function collectPass() {
-  if (colBusy || !S.session || COL_ON !== S.session || COL_DONE === S.session) return;
-  colBusy = true;
-  try { COL = await api('collect', { session: S.session }); } catch (e) { COL = { ok: false, error: e.message }; }
-  const need = COL && COL.status ? COL.status.rows.filter(r => r.need && !/export/.test(r.name)) : null;
-  if (need && need.length && need.every(r => r.ok) && !(COL.job && COL.job.state === 'copying')) COL_DONE = S.session;
-  colBusy = false; drawCollect(); header();
+  const session = S.session;
+  if (colBusy || !session || COL_ON !== session || COL_DONE === session) return;
+  colBusy = session;
+  let result;
+  try { result = await api('collect', { session }); }
+  catch (e) { result = { ok: false, error: e.message }; }
+  finally { colBusy = null; }
+  if (COL_ON !== session) return;
+  COL = result;
+  collectHistory = collectHistory.concat(COL.log || []).slice(-32);
+  const need = COL.status?.rows.filter(r => r.need);
+  if (need?.length && need.every(r => r.ok) && COL.job?.state !== 'copying') COL_DONE = session;
+  drawCollect(); header();
 }
 setInterval(collectPass, 5000);
 
@@ -251,6 +259,7 @@ function liveUpdate() {
     sb.dataset.running = String(!!(mine && Pr.running));
   }
   const jb = document.getElementById('jobBox'); if (jb) jb.innerHTML = jobHtml(ST.job && (!ST.job.session || ST.job.session === S.session) ? ST.job : null);
+  if (colBusy && colBusy === S.session && ST.collecting?.session === colBusy) drawCollect();
   const sl = document.getElementById('sessList'); if (sl && sl.dataset.n !== JSON.stringify((ST.sessions || []).map(s => s.name))) renderSessions();
 }
 // Process, stage by stage, from its log ([3/11] Syncing the X5 to the robot …): done, running (with %), and the line that
@@ -343,18 +352,29 @@ function drawCollect() {
   if (COL_ON !== S.session) {
     el.innerHTML = mapOnly
       ? '<div class="row"><button class="b primary" onclick="startCollect()">Collect the map</button></div><div class="note">Copies the finished map from the robot into this session (laptop on the robot Wi-Fi) and saves a dated copy in the map library. Keeps checking every 5 s until it is in. Originals on the robot are only read.</div>'
-      : '<div class="row"><button class="b primary" onclick="startCollect()">Collect the files</button></div><div class="note">Copies everything of this run into the session: the map, path recording and camera videos from the robot (laptop on the robot Wi-Fi), the X5 clip (card reader, or over the X5 Wi-Fi), the front camera from Downloads. It keeps checking every 5 s until all is in. Originals are only read.</div>';
+      : '<div class="row"><button class="b primary" onclick="startCollect()">Collect the files</button></div><div class="note">Start on the robot Wi-Fi. Verified robot camera recordings are removed from the robot after copying. Files on the X5 card and in Downloads stay in place.</div>';
     return;
   }
-  if (!COL) { el.innerHTML = `<div class="waiting spin">${mapOnly ? 'Looking for the finished map on the robot…' : 'Looking for the files… (robot, X5 card, Downloads)'}</div>`; return; }
-  if (COL.error) { el.innerHTML = `<div class="warnbox">${esc(COL.error)}</div>`; return; }
+  const live = colBusy === S.session && ST.collecting?.session === S.session ? ST.collecting.log : null;
+  const lines = collectHistory.concat(live || []).slice(-32);
+  const pending = mapOnly ? 'Checking the session for a finished map…' : 'Checking the session for recordings…';
+  const text = lines.join('\n');
+  const searching = live?.length ? `${live.at(-1).replace(/^\[[^\]]+\] /, '')} · ${Math.max(0, Math.floor((Date.now() - ST.collecting.started) / 1000))} s` : '';
+  if (!COL || COL.error) {
+    const message = COL?.error && !live ? `<div class="warnbox">${esc(COL.error)}</div>`
+      : `<div class="waiting spin">${esc(searching || pending)}</div>`;
+    setBox(el, message, text);
+    return;
+  }
   const w = COL.window, f = t => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
   const mineJob = COL.job && (!COL.job.session || COL.job.session === S.session) ? COL.job : null;
-  const copying = !!(mineJob && mineJob.state === 'copying');
-  const need = COL.status.rows.filter(r => r.need && !/export/.test(r.name)), done = need.every(r => r.ok) && !copying;
-  el.innerHTML = `<div class="verdict ${done ? 'ok' : 'warn'}">${done ? (mapOnly ? 'Map collected and saved' : 'All files of the run are in the session') : copying && mineJob.stage ? esc(mineJob.stage) : 'Collecting… (checks every 5 s)'}</div>
+  const copying = mineJob?.state === 'copying';
+  const done = COL_DONE === S.session;
+  const headline = searching || (done ? (mapOnly ? 'Map collected and saved' : 'All files of the run are in the session')
+    : copying && mineJob.stage ? mineJob.stage : 'Collecting… (checks every 5 s)');
+  setBox(el, `<div class="verdict ${done ? 'ok' : 'warn'}">${esc(headline)}</div>
     ${mapOnly ? '' : `<div class="note">Run: ${w.known ? `${f(w.from)} – ${f(w.to)} (from the on-board recording)` : `since the session was made, ${f(w.from)} (no recording start noted)`}</div>`}
-    ${statusTable(COL.status)}${COL.log.length ? `<div class="tbl-log">${COL.log.map(esc).join('<br>')}</div>` : ''}${jobHtml(mineJob)}`;
+    ${statusTable(COL.status)}${jobHtml(mineJob)}`, text);
 }
 function renderNav() {
   const list = steps(); if (S.step >= list.length) S.step = list.length - 1;
@@ -365,7 +385,7 @@ function renderNav() {
 }
 const goStep = id => { const i = steps().findIndex(s => s.id === id); if (i >= 0) go(i); };
 function go(i) { S.step = Math.max(0, Math.min(steps().length - 1, i)); save(); render(); window.scrollTo(0, 0); if ((cur() || {}).kind === 'collect' && COL_ON === S.session) collectPass(); }
-function startCollect() { COL_ON = S.session; COL_DONE = null; sessionStorage.setItem('r360Collect', COL_ON); COL = null; drawCollect(); collectPass(); }
+function startCollect() { collectHistory = []; COL_ON = S.session; COL_DONE = null; sessionStorage.setItem('r360Collect', COL_ON); COL = null; drawCollect(); collectPass(); }
 function copyText(t, btn) {
   const done = () => { const o = btn.textContent; btn.textContent = 'Copied'; setTimeout(() => btn.textContent = o, 1200); };
   if (navigator.clipboard) navigator.clipboard.writeText(t).then(done, () => fallback()); else fallback();
@@ -930,6 +950,11 @@ async function quitWizard(el) {
     + '<h2 style="margin:0 0 8px">The capture wizard has stopped.</h2>'
     + '<p>You can close this tab. To start it again, double-click <b>Robot360.cmd</b>.</p></main>';
 }
+// Release notes allow inline emphasis and code. Escape every literal, including paths inside backticks.
+function newsText(text) {
+  return esc(text).replace(/`([^`\n]+)`|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*/g,
+    (_, code, bold, italic) => code ? `<code>${code}</code>` : bold ? `<strong>${bold}</strong>` : `<em>${italic}</em>`);
+}
 // The restart banner only shows new release notes. Keep the original viewer's history in the full list.
 (async () => {
   const n = sessionStorage.getItem('restartNote'); if (!n) return;
@@ -937,7 +962,7 @@ async function quitWizard(el) {
   const w = await api('whatsNew', { since: from || '' }).catch(() => null), fresh = w && w.ok && /^Updated/.test(n) ? w.fresh || [] : [];
   const d = document.createElement('div'); d.className = 'restarted'; d.id = 'restartBox';
   d.innerHTML = '<b>Wizard restarted.</b> ' + esc(n) + ' <a href="#" onclick="this.parentNode.remove();return false">close</a>'
-    + (fresh.length ? `<div style="margin-top:8px"><b>What's new</b></div><ul class="news">${fresh.map(x => `<li>${esc(x.text)}</li>`).join('')}</ul>
+    + (fresh.length ? `<div style="margin-top:8px"><b>What's new</b></div><ul class="news">${fresh.map(x => `<li>${newsText(x.text)}</li>`).join('')}</ul>
       <div class="note"><a href="#" onclick="showNews();return false">All changes</a></div>` : '');
   document.body.appendChild(d); if (!fresh.length) setTimeout(() => d.remove(), 20000);
 })();
@@ -945,16 +970,16 @@ async function showNews() {
   const w = await api('whatsNew', {}).catch(e => ({ ok: false, error: e.message }));
   document.getElementById('newsBox')?.remove();
   const box = document.createElement('div'); box.className = 'newsbox'; box.id = 'newsBox';
-  const byDay = items => {
+  const byDay = (items, format = newsText) => {
     const days = new Map();
     for (const {date, text} of items || []) {
       if (!days.has(date)) days.set(date, []);
       days.get(date).push(text);
     }
-    return [...days].map(([date, lines]) => `<h3>${esc(date)}</h3><ul>${lines.map(t => `<li>${esc(t)}</li>`).join('')}</ul>`).join('');
+    return [...days].map(([date, lines]) => `<h3>${esc(date)}</h3><ul>${lines.map(t => `<li>${format(t)}</li>`).join('')}</ul>`).join('');
   };
   const archive = w.archive?.length ? `<h2>Original version</h2><p class="note">These changes and setup instructions apply to the earlier installation.</p>${byDay(w.archive)}` : '';
-  const commits = w.commits?.length ? `<details><summary>Recent Git commits</summary>${byDay(w.commits)}</details>` : '';
+  const commits = w.commits?.length ? `<details><summary>Recent Git commits</summary>${byDay(w.commits, esc)}</details>` : '';
   box.innerHTML = `<div><div style="display:flex;align-items:center"><h2 style="margin:0;flex:1">What's new</h2><button class="b" onclick="document.getElementById('newsBox').remove()">Close</button></div>
     ${w.ok ? byDay(w.items) + commits + archive : `<p class="note">${esc(w.error || 'Could not read the list.')}</p>`}</div>`;
   box.onclick = ev => { if (ev.target === box) box.remove(); };

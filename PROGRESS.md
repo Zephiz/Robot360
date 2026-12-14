@@ -16,6 +16,8 @@ Use **Feedback → Team feedback** for private examples. Include the revision, s
 
 ## Existing evidence
 
+On 14 December, browser tests with a disposable session checked that the collection log identified an absent X5 companion file in Wizard and terminal output, then recognized completion when the file appeared. They also checked release note formatting and password requirements without opening an outside link. Verify long searches on the field laptop during the next approved collection.
+
 The results below describe specific checks. The team records migration acceptance separately.
 
 | Area | Acceptance check | Evidence or remaining step |

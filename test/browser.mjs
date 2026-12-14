@@ -123,12 +123,14 @@ async function advanced(file, args, run, env = {}) {
   const exited = once(child, 'exit')
   try {
     let log = ''
-    for await (const b of child.stdout) {
+    // Keep draining terminal output after startup. Closing the pipe breaks the next collection log.
+    for await (const b of child.stdout.iterator({ destroyOnReturn: false })) {
       log += b.toString()
       if (log.includes('http://127.0.0.1:' + port)) break
     }
     assert.ok(log.includes('http://127.0.0.1:' + port), log)
-    await run('http://127.0.0.1:' + port)
+    child.stdout.on('data', (chunk) => { log = (log + chunk).slice(-32768) })
+    await run('http://127.0.0.1:' + port, () => log)
   } finally {
     child.kill()
     await exited
@@ -303,7 +305,7 @@ try {
     assert.equal(await page.getByLabel('Stops on floor plan').count(), 0)
     assert.equal((await fetch(url + '/api/notes')).status, 200)
   })
-  await advanced('app.mjs', ['--site', 'training'], async (url) => {
+  await advanced('app.mjs', ['--site', 'training'], async (url, terminal) => {
     await page.goto(url + '/run/First/')
     await checkHover()
     // Feedback a461: with the run details open in Cloud mode, the rail's 360 button still takes the click.
@@ -662,12 +664,47 @@ try {
     assert.equal(collectUi.failed.redCount, 1)
     assert.equal(collectUi.failed.fixCount, 1)
     assert.match(collectUi.failed.text, /missing: VID_20261214_100000_00_001\.insv/)
+    // A disposable run already has every source except its companion LRV. No device search is needed.
+    const collectDir = join(inbox, 'Collection')
+    for (const [folder, file] of [
+      ['robot/map', 'occ_grid.yaml'], ['robot/bag', 'path.db3'], ['x5', 'clip.insv'],
+      ['frontcam', 'front.mkv'], ['extras', 'desktop.ini'],
+    ]) {
+      await mkdir(join(collectDir, folder), { recursive: true })
+      await writeFile(join(collectDir, folder, file), 'fixture')
+    }
+    const collection = await browser.newPage()
+    try {
+      await collection.goto(url + '/wizard.html')
+      await collection.selectOption('#sessionList', 'Collection')
+      await collection.locator('#nav button', { hasText: 'Collect the files' }).click()
+      await collection.click('#collectBox button')
+      const log = collection.locator('#collectBox > pre.out')
+      await log.waitFor({ state: 'visible', timeout: 8000 })
+      assert.match(await log.innerText(), /Found in session: .*360 original/)
+      assert.match(await log.innerText(), /Still needed: \.lrv/)
+      assert.match(terminal(), /\[Collect Collection\].*Still needed: \.lrv/)
+      assert.doesNotMatch(await collection.locator('#collectBox').innerText(), /desktop\.ini|notes\.txt/)
+      await log.scrollIntoViewIfNeeded()
+      await shot(collection, 'collection-log')
+      await writeFile(join(collectDir, 'x5', 'clip.lrv'), 'fixture')
+      await collection.evaluate(() => window.collectPass())
+      await collection.getByText('All files of the run are in the session').waitFor()
+    } finally {
+      await collection.close()
+    }
     // What's new dims the whole page: Feedback's copy sits over it
     assert.ok(await feedbackOverMenu(page, '#newsPill', '#newsBox', 'whatsnew-feedback'))
     const history = await page.locator('#newsBox').innerText()
     assert.match(history, /Original version/)
     assert.match(history, /8 Dec 2026/)
     assert.match(history, /Point cloud opens in robot view/)
+    assert.ok(await page.locator('#newsBox li strong').count())
+    assert.ok(await page.locator('#newsBox li code').count())
+    assert.equal(
+      await page.evaluate(() => window.newsText('**Map** `<file>` *change* <img>')),
+      '<strong>Map</strong> <code>&lt;file&gt;</code> <em>change</em> &lt;img&gt;',
+    )
     await page.keyboard.press('Escape')
     await page.click('#r360nav [data-place=site]:visible')
     await visible('#focus .on')
@@ -723,6 +760,15 @@ try {
     await visible('text=Show QR code')
     await page.click('#shareDialog [data-outside]')
     await visible('#shareDialog .r360o')
+    const password = page.getByLabel('Password (optional)')
+    await password.fill('example')
+    await page.getByRole('radio', { name: 'Can edit notes' }).check()
+    const required = page.getByLabel('Password (required)')
+    assert.equal(await required.inputValue(), 'example')
+    await required.fill('')
+    assert.equal(await required.evaluate((input) => input.checkValidity()), false)
+    assert.equal(await required.evaluate((input) => input.offsetWidth === input.parentElement.clientWidth), true)
+    await shot(page, 'outside-access')
     await page.click('#shareDialog [data-phone]')
     await visible('text=Show QR code')
     assert.equal((await (await page.request.get(url + '/api/share')).json()).lan, false)

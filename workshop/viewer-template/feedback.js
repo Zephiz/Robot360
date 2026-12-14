@@ -352,12 +352,12 @@ function paintFloat() {
   if (!(onBox || cover) || !btn || !btn.isConnected) { if (floatBtn) floatBtn.remove(); floatBtn = null; return; }
   if (!floatBtn) {
     floatBtn = mk('button'); floatBtn.type = 'button'; floatBtn.id = 'fbBtnBox'; floatBtn.setAttribute('data-feedback-ignore', '');
+    floatBtn.innerHTML = `${ICON}<span class="fb-btn-lab">Feedback</span>`;
     floatBtn.addEventListener('click', ev => { ev.stopPropagation(); if (ov) feedbackOnBox(); else start(); });
     shield(floatBtn, true);
   }
   floatBtn.title = onBox ? 'Feedback on this Feedback box: mark what is wrong with it, or what you wish it did' : btn.title;
   floatBtn.className = btn.className.replace(/\bfb-bl\b/, '') + ' fb-float';
-  floatBtn.innerHTML = `${ICON}<span class="fb-btn-lab">Feedback</span>`;
   const r = btn.getBoundingClientRect(), cs = getComputedStyle(btn), lab = btn.querySelector('.fb-btn-lab');
   // looks exactly as the button does where it is, also over a menu or a dimmed page: plain, no outline or glow
   // (Hafiz 14 Dec: "make the feedback without any outline or highlighted", as it shows with its own box open)

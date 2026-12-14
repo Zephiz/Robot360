@@ -15,6 +15,8 @@ npm start
 
 Open **What's new** in Wizard for [release notes](WHATS_NEW.md), recent Git commits and the original viewer history back to 8 December 2026. **Update & restart** shows the new release notes after an update.
 
+During **Collect the files** or **Collect the map**, follow the timestamped log in Wizard or the Robot360 terminal. It lists what the session already contains, what is still needed and where the search is running. **Save notes** remains available separately.
+
 **Robot360.cmd opens Wizard** for both new and existing projects. Keep the terminal open. If you used npm, open [Wizard](http://127.0.0.1:8370/wizard.html) on the port printed in the terminal. Use **Quit** in Wizard when finished. You can also use the command below to open the browser.
 
 ```sh

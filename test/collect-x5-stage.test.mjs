@@ -48,6 +48,7 @@ test('folderStatus marks X5 rows active during X5 copy, waiting before robot fil
   // 1. Robot files not in yet, run.x5File set, no copy job running -> waiting (not red missing)
   const waitingSess = await makeSession(t, { withRobotFiles: false })
   const stWait = folderStatus(waitingSess.dir, null)
+  assert.equal(stWait.rows.some((row) => row.name.includes('notes.txt')), false)
   assert.equal(stWait.ok, false)
   const waitInsv = rowOf(stWait, 'x5\\ 360 original')
   const waitLrv = rowOf(stWait, 'x5\\ .lrv')

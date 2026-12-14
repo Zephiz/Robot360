@@ -412,7 +412,6 @@ function folderStatus(dir, activeJob = job) {
     : meta2.cams ? 'missing: copied from the robot' : 'missing: copy from the controller';
   const rows = mapping ? [
     row('robot\\ map', hasMap, maps.join(', ') || 'missing: run Collect the map once mapping has stopped'),
-    row('extras\\ notes.txt', files('extras').includes('notes.txt'), files('extras').join(', ') || 'none', false),
     row('session.json site/floor/route', !!(meta.site && meta.floor && meta.route), [meta.site, meta.floor, meta.route].filter(Boolean).join(' / ') || 'missing', false),
   ] : [
     row('robot\\ map', hasMap, maps.join(', ') || 'missing: "Copy map into session"'),
@@ -423,7 +422,6 @@ function folderStatus(dir, activeJob = job) {
     row('frontcam\\ front camera', hasFront, frontDetail, true, !hasFront && frontActive ? { active: true } : null),
     row('rearcam\\ rear camera', hasRear, rear.join(', ') || (meta2.cams ? 'missing: copied from the robot' : 'not recorded'), !!meta2.cams),
     row('export\\ stitched .mp4', !!exportFile, exportFile ? basename(exportFile) : 'none yet: Process stitches it (Insta360 MediaSDK, 4K)', false),
-    row('extras\\ notes.txt', files('extras').includes('notes.txt'), files('extras').join(', ') || 'none', false),
     row('session.json site/floor/route', !!(meta.site && meta.floor && meta.route), [meta.site, meta.floor, meta.route].filter(Boolean).join(' / ') || 'missing', false),
   ];
   const has = mapping
@@ -548,59 +546,95 @@ function x5WifiDownload(dir, name, opts = {}) {
     .catch(e => { j.state = 'failed'; j.stage = 'Download failed'; j.out += `FAILED: ${e.message}${e.log ? '\n' + e.log.join('\n') : ''}`; });
 }
 
-async function collect(dir, { robot = true, parts = ['robot', 'x5', 'front', 'export'] } = {}) {
-  const fs = folderStatus(dir), w = runWindow(dir), log = [], want = k => parts.includes(k);
-  const sess = basename(dir), now = Date.now(), run = (readJson(join(dir, 'session.json')) || {}).run || {};
+// One pass at a time (controller INFLIGHT). Status can show the current search while a copy is awaiting I/O.
+let collecting = null;
+async function collect(dir, robot, progress) {
+  const { session: sess, log } = progress;
+  function report(message) {
+    const line = `[${fmtTime(Date.now())}] ${message}`.replace(/[\x00-\x1f\x7f]/g, ' ');
+    log.push(line);
+    if (log.length > 32) log.shift();
+    console.log('[Collect %s] %s', sess, line);
+  }
+  function describe(status) {
+    const required = status.rows.filter(row => row.need);
+    const labels = rows => rows.map(row => row.name.split('\\ ').at(-1)).join(', ');
+    const found = labels(required.filter(row => row.ok));
+    const missing = labels(required.filter(row => !row.ok));
+    if (found) report('Found in session: ' + found);
+    if (missing) report('Still needed: ' + missing);
+  }
+  function snapshot(status) {
+    if (status.rows.some((row, i) => row.need && row.ok !== fs.rows[i]?.ok)) describe(status);
+    return { ok: true, window: { from: w.from, to: w.to, known: w.known }, log, status, job: jobView() };
+  }
+  report('Checking the session folder…');
+  const fs = folderStatus(dir), w = runWindow(dir);
+  describe(fs);
+  const now = Date.now(), run = (readJson(join(dir, 'session.json')) || {}).run || {};
   const mapping = isMapping(dir);
+  const retryMs = 60000 - (now - (lastRobotTry.get(sess) || 0));
+  const copying = job && job.state === 'copying';
+  if (copying) report(job.session === sess ? job.stage || 'Copy in progress…' : 'Waiting for another session to finish copying.');
+  const camsMissing = !!run.cams && (!fs.has.front || !fs.has.rear);
+  const needsRobot = !fs.has.map || (!mapping && (!fs.has.bag || camsMissing));
+  if (robot && needsRobot && !copying && retryMs > 0) report(`Waiting to retry the robot in ${Math.ceil(retryMs / 1000)} s.`);
+  const tryRobot = robot && needsRobot && !copying && retryMs <= 0;
+  if (tryRobot) {
+    lastRobotTry.set(sess, now);
+    if (!fs.has.map) {
+      report('Looking for the map on the robot and copying it if available…');
+      const r = await actions.copyMap({ session: sess });
+      report(r.ok ? `Map ${r.name} copied, sizes match.` : `Map not copied: ${(r.out || '').split('\n')[0] || 'robot not reachable'}`);
+    }
+  }
   if (mapping) {
     // Map a floor (Hafiz, 13–14 Dec): general floor mapping only, no camera or X5 recording.
-    if (robot && want('robot') && !fs.has.map && now - (lastRobotTry.get(sess) || 0) > 60000 && !(job && job.state === 'copying')) {
-      lastRobotTry.set(sess, now);
-      const r = await actions.copyMap({ session: sess });
-      log.push(r.ok ? `map ${r.name}: copied, sizes match` : `map: not copied yet (${(r.out || '').split('\n')[0] || 'robot not reachable'})`);
-    }
     if (folderStatus(dir).has.map && !run.mapSaved) {
       const r = saveSessionMap(dir);
-      log.push(`map library: ${r.out.split('\n')[0]}`);
+      report(`map library: ${r.out.split('\n')[0]}`);
     }
-    return { ok: true, window: { from: w.from, to: w.to, known: w.known }, log, status: folderStatus(dir), job: jobView() };
+    return snapshot(folderStatus(dir));
   }
-  const camsMissing = !!run.cams && (!fs.has.front || !fs.has.rear), needBag = true;
-  // 1. map + on-board recording + robot cameras from the robot (needs the robot Wi-Fi)
-  if (robot && want('robot') && (!fs.has.map || (needBag && !fs.has.bag) || camsMissing) && now - (lastRobotTry.get(sess) || 0) > 60000 && !(job && job.state === 'copying')) {
-    lastRobotTry.set(sess, now);
-    if (!fs.has.map) { const r = await actions.copyMap({ session: sess }); log.push(r.ok ? `map ${r.name}: copied, sizes match` : `map: not copied yet (${(r.out || '').split('\n')[0] || 'robot not reachable'})`); }
-    if (needBag && !fs.has.bag) { const r = await actions.bagCopy({ session: sess }); log.push(r.ok ? 'on-board recording: copied, sizes match' : `on-board recording: not copied yet (${(r.out || '').split('\n')[0]})`); }
+  if (tryRobot) {
+    if (!fs.has.bag) {
+      report('Looking for the on-board recording and copying it if available…');
+      const r = await actions.bagCopy({ session: sess });
+      report(r.ok ? 'On-board recording copied, sizes match.' : `On-board recording not copied: ${(r.out || '').split('\n')[0]}`);
+    }
     if (camsMissing) {
+      report('Checking robot camera recordings and copying available files…');
       // copies every closed recording, checks size + md5 + full decode, then deletes the robot copy (approved by team)
-      const r = await cams.copy(dir).catch(e => ({ ok: false, out: e.message }));
-      log.push(r.ok && (r.files || []).length ? `robot cameras: ${(r.files || []).map(f => basename(f.file || '')).join(', ')} copied and checked, robot copies deleted` : `robot cameras: not copied yet (${(r.out || '').split('\n').find(l => l.trim()) || 'robot not reachable'})`);
+      const r = await cams.copy(dir, { log: report }).catch(e => ({ ok: false, out: e.message }));
+      if (r.files?.length) {
+        for (const file of r.files) report(`${basename(file.file)}: ${file.ok ? 'copied and verified' : 'verification failed'}`);
+      } else report(`Robot cameras: ${(r.out || '').split('\n').find(l => l.trim()) || 'not copied yet'}`);
     }
   }
-  const after = folderStatus(dir), robotDone = after.has.map && (after.has.bag || !needBag) && (!run.cams || (after.has.front && after.has.rear));
+  const after = folderStatus(dir), robotDone = after.has.map && after.has.bag && (!run.cams || (after.has.front && after.has.rear));
   const busy = job && job.state === 'copying';
   // 2. X5 originals from the card: the VID whose name time falls in the run (X5 recording starts just after the
   //    on-board recording; 3 min slack before for clock differences). Several in the window: the longest one.
   //    Started over Wi-Fi and no card in: download it over the X5 Wi-Fi once everything from the robot is in.
-  if (want('x5') && !fs.has.insv && !busy) {
+  if (!fs.has.insv && !busy) {
+    report('Searching the X5 card for this run…');
     const x = await actions.findX5(), inRun = x.found.filter(f => { const t = nameTime(f.name); return t && t >= w.from - 180000 && t <= w.to + 60000; });
     const pick = inRun.sort((a, b) => b.size - a.size)[0];
-    if (pick) { await actions.copyIn({ session: sess, what: 'x5', path: pick.path }); log.push(`X5: copying ${pick.name}${pick.lrv ? ' + ' + pick.lrv : ''} (recorded ${fmtTime(nameTime(pick.name))})`); }
-    else if (run.x5File && robot && robotDone) { x5WifiDownload(dir, run.x5File); log.push(`X5: downloading ${run.x5File} over the X5 Wi-Fi`); }
-    else if (run.x5File) log.push(`X5: ${run.x5File} downloads over the X5 Wi-Fi once the robot files are in (or put the X5 card in a card reader)`);
-    else log.push(x.found.length ? `X5: card in, but no recording started between ${fmtTime(w.from - 180000)} and ${fmtTime(w.to)} (newest on the card: ${x.found[0].name})` : 'X5: put the X5 card in a card reader (or connect the X5 by USB)');
+    if (pick) { report('Found on X5 card: ' + pick.name); await actions.copyIn({ session: sess, what: 'x5', path: pick.path }); report(`X5: copying ${pick.name}${pick.lrv ? ' + ' + pick.lrv : ''} (recorded ${fmtTime(nameTime(pick.name))})`); }
+    else if (run.x5File && robot && robotDone) { x5WifiDownload(dir, run.x5File); report(`X5: downloading ${run.x5File} over the X5 Wi-Fi`); }
+    else if (run.x5File) report(`X5: ${run.x5File} downloads over the X5 Wi-Fi once the robot files are in (or put the X5 card in a card reader)`);
+    else report(x.found.length ? `X5: card in, but no recording started between ${fmtTime(w.from - 180000)} and ${fmtTime(w.to)} (newest on the card: ${x.found[0].name})` : 'No X5 recording found. Insert the card or connect the X5 by USB.');
   }
   // 3. front camera: ShareMe drops the robot app's recording into Downloads; its name is when it started
   //    (not when the robot recorded its own cameras: those come with the robot files above)
-  if (want('front') && !run.cams && !fs.has.front && !(job && job.state === 'copying')) {
+  if (!run.cams && !fs.has.front && !(job && job.state === 'copying')) {
+    report('Searching Downloads for the front camera recording…');
     const v = (await actions.recentVideos(30)).list.map(f => ({ ...f, t: nameTime(f.name) ?? Date.parse(f.mtime) }))
       .filter(f => f.t >= w.from - 300000 && f.t <= w.to + 60000 && !/^VID_|_360_/i.test(f.name)).sort((a, b) => b.size - a.size)[0];
-    if (v) { await actions.copyIn({ session: sess, what: 'frontcam', path: v.path }); log.push(`front camera: copying ${v.name}`); }
-    else log.push(`front camera: send the recording from the controller with ShareMe (it lands in Downloads; looking for one started ${fmtTime(w.from - 300000)}-${fmtTime(w.to)})`);
+    if (v) { report('Found in Downloads: ' + v.name); await actions.copyIn({ session: sess, what: 'frontcam', path: v.path }); report(`front camera: copying ${v.name}`); }
+    else report(`No matching front camera file in Downloads. Send it from the controller with ShareMe (it lands in Downloads; looking for one started ${fmtTime(w.from - 300000)}-${fmtTime(w.to)})`);
   }
-  // 4. stitched export: made by the Stitch step (or Process) straight into export\, never collected from elsewhere
-  if (want('export') && !fs.has.export) log.push('export: not stitched yet (Stitch the 360 video)');
-  return { ok: true, window: { from: w.from, to: w.to, known: w.known }, log, status: folderStatus(dir), job: jobView() };
+  return snapshot(folderStatus(dir));
 }
 
 // The robot checks wait while the laptop is on the X5 Wi-Fi (Check X5 pressed at the same time), instead of failing.
@@ -608,7 +642,7 @@ async function afterHop(maxMs = 150000) { const t = Date.now(); while (existsSyn
 
 // ---------- actions ----------
 export const actions = {
-  async status() { watchDevices(); return { devices:!!device, login:robotLogin(), busyWith: [...INFLIGHT.keys()], restartBlock: busyNow(), ble: BLE_SETUP, dataRoot: DATA_ROOT, dataSource: DATA_SOURCE, dataCandidates: DATA_CANDIDATES, sessions: listSessions(), job: jobView(), processing: procView(), conn: { ...CONN, now: Date.now(), nav: NAVLOG ? navText(NAVLOG.state()) : null }, x5: { ...X5S, now: Date.now() }, sites: siteNames(), library: library() }; },
+  async status() { watchDevices(); return { collecting, devices:!!device, login:robotLogin(), busyWith: [...INFLIGHT.keys()], restartBlock: busyNow(), ble: BLE_SETUP, dataRoot: DATA_ROOT, dataSource: DATA_SOURCE, dataCandidates: DATA_CANDIDATES, sessions: listSessions(), job: jobView(), processing: procView(), conn: { ...CONN, now: Date.now(), nav: NAVLOG ? navText(NAVLOG.state()) : null }, x5: { ...X5S, now: Date.now() }, sites: siteNames(), library: library() }; },
 
   // robot check: answers on its app port (position, battery, localisation), read-only
   async check() {
@@ -620,7 +654,23 @@ export const actions = {
     const m = r.out.match(/RESULT: (PASS|WARN|FAIL)/);
     return { ok: !!m && m[1] === 'PASS', result: m ? m[1] : 'FAIL', out: r.out };
   },
-  async collect({ session, robot = true }) { return collect(sessionDir(session), { robot }); },
+  async collect({ session, robot = true }) {
+    const dir = sessionDir(session);
+    collecting = { session, log: [], started: Date.now() };
+    const heartbeat = setInterval(() => {
+      console.log('[Collect %s] Still working (%d s) %s', session,
+        Math.floor((Date.now() - collecting.started) / 1000), collecting.log.at(-1));
+    }, 15000);
+    try {
+      return await collect(dir, robot, collecting);
+    } catch (e) {
+      console.log('[Collect %s] Check failed. See Wizard for details.', session);
+      return { ok: false, error: e.message, log: collecting.log };
+    } finally {
+      clearInterval(heartbeat);
+      collecting = null;
+    }
+  },
 
   async activeMap() {
     await afterHop();

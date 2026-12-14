@@ -16,7 +16,15 @@
 .r360o button { height:28px; padding:0 10px; border-radius:6px; border:1px solid rgba(127,127,127,.55); background:rgba(127,127,127,.15); color:inherit; font:600 12px system-ui, sans-serif; cursor:pointer; white-space:nowrap; }
 .r360o button.go { background:#2f9e6e; border-color:#2f9e6e; color:#fff; }
 .r360o button.stop { background:#b3412f; border-color:#b3412f; color:#fff; }
-.r360o label { display:flex; gap:5px; align-items:center; font-size:12px; cursor:pointer; white-space:nowrap; }
+.r360o-modes { display:flex; flex-wrap:wrap; gap:6px; margin:5px 0; }
+.r360o-modes label { display:flex; align-items:center; justify-content:center; gap:6px; flex:1; padding:8px; border-radius:8px; border:1px solid rgba(255,255,255,.17); cursor:pointer; white-space:nowrap; font:600 12px system-ui,sans-serif; }
+.r360o-modes label:has(:checked) { border-color:#50b5ff; background:rgba(80,181,255,.14); color:#bde5ff; }
+.r360o-modes input[type=radio] { appearance:auto; width:14px; height:14px; margin:0; padding:0; accent-color:#50b5ff; }
+.r360o .r360o-pass { display:grid; gap:5px; font:600 12px system-ui,sans-serif; }
+.r360o .r360o-pass input { box-sizing:border-box; min-width:0; width:100%; height:38px; padding:0 10px; background:#0d141d; color:#f1f6fd; border:1px solid #526174; border-radius:8px; font:14px system-ui,sans-serif; user-select:text; }
+.r360o .r360o-pass input:focus { outline:2px solid #50b5ff; outline-offset:1px; }
+.r360o .r360o-pass input::placeholder { color:#a5b3c4; }
+.r360o button.go.wide { height:36px; margin-top:5px; border-radius:8px; background:#217955; }
 .r360o-qr { align-self:center; width:150px; height:150px; border-radius:6px; overflow:hidden; background:#fff; }
 .r360o-qr svg { display:block; width:100%; height:100%; }`;
   const onThisPc = () => /^(127\.|localhost$|\[::1\]$)/.test(location.hostname);
@@ -49,15 +57,29 @@
         poll();
       } else {
         if (!here) { sec.remove(); return; }
-        sec.append(el('div', 'r360o-t', 'A link people on other networks can open, through Cloudflare (free). It is served from this PC, so the PC must stay on and awake.'));
-        const mode = el('div', 'r360o-row');
+        sec.append(el('div', 'r360o-t', 'Share this site through Cloudflare. Keep this PC on and awake while people use the link.'));
+        const mode = el('div', 'r360o-modes');
+        mode.setAttribute('role', 'radiogroup'); mode.setAttribute('aria-label', 'Link access');
+        const field = el('label', 'r360o-pass'), label = el('span'), pin = el('input');
+        pin.type = 'password'; pin.autocomplete = 'new-password'; pin.maxLength = 200; pin.value = pw;
+        pin.oninput = () => { pw = pin.value; };
+        field.append(label, pin);
+        function access() {
+          label.textContent = edit ? 'Password (required)' : 'Password (optional)';
+          pin.required = edit; pin.minLength = edit ? 4 : 0;
+          pin.placeholder = edit ? 'At least 4 characters' : 'Add a password';
+        }
+        access();
         for (const [v, t] of [[false, 'View only'], [true, 'Can edit notes']]) {
           const lab = el('label'), rb = el('input'); rb.type = 'radio'; rb.name = 'r360o-mode'; rb.checked = edit === v;
-          rb.onchange = () => { edit = v; draw(); }; lab.append(rb, t); mode.append(lab);
+          rb.onchange = () => { edit = v; access(); }; lab.append(rb, t); mode.append(lab);
         }
-        const pin = el('input'); pin.type = 'password'; pin.autocomplete = 'new-password'; pin.placeholder = edit ? 'Password (needed to edit)' : 'Password (optional)'; pin.value = pw; pin.autocomplete = 'off'; pin.oninput = () => { pw = pin.value; };
-        const go = el('button', 'go wide', 'Share outside this network'); go.onclick = async () => { go.disabled = true; st = await api({ action: 'start', password: pw, edit }); draw(); };
-        mode.style.gap = '14px'; const r = el('div', 'r360o-row'); r.append(pin); sec.append(mode, r, go);
+        const go = el('button', 'go wide', 'Share outside this network');
+        go.onclick = async () => {
+          if (!pin.reportValidity()) return;
+          go.disabled = true; st = await api({ action: 'start', password: pin.value, edit }); draw();
+        };
+        sec.append(mode, field, go);
         if (st.phase === 'error' && st.error) sec.append(el('div', 'r360o-e', st.error));
       }
       opts.onLayout && opts.onLayout();
