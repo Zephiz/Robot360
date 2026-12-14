@@ -175,6 +175,12 @@
   margin: 0 0 6px 3px;
   font-size: 13px;
 }
+.visit h4.floor-head {
+  margin: 10px 0 6px 3px;
+}
+.visit h3 + h4.floor-head {
+  margin-top: 0;
+}
 .visit .run {
   cursor: pointer;
   padding: 11px 9px;
