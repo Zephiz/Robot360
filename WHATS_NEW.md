@@ -4,6 +4,7 @@
 
 - **Continue** now shows only route sessions in **Route capture** and mapping sessions in **Map a floor**. Switch tabs to return to the last selection in each. All session folders stay where they are.
 
+- The **QA report** shows its pictures again, and its tables fit the page: long results wrap, **What it means** keeps its room, and on a phone each check reads as a short card. Reports made earlier get the same fix when opened.
 - Numbered stops show on the floor plan in 360 and Cloud again, reached in blue and missed in red. The Stops on floor plan switch in Display is gone.
 - **Field guide** now covers choosing the right session, checking map conflicts and reading the QA report. This documentation update also clarifies earlier changes listed below.
 

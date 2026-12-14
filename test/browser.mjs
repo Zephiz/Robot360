@@ -1,6 +1,6 @@
 import { chromium } from 'playwright'
 import { once } from 'node:events'
-import { spawn } from 'node:child_process'
+import { spawn, execFileSync } from 'node:child_process'
 import { createServer } from 'node:net'
 import { mkdtemp, rm, readFile, writeFile, mkdir, copyFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -9,6 +9,7 @@ import assert from 'node:assert/strict'
 import { serve } from '../server.mjs'
 import { lock, library, ingest } from '../core/store.mjs'
 import { fixture } from './fixtures.mjs'
+import { writeReport, LAYOUT_CSS } from '../workshop/lib/qa.mjs'
 
 const root = await mkdtemp(join(tmpdir(), 'robot360-browser-')),
   home = join(root, 'library'),
@@ -97,6 +98,79 @@ async function feedbackOverMenu(p, opener, menu, name) {
   await p.locator('.fb-ov').waitFor({ state: 'detached' })
   return copy
 }
+// The run's QA report (Hafiz 14 Dec): every picture loads (a sandboxed page once had them all refused as cross-site),
+// long results wrap so "What it means" keeps its room, and no table runs past the page on a desktop or a phone.
+// A report written before the fix is served with the same layout.
+async function qaReport(url) {
+  const qa = join(inbox, 'First', 'qa')
+  await mkdir(qa, { recursive: true })
+  for (const [name, size] of [['path.png', '240x160'], ['align_1.jpg', '640x320']])
+    execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=' + size, '-frames:v', '1', join(qa, name)])
+  const long = 'turned -0.09 deg (median; rms 1.95, largest 3.64 deg), from 75 of 81 frames with a clear match; with the heading check +1.65 deg in all'
+  const report = (file) =>
+    writeReport(join(qa, file), {
+      title: 'First',
+      when: '14/12/2026',
+      checks: [
+        { status: 'ok', name: 'Map and path line up', value: '100% of keyframes on open floor', note: 'The robot path should run through open floor on its own map.' },
+        { status: 'ok', name: 'Picture lined up with the building edges', value: long, note: 'Corners, door frames and wall-floor lines of the lidar map drawn into the video every half second and slid sideways until they sit on the picture.' },
+      ],
+      inputs: [{ what: 'Robot map', file: 'C:\\Users\\someone\\My Drive\\Sync_Workspace\\Robot360_Data\\sessions\\2026-12-14_level_3_route_after_lunch\\map\\a_very_long_map_folder_name_without_spaces', details: 'floor plan and lidar map' }],
+      sections: [
+        { title: 'Biggest robot turns: robot map vs. X5 gyro', head: ['Robot time (s)', 'X5 video time (s)', 'Robot turned (deg)', 'X5 turned (deg)', 'Difference'], rows: [['12.4-18.9', '15.1-21.6', '-91.2', '-90.4', '0.8']] },
+        { title: 'Front camera match in three parts of the run', head: ['Part of the 360 video', 'Offset (frames)', 'Match'], rows: [] },
+      ],
+      images: [
+        { src: 'path.png', caption: 'Robot path on its own floor plan.' },
+        { src: 'align_1.jpg', wide: true, caption: 'Frame at 0:04.3: red = edges of the lidar map.' },
+      ],
+    })
+  report('report.html')
+  // the same report as written before the fix: no phone viewport, no column rules
+  report('old.html')
+  const old = await readFile(join(qa, 'old.html'), 'utf8')
+  await writeFile(join(qa, 'old.html'), old.replace(LAYOUT_CSS, '').replace(/<meta name="viewport"[^>]*>/, ''))
+  const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
+  try {
+    for (const [p, width] of [[page, 1280], [phone, 390]]) {
+      for (const file of ['report.html', 'old.html']) {
+        const bad = []
+        p.on('requestfailed', (r) => bad.push(r.url()))
+        const res = await p.goto(url + '/run/First/session/qa/' + file)
+        assert.equal(res.status(), 200)
+        assert.doesNotMatch(res.headers()['content-security-policy'], /sandbox/)
+        const seen = await p.evaluate(async () => {
+          const imgs = [...document.images]
+          for (const i of imgs) i.loading = 'eager'
+          await Promise.all(imgs.map((i) => i.decode().catch(() => null)))
+          const checks = document.querySelector('body>table')
+          const cols = [...checks.rows[1].cells].map((c) => c.getBoundingClientRect().width)
+          return {
+            loaded: imgs.map((i) => i.naturalWidth),
+            page: document.documentElement.scrollWidth,
+            view: innerWidth,
+            tables: [...document.querySelectorAll('table')].map((t) => Math.round(t.getBoundingClientRect().right)),
+            body: Math.round(document.body.getBoundingClientRect().right),
+            cols,
+            none: document.querySelector('td.none')?.textContent || null,
+          }
+        })
+        assert.deepEqual(bad, [], file)
+        assert.ok(seen.loaded.length === 2 && seen.loaded.every((w) => w > 0), file + ' pictures: ' + seen.loaded)
+        assert.ok(seen.page <= seen.view, `${file} at ${width}: page ${seen.page} wider than ${seen.view}`)
+        for (const right of seen.tables) assert.ok(right <= seen.body + 1, `${file} at ${width}: a table ends at ${right}, page at ${seen.body}`)
+        if (width > 640) assert.ok(seen.cols[3] > seen.cols[2] * 0.6, `${file}: "What it means" squeezed: ${seen.cols}`)
+        if (file === 'report.html') assert.equal(seen.none, 'None in this run.')
+        await shot(p, `qa-report-${width}-${file.replace('.html', '')}`)
+        if (process.env.R360_SHOTS) await p.screenshot({ path: join(process.env.R360_SHOTS, `qa-report-${width}-${file.replace('.html', '')}-full.png`), fullPage: true })
+        p.removeAllListeners('requestfailed')
+      }
+    }
+  } finally {
+    await phone.close()
+  }
+}
+
 async function advanced(file, args, run, env = {}) {
   const socket = createServer().listen(0, '127.0.0.1')
   await once(socket, 'listening')
@@ -961,6 +1035,7 @@ try {
       403,
     )
     assert.equal((await fetch(url + '/report/First.html')).status, 200)
+    await qaReport(url)
     // a narrow window folds the page buttons into a menu; Feedback leaves it open
     await page.setViewportSize({ width: 700, height: 800 })
     await page.goto(url + '/report/First.html')
