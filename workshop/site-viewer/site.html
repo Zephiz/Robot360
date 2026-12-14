@@ -477,7 +477,7 @@ function renderIssues() {
   $('nOpen').textContent = issues.items.filter(i => !i.closed).length; $('nClosed').textContent = issues.items.filter(i => i.closed).length;
   const t = $('issues'); t.innerHTML = '';
   if (!list.length) { t.innerHTML = `<tr><td class="empty">${ifilter === 'open' ? 'No open issues on this floor.' : ifilter === 'closed' ? 'No closed issues on this floor.' : 'No issues on this floor yet.'}</td></tr>`; return; }
-  const head = mk('tr'); for (const h of ['', 'Issue', 'First seen', 'Each run', '']) head.append(mk('th', '', h)); t.append(head);
+  const head = mk('tr'); for (const h of ['Picture', 'Issue', 'First seen', 'Each run', '']) head.append(mk('th', '', h)); t.append(head);
   const catCol = n => (issues.categories.find(c => c.name === n) || { color: '#cfd6e2' }).color;
   for (const it of list) {
     const tr = mk('tr'), th = mk('td', 'pic');
