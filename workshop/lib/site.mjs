@@ -381,7 +381,7 @@ export function renderReport(site, doc, runId, { base = '/', evidence = null } =
     return `<tr><td>${thumb(it)}</td><td><a href="${base}run/${esc(R.id)}/#note=${it.num}">#${it.num}</a></td><td>${esc(it.category)}<div class="dim">${esc(SEV[(it.severity || 1) - 1] || '')}</div></td>
     <td>${esc(it.notes || '')}${it.author ? `<div class="dim">noted by ${esc(it.author)}</div>` : ''}${cmtHtml}</td>${extra(it, v)}</tr>`;
   };
-  const table = (title, list, head, extra, empty) => `<h2>${title} <span class="n">${list.length}</span></h2>` + (list.length ? `<table class="iss"><tr><th></th><th>#</th><th>Category</th><th>Note</th>${head}</tr>${list.map(x => issueRow(x, extra)).join('')}</table>` : `<p class="dim">${empty}</p>`);
+  const table = (title, list, head, extra, empty) => `<h2>${title} <span class="n">${list.length}</span></h2>` + (list.length ? `<table class="iss"><tr><th>Picture</th><th>#</th><th>Category</th><th>Note</th>${head}</tr>${list.map(x => issueRow(x, extra)).join('')}</table>` : `<p class="dim">${empty}</p>`);
   const pending = open.filter(x => x.v.state === 'not checked').length;
   const missing = Rt.stops.filter(s => !R.stops.some(q => q.n === s.n)).map(s => s.name || 'Stop '+s.n);
   const checks = [missing.length ? 'Missed · '+missing.join(', ') : '', pending ? pending+' open issues still need a check' : '', R.verdict && /warn|fail/i.test(R.verdict) ? 'Review processing checks' : ''].filter(Boolean);
@@ -438,7 +438,7 @@ ${Rt.stops.length ? `<table class="stops"><tr><th>Stop</th><th>Name</th><th>Stat
 ${table('New this run', fresh, '<th>Status</th>', it => `<td>${esc(it.status)}</td>`, 'No new issues raised in this run.')}
 ${table('Still open', open, '<th>This run</th><th>Open for</th>', (it, v) => `<td class="state ${v.state === 'not checked' ? 'warn' : ''}">${esc(OBS_LABEL[v.state] || v.state)}${v.obs ? `<div class="dim">by ${esc(v.obs.by)}${v.obs.note ? ': ' + esc(v.obs.note) : ''}</div>` : ''}</td><td>${v.daysOpen} day${v.daysOpen === 1 ? '' : 's'}<div class="dim">since ${esc((runOf(site, it.firstRun) || {}).label || '?')}</div></td>`, 'Nothing carried over from earlier runs.')}
 ${table('Closed this run', closed, '<th>Closed by</th>', it => `<td>${it.closed && it.closed.by ? esc(it.closed.by) : '<span class="warn">no name typed</span>'}${it.closed && it.closed.note ? `<div class="dim">${esc(it.closed.note)}</div>` : ''}</td>`, 'No issues closed in this run.')}
-${meas.length ? table('Measurements', meas, '<th></th>', () => '<td></td>', '') : ''}
+${meas.length ? table('Measurements', meas, '', () => '', '') : ''}
 <p class="dim foot">Made by Robot360 ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC. Issue states are what a person marked while looking at this run; nothing is closed automatically.</p>
 </body></html>`;
 }

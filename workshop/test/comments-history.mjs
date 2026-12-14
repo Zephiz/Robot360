@@ -74,6 +74,8 @@ try {
   addComment(imp, { run: R.id, by: 'Test4', text: 'Fourth comment' });
   const rep = renderReport(site, doc, R.id, { base: '/' });
   check('renderReport escapes HTML comments and shows latest 3', rep.includes('&lt;script&gt;alert(1)&lt;/script&gt;') && rep.includes('+1 earlier comment') && rep.includes('Fourth comment') && !rep.includes('Standalone note comment'));
+  // every issue table names its picture column (Feedback #40)
+  check('renderReport labels the picture column', !rep.includes('<tr><th></th>') && rep.includes('<tr><th>Picture</th><th>#</th>'));
 
   // 5. viewer-template/serve.mjs POST /api/notes/<id>/comment
   const standSess = join(D, 'standalone');
