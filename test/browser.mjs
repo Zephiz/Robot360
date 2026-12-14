@@ -504,6 +504,15 @@ try {
       siteReady.resolve()
     }
     await page.waitForFunction(() => window.__compare?.state().panes.every((p) => p.still))
+    // Seeking a pane within the same run must keep a texture visible instead of flashing black mid-seek
+    const noBlackFlash = await page.evaluate(() => {
+      const c = window.__compare
+      const p = c.panes[0]
+      const target = p.frame > 10 ? 0 : 15
+      c.seekPane(p, target)
+      return !!c.shown(p)
+    })
+    assert.equal(noBlackFlash, true)
     // Feedback 8976: the side labels say how far from the stop, not where the picture came from (that is the tooltip).
     assert.doesNotMatch(await page.locator('#lblA .s').innerText(), /export|video/)
     await page.click('#mReveal')

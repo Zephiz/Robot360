@@ -2,6 +2,7 @@
 
 ## 14 Dec 2026
 
+- **Compare** no longer flashes black while seeking or during Linked follower playback, while keeping the strict `0.5 m` *"This run was not here"* banner when two paths diverge.
 - **Team feedback** now shows a number on each submission, including older items. Use it to tell a teammate which issue to tackle.
 - **Check robot** and navigation-state logging (`navstate.jsonl`) now use the robot's inspection-protocol address (`protocolHost`) from `Tools\Robot360\robot.local.json` instead of the Linux SSH host, fixing `ECONNREFUSED` while connected to robot Wi-Fi (Feedback `0618`).
 - **Site → Share** now shows the QR code immediately. Use **Stop phone sharing** to end view-only Wi-Fi access to the site.

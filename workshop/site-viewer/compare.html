@@ -131,7 +131,7 @@ const posAt = (t, f) => [t.rows[4 * f] / 100, t.rows[4 * f + 1] / 100];
 function matchFrame(t, x, y, near) {
   const R = t.rows, N = t.frames, pen = 0.01 / t.fps;
   const scan = (a, b, usePen) => { let best = -1, bs = Infinity, bd = Infinity; for (let i = a; i <= b; i++) { const d = Math.hypot(R[4 * i] / 100 - x, R[4 * i + 1] / 100 - y), s = d + (usePen ? pen * Math.abs(i - near) : 0); if (s < bs) { bs = s; bd = d; best = i; } } return { frame: best, d: bd }; };
-  if (near >= 0) { const w = Math.round(30 * t.fps), m = scan(Math.max(0, near - w), Math.min(N - 1, near + w), true); if (m.d <= NOT_HERE_M) return m; }
+  if (near >= 0) { const w = Math.round(30 * t.fps), m = scan(Math.max(0, near - w), Math.min(N - 1, near + w), true); if (m.d <= 1.0) return m; }
   return scan(0, N - 1, false);
 }
 
@@ -492,12 +492,14 @@ function resize() {
   if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; labels(); }
   return dpr;
 }
-// what a pane shows: the full-size still when paused on its frame, else the video frame (with that frame's heading)
+// what a pane shows: the full-size still when paused on its frame, else the current run's last decoded video frame
+// (kept visible while seeking so Linked follower pauses/seeks never flash black, and kept behind the strict 0.5 m
+// "This run was not here" banner instead of blanking out)
 function shown(p) {
   const t = trk(p);
-  if (p.frame < 0 || p.miss) return null;
-  if (p.stillRun === p.run && p.tex && p.stillFrame === p.frame && !playing(p)) return { tex: p.tex, K: t ? Kof(t, p.stillFrame) : p.K };
-  if (p.vRun === p.run && p.vtex && p.vFrame >= 0 && t && (playing(p) || Math.abs(p.vFrame-p.frame)<=1)) return { tex: p.vtex, K: Kof(t, p.vFrame) };
+  if (p.frame < 0 || (p.miss && !p.miss.startsWith('This run was not here'))) return null;
+  if (p.stillRun === p.run && p.tex && (p.stillFrame === p.frame || p.vRun !== p.run) && !playing(p)) return { tex: p.tex, K: t ? Kof(t, p.stillFrame) : p.K };
+  if (p.vRun === p.run && p.vtex && p.vFrame >= 0 && t) return { tex: p.vtex, K: Kof(t, p.vFrame) };
   return null;
 }
 function draw() {
@@ -606,7 +608,7 @@ addEventListener('keydown', ev => {
   else if (k === 'h' || k === 'H' || k === '?') help($('help').hidden); else if (k === 'Escape') help(false);
   else if (k === '+' || k === '=' || k === '-') { for (const L of view.b && !view.locked ? [view, view.b] : [view]) L.fov = clamp(k === '-' ? L.fov * 1.15 : L.fov / 1.15, 25, 120); view.dirty = true; }
 });
-window.__compare = { view, panes, draw, get runsHere() { return runsHere; }, setMode, setLock, goStop, assign, pick, playPane, pausePane, togglePlay, seekPane,
+window.__compare = { view, panes, draw, shown, get runsHere() { return runsHere; }, setMode, setLock, goStop, assign, pick, playPane, pausePane, togglePlay, seekPane,
   state: () => ({ where: view.where, leader: view.leader, locked: view.locked, az: view.az, stop, looks: [0, 1].map(i => { const l = lookOf(i); return { az: l.az, pitch: l.pitch, fov: l.fov }; }), panes: panes.map(p => { const t = trk(p); return { run: p.run, frame: p.frame, vFrame: p.vFrame, playing: playing(p), rate: p.video.playbackRate, miss: p.miss, pos: t && p.frame >= 0 ? posAt(t, p.frame) : null, heading: t && p.frame >= 0 ? headOf(t, p.frame) : null, still: p.ready && p.stillRun === p.run && p.stillFrame === p.frame }; }) }) };
 // The Robot360 bar (nav.js, ): ‹ Back · Wizard · Site · 360 · Compare · Report. 360 and Report are for the
 // side you last played or dragged, at its moment and looking the same way; Back to this page returns to these two
