@@ -27,6 +27,7 @@ import os from 'node:os';
 import { SESSIONS, SITES, DATA_ROOT, selectedSite, shared, workspaceMissing } from '../lib/paths.mjs';
 
 import { previewFile } from '../viewer-template/preview.mjs';
+import { fitReport } from '../lib/qa.mjs';
 import { feedbackApi, feedbackDir, codeVersion, APP, appHome } from '../viewer-template/feedback-store.mjs';
 
 import { buildSite, listSites, loadIssues, readTour, stillSource, notesForRun, applyNotesFromRun, observe, closeIssue, reopenIssue, addComment,
@@ -427,7 +428,15 @@ async function runRoute(req, res, url, id, rest) {
   }
   if (/^(data|media)\/.*\.(?:html?|m?js|svg)$/i.test(rest)) return json(res,403,{error:'Unsupported data file.'});
   if (/^(data|media)\//.test(rest)) { const f = inside(r.viewer, rest); if (!f) { res.writeHead(403); return res.end(); } return sendFile(req, res, f); }
-  if (rest.startsWith('session/qa/')) { res.setHeader('Content-Security-Policy',"sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'"); const f = inside(r.dir, rest.slice(8)); if (!f) { res.writeHead(403); return res.end(); } return sendFile(req, res, f); }
+  // The QA report: no scripts, no forms, pictures only from its own qa folder. Not 'sandbox': that gives the page a
+  // null origin, so this server and the browser refused every picture as cross-site (broken pictures since 13 Dec).
+  // Reports written before 14 Dec get the newer column layout as they are served (fitReport).
+  if (rest.startsWith('session/qa/')) {
+    res.setHeader('Content-Security-Policy',"default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'");
+    const f = inside(join(r.dir, 'qa'), rest.slice(11)); if (!f) { res.writeHead(403); return res.end(); }
+    if (/\.html?$/i.test(f)) { let page; try { page = await readFile(f, 'utf8'); } catch { res.writeHead(404); return res.end('not found'); } return html(res, 200, fitReport(page)); }
+    return sendFile(req, res, f);
+  }
   const f = inside(TEMPLATE, rest); if (!f || !/\.(js|css|png|svg)$/.test(f)) { res.writeHead(404); return res.end('not found'); }
   return sendFile(req, res, f);
 }
