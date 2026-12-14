@@ -476,6 +476,20 @@ try {
     await visible('#sName')
     await page.getByText('Map a floor', { exact: true }).first().click()
     await page.getByRole('heading', { name: 'Which floor?' }).waitFor()
+    const mapSteps = await page.locator('#nav button').allInnerTexts()
+    assert.deepEqual(
+      mapSteps.map((t) => t.replace(/^\d+\s*/, '').trim()),
+      ['Which floor?', 'Map the floor', 'Collect the map', 'Save the map'],
+    )
+    await page.locator('#nav button', { hasText: 'Map the floor' }).click()
+    await page.getByRole('heading', { name: '2. Map the floor' }).waitFor()
+    assert.equal(await page.getByRole('button', { name: 'Check robot' }).count(), 1)
+    assert.equal(await page.getByRole('button', { name: 'Check X5' }).count(), 0)
+    assert.equal(await page.getByRole('button', { name: 'Start all recording' }).count(), 0)
+    await page.getByText('Route capture', { exact: true }).first().click()
+    const routeSteps = await page.locator('#nav button').allInnerTexts()
+    assert.ok(routeSteps.some((t) => /Stitch the 360 video/.test(t)))
+    assert.ok(routeSteps.some((t) => /Process and view/.test(t)))
     // What's new dims the whole page: Feedback's copy sits over it
     assert.ok(await feedbackOverMenu(page, '#newsPill', '#newsBox'))
     const history = await page.locator('#newsBox').innerText()

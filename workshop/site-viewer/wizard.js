@@ -5,7 +5,7 @@ let ST = { sessions: [] };
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const isMap = () => S.tab === 'map';
 const slug = v => String(v || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-// The map library (Robot360_Data\maps, in Drive, so every laptop sees it): per floor the map in use and its maps.
+// The map library (<workspace>\maps, in Drive, so every laptop sees it): per floor the map in use and its maps.
 const libFloor = (site, floor) => ((ST.library || {}).floors || []).find(f => f.site === site && f.floor === floor) || null;
 // The run: site, floor and route are typed or picked (S.run). The map each floor uses is remembered from the robot
 // check when a run starts (S.floorMaps), so a different active map is flagged next time.
@@ -41,26 +41,29 @@ const STEPS = [
   { id: 'run', where: 'laptop', title: 'Record the run', kind: 'run', when: () => !isMap(), inline: true,
     what: 'Robot on and standing at the start of the route, laptop on the robot Wi-Fi. Everything for the run is on this step: check, start, run the route, stop, and start over if something goes wrong.',
     checks: () => [P().staged ? 'Same saved route as last time is loaded on the controller' : `Route ${P().route} set with stops and saved on the controller`, 'X5 red recording light on', 'Route finished, robot back at the start'] },
-  // Map a floor (8 Dec, after route capture): one recording step like a route run, the drmap commands in your own SSH
-  // window, the map saved by itself, then Save the map (map library, use it for the floor, line it up with the older map).
-  { id: 'maprun', where: 'robot', title: 'Record the mapping run', kind: 'maprun', when: isMap, inline: true,
-    what: () => `Robot standing where the mapping should start on ${esc(P().floor || 'the floor')}, laptop on the robot Wi-Fi, an SSH window to the robot open. Everything for the run is on this step: check, start recording, map, stop, and start over if something goes wrong. You drive the robot with the controller; the wizard never moves it.`,
-    checks: () => ['Mapping started: the SSH window shows Building map', 'Mapping route walked: smooth, loops back through places already seen, doors open; at the end a turn on the spot about 90° left and back', 'Mapping stopped: the end message in the SSH window'] },
-  { id: 'collect', where: 'laptop', title: 'Collect the files', kind: 'collect',
-    what: 'Press <b>Collect the files</b>: the wizard then fills the session by itself while this page is open (it looks every 5 s, also while another step is open, until everything is in). It only copies; originals stay where they are.<ul>' +
-      (isMap() ? '<li><b>The new map</b>: copied from the robot once mapping has stopped, then saved in the map library by itself (a dated copy, never written over).</li>' : '<li><b>Map and on-board recording</b>: copied from the robot while the laptop is still on the robot Wi-Fi.</li>') +
-      '<li><b>Robot front and rear cameras</b>: copied from the robot at the same time, checked, then deleted on the robot.</li>' +
-      '<li><b>X5</b>: downloaded over the X5 Wi-Fi after the robot files (about 30 s per GB; the laptop switches the X5 Wi-Fi on over Bluetooth, then leaves the robot Wi-Fi meanwhile). Or put the X5 card in a card reader and it is copied from there. The card is never wiped.</li></ul>' +
-      'Then put the laptop on a Wi-Fi with internet so Google Drive uploads the session.',
-    expect: () => isMap() ? 'Map, X5, front and rear camera all ✓, and the map saved in the library.' : 'Map, on-board recording, X5, front and rear camera all ✓.' },
+  // Map a floor (Hafiz, 13–14 Dec): general floor mapping only — no camera/X5 recording, stitching or 360 processing.
+  // Check the robot, run drmap in SSH while driving with the controller, collect the map, then save & align it.
+  { id: 'maprun', where: 'robot', title: 'Map the floor', kind: 'maprun', when: isMap, inline: true,
+    what: () => `Robot standing where mapping should start on ${esc(P().floor || 'the floor')}, laptop on the robot Wi-Fi, an SSH window to the robot open. Mapping builds the floor map only (no X5 or robot camera recording). You drive the robot with the controller; the wizard never moves it.`,
+    checks: () => ['Mapping started: the SSH window shows Building map', 'Mapping route walked smoothly, looping back through places already seen with doors open', 'Mapping stopped: the end message in the SSH window'],
+    expect: 'Mapping stopped cleanly in SSH, and the new map is on the robot ready to collect.' },
+  { id: 'collect', where: 'laptop', title: () => isMap() ? 'Collect the map' : 'Collect the files', kind: 'collect',
+    what: () => isMap()
+      ? 'Press <b>Collect the map</b>: the wizard copies the new map from the robot into this session while this page is open (checking every 5 s until it is in) and saves a dated copy in the map library (never overwriting older maps). No X5 or robot camera files are recorded or copied for floor mapping. Then put the laptop on a Wi-Fi with internet so Google Drive uploads the map.'
+      : 'Press <b>Collect the files</b>: the wizard then fills the session by itself while this page is open (it looks every 5 s, also while another step is open, until everything is in). It only copies; originals stay where they are.<ul>' +
+        '<li><b>Map and on-board recording</b>: copied from the robot while the laptop is still on the robot Wi-Fi.</li>' +
+        '<li><b>Robot front and rear cameras</b>: copied from the robot at the same time, checked, then deleted on the robot.</li>' +
+        '<li><b>X5</b>: downloaded over the X5 Wi-Fi after the robot files (about 30 s per GB; the laptop switches the X5 Wi-Fi on over Bluetooth, then leaves the robot Wi-Fi meanwhile). Or put the X5 card in a card reader and it is copied from there. The card is never wiped.</li></ul>' +
+        'Then put the laptop on a Wi-Fi with internet so Google Drive uploads the session.',
+    expect: () => isMap() ? 'New map ✓, saved in the map library.' : 'Map, on-board recording, X5, front and rear camera all ✓.' },
   { id: 'mapsave', where: 'laptop', title: 'Save the map', kind: 'mapsave', when: isMap,
-    what: () => `The new map is kept in the map library (<code>Robot360_Data\\maps\\${esc(P().site || 'site')}\\${esc(P().floor || 'floor')}</code>) as its own dated copy, next to any older map of this floor; nothing is ever written over. Here you decide whether route runs on ${esc(P().floor || 'this floor')} use it, and, if the floor had a map before, line the two up so older runs can be carried over.`,
+    what: () => `The new map is kept in the map library (<code>${esc((ST.dataRoot || '<workspace>') + '\\maps\\' + (P().site || 'site') + '\\' + (P().floor || 'floor'))}</code>) as its own dated copy, next to any older map of this floor; nothing is ever written over. Here you decide whether route runs on ${esc(P().floor || 'this floor')} use it, and, if the floor had a map before, line the two up so older runs can be carried over.`,
     expect: 'The map saved and checked, the floor plan looks right, and (after a re-map) the older map lined up and accepted.' },
-  { id: 'stitch', where: 'gaming', title: 'Stitch the 360 video', kind: 'stitch',
+  { id: 'stitch', where: 'gaming', title: 'Stitch the 360 video', kind: 'stitch', when: () => !isMap(),
     what: () => 'Press <b>Stitch the 360 video</b>: the Insta360 MediaSDK stitches the X5 video at 4K into <code>export\\</code> (about as long as the run), then every frame is checked. The page shows how far it is and the result. ' +
-      `For automatic stitching set INSTA360_MEDIASDK to your installed SDK folder. You can also export the full recording in Studio.`,
+      `Robot360 looks for the SDK in your workspace's <code>Tools\\Insta360_SDK</code> folder (or <code>INSTA360_MEDIASDK</code>). You can also export the full recording in Studio.`,
     expect: 'A green <b>Stitched and checked</b> with the file, 3840 x 1920, its length and size, and a sensible 360 picture below. Then Process.' },
-  { id: 'process', where: 'gaming', title: 'Process and view', kind: 'process',
+  { id: 'process', where: 'gaming', title: 'Process and view', kind: 'process', when: () => !isMap(),
     what: '',
     expect: 'A verdict: <b>ok</b> (green), <b>warn</b> (yellow: read the yellow rows) or <b>fail</b> (red: redo what it names). Then the walkthrough with floor plan, stops, cameras, point cloud and measuring. People on the same Wi-Fi: the link or QR code shown after <b>Open 360 viewer</b> / <b>Open site</b>. On another network: <b>Share outside this network</b> under that link (view only or with edit; this PC stays on). Or <b>Viewer folder</b> (the other person double-clicks <code>Open 360 Viewer.cmd</code>).' },
 ];
@@ -321,13 +324,19 @@ function statusTable(r) {
 function drawCollect() {
   const el = document.getElementById('collectBox'); if (!el) return;
   if (!S.session) { el.innerHTML = '<div class="warnbox">Pick the session first (step 1).</div>'; return; }
-  if (COL_ON !== S.session) { el.innerHTML = '<div class="row"><button class="b primary" onclick="startCollect()">Collect the files</button></div><div class="note">Copies everything of this run into the session: the map, path recording and camera videos from the robot (laptop on the robot Wi-Fi), the X5 clip (card reader, or over the X5 Wi-Fi), the front camera from Downloads. It keeps checking every 5 s until all is in. Originals are only read.</div>'; return; }
-  if (!COL) { el.innerHTML = '<div class="waiting spin">Looking for the files… (robot, X5 card, Downloads)</div>'; return; }
+  const mapOnly = isMap();
+  if (COL_ON !== S.session) {
+    el.innerHTML = mapOnly
+      ? '<div class="row"><button class="b primary" onclick="startCollect()">Collect the map</button></div><div class="note">Copies the finished map from the robot into this session (laptop on the robot Wi-Fi) and saves a dated copy in the map library. Keeps checking every 5 s until it is in. Originals on the robot are only read.</div>'
+      : '<div class="row"><button class="b primary" onclick="startCollect()">Collect the files</button></div><div class="note">Copies everything of this run into the session: the map, path recording and camera videos from the robot (laptop on the robot Wi-Fi), the X5 clip (card reader, or over the X5 Wi-Fi), the front camera from Downloads. It keeps checking every 5 s until all is in. Originals are only read.</div>';
+    return;
+  }
+  if (!COL) { el.innerHTML = `<div class="waiting spin">${mapOnly ? 'Looking for the finished map on the robot…' : 'Looking for the files… (robot, X5 card, Downloads)'}</div>`; return; }
   if (COL.error) { el.innerHTML = `<div class="warnbox">${esc(COL.error)}</div>`; return; }
   const w = COL.window, f = t => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
   const need = COL.status.rows.filter(r => r.need && !/export/.test(r.name)), done = need.every(r => r.ok);
-  el.innerHTML = `<div class="verdict ${done ? 'ok' : 'warn'}">${done ? 'All files of the run are in the session' : 'Collecting… (checks every 5 s)'}</div>
-    <div class="note">Run: ${w.known ? `${f(w.from)} – ${f(w.to)} (from the on-board recording)` : `since the session was made, ${f(w.from)} (no recording start noted)`}</div>
+  el.innerHTML = `<div class="verdict ${done ? 'ok' : 'warn'}">${done ? (mapOnly ? 'Map collected and saved' : 'All files of the run are in the session') : 'Collecting… (checks every 5 s)'}</div>
+    ${mapOnly ? '' : `<div class="note">Run: ${w.known ? `${f(w.from)} – ${f(w.to)} (from the on-board recording)` : `since the session was made, ${f(w.from)} (no recording start noted)`}</div>`}
     ${statusTable(COL.status)}${COL.log.length ? `<div class="tbl-log">${COL.log.map(esc).join('<br>')}</div>` : ''}${jobHtml(COL.job)}`;
 }
 function renderNav() {
@@ -430,25 +439,16 @@ function body(s) {
         <div class="row"><button class="b danger" onclick="discardRun(this, true)">Stop all and delete what was recorded</button><button class="b" onclick="discardRun(this, false)">Stop all and set it aside</button></div>${outBox('discard')}
         ${partsHtml()}
         <div class="row"><button class="b" onclick="clearResults()" title="Empties the result boxes on this page and stops waiting for a check still running (Check robot, Check X5, Is it recording?). A start or stop still running keeps going. Nothing on the robot, the X5 or in the session is touched.">Clear the results on this page</button></div>${clearNoteHtml()}`;
-    case 'maprun': return `${noSess}<div class="label">1. Check</div><div class="row"><button class="b primary" onclick="doReady(this)">Check robot</button><button class="b primary" onclick="doX5(this,'check','x5ready')">Check X5</button></div>${outBox('ready')}${outBox('x5ready')}
-        <div class="note">Check robot reads its position and the map it has now (read-only). Check X5 as on a route run: Bluetooth first, then a short hop to the X5 Wi-Fi for battery and card.</div>
-        <div class="label">2. Start recording</div>
-        <div>Press <b>Start all recording</b>: the robot's front and rear cameras and the X5 start (no path recording: the new map holds the mapping path).</div>
-        <div class="row"><button class="b primary" onclick="doRun(this,'runStart','run')">Start all recording</button><button class="b" onclick="doRun(this,'runStatus','run')">Is it recording?</button></div>
-        <div class="warnbox" id="connWait" style="display:none"><b>Robot out of range.</b> Everything keeps recording on the robot and the X5. Stop once the top bar shows <b>Robot connected</b> again.</div>${outBox('run')}
-        <div class="label">3. Map</div>
-        <div>In your SSH window, start mapping (it names the map <code>${esc(P().mapName)}-&lt;date&gt;-&lt;time&gt;</code>; the old maps stay on the robot):</div>
+    case 'maprun': return `${noSess}<div class="label">1. Check robot</div><div class="row"><button class="b primary" onclick="doReady(this)">Check robot</button></div>${outBox('ready')}
+        <div class="note">Check robot reads its position and current map (read-only). Floor mapping does not use the X5 or robot cameras.</div>
+        <div class="label">2. Map the floor</div>
+        <div>In your SSH window, start mapping (it names the map <code>${esc(P().mapName)}-&lt;date&gt;-&lt;time&gt;</code>; older maps stay on the robot):</div>
         ${ST.login ? cmdHtml('Connect',ST.login) : '<p class="note">Open your usual robot terminal on the capture PC.</p>'}${cmdHtml('start mapping', `sudo drmap mapping -n ${P().mapName}`)}${tickHtml(s, 0)}
         <div>Walk the mapping route with the controller (about 50 × 50 m at most per map). ${tickHtml(s, 1)}</div>
         <div>Then stop mapping and wait for its end message (run it again if it stutters). The new map then becomes the robot's active map.</div>
         ${cmdHtml('stop mapping', 'sudo drmap stop_mapping')}${tickHtml(s, 2)}
-        <div class="label">4. Stop recording</div>
-        <div class="row"><button class="b stop" onclick="doRun(this,'runStop','run')">Stop all recording</button></div>
-        <div class="label">Something went wrong</div>
-        <div>Start over: stops the cameras and the X5, then deletes or sets aside only what this start recorded. A half-made map stays on the robot (nothing deletes maps); the next mapping gets a new date and time.</div>
-        <div class="row"><button class="b danger" onclick="discardRun(this, true)">Stop all and delete what was recorded</button><button class="b" onclick="discardRun(this, false)">Stop all and set it aside</button></div>${outBox('discard')}
-        ${partsHtml(null, true)}
-        <div class="row"><button class="b" onclick="clearResults()" title="Empties the result boxes on this page and stops waiting for a check still running (Check robot, Check X5, Is it recording?). A start or stop still running keeps going. Nothing on the robot, the X5 or in the session is touched.">Clear the results on this page</button></div>${clearNoteHtml()}`;
+        <div class="note">If mapping has to be restarted, stop mapping in SSH first — any partial map stays untouched on the robot, and the next mapping gets a new date and time.</div>
+        <div class="row"><button class="b" onclick="clearResults()" title="Empties the result boxes on this page and stops waiting for Check robot. Nothing on the robot or in the session is touched.">Clear the results on this page</button></div>${clearNoteHtml()}`;
     case 'mapsave': return `${noSess}${mapSaveHtml()}`;
     case 'collect': return `${noSess}${dataHtml()}<div id="collectBox"></div>
         <div class="row"><button class="b" onclick="openF('folder', this)">Open session folder</button></div>
@@ -848,7 +848,7 @@ async function doX5(b, op, box = 'x5start') {
   }, { box, readOnly: op === 'check' || op === 'status' });
 }
 // the result boxes each step shows (Clear the results on this page)
-const BOXES = { run: ['ready', 'x5ready', 'run', 'bag', 'cams', 'x5start', 'discard'], maprun: ['ready', 'x5ready', 'run', 'cams', 'x5start', 'discard'], mapsave: ['mapsave', 'align'], stitch: ['export'] };
+const BOXES = { run: ['ready', 'x5ready', 'run', 'bag', 'cams', 'x5start', 'discard'], maprun: ['ready'], mapsave: ['mapsave', 'align'], stitch: ['export'] };
 function clearResults() { const id = (cur() || {}).id, boxes = BOXES[id] || [id]; dropRunning(boxes); for (const k of boxes) delete S.outputs[k]; save(); render(); }
 const clearNoteHtml = () => CLEAR_NOTE ? `<div class="note">${esc(CLEAR_NOTE)}</div>` : '';
 // Redo the whole run: the operator chooses delete or keep (set aside on the robot) each time; asked twice for delete.

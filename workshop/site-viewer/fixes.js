@@ -28,7 +28,7 @@ const FIXES = [
   { g: 'map', test: /is not finished yet \(no grid or point cloud\)|no map named .* on the robot yet/i,
     try: 'Stop mapping in your SSH window first (<code>sudo drmap stop_mapping</code>, again if it stutters) and wait for its end message. The map is copied by itself on the next look. If mapping was started without <code>-n &lt;site&gt;-&lt;floor&gt;</code>, the wizard cannot tell which map is this run\'s: tell team, nothing is lost on the robot.' },
   { g: 'map', test: /never written over/i,
-    try: 'The library already has a different map under the same name. Nothing was changed. Look at both folders in <code>Robot360_Data\\maps</code> before doing anything; ask before renaming or removing one.' },
+    try: 'The library already has a different map under the same name. Nothing was changed. Look at both folders in your workspace\'s <code>maps</code> folder before doing anything; ask before renaming or removing one.' },
   { g: 'map', test: /not a complete map|cut short|copy of .* does not match/i,
     try: 'The map in the session is incomplete (the copy from the robot was interrupted?). Collect the files copies it again from the robot when the map folder in the session is moved aside; ask before deleting anything.',
     fix: ['Go to Collect', "goStep('collect')"] },
@@ -44,8 +44,10 @@ const FIXES = [
     try: 'Another X5 command still has this computer on the X5 Wi-Fi. Wait half a minute, then press it again.' },
   { g: 'ble', test: /Python with bleak not found/i,
     try: 'Bluetooth control is not set up on this computer, so the X5 goes over its Wi-Fi (slower). To set it up: install Python 3.12, run <code>python -m pip install bleak</code>, reopen the wizard (README, New laptop setup).' },
+  { g: 'robotconf', test: /No robot (host|password)|camera URL in robot\.local\.json/i,
+    try: 'This computer cannot find the robot settings file. Put <code>robot.local.json</code> (with <code>host</code>, <code>user</code>, <code>password</code> and <code>cameras</code>) in your workspace\'s <code>Tools\\Robot360</code> folder, let Drive sync, then try again.' },
   { g: 'x5', test: /No X5 Wi-Fi details/i,
-    try: 'This computer has no X5 Wi-Fi password file. Put <code>x5.local.json</code> (the X5 Wi-Fi name and password) in <code>Sync_Workspace\\Tools\\Robot360</code>, let Drive sync, then reopen the wizard.' },
+    try: 'This computer has no X5 Wi-Fi password file. Put <code>x5.local.json</code> (the X5 Wi-Fi name and password) in your workspace\'s <code>Tools\\Robot360</code> folder, let Drive sync, then reopen the wizard.' },
   { g: 'x5', test: /already recording, or card full/i,
     try: 'Look at the X5 screen: if it is already recording, leave it. If the card is full, copy the old clips off it first (card reader), then clear it on the camera.',
     fix: ['Ask the X5 again', "doX5(this,'check','x5ready')"] },
@@ -70,15 +72,15 @@ const FIXES = [
     try: 'A part is not recording. If the run is on, start that part on its row (One part at a time); if the run is over, this is expected.' },
 
   { g: 'session', test: /is not in this wizard's data folder/i,
-    try: 'The session is in another folder than the one this wizard uses (the first folder named above, in Robot360_Data, is the shared one every laptop uses). Move the session folder there in File Explorer, then pick it again. If the wizard\'s own folder is not Robot360_Data, press Quit at the top right of the wizard, run Update (git pull).cmd and open the wizard again: it then finds Robot360_Data by itself.',
+    try: 'The session is in another folder than the shared workspace this wizard uses. Move the session folder into your shared workspace\'s <code>sessions</code> folder in File Explorer, then pick it again. If the wizard is pointing at the wrong workspace, press <b>Quit</b>, drop your shared workspace folder onto <code>Robot360.cmd</code>, and open it again.',
     fix: ['Go to step 1', 'go(0)'] },
 
   { g: 'update', test: /Update failed, nothing was changed/i,
-    try: 'Usually no internet, or a file changed on this computer is also in the update. Get on a Wi-Fi with internet and press <b>Update &amp; restart</b> again. If it says a file would be overwritten, double-click <b>Update (git pull).cmd</b> in the team folder and send a screenshot of it in the project chat.' },
+    try: 'Usually no internet, or a file changed on this computer is also in the update. Get on a Wi-Fi with internet and press <b>Update &amp; restart</b> again. If it says a local file would be overwritten, run <code>git status</code> and <code>git pull</code> in the Robot360 folder (or check with the team before discarding local edits).' },
 
   // ---- Stitch step (Stitch the 360 video) ----
   { g: 'sdk', boxes: ['stitch'], test: /Insta360 SDK \(MediaSDKTest\.exe\) was not found|INSTA360_MEDIASDK is set to/i,
-    try: 'Set INSTA360_MEDIASDK to the installed SDK folder containing MediaSDKTest.exe, then reopen Robot360.cmd. Or put the full-length Studio export in the export folder.',
+    try: 'Put the licensed Insta360 SDK in your workspace\'s <code>Tools\\Insta360_SDK</code> folder (or set <code>INSTA360_MEDIASDK</code>), then reopen <code>Robot360.cmd</code>. Or put the full-length Studio export in the <code>export</code> folder.',
     fix: ['Stitch again', 'doStitch(this)'] },
   { g: 'sdk', boxes: ['stitch'], test: /Could not unzip|unzipped, but it holds no|has no MediaSDK-/i,
     try: 'The SDK zip on Google Drive could not be unpacked: usually Drive has not finished downloading it. Wait until the Drive icon shows it is up to date, then stitch again. If it keeps failing, the zip on Drive is damaged: put a fresh copy there.',
@@ -92,7 +94,7 @@ const FIXES = [
       'or in Google Drive (taskbar icon, settings) switch My Drive to <b>Stream files</b> so Drive keeps less on this disk. Then press <b>Stitch the 360 video</b> again.',
     fix: ['Stitch again', 'doStitch(this)'] },
   { g: 'stitchrun', boxes: ['stitch'], test: /exit code (3221225734|-1073741818)/,
-    try: 'Windows could not load the stitcher from Google Drive (it was not downloaded to this computer yet). In File Explorer, right-click <code>team\\Tools\\Insta360_SDK</code>, choose <b>Offline access</b>, <b>Available offline</b>, wait until it is downloaded, then stitch again.',
+    try: 'Windows could not load the stitcher from Google Drive (it was not downloaded to this computer yet). In File Explorer, right-click your workspace\'s <code>Tools\\Insta360_SDK</code> folder, choose <b>Offline access</b>, <b>Available offline</b>, wait until it is downloaded, then stitch again.',
     fix: ['Stitch again', 'doStitch(this)'] },
   { g: 'stitchrun', boxes: ['stitch'], test: /Insta360 stitcher failed|Could not start .*MediaSDKTest/i,
     try: 'The stitcher stopped (its last lines are above). The usual causes: the X5 file is cut short or still syncing (see the checks in the Process step), ' +
@@ -128,7 +130,7 @@ const FIXES = [
 
   // ---- sessions and the data folder ----
   { g: 'session', test: /Set the data folder|Not a folder on this computer/i,
-    try: 'Point this computer at the Robot360_Data folder in Google Drive (step 1).',
+    try: 'Point this computer at your shared workspace folder (containing <code>sessions</code>, <code>sites</code> and <code>feedback</code>) in Google Drive, or drop it onto <code>Robot360.cmd</code>.',
     fix: ['Pick the folder', 'setDataRoot()'] },
   { g: 'session', test: /Pick (a|the) session first|No such session/i,
     try: 'Start this run in step 1, or pick today\'s session there.',

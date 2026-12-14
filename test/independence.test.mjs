@@ -9,7 +9,7 @@ import { join, relative } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { checkWorkspace, LEGACY_MARK, WORKSPACE_MARK } from '../workshop/lib/paths.mjs'
-import { findSdk, x5Conf, robotConf, askpass } from '../workshop/lib/setup.mjs'
+import { findSdk, x5Conf, robotConf, robotHost, robotLogin, robotTarget, robotCameraUrl, robotConfMissing, askpass, elevateScript } from '../workshop/lib/setup.mjs'
 import { keptRoot, appHome } from '../workshop/viewer-template/feedback-store.mjs'
 import { TOOL_DIR } from '../workshop/viewer-template/outside.mjs'
 
@@ -54,15 +54,43 @@ test("choosing the workspace marks it as this app's, so the original app can ref
   assert.equal(mark.app, 'robot360')
 })
 
-test('the robot password, the X5 Wi-Fi file and the SDK come from the workspace Tools folder, not the original app', async (t) => {
+test('the robot settings, sudo password, X5 Wi-Fi file and SDK come from the workspace Tools folder, not Git or the original app', async (t) => {
   const dir = await scratch(t)
   const root = join(dir, 'Sync_Workspace')
   assert.equal(x5Conf(root), join(root, 'Tools', 'Robot360', 'x5.local.json'))
   assert.equal(robotConf(root), join(root, 'Tools', 'Robot360', 'robot.local.json'))
+  assert.equal(robotHost(root), null)
+  assert.equal(robotLogin(root), null)
+  assert.deepEqual(robotConfMissing(root), ['file'])
   assert.throws(() => askpass(root), /robot\.local\.json/)
+  assert.throws(() => elevateScript(root), /robot\.local\.json/)
+  assert.throws(() => robotTarget(root), /robot\.local\.json/)
+  assert.throws(() => robotCameraUrl(root, 'front'), /robot\.local\.json/)
   await mkdir(join(root, 'Tools', 'Robot360'), { recursive: true })
-  await writeFile(robotConf(root), JSON.stringify({ password: "a'b&c" }))
-  assert.equal(askpass(root), "@echo a'b^&c\r\n")
+  await writeFile(
+    robotConf(root),
+    JSON.stringify({
+      host: '198.51.100.10',
+      user: 'operator',
+      password: "a'b&c$d",
+      cameras: {
+        front: 'rtsp://198.51.100.11:8554/video1',
+        rear: 'rtsp://198.51.100.11:8554/video2',
+      },
+    }),
+  )
+  assert.deepEqual(robotConfMissing(root), [])
+  assert.equal(robotHost(root), '198.51.100.10')
+  assert.equal(robotLogin(root), 'ssh operator@198.51.100.10')
+  assert.deepEqual(robotTarget(root), {
+    host: '198.51.100.10',
+    user: 'operator',
+    target: 'operator@198.51.100.10',
+  })
+  assert.equal(robotCameraUrl(root, 'front'), 'rtsp://198.51.100.11:8554/video1')
+  assert.equal(robotCameraUrl(root, 'rear'), 'rtsp://198.51.100.11:8554/video2')
+  assert.equal(askpass(root), "@echo a'b^&c$d\r\n")
+  assert.equal(elevateScript(root), "SU() { printf '%s\\n' 'a'\\''b&c$d' | sudo -S -p '' \"$@\"; }")
   assert.equal(findSdk(root), null)
   const bin = join(root, 'Tools', 'Insta360_SDK', 'Windows_SDK', 'MediaSDK-3.2.0', 'bin')
   await mkdir(bin, { recursive: true })
@@ -94,6 +122,8 @@ test('no code reads the original app checkout, its temp names or its environment
     [/['"]robot360_part['"]/, 'the original app Process temp folder'],
     [/Legacy[\\/]+Robot360_Data/i, 'the original app data folder'],
     [/@echo '\\r/, 'the robot password (it belongs in Tools/Robot360/robot.local.json)'],
+    [/printf\s+["']'\\n["']\s*\|\s*sudo\s+-S/, 'a hardcoded robot sudo password (it belongs in Tools/Robot360/robot.local.json)'],
+    [/\b10\.21\.31\.\d+/, 'a hardcoded robot IP address (it belongs in Tools/Robot360/robot.local.json)'],
   ]
   const hits = []
   for (const f of files) {

@@ -1,6 +1,6 @@
 # Acceptance status
 
-The integrated Wizard supports field preparation and shared site review. Device connections require the private operator kit. Keep the original capture environment available until the bench checks pass.
+The integrated Wizard supports field preparation and shared site review. Device connections read private robot and X5 config files from the workspace's `Tools` folder. Keep the original capture environment available until the bench checks pass.
 
 ## Phase 0 migration review
 
@@ -39,7 +39,7 @@ The results below describe specific checks. The team records migration acceptanc
 | Ready locally | Validate raw copy, lidar, route cut and track math | File receipts, malformed PCD, LAS readback, clock zone fixture, equivalence benchmark |
 | Partly verified | Advanced viewer, measurement, site reports and IFC | Viewer and site loaded. Synthetic edge, map and comment suites passed. Verify a known physical length and an authorized IFC on the same floor. |
 | Partly verified | Raw X5 through stitch, camera calibration, bags and QA | Individual readers and synthetic cases exercised. Process one complete authorized run including a matched untrimmed export. Review drift, start, end, dropped frames and mount height. |
-| Field check | Freshly recorded M20 Pro and X5 session | Keep the vendor controller and existing capture workflow. Check navigation timestamps, device IDs, disconnects, recording stop acknowledgements and retrieval on the bench. |
+| Field check | Freshly recorded Lynx M20 Pro and X5 session | Keep the vendor controller and existing capture workflow. Check navigation timestamps, device IDs, disconnects, recording stop acknowledgements and retrieval on the bench. |
 | Field check | Large or long runs on operator hardware | Measure a full shift, low battery, cold disk, GPU frame drops, retention and power interruption with disposable data. Keep original media. |
 | Checked in isolation | Integrated Wizard, team feedback, guest access, restart and quit | Two test servers shared a folder. Phone links used loopback, the outside transport was simulated, and update used a disposable Git remote. |
 | Field check | Camera recording, Drive propagation, real phone and outside delivery | Test the existing hardware kit, both synced computers and a trusted phone before field use. |

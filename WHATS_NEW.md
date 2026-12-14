@@ -2,6 +2,8 @@
 
 ## 14 Dec 2026
 
+- **Map a floor** now focuses on floor mapping only (check robot, map in SSH, collect the map, save and align) — no camera/X5 recording, stitching or 360 processing.
+- All robot addresses, camera stream URLs and SSH/sudo credentials now stay out of public Git in `<workspace>/Tools/Robot360/robot.local.json`, and Check flags any missing field.
 - Robot360 no longer depends on the original app. The robot and X5 code is part of Robot360 again. It reads the robot password, the X5 Wi-Fi file and the Insta360 SDK from the workspace's Tools folder, downloads cloudflared by itself, and keeps its temp files in its own folder. Wizard's Check says what is missing on a new PC.
 - After you close Feedback with a menu still open, Feedback stays lit and can be pressed again.
 - Feedback can be pressed while a menu or box is open, such as Share on the site page or What's new in the wizard. The menu stays open, so it shows in your picture and is still there after you send.

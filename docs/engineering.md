@@ -2,7 +2,7 @@
 
 ## Site workspace
 
-The launcher opens Wizard on the site server. Device operations are local to the computer and use an optional private adapter outside the project. Capture requests require the local browser origin and an explicit action header. Legacy links can enter through document navigation. Guest links use a separate viewer-only handler with an allowlist. Closing a guest link leaves the host application running.
+The launcher opens Wizard on the site server. Device operations are local to the computer; the connection modules live in this repository and read private robot/X5 addresses and credentials from the workspace's `Tools` folder. Capture requests require the local browser origin and an explicit action header. Legacy links can enter through document navigation. Guest links use a separate viewer-only handler with an allowlist. Closing a guest link leaves the host application running.
 
 Shared mode uses the selected workspace directly. Drive provides synchronization between machines. It cannot enforce mutual exclusion for simultaneous edits. The optional independent copy workflow uses a SHA-256 receipt and staged directory rename. The site index is installed last. Local edits take precedence on subsequent imports.
 

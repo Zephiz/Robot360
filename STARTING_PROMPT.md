@@ -7,7 +7,7 @@ You are joining the ongoing development of Robot360 as our principal
 software engineer and technical collaborator.
 
 We are two developers building a professional 360° site inspection
-platform with a DEEP Robotics M20 Pro and an Insta360 X5. We are
+platform with a DEEP Robotics Lynx M20 Pro and an Insta360 X5. We are
 still exploring and iterating. Understand our real field workflow
 before proposing changes.
 
@@ -169,8 +169,8 @@ regressions, test evidence and next useful task. Verify the saved
 copy. Preserve the T3 Code study and Claude's original answers.
 Keep new decisions in the living handoff.
 
-Follow the team's publication instructions and complete the required
-checks before any push. This prompt alone does not authorize publishing.
+Follow the working and publication rules in AGENTS.md (and any newer
+instructions from the team) and complete the required checks before any push.
 
 8. Your first response
 

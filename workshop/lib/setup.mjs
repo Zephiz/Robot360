@@ -1,7 +1,10 @@
-// Where this app finds what it needs and may not keep in Git (Hafiz, 13 Dec: the files the app needs live in the repo
-// or in the team workspace on Drive; a PC keeps only caches, temp files and installed tools). Both are read straight
-// from <workspace>/Tools, so a new PC needs only the repo, Drive sync and the workspace choice:
-//   - x5.local.json (the X5 Wi-Fi name and password; the repo is public): <workspace>/Tools/Robot360/x5.local.json.
+// Where this app finds what it needs and may not keep in Git (Hafiz, 13–14 Dec: the files the app needs live in the
+// repo or in the team workspace on Drive; a PC keeps only caches, temp files and installed tools). Secrets and vendor
+// device defaults stay out of public Git and are read straight from <workspace>/Tools, so a new PC needs only the repo,
+// Drive sync and the workspace choice:
+//   - robot.local.json (robot host, SSH user, password and camera RTSP URLs): <workspace>/Tools/Robot360/robot.local.json.
+//     R360_ROBOT_CONF names another file.
+//   - x5.local.json (the X5 Wi-Fi name and password): <workspace>/Tools/Robot360/x5.local.json.
 //     The robot and X5 code itself is in the repo (capture/devices.mjs, lib/x5*.mjs, lib/frontcam.mjs), as in the
 //     original app. R360_X5_CONF names another file.
 //   - the Insta360 MediaSDK (licensed): the newest folder holding MediaSDKTest.exe in <workspace>/Tools/Insta360_SDK,
@@ -13,22 +16,84 @@ import { join } from 'node:path'
 
 export const toolsOf = (root) => process.env.R360_TOOLS || join(root, 'Tools')
 export const x5Conf = (root) => process.env.R360_X5_CONF || join(toolsOf(root), 'Robot360', 'x5.local.json')
-// The robot's SSH password (vendor default, user-approved) is not in Git either: <workspace>/Tools/Robot360/
-// robot.local.json = {"password": "..."}. askpass() is the SSH_ASKPASS script that types it (Windows .cmd).
 export const robotConf = (root) =>
   process.env.R360_ROBOT_CONF || join(toolsOf(root), 'Robot360', 'robot.local.json')
-export function askpass(root) {
-  let password = null
+
+const robotConfHint = (root) =>
+  `put robot.local.json ({"host": "...", "user": "...", "password": "...", "cameras": {"front": "rtsp://...", "rear": "rtsp://..."}}) in ${join(toolsOf(root), 'Robot360')}, let Drive sync, then try again.`
+
+export function readRobotConf(root) {
+  const file = robotConf(root)
+  if (!existsSync(file)) return null
   try {
-    password = JSON.parse(readFileSync(robotConf(root), 'utf8')).password
+    const raw = JSON.parse(readFileSync(file, 'utf8'))
+    return raw && typeof raw === 'object' ? raw : null
   } catch {
-    password = null
+    return null
   }
+}
+
+export function robotHost(root) {
+  const host = readRobotConf(root)?.host
+  return typeof host === 'string' && host.trim() ? host.trim() : null
+}
+
+export function robotUser(root) {
+  const user = readRobotConf(root)?.user
+  return typeof user === 'string' && user.trim() ? user.trim() : null
+}
+
+export function robotLogin(root) {
+  const host = robotHost(root)
+  const user = robotUser(root)
+  return host && user ? `ssh ${user}@${host}` : null
+}
+
+export function robotTarget(root) {
+  const host = robotHost(root)
+  const user = robotUser(root)
+  if (!host || !user)
+    throw new Error(`No robot host or user: ${robotConfHint(root)}`)
+  return { host, user, target: `${user}@${host}` }
+}
+
+export function robotCameraUrl(root, name) {
+  const url = readRobotConf(root)?.cameras?.[name]
+  if (typeof url !== 'string' || !url.trim())
+    throw new Error(`No ${name} camera URL in robot.local.json: ${robotConfHint(root)}`)
+  return url.trim()
+}
+
+export function robotConfMissing(root) {
+  const c = readRobotConf(root)
+  if (!c) return ['file']
+  const miss = []
+  if (typeof c.host !== 'string' || !c.host.trim()) miss.push('host')
+  if (typeof c.user !== 'string' || !c.user.trim()) miss.push('user')
+  if (typeof c.password !== 'string' || !c.password) miss.push('password')
+  if (typeof c.cameras?.front !== 'string' || !c.cameras.front.trim()) miss.push('cameras.front')
+  if (typeof c.cameras?.rear !== 'string' || !c.cameras.rear.trim()) miss.push('cameras.rear')
+  return miss
+}
+
+function robotPassword(root) {
+  const password = readRobotConf(root)?.password
   if (typeof password !== 'string' || !password)
-    throw new Error(
-      `No robot password: put robot.local.json ({"password": "..."}) in ${join(toolsOf(root), 'Robot360')}, let Drive sync, then try again.`,
-    )
+    throw new Error(`No robot password: ${robotConfHint(root)}`)
+  return password
+}
+
+// askpass() is the SSH_ASKPASS script that types the SSH password (Windows .cmd).
+export function askpass(root) {
+  const password = robotPassword(root)
   return '@echo ' + password.replace(/[&|<>^%()]/g, (c) => '^' + c) + '\r\n'
+}
+
+// elevateScript() defines a bash SU() helper that feeds the password from robot.local.json to sudo -S.
+// Single-quote escaping keeps every character literal (', $, \, %, &, etc.).
+export function elevateScript(root) {
+  const quoted = "'" + robotPassword(root).replace(/'/g, "'\\''") + "'"
+  return `SU() { printf '%s\\n' ${quoted} | sudo -S -p '' "$@"; }`
 }
 
 export function findSdk(root, depth = 5) {

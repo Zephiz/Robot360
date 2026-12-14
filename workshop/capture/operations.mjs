@@ -7,7 +7,7 @@ import { SESSIONS, DATA_ROOT, SITES, MAPS as MAPLIB, DATA_SOURCE, HOME, workDir,
 import { spacePlan } from '../lib/space.mjs';
 import { saveMap, useMap, listLibrary, acceptAlign, readFloor, floorDir } from '../lib/maplib.mjs';
 import { findStitcher } from '../lib/stitch.mjs';
-import { toolsOf, x5Conf, robotConf } from '../lib/setup.mjs';
+import { toolsOf, x5Conf, robotConf, robotConfMissing } from '../lib/setup.mjs';
 import { sqliteSupport } from '../lib/bag.mjs';
 import net from 'node:net';
 import { startNavLog, navText, summarise as navSummary } from '../lib/navlog.mjs';
@@ -15,7 +15,8 @@ import { robotPrintScript, parseRobotPrints, x5Copy, robotCopy, sessionCopy, ses
 // Robot and X5 connections (capture/devices.mjs); R360_OFFLINE=1 switches them off (tests, review-only PCs)
 const device = process.env.R360_OFFLINE !== '1' ? await import(new URL('./devices.mjs', import.meta.url).href) : null
 const unavailable = async () => {throw new Error('Device access is off on this PC (R360_OFFLINE=1).')}
-const { NOS, withX5, wlanSsid, LOCK, ble, cams, ssh } = device || {ssh:unavailable,withX5:unavailable,wlanSsid:async()=>null,LOCK:'',ble:{op:unavailable},cams:{}}
+const { robotHost, robotLogin, withX5, wlanSsid, LOCK, ble, cams, ssh } = device || {robotHost:()=>null,robotLogin:()=>null,ssh:unavailable,withX5:unavailable,wlanSsid:async()=>null,LOCK:'',ble:{op:unavailable},cams:{}}
+const hostOf = () => robotHost() || null;
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PIPE = resolve(HERE, '..');
 const MAPS = '/var/opt/robot/data/maps';
@@ -38,8 +39,8 @@ function run(cmd, args, { cwd = undefined, env = undefined, timeoutMs = 120000, 
 // needs the laptop. This watch only tells the page whether the robot answers right now (a 2.5 s TCP connect to its SSH
 // port, no login), and while a run is recording it puts the laptop back on the robot Wi-Fi when Windows has moved it
 // to another network and the robot Wi-Fi is in range again. It never touches the Wi-Fi during an X5 hop (lock file).
-const reach = (host = NOS, port = 22, ms = 2500) => new Promise(res => {
-  if(!device)return res(false); const s = net.connect({ host, port }); const done = ok => { s.destroy(); res(ok); };
+const reach = (host = hostOf(), port = 22, ms = 2500) => new Promise(res => {
+  if (!device || !host) return res(false); const s = net.connect({ host, port }); const done = ok => { s.destroy(); res(ok); };
   s.setTimeout(ms, () => done(false)); s.once('connect', () => done(true)); s.once('error', () => done(false));
 });
 const CONN = { robot: null, ssid: null, hop: false, since: Date.now(), lastSeen: null, checked: null, robotSsid: null, recording: null, rejoin: null };
@@ -278,7 +279,7 @@ async function freshScan({ x5 = true, md5 = false } = {}) {
       try { robot = await robotPrints([...new Set([...items.filter(i => i.where === 'Robot').map(i => i.name), ...sessionRobot])], md5); }
       catch (e) { notes.push('Robot files could not be checked against their copies (' + e.message + '): nothing on the robot will be deleted.'); robot = null; }
     }
-  } else notes.push('Robot not reachable (' + NOS + '): its files are not listed. Join the robot Wi-Fi and list again.');
+  } else notes.push('Robot not reachable (' + (hostOf() || 'robot.local.json not configured') + '): its files are not listed. Join the robot Wi-Fi and list again.');
   if (x5) {
     const re = new RegExp('^(VID|LRV)_' + d8 + '_\\d{6}_\\d{2}_\\d{3}\\.(mp4|insv|lrv)$', 'i');
     try {
@@ -373,10 +374,14 @@ function folderStatus(dir) {
   const meta2 = meta.run || {};
   const exportFile = exp.length ? join(dir, 'export', exp[0]) : inp('export') && existsSync(inp('export')) ? inp('export') : null;
   const row = (name, ok, detail, need = true) => ({ name, ok, detail, need });
-  const rows = [
+  const mapping = /-mapping$/.test(meta.route || '');
+  const rows = mapping ? [
+    row('robot\\ map', maps.length > 0 || !!(inp('map') && existsSync(inp('map'))), maps.join(', ') || 'missing: run Collect the map once mapping has stopped'),
+    row('extras\\ notes.txt', files('extras').includes('notes.txt'), files('extras').join(', ') || 'none', false),
+    row('session.json site/floor/route', !!(meta.site && meta.floor && meta.route), [meta.site, meta.floor, meta.route].filter(Boolean).join(' / ') || 'missing', false),
+  ] : [
     row('robot\\ map', maps.length > 0 || !!(inp('map') && existsSync(inp('map'))), maps.join(', ') || 'missing: "Copy map into session"'),
-    /-mapping$/.test(meta.route || '') ? row('robot\\ path', maps.length > 0, maps.length ? 'the mapping path, in the new map' : 'comes with the new map', false)
-      : row('robot\\ path (on-board recording)', poseLogs.length > 0 || bags.length > 0,
+    row('robot\\ path (on-board recording)', poseLogs.length > 0 || bags.length > 0,
       [poseLogs.length ? `pose log: ${poseLogs.join(', ')}` : '', bags.length ? `on-board: ${bags.join(', ')} (used first when it covers the video)` : ''].filter(Boolean).join(' · ') || 'missing'),
     row('x5\\ 360 original', insv.length > 0 || !!(inp('insv') && existsSync(inp('insv'))), insv.join(', ') || (meta2.x5File ? `missing: ${meta2.x5File} downloads over the X5 Wi-Fi (or copy it from the card)` : 'missing: copy from the X5 card')),
     row('x5\\ .lrv', lrv.length > 0 || !!(inp('lrv') && existsSync(inp('lrv'))), lrv.join(', ') || 'missing: copied together with the 360 original'),
@@ -386,8 +391,10 @@ function folderStatus(dir) {
     row('extras\\ notes.txt', files('extras').includes('notes.txt'), files('extras').join(', ') || 'none', false),
     row('session.json site/floor/route', !!(meta.site && meta.floor && meta.route), [meta.site, meta.floor, meta.route].filter(Boolean).join(' / ') || 'missing', false),
   ];
-  const has = { map: rows[0].ok, bag: bags.length > 0, insv: rows[2].ok, front: rows[4].ok, rear: rear.length > 0, export: !!exportFile };
-  return { ok: rows.every(r => r.ok || !r.need), rows, has, insvName: insv[0] || (inp('insv') ? basename(inp('insv')) : null), exportFile, dir };
+  const has = mapping
+    ? { map: rows[0].ok, bag: false, insv: false, front: false, rear: false, export: false }
+    : { map: rows[0].ok, bag: bags.length > 0, insv: rows[2].ok, front: rows[4].ok, rear: rear.length > 0, export: !!exportFile };
+  return { ok: rows.every(r => r.ok || !r.need), rows, has, insvName: mapping ? null : (insv[0] || (inp('insv') ? basename(inp('insv')) : null)), exportFile: mapping ? null : exportFile, dir };
 }
 
 // ---------- on-board recording: bash run on the NOS ----------
@@ -435,7 +442,9 @@ esac`;
 let NAVLOG = null;
 async function navLogStart(dir) {
   await navLogStop();
-  try { NAVLOG = await startNavLog(join(dir, 'robot', 'navstate.jsonl'), {host:NOS}); return 'navigation state: logging (read-only) to robot\\navstate.jsonl'; }
+  const host = hostOf();
+  if (!host) return 'navigation state: not logged (robot.local.json has no host)';
+  try { NAVLOG = await startNavLog(join(dir, 'robot', 'navstate.jsonl'), {host}); return 'navigation state: logging (read-only) to robot\\navstate.jsonl'; }
   catch (e) { NAVLOG = null; return `navigation state: not logged (${e.message})`; }
 }
 async function navLogStop() {
@@ -499,7 +508,21 @@ function x5WifiDownload(dir, name) {
 async function collect(dir, { robot = true, parts = ['robot', 'x5', 'front', 'export'] } = {}) {
   const fs = folderStatus(dir), w = runWindow(dir), log = [], want = k => parts.includes(k);
   const sess = basename(dir), now = Date.now(), run = (readJson(join(dir, 'session.json')) || {}).run || {};
-  const camsMissing = !!run.cams && (!fs.has.front || !fs.has.rear), mapping = isMapping(dir), needBag = !mapping;
+  const mapping = isMapping(dir);
+  if (mapping) {
+    // Map a floor (Hafiz, 13–14 Dec): general floor mapping only, no camera or X5 recording.
+    if (robot && want('robot') && !fs.has.map && now - (lastRobotTry.get(sess) || 0) > 60000 && !(job && job.state === 'copying')) {
+      lastRobotTry.set(sess, now);
+      const r = await actions.copyMap({ session: sess });
+      log.push(r.ok ? `map ${r.name}: copied, sizes match` : `map: not copied yet (${(r.out || '').split('\n')[0] || 'robot not reachable'})`);
+    }
+    if (folderStatus(dir).has.map && !run.mapSaved) {
+      const r = saveSessionMap(dir);
+      log.push(`map library: ${r.out.split('\n')[0]}`);
+    }
+    return { ok: true, window: { from: w.from, to: w.to, known: w.known }, log, status: folderStatus(dir), job: jobView() };
+  }
+  const camsMissing = !!run.cams && (!fs.has.front || !fs.has.rear), needBag = true;
   // 1. map + on-board recording + robot cameras from the robot (needs the robot Wi-Fi)
   if (robot && want('robot') && (!fs.has.map || (needBag && !fs.has.bag) || camsMissing) && now - (lastRobotTry.get(sess) || 0) > 60000 && !(job && job.state === 'copying')) {
     lastRobotTry.set(sess, now);
@@ -511,8 +534,6 @@ async function collect(dir, { robot = true, parts = ['robot', 'x5', 'front', 'ex
       log.push(r.ok && (r.files || []).length ? `robot cameras: ${(r.files || []).map(f => basename(f.file || '')).join(', ')} copied and checked, robot copies deleted` : `robot cameras: not copied yet (${(r.out || '').split('\n').find(l => l.trim()) || 'robot not reachable'})`);
     }
   }
-  // a mapping run's new map goes into the map library as soon as it is in the session (once; the Save the map step shows it)
-  if (mapping && folderStatus(dir).has.map && !run.mapSaved) { const r = saveSessionMap(dir); log.push(`map library: ${r.out.split('\n')[0]}`); }
   const after = folderStatus(dir), robotDone = after.has.map && (after.has.bag || !needBag) && (!run.cams || (after.has.front && after.has.rear));
   const busy = job && job.state === 'copying';
   // 2. X5 originals from the card: the VID whose name time falls in the run (X5 recording starts just after the
@@ -544,13 +565,15 @@ async function afterHop(maxMs = 150000) { const t = Date.now(); while (existsSyn
 
 // ---------- actions ----------
 export const actions = {
-  async status() { watchDevices(); return { devices:!!device, login:device?.login, busyWith: [...INFLIGHT.keys()], restartBlock: busyNow(), ble: BLE_SETUP, dataRoot: DATA_ROOT, dataSource: DATA_SOURCE, dataCandidates: [], sessions: listSessions(), job: jobView(), processing: procView(), conn: { ...CONN, now: Date.now(), nav: NAVLOG ? navText(NAVLOG.state()) : null }, x5: { ...X5S, now: Date.now() }, sites: siteNames(), library: library() }; },
+  async status() { watchDevices(); return { devices:!!device, login:robotLogin(), busyWith: [...INFLIGHT.keys()], restartBlock: busyNow(), ble: BLE_SETUP, dataRoot: DATA_ROOT, dataSource: DATA_SOURCE, dataCandidates: [], sessions: listSessions(), job: jobView(), processing: procView(), conn: { ...CONN, now: Date.now(), nav: NAVLOG ? navText(NAVLOG.state()) : null }, x5: { ...X5S, now: Date.now() }, sites: siteNames(), library: library() }; },
 
   // robot check: answers on its app port (position, battery, localisation), read-only
   async check() {
     if(!device) return unavailable();
+    const host = hostOf();
+    if (!host) return { ok: false, result: 'FAIL', error: `No robot host in ${robotConf(DATA_ROOT)}`, out: `Put robot.local.json (with host, user, password and cameras) in ${dirname(robotConf(DATA_ROOT))}, let Drive sync, then try again.` };
     await afterHop();
-    const r = await run(process.execPath, [join(PIPE, 'robot-check.mjs'), '--host', NOS], { timeoutMs: 90000 });
+    const r = await run(process.execPath, [join(PIPE, 'robot-check.mjs'), '--host', host], { timeoutMs: 90000 });
     const m = r.out.match(/RESULT: (PASS|WARN|FAIL)/);
     return { ok: !!m && m[1] === 'PASS', result: m ? m[1] : 'FAIL', out: r.out };
   },
@@ -564,7 +587,7 @@ export const actions = {
     return { ok: r.code === 0 && !!name, name, grids, out: r.out };
   },
 
-  // ---- map library (Robot360_Data\maps). Reading the robot's map list is read-only (ls, readlink).
+  // ---- map library (<workspace>\maps). Reading the robot's map list is read-only (ls, readlink).
   async robotMaps() {
     await afterHop();
     const r = await ssh(`readlink -f ${MAPS}/active; echo ---; ls -t ${MAPS}`);
@@ -674,7 +697,8 @@ export const actions = {
   // Stop: the X5 first, then the robot. Each part reports on its own; a part that fails does not stop the others.
   async runStart({ session, x5 = true }) {
     const dir = sessionDir(session), out = [], res = {};
-    if (!await reach()) return { ok: false, unreachable: true, parts: {}, out: `Robot not reachable (${NOS}), laptop Wi-Fi: ${await wlanSsid() || 'not connected'}. Nothing was started.\nJoin the robot Wi-Fi next to the robot and press Start all recording again.` };
+    if (isMapping(dir)) return { ok: false, parts: {}, error: 'Map a floor does not record cameras or X5. Run drmap in SSH, then use Collect the map.' };
+    if (!await reach()) return { ok: false, unreachable: true, parts: {}, out: `Robot not reachable (${hostOf() || 'robot.local.json not configured'}), laptop Wi-Fi: ${await wlanSsid() || 'not connected'}. Nothing was started.\nJoin the robot Wi-Fi next to the robot and press Start all recording again.` };
     const sp = await robotSpace();
     if (sp.freeMB !== null && sp.freeMB < MIN_FREE_MB) return { ok: false, lowSpace: true, parts: {}, out: `Not enough space on the robot: ${sp.text}. Nothing was started.\nCopy the last run's files in (Collect the files), or delete set-aside attempts in ~/robot360_cams/discarded and ~/robot360_bags/discarded.` };
     out.push(`ROBOT STORAGE: ${sp.text}`);
@@ -717,7 +741,7 @@ export const actions = {
     const dir = sessionDir(session), out = [], res = {};
     // Stop only when the robot answers: stopping the X5 and then failing to reach the robot would leave the run half
     // stopped. Out of range nothing is lost, everything keeps recording.
-    if (!await reach()) return { ok: false, unreachable: true, parts: {}, out: `Robot not reachable yet (${NOS}), laptop Wi-Fi: ${await wlanSsid() || 'not connected'}. Nothing was stopped: the robot and the X5 keep recording.\nWait until the top bar shows "robot connected", then press Stop all recording again.` };
+    if (!await reach()) return { ok: false, unreachable: true, parts: {}, out: `Robot not reachable yet (${hostOf() || 'robot.local.json not configured'}), laptop Wi-Fi: ${await wlanSsid() || 'not connected'}. Nothing was stopped: the robot and the X5 keep recording.\nWait until the top bar shows "robot connected", then press Stop all recording again.` };
     const b = x5 ? await bleX5('stop') : null;
     if (b?.ok) {
       res.x5 = true; X5S.recording = null; if (b.file) setRun(dir, { x5File: basename(b.file) });
@@ -747,7 +771,7 @@ export const actions = {
   // Only this attempt's files are touched: its bag folder, its camera parts and (delete only) its X5 clip + .lrv.
   async runDiscard({ session, del = false }) {
     const dir = sessionDir(session);
-    if (!await reach()) return { ok: false, unreachable: true, out: `Robot not reachable yet (${NOS}). Nothing was stopped or discarded: the robot and the X5 keep recording.\nWhen the top bar shows "robot connected", press it again.` };
+    if (!await reach()) return { ok: false, unreachable: true, out: `Robot not reachable yet (${hostOf() || 'robot.local.json not configured'}). Nothing was stopped or discarded: the robot and the X5 keep recording.\nWhen the top bar shows "robot connected", press it again.` };
     const stop = await actions.runStop({ session });
     if (!stop.parts?.cams || !(stop.parts?.bag || isMapping(dir))) return { ok: false, out: `Could not stop everything, so nothing was discarded.\n\n${stop.out}` };
     const r0 = (readJson(join(dir, 'session.json')) || {}).run || {};
@@ -800,7 +824,7 @@ export const actions = {
     const [b, c, x] = await Promise.all([actions.bagStatus(), cams.status({ cams: 'front,rear' }).catch(e => ({ ok: false, running: {}, out: e.message })), bleX5('status')]);
     const running = { bag: !!b.running, front: !!c.running?.front, rear: !!c.running?.rear, x5: x.ok ? x.recording : null };
     const x5line = x.ok ? `X5: ${x.out}` : `X5: not reached over Bluetooth (${x.error}): look for its red light, or Check X5`;
-    if (!b.ok && !c.ok && /^ssh:/m.test(`${b.out}\n${c.out}`)) return { ok: false, reachable: false, running, out: `Robot not reachable (no answer from ${cams.NOS}): is the laptop on the robot Wi-Fi?\n\n${b.out}\n${c.out || ''}` };
+    if (!b.ok && !c.ok && /^ssh:/m.test(`${b.out}\n${c.out}`)) return { ok: false, reachable: false, running, out: `Robot not reachable (no answer from ${hostOf() || 'robot.local.json not configured'}): is the laptop on the robot Wi-Fi?\n\n${b.out}\n${c.out || ''}` };
     const sp = await robotSpace();
     return { ok: b.ok && c.ok, reachable: true, running, space: sp, out: `robot storage: ${sp.text}\npose recording: ${running.bag ? 'RUNNING' : 'not running'}${NAVLOG ? `\nnavigation (read-only log): ${navText(NAVLOG.state())}` : ''}\nfront camera: ${running.front ? 'RUNNING' : 'not running'}\nrear camera: ${running.rear ? 'RUNNING' : 'not running'}\n${x5line}\n\n${b.out}\n${c.out || ''}` };
   },
@@ -1013,7 +1037,13 @@ export const actions = {
       row('Node.js (reads the robot path)', !!sq || !f.has.bag, sq === 'built-in' ? process.version : sq ? `${process.version}: works (read with --experimental-sqlite); updating is better: winget upgrade OpenJS.NodeJS.LTS` : `${process.version} is too old to read the robot's path recording: winget upgrade OpenJS.NodeJS.LTS, then reopen the wizard`, !!f.has.bag),
       row('ffmpeg and ffprobe', !!(ff && fp), ff && fp ? ff : 'not found: install ffmpeg (winget install Gyan.FFmpeg) and reopen the wizard'),
       ...spaceRows(dir, f),
-      row('Robot password file', existsSync(robotConf(DATA_ROOT)), existsSync(robotConf(DATA_ROOT)) ? `found (${robotConf(DATA_ROOT)})` : `missing: put robot.local.json ({"password": "..."}) in ${dirname(robotConf(DATA_ROOT))} (Drive syncs it to every PC)`, false),
+      ...(() => {
+        const miss = robotConfMissing(DATA_ROOT);
+        const detail = !miss.length ? `found (${robotConf(DATA_ROOT)})`
+          : miss[0] === 'file' ? `missing: put robot.local.json (host, user, password, cameras) in ${dirname(robotConf(DATA_ROOT))} (Drive syncs it to every PC)`
+          : `incomplete (${robotConf(DATA_ROOT)}): missing ${miss.join(', ')}`;
+        return [row('Robot config file', !miss.length, detail, false)];
+      })(),
       row('X5 Wi-Fi file', existsSync(x5Conf(DATA_ROOT)), existsSync(x5Conf(DATA_ROOT)) ? `found (${x5Conf(DATA_ROOT)})` : `missing: put x5.local.json (X5 Wi-Fi name and password) in ${dirname(x5Conf(DATA_ROOT))} (Drive syncs it to every PC)`, false),
       row('Code up to date', nBehind === 0, nBehind == null ? 'could not check (offline?)' : nBehind ? `${nBehind} update(s) waiting: run git pull and reopen the wizard` : 'yes', false),
       row('Insta360 SDK (stitching)', !!sdk, sdk ? `found: ${sdk}` : sdkErr || `not found: put the SDK in ${join(toolsOf(DATA_ROOT), 'Insta360_SDK')} (Drive syncs it), set INSTA360_MEDIASDK, or export in Studio.`, false),

@@ -56,7 +56,7 @@ Start with a **copy** of a completed session. Open **Import run** for the inbox 
 
 - A processed session needs `viewer/media/pano_4k.mp4` and `viewer/data/track.js`. Keep `session.json` for site, floor, map, route and visit metadata. Imported scripts never run in the review workspace.
 - A simple run needs `pano.mp4`. Add `poses.json` for a located track. Video alone stays explicitly unlocated.
-- For X5 originals, robot bags, maps, calibration, reports, point clouds, measurement, site issues and IFC, see the [field and workshop guide](docs/field.md). Wizard reads the team's private device kit for recording and collection from the workspace's `Tools` folder.
+- For X5 originals, robot bags, maps, calibration, reports, point clouds, measurement, site issues and IFC, see the [field and workshop guide](docs/field.md). Robot and X5 connection code is in this repository; Wizard reads private robot/X5 configuration (`robot.local.json`, `x5.local.json`) and the licensed Insta360 SDK from the workspace's `Tools` folder.
 
 **All runs → Archive** hides a run. Restore it from the same list. The original installation remains independent. [Migration and rollback](docs/field.md#move-safely) describes what moves, what stays and how to remove a copy.
 

@@ -7,4 +7,15 @@ For a configured team installation, `workspace.json` in `R360_HOME` (default `~/
 - Keep the public README accurate for setup, behavior, limitations and the next phase. Update PROGRESS.md when evidence changes. Distinguish simulation, browser checks and physical field tests.
 - For team work with access to the existing shared handoff, re-read it before editing so a teammate's changes survive. Update it in place with the date, revision, what changed, checks, outstanding risks and next useful task. Verify the saved copy. If unavailable, give the maintainer a short update to merge.
 - For user-visible changes, add a short bullet under a dated heading in WHATS_NEW.md above the original version archive. The Wizard uses these bullets for the update summary.
-- Keep the handoff and private data outside Git. Leave the original installation and its archive untouched. Follow the user's publication instructions for each change.
+- Keep the handoff and private data outside Git. Leave the original installation and its archive untouched. Follow the publication rules below and the user's latest instructions for each change.
+
+## How to work
+
+- Plan before large changes; show the plan when a task changes how the workflow is operated.
+- Cloud threads: branch from `main`, one pull request per thread, then merge it yourself without asking and report what changed or what problem you hit.
+- Threads on the user's computer: `git pull` first; commit and push to `main` when the check passes.
+- Number every question to the user (`Q1`, `Q2`…) so each one can be answered by number.
+- Done means evidence: the command run and its output, or a viewer screenshot. Decode-check every encode.
+- Commit and push work in progress on long tasks.
+- If something is missing (data, access, the robot), state exactly what in the first message and stop. Do not mock or guess robot behaviour.
+- Hafiz is the source of truth when AI/ADE notes or written assumptions conflict with his direct decisions.

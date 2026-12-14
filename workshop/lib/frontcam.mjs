@@ -8,7 +8,7 @@
 //   await cams.stop();                                // SIGINT, ffmpeg closes the files cleanly
 //   await cams.copy(sessionDir);                      // -> <session>\frontcam\, rearcam\, robot\cams.json
 //
-// Streams (vendor guide): rtsp://10.21.31.103:8554/video1 front, /video2 rear. HEVC 800x600. Front ~30 fps, rear ~14 fps.
+// Streams (from <workspace>/Tools/Robot360/robot.local.json): front and rear RTSP URLs. HEVC 800x600. Front ~30 fps, rear ~14 fps.
 // Every frame is stamped with the nos clock when it arrives (-use_wallclock_as_timestamps), so
 //   robot clock (UTC epoch s) = first_frame_epoch + frame pts      (cams.json, per file)
 // That is the same clock as the on-board pose bag. The robot clock is never changed.
@@ -22,23 +22,22 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import { DATA_ROOT } from './paths.mjs';
-import { askpass } from './setup.mjs';
+import { askpass, robotCameraUrl, robotHost, robotTarget } from './setup.mjs';
 import { probe, FFMPEG, FFPROBE } from './util.mjs';
 
-export const NOS = '10.21.31.106';
 export const REMOTE = '~/robot360_cams';
 export const CAMS = {
-  front: { url: 'rtsp://10.21.31.103:8554/video1', folder: 'frontcam' },
-  rear: { url: 'rtsp://10.21.31.103:8554/video2', folder: 'rearcam' },
+  front: { folder: 'frontcam' },
+  rear: { folder: 'rearcam' },
 };
 
-// SSH with the vendor password (user-approved; robot.local.json in the workspace, not in Git) via SSH_ASKPASS.
+// SSH host, user and password come from <workspace>/Tools/Robot360/robot.local.json (never in Git).
 const ASKPASS = join(os.tmpdir(), 'r360_askpass.cmd');
 const SSH_ENV = { SSH_ASKPASS: ASKPASS, SSH_ASKPASS_REQUIRE: 'force', DISPLAY: 'robot360' };
 const SSH_OPTS = ['-o', 'ConnectTimeout=20', '-o', 'StrictHostKeyChecking=accept-new'];
 
 function run(cmd, args, { cwd, timeoutMs = 120000, input } = {}) {
-  try { writeFileSync(ASKPASS, askpass(DATA_ROOT)); } catch { }   // robot password from <workspace>/Tools/Robot360/robot.local.json (Check says when it is missing)
+  writeFileSync(ASKPASS, askpass(DATA_ROOT));
   return new Promise(res => {
     let out = '', done = false;
     const p = spawn(cmd, args, { cwd, env: { ...process.env, ...SSH_ENV }, windowsHide: true });
@@ -49,7 +48,7 @@ function run(cmd, args, { cwd, timeoutMs = 120000, input } = {}) {
     if (input !== undefined) p.stdin.end(input); else p.stdin.end();
   });
 }
-const ssh = (cmd, opts) => run('ssh', [...SSH_OPTS, `user@${NOS}`, cmd], opts);
+const ssh = (cmd, opts) => run('ssh', [...SSH_OPTS, robotTarget(DATA_ROOT).target, cmd], opts);
 
 // Recorder loop, runs on nos as user `user` (no root, no install: plain bash + the robot's own ffmpeg 4.2).
 // Files per part P = <cam>_t<launch epoch>_pNN: P.mkv.part while recording, P.mkv when closed, P.log (ffmpeg log, its
@@ -91,10 +90,11 @@ export async function status({ cams = 'front,rear' } = {}) {
 
 export async function start({ cams = 'front,rear' } = {}) {
   const l = camList(cams);
+  const urls = Object.fromEntries(l.map(c => [c, robotCameraUrl(DATA_ROOT, c)]));
   const up = await ssh(`B=${REMOTE}; mkdir -p $B; cat > $B/rec.sh; chmod +x $B/rec.sh; echo uploaded`, { input: REC_SH });
-  if (up.code !== 0) return { ok: false, out: `Could not reach the robot (${NOS}).\n${up.out}` };
+  if (up.code !== 0) return { ok: false, out: `Could not reach the robot (${robotHost(DATA_ROOT) || 'host not set'}).\n${up.out}` };
   const cmd = `B=${REMOTE}; T=$(date -u +%s); ` + l.map(c => {
-    const { url } = CAMS[c];
+    const url = `'${urls[c].replace(/'/g, "'\\''")}'`;
     return `P=$(cat $B/${c}.pid 2>/dev/null); if [ -n "$P" ] && [ -d /proc/$P ]; then echo "${c} already running"; else ` +
       `touch $B/${c}.run; setsid nohup $B/rec.sh ${c} ${url} $B ${c}_t$T > /dev/null 2>&1 < /dev/null & fi`;
   }).join('; ') + `; sleep 3; ${STATUS_SH(l)}`;
@@ -145,7 +145,7 @@ export async function copy(sessionDir, { keepRobotCopy = false, log = () => {} }
   const list = await ssh(`B=${REMOTE}; cd $B 2>/dev/null || exit 0; for f in *_t*_p*.mkv; do [ -f "$f" ] || continue; P=\${f%.mkv}; ` +
     `echo "FILE $f $(stat -c %s $f) $(md5sum < $f | cut -c1-32) $(cat $P.launch 2>/dev/null || echo -) $(cat $P.end 2>/dev/null || echo -) ` +
     `$(grep -m1 -o "start: [0-9.]*" $P.log 2>/dev/null | cut -d" " -f2 || echo -)"; done`, { timeoutMs: 300000 });
-  if (list.code !== 0) return { ok: false, files: [], out: `Could not reach the robot (${NOS}).\n${list.out}` };
+  if (list.code !== 0) return { ok: false, files: [], out: `Could not reach the robot (${robotHost(DATA_ROOT) || 'host not set'}).\n${list.out}` };
   const items = [...list.out.matchAll(/^FILE (\S+) (\d+) ([0-9a-f]{32}) (\S+) (\S+) (\S*)$/gm)]
     .map(m => ({ name: m[1], bytes: +m[2], md5: m[3], launch: +m[4] || null, end: +m[5] || null, first: +m[6] || null }));
   if (!items.length) return { ok: true, files: [], out: 'No finished camera recordings on the robot.' };
@@ -161,7 +161,7 @@ export async function copy(sessionDir, { keepRobotCopy = false, log = () => {} }
     const local = join(dest, it.name);
     log(`copying ${it.name} (${(it.bytes / 1e6).toFixed(1)} MB)`);
     const t0 = Date.now();
-    const scp = await run('scp', [...SSH_OPTS, '-q', `user@${NOS}:${REMOTE}/${it.name}`, '.'], { cwd: dest, timeoutMs: 1800000 });
+    const scp = await run('scp', [...SSH_OPTS, '-q', `${robotTarget(DATA_ROOT).target}:${REMOTE}/${it.name}`, '.'], { cwd: dest, timeoutMs: 1800000 });
     const secs = (Date.now() - t0) / 1000;
     const lb = existsSync(local) ? statSync(local).size : -1, lm = lb === it.bytes ? await md5(local) : '';
     const dec = lm === it.md5 ? await decodeCheck(local) : { ok: false, first: 'not checked (copy mismatch)' };
