@@ -27,6 +27,7 @@ import { findEdges, edgesDoc, readCloudBin } from './lib/edges.mjs';
 import { edgeYaw, edgeOverlay, edgeAlignSummary, EDGE_MIN_SHARP } from './lib/edgealign.mjs';
 import { cutWindow, cutFrames, cutInputArgs, clipFilter, navSpan, plannerSpan } from './lib/cut.mjs';
 import { STITCH_SIZES, DEFAULT_STITCH, STITCH_VERSION, EXE, sdkExportName, sdkExportSize, findStitcher, stitch, sdkSearched } from './lib/stitch.mjs';
+import { replaceFile, replaceDir } from './lib/safemove.mjs';
 
 const VERSION = 1;
 import { SESSIONS, MOUNT_FILE, MOUNT_SEED, VIEWER_FILES as TEMPLATE_FILES, partDir, driveOf } from './lib/paths.mjs';
