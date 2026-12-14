@@ -460,13 +460,43 @@ const gx = x => (x - MP.origin[0]) / MP.res, gy = y => MP.h - (y - MP.origin[1])
   img.onload = () => {
     const c = document.createElement('canvas'); c.width = MP.w; c.height = MP.h; const x = c.getContext('2d'); x.drawImage(img, 0, 0);
     const d = x.getImageData(0, 0, MP.w, MP.h); const p = d.data;
-    occRaw = new Uint8Array(MP.w * MP.h); for (let k = 0; k < occRaw.length; k++) occRaw[k] = p[4 * k];
-    for (let k = 0; k < p.length; k += 4) {
-      const v = p[k]; let r, g, b, a = 255;
+    occRaw = new Uint8Array(MP.w * MP.h);
+    const wx = new Int32Array(MP.w), wy = new Int32Array(MP.h);
+    let wTotal = 0, mx0 = MP.w, my0 = MP.h, mx1 = -1, my1 = -1;
+    for (let k = 0; k < occRaw.length; k++) {
+      const v = p[4 * k]; occRaw[k] = v;
+      let r, g, b, a = 255;
       if (v >= 250) { r = 44; g = 50; b = 62; }            // free
       else if (v <= 100) { r = 220; g = 226; b = 236; }    // occupied
       else { r = 0; g = 0; b = 0; a = 0; }                  // unknown
-      p[k] = r; p[k + 1] = g; p[k + 2] = b; p[k + 3] = a;
+      p[4 * k] = r; p[4 * k + 1] = g; p[4 * k + 2] = b; p[4 * k + 3] = a;
+      if (a) {
+        const px = k % MP.w, py = (k - px) / MP.w;
+        if (px < mx0) mx0 = px; if (px > mx1) mx1 = px;
+        if (py < my0) my0 = py; if (py > my1) my1 = py;
+        if (v <= 100) { wx[px]++; wy[py]++; wTotal++; }
+      }
+    }
+    // Fit the full mapped floor (trimming 0.5% stray lidar window rays when walls exist), unioned with this run's route
+    const trimSpan = (hist, total) => {
+      let s = 0, lo = 0, hi = hist.length - 1;
+      for (let i = 0; i < hist.length; i++) { s += hist[i]; if (s >= total * 0.005) { lo = i; break; } }
+      s = 0;
+      for (let i = hist.length - 1; i >= 0; i--) { s += hist[i]; if (s >= total * 0.005) { hi = i; break; } }
+      return [lo, hi];
+    };
+    if (wTotal >= 40) {
+      const [x0, x1] = trimSpan(wx, wTotal), [y0, y1] = trimSpan(wy, wTotal);
+      mx0 = x0; mx1 = x1; my0 = y0; my1 = y1;
+    }
+    if (mx1 >= mx0 && my1 >= my0) {
+      const mPad = Math.max(4, Math.round(1.5 / MP.res));
+      crop = {
+        x0: Math.max(0, Math.min(mx0, gx(bx0)) - mPad),
+        x1: Math.min(MP.w, Math.max(mx1 + 1, gx(bx1)) + mPad),
+        y0: Math.max(0, Math.min(my0, gy(by1)) - mPad),
+        y1: Math.min(MP.h, Math.max(my1 + 1, gy(by0)) + mPad),
+      };
     }
     x.putImageData(d, 0, 0); mapImg = c; sizeMap(); drawMap();
   };
@@ -566,8 +596,10 @@ function drawMap() {
   }
   // scale bar (2 m)
   const sm = [1, 2, 5, 10, 20].find(m => m / MP.res * mScale * mv.z >= 30) || 50, sb = sm / MP.res * mScale * mv.z, sx = 10, sy = mapH - 10;
+  mctx.save(); mctx.shadowColor = 'rgba(0,0,0,.9)'; mctx.shadowBlur = 4;
   mctx.strokeStyle = '#fff'; mctx.lineWidth = 2; mctx.beginPath(); mctx.moveTo(sx, sy - 4); mctx.lineTo(sx, sy); mctx.lineTo(sx + sb, sy); mctx.lineTo(sx + sb, sy - 4); mctx.stroke();
   mctx.fillStyle = '#fff'; mctx.font = '11px Segoe UI'; mctx.fillText(sm + ' m', sx + sb + 5, sy);
+  mctx.restore();
   if (hooks.afterMap) hooks.afterMap(mctx);
 }
 function pickPath(ev) {

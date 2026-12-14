@@ -25,10 +25,10 @@ let pathOn = localStorage.getItem(LS_PATH) !== '0', pathCache = { frame: -1, pts
 const pathStyle = (() => {
   try {
     const s = JSON.parse(localStorage.getItem(LS_PATH_STYLE) || '{}');
-    return { opacity: clamp(Number(s.opacity) || 0.85, 0.2, 1), width: clamp(Number(s.width) || 1, 0.5, 2) };
+    return { opacity: clamp(Number(s.opacity) || 0.85, 0.2, 1), width: clamp(Number(s.width) || 1, 0.2, 1.5) };
   } catch { return { opacity: 0.85, width: 1 }; }
 })();
-const COVER_DEG = T.coverDeg || 38;   // robot cover radius from straight down (test capture: the legs reach 35 deg)
+const COVER_DEG = T.coverDeg || 54;   // robot cover radius from straight down (hides the Lynx M20 Pro chassis and legs)
 const roomAt = (x, y) => window.__rooms ? window.__rooms.at(x, y) : null;
 const stampName = () => (T.id || 'robot360').replace(/[^\w.-]+/g, '_');
 const tStamp = t => fmt(t).replace(':', 'm').replace('.', 's');
@@ -72,7 +72,7 @@ const item = (menu, text, key, fn, title) => {
 
 const share = menuButton('shareBtn', 'Share ▾', 'Link to this view, picture, full 360 frame, one-page PDF');
 const disp = menuButton('dispBtn', '☀', 'Display: brightness, floor path, floor plan, front camera');
-const settings = menuButton('settingsBtn', '⚙', 'Settings: steady view, robot cover, run info, camera height');
+const settings = menuButton('settingsBtn', '⚙', 'Settings: steady view, robot cover, camera height');
 menus.push(share, disp, settings);
 const fsBtn = mk('button', '', '⛶'); fsBtn.id = 'fsBtn'; fsBtn.type = 'button'; fsBtn.title = 'Full screen';
 $('mute').before(share.wrap, disp.wrap, settings.wrap, fsBtn);
@@ -279,11 +279,11 @@ setInterval(() => { if (bright.auto && !document.hidden) autoBright(); }, 700);
 function logoCanvas() {
   const S = 512, c = mk('canvas'); c.width = S; c.height = S; const x = c.getContext('2d'), R = S / 2;
   // dark disc, fading out at its edge so it blends into the floor
-  const g = x.createRadialGradient(R, R, R * 0.78, R, R, R); g.addColorStop(0, 'rgba(14,24,21,1)'); g.addColorStop(1, 'rgba(14,24,21,0)');
+  const g = x.createRadialGradient(R, R, R * 0.84, R, R, R); g.addColorStop(0, 'rgba(14,24,21,1)'); g.addColorStop(1, 'rgba(14,24,21,0)');
   x.fillStyle = g; x.beginPath(); x.arc(R, R, R, 0, 7); x.fill();
 
-    x.fillStyle = '#e8eaef'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = '600 26px Segoe UI, system-ui, sans-serif'; x.fillText('Robot360', R, R);
-    return c;
+  x.fillStyle = '#e8eaef'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = '600 28px Segoe UI, system-ui, sans-serif'; x.fillText('Robot360', R, R);
+  return c;
 
 }
 let coverOn = localStorage.getItem(LS_COVER) === '1';
@@ -312,7 +312,7 @@ pOpVal.textContent = `${Math.round(pathStyle.opacity * 100)}%`;
 pOpSlider.oninput = () => setPathStyle({ opacity: pOpSlider.value / 100 });
 pOpRow.append(pOpLab, pOpSlider, pOpVal); dm.append(pOpRow);
 const pWRow = mk('div', 'tl-row tl-sub'), pWLab = mk('span', 'tl-sublab', 'Width'), pWSlider = mk('input'), pWVal = mk('span', 'tl-val');
-pWSlider.type = 'range'; pWSlider.id = 'pathWidth'; pWSlider.min = 50; pWSlider.max = 200; pWSlider.step = 10; pWSlider.value = Math.round(pathStyle.width * 100);
+pWSlider.type = 'range'; pWSlider.id = 'pathWidth'; pWSlider.min = 20; pWSlider.max = 150; pWSlider.step = 5; pWSlider.value = Math.round(pathStyle.width * 100);
 pWVal.textContent = `${Math.round(pathStyle.width * 100)}%`;
 pWSlider.oninput = () => setPathStyle({ width: pWSlider.value / 100 });
 pWRow.append(pWLab, pWSlider, pWVal); dm.append(pWRow);
@@ -326,8 +326,7 @@ dm.onopen = () => { planChk.checked = st.mapOn; camChk.checked = st.camOn; };
 
 const steadyChk = chkIn(sm, 'Steady view', 'Turns the view smoothly with the robot instead of with every step. Measuring and notes are not affected.', st.steady, v => V.setSteady(v));
 const coverChk = chkIn(sm, 'Cover the robot (logo)', 'Hide the robot under the camera with the Robot360 logo', coverOn, setCover);
-const hudChk = chkIn(sm, 'Run info', 'Show or hide the floating run info popover (frame, route time, robot position, view)', false, v => { if (window.__layout && window.__layout.toggleHud) window.__layout.toggleHud(v); else { $('hud').classList.toggle('hidden', !v); if (hooks.resize) hooks.resize(); } });
-sm.onopen = () => { steadyChk.checked = st.steady; coverChk.checked = coverOn; hudChk.checked = !$('hud').classList.contains('hidden'); };
+sm.onopen = () => { steadyChk.checked = st.steady; coverChk.checked = coverOn; };
 applyBright(bright.b); if (coverOn) setCover(true);
 
 // ---------------- camera height (calibration, inside Settings) ----------------
@@ -502,7 +501,7 @@ function drawFloorPath(c) {
   pathScreen = [];
   if (!pathOn || !NT || !NT.projectPoly || cloudOn()) return;
   const pts = pathPoints(), z = CAM.floorZ + 0.015;
-  const a = pathStyle.opacity, hw = 0.24 * pathStyle.width;
+  const a = pathStyle.opacity, hw = 0.14 * pathStyle.width;
   // Split into contiguous visible runs (same walked state, no long behind-camera jump)
   const runs = [];
   let cur = null, behind = 0;
@@ -546,10 +545,10 @@ function drawFloorPath(c) {
     c.beginPath();
     poly.forEach((pt, idx) => idx ? c.lineTo(pt[0], pt[1]) : c.moveTo(pt[0], pt[1]));
     c.closePath();
-    c.fillStyle = run.walked ? `rgba(68,154,242,${(a * 0.62).toFixed(2)})` : `rgba(126,192,255,${(a * 0.54).toFixed(2)})`;
+    c.fillStyle = run.walked ? `rgba(48,138,245,${(a * 0.66).toFixed(2)})` : `rgba(76,168,255,${(a * 0.56).toFixed(2)})`;
     c.fill();
     c.lineWidth = 1.2;
-    c.strokeStyle = `rgba(215,238,255,${(a * 0.32).toFixed(2)})`;
+    c.strokeStyle = `rgba(180,224,255,${(a * 0.42).toFixed(2)})`;
     c.stroke();
   }
   c.restore();
@@ -557,16 +556,40 @@ function drawFloorPath(c) {
 function setPath(on) { pathOn = on; pathChk.checked = on; syncPathSub(); try { localStorage.setItem(LS_PATH, on ? '1' : '0'); } catch { } drawRing(); }
 function setPathStyle(patch) {
   if (patch.opacity !== undefined) { pathStyle.opacity = clamp(patch.opacity, 0.2, 1); pOpSlider.value = Math.round(pathStyle.opacity * 100); pOpVal.textContent = `${Math.round(pathStyle.opacity * 100)}%`; }
-  if (patch.width !== undefined) { pathStyle.width = clamp(patch.width, 0.5, 2); pWSlider.value = Math.round(pathStyle.width * 100); pWVal.textContent = `${Math.round(pathStyle.width * 100)}%`; }
+  if (patch.width !== undefined) { pathStyle.width = clamp(patch.width, 0.2, 1.5); pWSlider.value = Math.round(pathStyle.width * 100); pWVal.textContent = `${Math.round(pathStyle.width * 100)}%`; }
   try { localStorage.setItem(LS_PATH_STYLE, JSON.stringify(pathStyle)); } catch { }
   drawRing();
 }
 
-// the ring on the floor under the mouse (snaps to the ribbon with a sleek filled arrow when hovering the path)
+// the ring on the floor under the mouse (snaps to the ribbon with a directional arrow, or points to the nearest jump target off-path)
 let ring = null, mouse = null;
 function pathTangent(f) {
   const a = clampF(f - 6), b = clampF(f + 6), dx = fx(b) - fx(a), dy = fy(b) - fy(a), L = Math.hypot(dx, dy);
   return L > 0.02 ? [dx / L, dy / L] : [Math.cos(fh(f) * D2R), Math.sin(fh(f) * D2R)];
+}
+function drawFloorDisc(c, x, y, r, z, fill, stroke, lw) {
+  const circle3 = [];
+  for (let k = 0; k < 40; k++) { const ang = k / 40 * 2 * Math.PI; circle3.push([x + r * Math.cos(ang), y + r * Math.sin(ang), z]); }
+  const pts = NT.projectPoly(circle3);
+  if (!pts || pts.length < 3) return false;
+  c.beginPath(); pts.forEach((q, k) => k ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1])); c.closePath();
+  if (fill) { c.fillStyle = fill; c.fill(); }
+  if (stroke) { c.lineWidth = lw; c.strokeStyle = stroke; c.stroke(); }
+  return true;
+}
+function drawFloorArrow(c, x, y, dir, scale, z) {
+  const [tx, ty] = dir, nx = -ty, ny = tx;
+  const arrow3 = [
+    [x + tx * 0.17 * scale, y + ty * 0.17 * scale, z],
+    [x - tx * 0.09 * scale + nx * 0.125 * scale, y - ty * 0.09 * scale + ny * 0.125 * scale, z],
+    [x - tx * 0.025 * scale, y - ty * 0.025 * scale, z],
+    [x - tx * 0.09 * scale - nx * 0.125 * scale, y - ty * 0.09 * scale - ny * 0.125 * scale, z],
+  ];
+  const ap = NT.projectPoly(arrow3);
+  if (!ap || ap.length < 3) return;
+  c.beginPath(); ap.forEach((q, k) => k ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1])); c.closePath();
+  c.fillStyle = 'rgba(255,255,255,.96)';
+  c.fill();
 }
 function drawRing() {
   const dpr = Math.min(devicePixelRatio || 1, 2), W = innerWidth, H = innerHeight;
@@ -574,34 +597,23 @@ function drawRing() {
   const c = tov.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H);
   drawFloorPath(c);
   if (!ring || !NT || !NT.projectPoly || busy()) return;
-  const r = ring.onPath ? 0.34 : 0.26, z = CAM.floorZ + 0.02;
-  const circle3 = [];
-  for (let k = 0; k < 40; k++) { const ang = k / 40 * 2 * Math.PI; circle3.push([ring.x + r * Math.cos(ang), ring.y + r * Math.sin(ang), z]); }
-  const pts = NT.projectPoly(circle3);
-  if (!pts || pts.length < 3) return;
+  const z = CAM.floorZ + 0.02;
   c.save();
-  c.beginPath(); pts.forEach((q, k) => k ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1])); c.closePath();
-  c.fillStyle = ring.onPath ? 'rgba(255,255,255,.22)' : ring.ok ? 'rgba(79,179,255,.16)' : 'rgba(255,255,255,.05)';
-  c.fill();
   c.shadowColor = 'rgba(0,18,36,.45)'; c.shadowBlur = 6;
-  c.lineWidth = ring.onPath ? 2.6 : 2;
-  c.strokeStyle = ring.onPath ? 'rgba(255,255,255,.95)' : ring.ok ? 'rgba(255,255,255,.8)' : 'rgba(255,255,255,.32)';
-  c.stroke();
-  if (ring.onPath && ring.dir) {
-    // sleek filled directional arrowhead projected flat on the floor
-    const [tx, ty] = ring.dir, nx = -ty, ny = tx;
-    const arrow3 = [
-      [ring.x + tx * 0.19, ring.y + ty * 0.19, z],
-      [ring.x - tx * 0.1 + nx * 0.14, ring.y - ty * 0.1 + ny * 0.14, z],
-      [ring.x - tx * 0.03, ring.y - ty * 0.03, z],
-      [ring.x - tx * 0.1 - nx * 0.14, ring.y - ty * 0.1 - ny * 0.14, z],
-    ];
-    const ap = NT.projectPoly(arrow3);
-    if (ap && ap.length >= 3) {
-      c.beginPath(); ap.forEach((q, k) => k ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1])); c.closePath();
-      c.fillStyle = 'rgba(255,255,255,.96)';
-      c.fill();
+  if (ring.onPath) {
+    drawFloorDisc(c, ring.x, ring.y, 0.3, z, 'rgba(255,255,255,.22)', 'rgba(255,255,255,.95)', 2.5);
+    if (ring.dir) drawFloorArrow(c, ring.x, ring.y, ring.dir, 1, z);
+  } else {
+    // landing marker on the path so the user sees exactly where double-clicking will move them
+    if (ring.ok && ring.tx !== null && ring.ty !== null) {
+      drawFloorDisc(c, ring.tx, ring.ty, 0.22, z, 'rgba(255,255,255,.22)', 'rgba(255,255,255,.9)', 2);
+      drawFloorDisc(c, ring.tx, ring.ty, 0.06, z, 'rgba(255,255,255,.96)', null, 0);
     }
+    drawFloorDisc(c, ring.x, ring.y, 0.26, z,
+      ring.ok ? 'rgba(255,255,255,.16)' : 'rgba(255,255,255,.05)',
+      ring.ok ? 'rgba(255,255,255,.9)' : 'rgba(255,255,255,.32)',
+      2.1);
+    if (ring.ok && ring.dir) drawFloorArrow(c, ring.x, ring.y, ring.dir, 0.88, z);
   }
   c.restore();
 }
@@ -612,15 +624,22 @@ function updateRing() {
   }
   const hit = pathOn ? pathHitAt(mouse.x, mouse.y) : null;
   if (hit) {
-    ring = { x: hit.x, y: hit.y, z: hit.z, ok: true, onPath: true, frame: hit.frame, dir: pathTangent(hit.frame) };
+    ring = { x: hit.x, y: hit.y, z: hit.z, ok: true, onPath: true, frame: hit.frame, tx: hit.x, ty: hit.y, dir: pathTangent(hit.frame) };
     cv.title = `Click to jump here · ${fmt(hit.frame / FPS)}`;
     if (!cv.style.cursor || cv.style.cursor === 'pointer') cv.style.cursor = 'pointer';
     drawRing(); return;
   }
   if (cv.style.cursor === 'pointer' && !(NT && NT.shown.length && cv.title === '')) cv.style.cursor = '';
   const p = floorPoint(mouse.x, mouse.y, false);
-  ring = p && Math.hypot(p.x - fx(st.frame), p.y - fy(st.frame)) > 1 ? { ...p, ok: nearestFrame(p.x, p.y).frame >= 0, onPath: false } : null;
-  cv.title = ring && ring.ok ? 'Double-click to go here' : '';
+  if (p && Math.hypot(p.x - fx(st.frame), p.y - fy(st.frame)) > 1) {
+    const nf = nearestFrame(p.x, p.y), ok = nf.frame >= 0;
+    const tx = ok ? fx(nf.frame) : null, ty = ok ? fy(nf.frame) : null;
+    const dx = ok ? tx - p.x : 0, dy = ok ? ty - p.y : 0, L = Math.hypot(dx, dy);
+    ring = { ...p, ok, onPath: false, frame: nf.frame, tx, ty, dir: ok && L > 0.05 ? [dx / L, dy / L] : null };
+  } else {
+    ring = null;
+  }
+  cv.title = ring && ring.ok ? `Double-click to jump to nearest point · ${fmt(ring.frame / FPS)}` : '';
   drawRing();
 }
 

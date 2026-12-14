@@ -2,6 +2,11 @@
 
 ## 14 Dec 2026
 
+- **360 Viewer & Floor Plan polish (#47–#50):**
+  - Hovering off the floor ribbon now shows a directional arrow inside the cursor ring pointing toward the nearest jump spot on the ribbon, plus a landing marker on the ribbon where double-clicking will move you.
+  - Calibrated the floor ribbon **Width** slider to a practical range (`20%` thin guide line up to `150%` bold ribbon) with a cleaner sky-blue tint.
+  - Removed the redundant **Run info** checkbox from **Settings** (already on the bottom bar's **ⓘ** button) and widened the **Cover the robot (logo)** disc (`54°`) so the full robot chassis and legs stay hidden.
+  - Both the 360 minimap and Site floor plan now show the complete mapped floor instead of cropping down to a single half-route, so partial runs on the same floor always display the full building plan.
 - **360 Viewer & Feedback polish (#39, #41–#46):**
   - Floor plan canvas now fills its panel edge-to-edge while preserving 1:1 aspect ratio both initially and when corner-resized (no blank right column).
   - Split **Display** (brightness, floor path, floor plan, front camera) and **Settings** (steady view, robot cover, run info, camera height) into two compact menus on the left rail.

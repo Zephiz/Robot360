@@ -240,8 +240,30 @@ function renderFocus(){
 }
 function recolor(img) {   // same colours as the 360 viewer's floor plan
   const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; const x = c.getContext('2d'); x.drawImage(img, 0, 0);
-  const d = x.getImageData(0, 0, c.width, c.height), p = d.data;
-  for (let k = 0; k < p.length; k += 4) { const v = p[k]; if (v >= 250) { p[k] = 44; p[k + 1] = 50; p[k + 2] = 62; p[k + 3] = 255; } else if (v <= 100) { p[k] = 220; p[k + 1] = 226; p[k + 2] = 236; p[k + 3] = 255; } else p[k + 3] = 0; }
+  const d = x.getImageData(0, 0, c.width, c.height), p = d.data, W = c.width, H = c.height;
+  const wx = new Int32Array(W), wy = new Int32Array(H);
+  let wTotal = 0, mx0 = W, my0 = H, mx1 = -1, my1 = -1;
+  for (let i = 0; i < W * H; i++) {
+    const k = 4 * i, v = p[k];
+    if (v >= 250) { p[k] = 44; p[k + 1] = 50; p[k + 2] = 62; p[k + 3] = 255; }
+    else if (v <= 100) { p[k] = 220; p[k + 1] = 226; p[k + 2] = 236; p[k + 3] = 255; }
+    else { p[k + 3] = 0; continue; }
+    const px = i % W, py = (i - px) / W;
+    if (px < mx0) mx0 = px; if (px > mx1) mx1 = px;
+    if (py < my0) my0 = py; if (py > my1) my1 = py;
+    if (v <= 100) { wx[px]++; wy[py]++; wTotal++; }
+  }
+  if (wTotal >= 40) {
+    const trim = hist => {
+      let s = 0, lo = 0, hi = hist.length - 1;
+      for (let i = 0; i < hist.length; i++) { s += hist[i]; if (s >= wTotal * 0.005) { lo = i; break; } }
+      s = 0;
+      for (let i = hist.length - 1; i >= 0; i--) { s += hist[i]; if (s >= wTotal * 0.005) { hi = i; break; } }
+      return [lo, hi];
+    };
+    [mx0, mx1] = trim(wx); [my0, my1] = trim(wy);
+  }
+  if (mx1 >= mx0 && my1 >= my0) c.bounds = { x0: mx0, x1: mx1 + 1, y0: my0, y1: my1 + 1 };
   x.putImageData(d, 0, 0); return c;
 }
 function drawPlan() {
@@ -250,8 +272,15 @@ function drawPlan() {
   if (tour) for (let i = 0; i < tour.frames; i += 15) pts.push([tour.rows[4 * i] / 100, tour.rows[4 * i + 1] / 100]);
   for (const it of issues.items) { const c = it.world && it.world.c; if (c) pts.push([c[0], c[1]]); }
   if (!pts.length) pts.push([P.origin[0] + P.w * P.res / 2, P.origin[1] + P.h * P.res / 2]);
-  const gx = x => (x - P.origin[0]) / P.res, gy = y => P.h - (y - P.origin[1]) / P.res, pad = 3 / P.res;
+  const gx = x => (x - P.origin[0]) / P.res, gy = y => P.h - (y - P.origin[1]) / P.res, pad = 2 / P.res;
   let x0 = Math.min(...pts.map(p => gx(p[0]))) - pad, x1 = Math.max(...pts.map(p => gx(p[0]))) + pad, y0 = Math.min(...pts.map(p => gy(p[1]))) - pad, y1 = Math.max(...pts.map(p => gy(p[1]))) + pad;
+  if (planImg && planImg.bounds) {
+    const b = planImg.bounds, mPad = Math.max(4, Math.round(1.5 / P.res));
+    x0 = Math.max(0, Math.min(x0, b.x0 - mPad));
+    x1 = Math.min(P.w, Math.max(x1, b.x1 + mPad));
+    y0 = Math.max(0, Math.min(y0, b.y0 - mPad));
+    y1 = Math.min(P.h, Math.max(y1, b.y1 + mPad));
+  }
   const W = cv.clientWidth, maxH = Math.min(Math.max(370,innerHeight * 0.54), 540);
   let k = W / (x1 - x0); if ((y1 - y0) * k > maxH) { k = maxH / (y1 - y0); const cx = (x0 + x1) / 2, hw = W / k / 2; x0 = cx - hw; x1 = cx + hw; }
   const H = (y1 - y0) * k, dpr = devicePixelRatio || 1;

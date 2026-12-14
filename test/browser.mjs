@@ -521,10 +521,15 @@ try {
     const barBg = await page.locator('#bar').evaluate((e) => getComputedStyle(e).backgroundColor)
     assert.equal(hudBg, barBg, 'hud matches translucent --bg of other panels')
     assert.deepEqual(await bounds('#lyRail'), rail)
-    // #41: Display menu has display controls; Settings menu sits below Display with calibration/camera height
+    // #41, #48, #49: Display menu has practical floor width (20-150%); Settings menu sits below Display with larger robot cover and no redundant Run info
     await page.click('#dispBtn')
+    assert.equal(await page.locator('#pathWidth').getAttribute('min'), '20')
+    assert.equal(await page.locator('#pathWidth').getAttribute('max'), '150')
     await page.locator('#pathOpacity').fill('60')
     await page.locator('#pathOpacity').dispatchEvent('input')
+    await page.locator('#pathWidth').fill('20')
+    await page.locator('#pathWidth').dispatchEvent('input')
+    assert.equal(await page.evaluate(() => window.__tools.pathStyle.width), 0.2)
     await page.locator('#pathWidth').fill('150')
     await page.locator('#pathWidth').dispatchEvent('input')
     const pStyle = await page.evaluate(() => ({ ...window.__tools.pathStyle }))
@@ -533,10 +538,14 @@ try {
     await page.click('#settingsBtn')
     await visible('.tl-settings')
     assert.equal(await page.locator('.tl-settings #camHeight').count(), 1, 'camera height lives in Settings')
+    assert.equal(await page.locator('.tl-settings').getByText('Run info').count(), 0, 'redundant Run info removed from Settings')
+    await page.locator('.tl-settings').getByLabel('Cover the robot (logo)').check()
+    assert.ok((await page.evaluate(() => window.__viewer.look.cap)) >= 50, 'robot cover disc covers full robot chassis (>=50 deg)')
+    await page.locator('.tl-settings').getByLabel('Cover the robot (logo)').uncheck()
     const dispBox = await bounds('#dispBtn'), setBox = await bounds('#settingsBtn')
     assert.ok(setBox.y > dispBox.y, 'Settings sits below Display on the left rail')
     await page.click('#settingsBtn')
-    // #42: Floor path hover snap + single-click jump (with smooth fade canvas)
+    // #42 & #47: Floor path hover snap + off-path target arrow toward nearest ribbon point + single-click jump
     assert.equal(await page.locator('#panoFade').count(), 1)
     await page.evaluate(() => { window.__viewer.pv.pause(); window.__viewer.seekFrame(0); window.__viewer.lookAhead(); window.__viewer.draw(); })
     const pathPt = await page.evaluate(() => {
@@ -544,18 +553,33 @@ try {
       for (let k = pts.length - 1; k >= 0; k--) {
         const p = pts[k]; if (!p || !p.seen || p.i < 8) continue
         const s = window.__notes.project([p.x, p.y, z])
-        if (s && s[0] > 200 && s[0] < innerWidth - 200 && s[1] > 100 && s[1] < innerHeight - 120) return { x: s[0], y: s[1], i: p.i }
+        if (s && s[0] > 200 && s[0] < innerWidth - 200 && s[1] > 100 && s[1] < innerHeight - 120) return { x: s[0], y: s[1], i: p.i, wx: p.x, wy: p.y }
       }
       return null
     })
     if (pathPt) {
+      const offPt = await page.evaluate(({ wx, wy }) => {
+        const z = (window.__viewer.T.camera?.floorZ ?? 0) + 0.015
+        for (const dy of [0.85, -0.85]) {
+          const s = window.__notes.project([wx, wy + dy, z])
+          if (s && s[0] > 120 && s[0] < innerWidth - 120 && s[1] > 80 && s[1] < innerHeight - 120) return { x: s[0], y: s[1] }
+        }
+        return null
+      }, pathPt)
+      if (offPt) {
+        await page.mouse.move(offPt.x, offPt.y)
+        const offRing = await page.evaluate(() => window.__tools.ring)
+        assert.ok(offRing && !offRing.onPath && offRing.ok && Array.isArray(offRing.dir) && Number.isFinite(offRing.tx) && Number.isFinite(offRing.ty), 'off-path floor ring points toward nearest ribbon jump target')
+      }
       await page.mouse.move(pathPt.x, pathPt.y)
       const snapped = await page.evaluate(() => !!window.__tools.ring?.onPath)
       assert.equal(snapped, true, 'hovering over floor ribbon snaps target ring to path')
       await page.mouse.click(pathPt.x, pathPt.y)
       await page.waitForFunction(() => window.__viewer.st.frame >= 5 && window.__viewer.pv.paused)
     }
-    // #39 & #43: Minimap canvas fills #mapPanel width (no blank dark right strip) before and after corner drag resize
+    // #39, #43, #50: Minimap shows full mapped floor (not cropped tightly to a partial route) and fills #mapPanel width
+    const fullCrop = await page.evaluate(() => ({ crop: window.__viewer.crop, w: window.__viewer.T.map.w, h: window.__viewer.T.map.h }))
+    assert.deepEqual(fullCrop.crop, { x0: 0, x1: fullCrop.w, y0: 0, y1: fullCrop.h }, 'minimap crop covers the full mapped floor')
     const mapBefore = await bounds('#mapPanel')
     const mapCvBefore = await bounds('#map')
     assert.ok(Math.abs(mapBefore.width - mapCvBefore.width) <= 4, 'map canvas fills panel width initially')
