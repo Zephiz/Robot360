@@ -21,6 +21,7 @@ The results below describe specific checks. The team records migration acceptanc
 | Area | Acceptance check | Evidence or remaining step |
 |---|---|---|
 | Ready locally | Default Site, 360, Compare, Report and preparation Wizard | Browser checks cover stop jumps, linked stills, reveal, timing, edit conflicts and offline report images. |
+| Phase 0 retest | Site opens a Wi-Fi QR code in one click | The loopback browser test checks QR display, reuse of the active link, guest access and stopping across tab changes. A physical phone scan on trusted Wi-Fi is pending. |
 | Phase 0 retest | Hover on the plan and timeline | Browser tests cover the shared viewer and standalone template, an alternate thumbnail folder and missing pictures. A disposable visit also passed simulated corrupt images and a temporary video fallback failure. |
 | Phase 0 retest | Show and hide numbered stops in Display | The browser test checks the default, verifies that turning markers off restores the original map and jumps to a stop using Inspection while markers are hidden. |
 | Phase 0 retest | Save an outline with Show on view off, reload the visit, expand the clock and swap camera views | Browser checks cover the saved polygon and camera swap. On a disposable copy, switching to Cloud kept the timeline and toolbar in place. Browser emulation checks the floating Feedback button in both orientations and verifies that the icon stays centred when opened. Check physical touch devices, Update & restart and the full release history on the team PCs. |

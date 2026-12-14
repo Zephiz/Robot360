@@ -39,7 +39,8 @@ This selects the shared files directly. Edits and **Feedback → Team feedback**
 3. **Review unchecked** opens the inspection list. Select **Next unchecked** to visit the highest severity outstanding items first. Mark what you can see. Closing an issue is a separate named action.
 4. **Compare** opens a shared stop. Select the dates, play linked or independent views, or use **Reveal**. A missing view is a coverage gap.
 5. **Report** can print to PDF or download a self-contained HTML report. It includes private photographs and comments. Review it before sharing.
-6. **Wizard → Visits & file checks** includes route endpoints, frame timing and QA. **Refresh runs** on Site rebuilds the index after sync. **Share** on Site or in the panorama offers phone and outside links. Check the access you are granting before sharing a site.
+6. **Wizard → Visits & file checks** includes route endpoints, frame timing and QA. **Refresh runs** on Site rebuilds the index after sync.
+7. On trusted Wi-Fi, **Site → Share** immediately shows a QR code for view-only access to the whole site. Anyone on the network with the link can browse until you choose **Stop phone sharing** or quit Robot360. Closing the dialog keeps the link active. **Outside this network** requires a separate action.
 
 ## Training and standalone recordings
 

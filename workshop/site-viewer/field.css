@@ -341,6 +341,7 @@
 
 #shareDialog{color:inherit;background:#151e28;border:1px solid #394552;border-radius:16px;width:min(380px,95vw)}
 #shareDialog form{float:right}
+#shareDialog button[aria-pressed="true"]{background:#50b5ff;color:#071522;border-color:#50b5ff}
 #shareDialog .tl-phone{display:grid;gap:12px;margin-top:18px}
 #shareDialog .tl-phone svg{max-width:220px;background:white;margin:auto;display:block}
 #shareDialog::backdrop{background:#0008}

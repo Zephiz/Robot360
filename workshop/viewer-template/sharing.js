@@ -10,9 +10,9 @@
           }
         : { cache: 'no-store' },
     )
-    if (!response.ok) throw new Error('Sharing is available on the host computer.')
-    const info = await response.json()
-    if (info.error) throw new Error(info.error)
+    const info = await response.json().catch(() => null)
+    if (info?.error) throw new Error(info.error)
+    if (!response.ok || !info) throw new Error('Sharing is available on the host computer.')
     return info
   }
   const available = async () => {
@@ -23,9 +23,13 @@
     }
   }
   async function show(box, outside, path, layout = () => {}, action) {
-    box.replaceChildren('Checking sharing…')
+    const pending = document.createTextNode('Checking sharing…')
+    box.replaceChildren(pending)
+    let state
     try {
-      const state = await api(action)
+      state = await api(action)
+      // A tab switch can replace the panel before the Wi-Fi request finishes.
+      if (!box.contains(pending)) return
       box.replaceChildren()
       if (outside) {
         R360Outside.mount(box, state, { link: (origin) => origin + path(), onLayout: layout })
@@ -41,7 +45,7 @@
       add(
         'div',
         state.lan
-          ? 'Scan on the same Wi-Fi. Anyone with the link can view this site until you stop sharing.'
+          ? 'Scan on the same Wi-Fi. Anyone with the link can view this site until you stop sharing or quit Robot360.'
           : 'Share this site for viewing on the same Wi-Fi. The link stays active until stopped or Robot360 closes.',
       )
       if (state.lan) {
@@ -70,7 +74,7 @@
         show(box, false, path, layout, state.lan ? 'stop' : 'start')
       }
     } catch (e) {
-      box.textContent = e.message
+      if (state || box.contains(pending)) box.textContent = e.message
     } finally {
       layout()
     }
@@ -82,14 +86,23 @@
       if (!enabled) return
       button.hidden = false
       const dialog = document.getElementById('shareDialog'),
-        box = dialog.querySelector('.tl-phone')
+        box = dialog.querySelector('.tl-phone'),
+        phone = dialog.querySelector('[data-phone]'),
+        outside = dialog.querySelector('[data-outside]')
+      const select = (external, action) => {
+        phone.setAttribute('aria-pressed', String(!external))
+        outside.setAttribute('aria-pressed', String(external))
+        show(box, external, () => location.pathname + location.search, undefined, action)
+      }
       button.onclick = () => {
         dialog.showModal()
-        show(box, false, () => location.pathname + location.search)
+        select(false, 'start')
       }
-      dialog.querySelector('[data-phone]').onclick = () =>
-        show(box, false, () => location.pathname + location.search)
-      dialog.querySelector('[data-outside]').onclick = () =>
-        show(box, true, () => location.pathname + location.search)
+      phone.onclick = () => {
+        if (phone.getAttribute('aria-pressed') !== 'true') select(false)
+      }
+      outside.onclick = () => {
+        if (outside.getAttribute('aria-pressed') !== 'true') select(true)
+      }
     })
 })()

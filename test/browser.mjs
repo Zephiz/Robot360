@@ -659,8 +659,14 @@ try {
     await visible('#focus .on')
     // Share is a modal dialog (nothing outside it takes a press): Feedback's copy and box open inside it
     assert.ok(await feedbackOverMenu(page, '#siteShare', '#shareDialog'))
-    await page.getByText('Show QR code', { exact: true }).click()
-    const phone = await page.locator('[aria-label="Phone link"]').inputValue()
+    await visible('#shareDialog [data-phone][aria-pressed="true"]')
+    await visible('#shareDialog .tl-phone svg')
+    const phoneLink = page.locator('[aria-label="Phone link"]')
+    const phone = await phoneLink.inputValue()
+    await shot(page, 'site-share')
+    await page.click('[aria-label="Close sharing"]')
+    await page.click('#siteShare')
+    assert.equal(await phoneLink.inputValue(), phone)
     const guest = await browser.newPage({ viewport: { width: 390, height: 844 } })
     try {
       await guest.goto(phone)
@@ -683,6 +689,11 @@ try {
     }
     await page.getByText('Stop phone sharing', { exact: true }).click()
     await visible('text=Show QR code')
+    await page.click('#shareDialog [data-outside]')
+    await visible('#shareDialog .r360o')
+    await page.click('#shareDialog [data-phone]')
+    await visible('text=Show QR code')
+    assert.equal((await (await page.request.get(url + '/api/share')).json()).lan, false)
     await page.goto(url + '/prepare.html')
     await page.waitForFunction(() => document.querySelectorAll('#ready .station-run').length === 2)
     await visible('#chooseFolder')
