@@ -47,3 +47,5 @@ body.touch .r360-back, body.touch .r360-i, body.touch .r360-menu { height: 34px;
 .r360-back { border: 0 !important; margin-right: 5px; position: relative; }
 .r360-back::after { content: ''; position: absolute; right: -6px; top: 6px; bottom: 6px; width: 1px; background: var(--nline); }
 .r360-back .r360-sub { display: none; }
+/* Back and the Robot360 name take the same room, so the places never move when one replaces the other (Hafiz 14 Dec) */
+.r360-back, .r360-brand { width: 90px; flex: none; box-sizing: border-box; justify-content: flex-start; padding: 0 8px; white-space: nowrap; }
