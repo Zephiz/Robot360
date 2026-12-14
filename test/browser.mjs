@@ -543,6 +543,23 @@ try {
     })
     await page.waitForFunction(() => /opened at the start/i.test(document.getElementById('rpMsg')?.textContent || ''))
     assert.equal(await page.evaluate(() => window.__viewer.st.frame), 0, 'full location mismatch keeps view at start of run')
+    // Local HTTP caching: shared /_tpl/ viewer assets and per-run data/track.js emit strong ETags and honor 304 Not Modified
+    const cacheCheck = await page.evaluate(async (runId) => {
+      const check = async (url) => {
+        const r1 = await fetch(url, { cache: 'no-store' })
+        const etag = r1.headers.get('etag')
+        const r2 = etag ? await fetch(url, { cache: 'no-store', headers: { 'If-None-Match': etag } }) : null
+        return { s1: r1.status, etag: !!etag, s2: r2 ? r2.status : 0 }
+      }
+      return {
+        tpl: await check('/_tpl/tools.js'),
+        track: await check(`/run/${encodeURIComponent(runId)}/data/track.js`),
+        sharedScripts: document.querySelectorAll('script[src^="/_tpl/"]').length,
+      }
+    }, run.id)
+    assert.ok(cacheCheck.sharedScripts >= 10, `expected shared /_tpl/ scripts, got ${cacheCheck.sharedScripts}`)
+    assert.deepEqual(cacheCheck.tpl, { s1: 200, etag: true, s2: 304 }, 'shared /_tpl/ asset supports ETag + 304')
+    assert.deepEqual(cacheCheck.track, { s1: 200, etag: true, s2: 304 }, 'data/track.js supports ETag + 304')
     const bounds = (selector) => page.locator(selector).boundingBox()
     const rail = await bounds('#lyRail')
     const topNav = await bounds('#lyTopL')

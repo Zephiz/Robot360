@@ -14,7 +14,7 @@ export function viewerRoute(path, method, edit) {
     (/^\/(?:|site\.html|compare\.html|(?:site|field|nav|feedback)\.css|(?:feedback|nav|run-panel|qr|sharing|outside-ui)\.js)$/.test(
       path,
     ) ||
-      /^\/(?:report\/[\w.-]+|thumb\/[\w.-]+\/\d+\.jpg|api\/(?:site|track|spot|share))$/.test(path))
+      /^\/(?:_tpl\/[\w.-]+\.(?:js|css|svg|png)|report\/[\w.-]+|thumb\/[\w.-]+\/\d+\.jpg|api\/(?:site|track|spot|share))$/.test(path))
   )
     return true
   if (/^\/api\/issues(?:\/[\w-]+\/(?:observe|close|reopen|comment))?$/.test(path)) return true

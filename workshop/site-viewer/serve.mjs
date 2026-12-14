@@ -82,9 +82,11 @@ function saveSite() { writeJsonAtomic(join(SDIR, 'site.json'), site); }
 // ---------------------------------------------------------------- http helpers
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css', '.json': 'application/json',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.mp4': 'video/mp4', '.svg': 'image/svg+xml', '.txt': 'text/plain; charset=utf-8', '.bin': 'application/octet-stream', '.las': 'application/vnd.las' };
-function sendFile(req, res, file, type) {
-  let size; try { const entry = statSync(file); if (!entry.isFile()) throw new Error(); size = entry.size; } catch { res.writeHead(404); return res.end('not found'); }
-  const headers = { 'Content-Type': type || TYPES[extname(file).toLowerCase()] || 'application/octet-stream', 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-cache' };
+function sendFile(req, res, file, type, cacheControl) {
+  let entry; try { entry = statSync(file); if (!entry.isFile()) throw new Error(); } catch { res.writeHead(404); return res.end('not found'); }
+  const size = entry.size;
+  const etag = `"${size.toString(36)}-${Math.trunc(entry.mtimeMs).toString(36)}"`;
+  const headers = { 'Content-Type': type || TYPES[extname(file).toLowerCase()] || 'application/octet-stream', 'Accept-Ranges': 'bytes', 'ETag': etag, 'Cache-Control': cacheControl || 'no-cache' };
   const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
   if (m && (m[1] || m[2])) {
     let start = m[1] ? Number(m[1]) : size - Number(m[2]), end = m[1] && m[2] ? Number(m[2]) : size - 1;
@@ -93,6 +95,10 @@ function sendFile(req, res, file, type) {
     res.writeHead(206, { ...headers, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': end - start + 1 });
     if (req.method === 'HEAD') return res.end();
     return pipeline(createReadStream(file, { start, end }), res, () => {});
+  }
+  if (req.headers['if-none-match'] === etag && (req.method === 'GET' || req.method === 'HEAD')) {
+    res.writeHead(304, headers);
+    return res.end();
   }
   res.writeHead(200, { ...headers, 'Content-Length': size });
   if (req.method === 'HEAD') return res.end();
@@ -314,7 +320,10 @@ const RUN_PANEL = '<link rel="stylesheet" href="/site.css"><script src="/run-pan
 async function runRoute(req, res, url, id, rest) {
   const r = runs.get(id); if (!r) { res.writeHead(404); return res.end('unknown run'); }
   if (rest === '' || rest === 'index.html') {
-    const page = readFileSync(join(TEMPLATE, 'index.html'), 'utf8').replace('</body>', RUN_PANEL + '\n</body>');
+    const page = readFileSync(join(TEMPLATE, 'index.html'), 'utf8')
+      .replace(/<script src="([a-z0-9_-]+\.js)"><\/script>/g, '<script src="/_tpl/$1"></script>')
+      .replace(/<link rel="stylesheet" href="([a-z0-9_-]+\.css)">/g, '<link rel="stylesheet" href="/_tpl/$1">')
+      .replace('</body>', RUN_PANEL + '\n</body>');
     return html(res, 200, page);
   }
   if (rest === 'api/stops' && req.method === 'POST') {
@@ -371,7 +380,7 @@ async function runRoute(req, res, url, id, rest) {
       if (h !== null && !(Number.isFinite(h) && h >= 0.2 && h <= 3)) return json(res, 400, { error: 'height_m: metres (0.2 - 3) or null' });
       if (h === null) { try { unlinkSync(F); } catch { } }
       else writeJsonAtomic(F, { version: 1, height_m: h, fitted_m: Number.isFinite(data.fitted_m) ? data.fitted_m : null, set: new Date().toISOString() });
-      if (r.T) applyCameraHeight(r.T, r.viewer);
+      if (r.T) { applyCameraHeight(r.T, r.viewer); r.trackBody = r.trackEtag = null; }
       return json(res, 200, { ok: true, height_m: h });
     }
   }
@@ -404,12 +413,12 @@ async function runRoute(req, res, url, id, rest) {
     if (r.T.thumbs && !url.searchParams.has('decode')) {
       const k = Math.min(r.T.thumbs.n - 1, Math.round(s * (r.T.thumbs.fps || 1)));
       const file = previewFile(r.viewer, 'data/thumbs/' + String(k).padStart(5, '0') + '.jpg');
-      if (file) return sendFile(req, res, file);
+      if (file) return sendFile(req, res, file, undefined, 'private, max-age=300, must-revalidate');
     }
-    try { return sendFile(req, res, await extract(id, f, 768, true), 'image/jpeg'); } catch (e) { if (res.headersSent || res.destroyed) return res.destroy(); res.writeHead(500); return res.end(String(e.message)); }
+    try { return sendFile(req, res, await extract(id, f, 768, true), 'image/jpeg', 'private, max-age=3600'); } catch (e) { if (res.headersSent || res.destroyed) return res.destroy(); res.writeHead(500); return res.end(String(e.message)); }
   }
   const preview = previewFile(r.viewer, rest);
-  if (preview) return sendFile(req, res, preview);
+  if (preview) return sendFile(req, res, preview, undefined, 'private, max-age=300, must-revalidate');
   let m = /^api\/snapshot\/([A-Za-z0-9_-]{1,64})\.jpg$/.exec(rest);
   if (m && req.method === 'PUT') { mkdirSync(SNAPS,{recursive:true}); writeFileSync(join(SNAPS, m[1] + '.jpg'), await readBody(req, 8e6)); return json(res, 200, { ok: true }); }
   if (m && req.method === 'DELETE') { try { unlinkSync(join(SNAPS, m[1] + '.jpg')); } catch { } return json(res, 200, { ok: true }); }
@@ -418,16 +427,24 @@ async function runRoute(req, res, url, id, rest) {
   if (rest === 'still/info') return json(res, 200, { available: !!r.src.master, width: r.vj.width || 7680, height: r.vj.height || 3840 });
   if (rest === 'still') {
     const f = Math.max(0, Math.min(r.T.frames - 1, Math.floor(Number(url.searchParams.get('f')) || 0)));
-    try { return sendFile(req, res, await extract(id, f, url.searchParams.get('w') ? Math.min(7680, +url.searchParams.get('w')) : 0), 'image/jpeg'); }
+    try { return sendFile(req, res, await extract(id, f, url.searchParams.get('w') ? Math.min(7680, +url.searchParams.get('w')) : 0), 'image/jpeg', 'private, max-age=3600'); }
     catch (e) { if (res.headersSent || res.destroyed) return res.destroy(); res.writeHead(500); return res.end(String(e.message)); }
   }
   if (rest === 'viewer/id') return json(res, 200, { app: APP, root: SDIR, title: r.T.title });
   if (rest === 'data/track.js') {
-    res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8','Cache-Control':'no-store'});
-    return res.end('window.TOUR = '+JSON.stringify(r.T)+';');
+    if (!r.trackBody) {
+      r.trackBody = 'window.TOUR = ' + JSON.stringify(r.T) + ';';
+      r.trackEtag = '"' + createHash('sha1').update(r.trackBody).digest('hex').slice(0, 16) + '"';
+    }
+    const headers = { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache', 'ETag': r.trackEtag };
+    if (req.headers['if-none-match'] === r.trackEtag && (req.method === 'GET' || req.method === 'HEAD')) {
+      res.writeHead(304, headers); return res.end();
+    }
+    res.writeHead(200, headers);
+    return res.end(req.method === 'HEAD' ? undefined : r.trackBody);
   }
   if (/^(data|media)\/.*\.(?:html?|m?js|svg)$/i.test(rest)) return json(res,403,{error:'Unsupported data file.'});
-  if (/^(data|media)\//.test(rest)) { const f = inside(r.viewer, rest); if (!f) { res.writeHead(403); return res.end(); } return sendFile(req, res, f); }
+  if (/^(data|media)\//.test(rest)) { const f = inside(r.viewer, rest); if (!f) { res.writeHead(403); return res.end(); } return sendFile(req, res, f, undefined, rest.startsWith('media/') ? 'private, max-age=300, must-revalidate' : undefined); }
   // The QA report: no scripts, no forms, pictures only from its own qa folder. Not 'sandbox': that gives the page a
   // null origin, so this server and the browser refused every picture as cross-site (broken pictures since 13 Dec).
   // Reports written before 14 Dec get the newer column layout as they are served (fitReport).
@@ -533,9 +550,14 @@ async function handle(req, res, visitor=null) {
       return html(res,200,withNav(page,m[1]));
     }
     m = /^\/thumb\/([^/]+)\/(\d+)\.jpg$/.exec(p);
-    if (m && runs.has(m[1])) { try { return sendFile(req, res, await extract(m[1], Math.min(+m[2], runs.get(m[1]).T.frames - 1), 480), 'image/jpeg'); } catch (e) { if (res.headersSent || res.destroyed) return res.destroy(); res.writeHead(500); return res.end(String(e.message)); } }
+    if (m && runs.has(m[1])) { try { return sendFile(req, res, await extract(m[1], Math.min(+m[2], runs.get(m[1]).T.frames - 1), 480), 'image/jpeg', 'private, max-age=3600'); } catch (e) { if (res.headersSent || res.destroyed) return res.destroy(); res.writeHead(500); return res.end(String(e.message)); } }
     if (p === '/viewer/id') return json(res, 200, { app: APP, root: SDIR, title: site?.name || "Robot360", integrated:true });
 
+    if (p.startsWith('/_tpl/')) {
+      const f = inside(TEMPLATE, p.slice(6));
+      if (!f || !/\.(js|css|png|svg)$/.test(f)) { res.writeHead(404); return res.end('not found'); }
+      return sendFile(req, res, f);
+    }
     if (['/feedback.js', '/feedback.css', '/nav.js', '/nav.css','/qr.js','/sharing.js','/outside-ui.js'].includes(p)) return sendFile(req, res, join(TEMPLATE, p.slice(1)));   // the Feedback button, the Robot360 bar
     const rel = p === '/' ? site?.runs.length || visitor ? 'site.html' : 'wizard.html' : p.slice(1), f = inside(HERE, rel);
     if (!f || f.endsWith('.mjs')) { res.writeHead(404); return res.end('not found'); }

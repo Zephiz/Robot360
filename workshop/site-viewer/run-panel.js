@@ -21,6 +21,28 @@ const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const CAL_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg>';
 let S = null, R = null, floorRuns = [], alignedRuns = [], sameRouteRuns = [], issues = [];
 const farMap = new Map();
+const preloadedTracks = new Set(), preloadedStills = new Set();
+let preloadTimer = 0, preloadAbort = null;
+function cancelPreload() { clearTimeout(preloadTimer); }
+function schedulePreload(r) {
+  if (!r || !R || r.id === R.id) return;
+  clearTimeout(preloadTimer);
+  preloadTimer = setTimeout(() => {
+    const id = encodeURIComponent(r.id);
+    if (!preloadedTracks.has(r.id) && preloadedTracks.size < 8) {
+      preloadedTracks.add(r.id);
+      fetch(`/run/${id}/data/track.js`, { priority: 'low' }).catch(() => { preloadedTracks.delete(r.id); });
+    }
+    const f = farMap.has(r.id) ? farMap.get(r.id) : -1;
+    const sk = `${r.id}:${f}`;
+    if (f >= 0 && r.hasMaster && !preloadedStills.has(sk) && preloadedStills.size < 8) {
+      preloadedStills.add(sk);
+      if (preloadAbort) preloadAbort.abort();
+      preloadAbort = new AbortController();
+      fetch(`/run/${id}/still?f=${f}`, { priority: 'low', signal: preloadAbort.signal }).catch(() => { preloadedStills.delete(sk); });
+    }
+  }, 140);
+}
 const msgEl = mk('div'); msgEl.id = 'rpMsg'; document.body.append(msgEl);
 let msgT = 0; const say = (t, ms = 4000) => { msgEl.textContent = t; msgEl.style.display = 'block'; clearTimeout(msgT); msgT = setTimeout(() => msgEl.style.display = 'none', ms); };
 
@@ -185,6 +207,11 @@ function renderDatePop() {
           cell.title = isOnlyCur
             ? `${entry.info.dayTitle} · ${entry.runs[0].info.time || only.label} (current run)`
             : `${entry.info.dayTitle} · ${entry.runs[0].info.time || only.label}${only.route ? ' · ' + only.route : ''} — ${far ? `opens at start (${diffAlign ? 'different map' : 'not near this spot'})` : 'click to open at this spot'}`;
+          if (!isOnlyCur) {
+            cell.addEventListener('pointerenter', () => schedulePreload(only));
+            cell.addEventListener('focus', () => schedulePreload(only));
+            cell.addEventListener('pointerleave', cancelPreload);
+          }
           cell.onclick = () => { if (isOnlyCur) toggleDatePop(false); else goRun(only); };
         }
       } else {
@@ -221,6 +248,11 @@ function renderDatePop() {
       if (r.issues && r.issues.open) tags.append(mk('span', 'chip present', `${r.issues.open} open`));
       if (tags.childElementCount) row.append(tags);
       row.title = isCur ? 'Currently viewing this run' : far ? (diffAlign ? 'Different map — opens at start' : `Never within ${APPROX_SPOT} m of this spot — opens at start`) : `Open ${r.label} at this spot`;
+      if (!isCur) {
+        row.addEventListener('pointerenter', () => schedulePreload(r));
+        row.addEventListener('focus', () => schedulePreload(r));
+        row.addEventListener('pointerleave', cancelPreload);
+      }
       row.onclick = () => { if (!isCur) goRun(r); else toggleDatePop(false); };
       list.append(row);
     }
@@ -230,6 +262,9 @@ function renderDatePop() {
 }
 prevBtn.onclick = () => { const i = floorRuns.findIndex(r => r.id === R.id); if (i > 0) goRun(floorRuns[i - 1]); };
 nextRunBtn.onclick = () => { const i = floorRuns.findIndex(r => r.id === R.id); if (i >= 0 && i < floorRuns.length - 1) goRun(floorRuns[i + 1]); };
+const stepPreload = dir => () => { const i = floorRuns.findIndex(r => r.id === R.id); if (i >= 0 && floorRuns[i + dir]) schedulePreload(floorRuns[i + dir]); };
+prevBtn.addEventListener('pointerenter', stepPreload(-1)); prevBtn.addEventListener('focus', stepPreload(-1)); prevBtn.addEventListener('pointerleave', cancelPreload);
+nextRunBtn.addEventListener('pointerenter', stepPreload(1)); nextRunBtn.addEventListener('focus', stepPreload(1)); nextRunBtn.addEventListener('pointerleave', cancelPreload);
 dateBtn.onclick = ev => { ev.stopPropagation(); toggleDatePop(); dateBtn.blur(); };
 document.addEventListener('pointerdown', ev => {
   if (datePop.classList.contains('hidden')) return;
@@ -285,7 +320,10 @@ function arrive() {
     say(`${R.label} did not pass near that spot (closest ${Number.isFinite(nd) ? nd.toFixed(1) + ' m' : 'far'}) — opened at the start.`, 6000);
     return;
   }
-  V.pv.pause(); V.seekFrame(f); V.setMode('world');
+  V.pv.pause();
+  const targetT = (f + 0.5) / V.FPS;
+  if (V.st.frame !== f || Math.abs(V.pv.currentTime - targetT) > 0.08) V.seekFrame(f);
+  V.setMode('world');
   if (V.lookAz) V.lookAz(az, f); else V.st.M = V.wrap180(az);
   V.st.pitch = Math.max(-85, Math.min(85, pitch));
   V.st.fov = Math.max(30, Math.min(120, fov));

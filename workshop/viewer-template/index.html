@@ -315,11 +315,34 @@ function draw() {
 
 // ---------------- video ----------------
 const pv = $('pv'), ctrl = $('ctrl');
-pv.src = T.video; pv.muted = true;
+// Skip loading frame 0 when opening a date-jump (#at=x,y,az,pitch,fov) or shared link (#view=t,...):
+// start the media elements directly at the target timestamp so the first byte-range fetch lands on the right spot.
+let _initFrame = -1;
+{
+  const atM = /#at=([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+)/.exec(location.hash);
+  if (atM) {
+    const ax = +atM[1], ay = +atM[2];
+    let nf = -1, nd = Infinity;
+    for (let i = 0; i < N; i++) { const d = Math.hypot(fx(i) - ax, fy(i) - ay); if (d < nd) { nd = d; nf = i; } }
+    if (nf >= 0 && nd <= 3.0) {
+      _initFrame = nf;
+      st.frame = nf; st.mode = 'world';
+      st.M = wrap180(baseW(nf) - (fh(nf) + ffwd(nf) - (+atM[3])));
+      st.pitch = Math.max(-85, Math.min(85, +atM[4]));
+      st.fov = Math.max(30, Math.min(120, +atM[5]));
+      document.querySelectorAll('.seg button').forEach(b => b.classList.toggle('on', b.dataset.mode === 'world'));
+    }
+  } else {
+    const vwM = /view=([-\d.]+),/.exec(location.hash);
+    if (vwM) { const nf = clampF(Math.round(+vwM[1] * FPS)); if (nf > 0) _initFrame = nf; }
+  }
+}
+const _frag = t => t > 0.1 ? `#t=${t.toFixed(3)}` : '';
+pv.src = T.video + (_initFrame > 0 ? _frag((_initFrame + 0.5) / FPS) : ''); pv.muted = true;
 // robot cameras: front (T.controller, front_t = video_t + T.ctrlOffset) and rear (T.rear, rear_t = video_t + T.rearOffset)
 const rearV = $('rearVid'), CAMS = [];
-if (T.controller) { ctrl.src = T.controller; CAMS.push({ name: 'front', el: ctrl, off: () => T.ctrlOffset, note: $('camNote'), box: $('ctrlBox') }); }
-if (T.rear) { rearV.src = T.rear; CAMS.push({ name: 'rear', el: rearV, off: () => T.rearOffset, note: $('rearNote'), box: $('rearBox') }); }
+if (T.controller) { ctrl.src = T.controller + (_initFrame > 0 ? _frag(_initFrame / FPS + T.ctrlOffset) : ''); CAMS.push({ name: 'front', el: ctrl, off: () => T.ctrlOffset, note: $('camNote'), box: $('ctrlBox') }); }
+if (T.rear) { rearV.src = T.rear + (_initFrame > 0 ? _frag(_initFrame / FPS + T.rearOffset) : ''); CAMS.push({ name: 'rear', el: rearV, off: () => T.rearOffset, note: $('rearNote'), box: $('rearBox') }); }
 st.camShow = T.controller ? 'front' : 'rear';
 let mainCam = st.camShow;
 function showCams() {

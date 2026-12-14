@@ -2,6 +2,7 @@
 
 ## 15 Dec 2026
 
+- **Faster date switching with local caching & light hover preload:** Added `ETag` / `304 Not Modified` caching for run files, `data/track.js`, videos, and stills, shared viewer script/style URLs (`/_tpl/...`) across all runs so scripts aren't re-downloaded or re-compiled per date, immediate `#at=` target timestamp loading (skipping frame `0` on arrival), and debounced hover preloading on date buttons (1 run at a time).
 - **4× playback speed:** The speed menu under the 360 view now offers 4× next to 0.25×, 0.5×, 1× and 2×, for skimming long runs.
 - **Compare for a run that missed every stop:** a run that reached none of its route's stops now has Compare (in its Inspections row and the top bar) when the route has another run; it opens along the route instead of at a stop.
 - **Site Inspections grouped by day:** The Inspections list on the site page now shows one box per date, with each floor (Level 2, Level 3…) as a heading inside it and that floor's runs under it, newest first.
