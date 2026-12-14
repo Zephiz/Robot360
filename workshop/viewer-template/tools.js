@@ -21,7 +21,7 @@ const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const LS_BRIGHT = 'robot360.brightness';
 const LS_PATH = 'robot360.floorPath', LS_PATH_STYLE = 'robot360.floorPathStyle', LS_MAP_SIZE = 'robot360.mapSize', MP = T.map;
-let pathOn = localStorage.getItem(LS_PATH) !== '0', pathCache = { frame: -1, pts: [] }, pathScreen = [];   // path on the floor
+let pathOn = localStorage.getItem(LS_PATH) !== '0', pathCache = { frame: -1, parts: [] }, pathScreen = [];   // path on the floor
 const pathStyle = (() => {
   try {
     const s = JSON.parse(localStorage.getItem(LS_PATH_STYLE) || '{}');
@@ -566,27 +566,26 @@ function lineOfSight(x0, y0, x1, y1) {
   }
   return true;
 }
-function pathPoints() {   // per frame: smoothed points of the route near the camera, each with walked / ahead and seen / hidden
-  if (pathCache.frame === st.frame && pathCache.walls === !!(NT && NT.wallGrid)) return pathCache.pts;
-  const i0 = st.frame, cx = fx(i0), cy = fy(i0), pts = [];
+let staticPathParts = null;
+function buildStaticPath() {
+  if (staticPathParts) return staticPathParts;
+  const raw = [];
   for (let i = 0; i < N; i += 2) {
-    let x = 0, y = 0, m = 0; for (let j = Math.max(0, i - 10); j <= Math.min(N - 1, i + 10); j++) { x += fx(j); y += fy(j); m++; }
-    x /= m; y /= m; const d = Math.hypot(x - cx, y - cy);
-    pts.push(d < 0.35 || d > 15 ? null : { i, x, y, d, walked: i <= i0, seen: lineOfSight(cx, cy, x, y) });
+    let x = 0, y = 0, m = 0;
+    for (let j = Math.max(0, i - 10); j <= Math.min(N - 1, i + 10); j++) { x += fx(j); y += fy(j); m++; }
+    raw.push({ i, x: x / m, y: y / m });
   }
-  pathCache = { frame: i0, walls: !!(NT && NT.wallGrid), pts }; return pts;
-}
-function smoothRibbonRun(items, hw) {
-  // 1. Spatially decimate so stationary turning-in-place jitter at corners collapses to a single clean vertex.
-  const minStep = Math.max(0.34, hw * 2.4), resampled = [items[0]];
-  for (let k = 1; k < items.length - 1; k++) {
-    const prev = resampled[resampled.length - 1], p = items[k];
+  if (raw.length < 2) { staticPathParts = []; return staticPathParts; }
+  // 1. Spatially decimate once across the whole route so corners never wiggle as the robot moves or the camera turns.
+  const minStep = 0.45, resampled = [raw[0]];
+  for (let k = 1; k < raw.length - 1; k++) {
+    const prev = resampled[resampled.length - 1], p = raw[k];
     if (Math.hypot(p.x - prev.x, p.y - prev.y) >= minStep) resampled.push(p);
   }
-  const tail = items[items.length - 1], last = resampled[resampled.length - 1];
+  const tail = raw[raw.length - 1], last = resampled[resampled.length - 1];
   if (Math.hypot(tail.x - last.x, tail.y - last.y) >= 0.08) resampled.push(tail);
   else resampled[resampled.length - 1] = tail;
-  if (resampled.length < 2) return [];
+  if (resampled.length < 2) { staticPathParts = []; return staticPathParts; }
   // 2. Split at extreme 180-deg fold-backs so an out-and-back reversal never twists the ribbon.
   const parts = [];
   let seg = [resampled[0]];
@@ -605,14 +604,13 @@ function smoothRibbonRun(items, hw) {
     seg.push(resampled[k]);
   }
   if (seg.length >= 2) parts.push(seg);
-  // 3. Apply 3 passes of Chaikin corner-cutting so 90-deg hallway turns become smooth sweeping curves.
+  // 3. Apply 3 passes of Chaikin corner-cutting once globally and store static unit tangents/normals per vertex.
   const lerp = (a, b, t) => ({
     i: Math.round(a.i + (b.i - a.i) * t),
     x: a.x + (b.x - a.x) * t,
     y: a.y + (b.y - a.y) * t,
-    d: a.d + (b.d - a.d) * t,
   });
-  return parts.map(part => {
+  staticPathParts = parts.map(part => {
     let cur = part;
     for (let pass = 0; pass < 3 && cur.length >= 3; pass++) {
       const next = [cur[0]];
@@ -622,54 +620,68 @@ function smoothRibbonRun(items, hw) {
       next.push(cur[cur.length - 1]);
       cur = next;
     }
-    return cur;
-  });
+    const out = [];
+    for (let k = 0; k < cur.length; k++) {
+      const prev = cur[Math.max(0, k - 1)], next = cur[Math.min(cur.length - 1, k + 1)];
+      const dx = next.x - prev.x, dy = next.y - prev.y, L = Math.hypot(dx, dy);
+      if (L < 1e-4) continue;
+      const tx = dx / L, ty = dy / L;
+      out.push({ i: cur[k].i, x: cur[k].x, y: cur[k].y, tx, ty, nx: -ty, ny: tx });
+    }
+    return out;
+  }).filter(p => p.length >= 2);
+  return staticPathParts;
+}
+function pathPoints() {   // per frame: visibility + walked state over the static pre-smoothed route
+  if (pathCache.frame === st.frame && pathCache.walls === !!(NT && NT.wallGrid)) return pathCache.parts;
+  const i0 = st.frame, cx = fx(i0), cy = fy(i0);
+  const parts = buildStaticPath().map(part => part.map(p => {
+    const d = Math.hypot(p.x - cx, p.y - cy);
+    return d < 0.35 || d > 15 ? null : { p, d, walked: p.i <= i0, seen: lineOfSight(cx, cy, p.x, p.y) };
+  }));
+  pathCache = { frame: i0, walls: !!(NT && NT.wallGrid), parts };
+  return parts;
 }
 function drawFloorPath(c) {
   pathScreen = [];
   if (!pathOn || !NT || !NT.projectPoly || cloudOn()) return;
-  const pts = pathPoints(), z = CAM.floorZ + 0.015;
+  const parts = pathPoints(), z = CAM.floorZ + 0.015;
   const a = pathStyle.opacity, hw = 0.14 * pathStyle.width;
-  // Split into contiguous visible runs (same walked state, no long behind-camera jump)
-  const runs = [];
-  let cur = null, behind = 0;
-  for (let k = 0; k < pts.length; k++) {
-    const p = pts[k];
-    if (!p || !p.seen) { cur = null; behind = 0; continue; }
-    const sc = NT.project([p.x, p.y, z]);
-    if (!sc) {
-      behind++;
-      if (behind > 2) { cur = null; continue; }
-    } else behind = 0;
-    if (!cur || cur.walked !== p.walked) {
-      cur = { walked: p.walked, items: [] };
-      runs.push(cur);
-    }
-    cur.items.push(p);
-  }
   c.save();
   c.lineJoin = 'round';
-  for (const run of runs) {
-    if (run.items.length < 2) continue;
-    for (const smooth of smoothRibbonRun(run.items, hw)) {
-      if (smooth.length < 2) continue;
+  for (const part of parts) {
+    // Split this static smoothed polyline into contiguous visible spans (same walked state, not behind camera)
+    const runs = [];
+    let cur = null, behind = 0;
+    for (let k = 0; k < part.length; k++) {
+      const item = part[k];
+      if (!item || !item.seen) { cur = null; behind = 0; continue; }
+      const sc = NT.project([item.p.x, item.p.y, z]);
+      if (!sc) {
+        behind++;
+        if (behind > 2) { cur = null; continue; }
+      } else behind = 0;
+      if (!cur || cur.walked !== item.walked) {
+        cur = { walked: item.walked, items: [] };
+        runs.push(cur);
+      }
+      cur.items.push(item);
+    }
+    for (const run of runs) {
+      if (run.items.length < 2) continue;
       const left3 = [], right3 = [];
-      for (let k = 0; k < smooth.length; k++) {
-        const p = smooth[k];
-        const prev = smooth[Math.max(0, k - 1)], next = smooth[Math.min(smooth.length - 1, k + 1)];
-        const dx = next.x - prev.x, dy = next.y - prev.y, L = Math.hypot(dx, dy);
-        if (L < 1e-4) continue;
-        const tx = dx / L, ty = dy / L, nx = -ty, ny = tx;
-        const Lp = [p.x + nx * hw, p.y + ny * hw, z], Rp = [p.x - nx * hw, p.y - ny * hw, z];
+      for (let k = 0; k < run.items.length; k++) {
+        const { p, d } = run.items[k];
+        const Lp = [p.x + p.nx * hw, p.y + p.ny * hw, z], Rp = [p.x - p.nx * hw, p.y - p.ny * hw, z];
         // Guard against inner-edge fold-back on very tight turns at maximum width
         const pL = left3[left3.length - 1], pR = right3[right3.length - 1];
-        if (!pL || (Lp[0] - pL[0]) * tx + (Lp[1] - pL[1]) * ty >= -0.01) left3.push(Lp);
-        if (!pR || (Rp[0] - pR[0]) * tx + (Rp[1] - pR[1]) * ty >= -0.01) right3.push(Rp);
+        if (!pL || (Lp[0] - pL[0]) * p.tx + (Lp[1] - pL[1]) * p.ty >= -0.01) left3.push(Lp);
+        if (!pR || (Rp[0] - pR[0]) * p.tx + (Rp[1] - pR[1]) * p.ty >= -0.01) right3.push(Rp);
         const sC = NT.project([p.x, p.y, z]);
         if (sC) {
           const sL = NT.project(Lp), sR = NT.project(Rp);
-          const w = sL && sR ? Math.hypot(sR[0] - sL[0], sR[1] - sL[1]) : Math.max(20, 48 / Math.max(0.8, p.d));
-          pathScreen.push({ i: p.i, x: p.x, y: p.y, sx: sC[0], sy: sC[1], w, d: p.d });
+          const w = sL && sR ? Math.hypot(sR[0] - sL[0], sR[1] - sL[1]) : Math.max(20, 48 / Math.max(0.8, d));
+          pathScreen.push({ i: p.i, x: p.x, y: p.y, sx: sC[0], sy: sC[1], w, d });
         }
       }
       if (left3.length < 2 || right3.length < 2) continue;
