@@ -1070,7 +1070,8 @@ hooks.afterMap = ctx => {
   }
 };
 function pinAt(ev) {
-  const r = mapCv.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
+  const r = mapCv.getBoundingClientRect();
+  const [x, y] = V.screenToMapPx ? V.screenToMapPx(ev.clientX - r.left, ev.clientY - r.top) : [ev.clientX - r.left, ev.clientY - r.top];
   let best = null, bd = 8; for (const p of mapPins) { const d = Math.hypot(p.X - x, p.Y - y); if (d < bd) { bd = d; best = p; } }
   return best;
 }

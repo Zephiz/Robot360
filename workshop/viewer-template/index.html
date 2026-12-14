@@ -21,7 +21,7 @@
   #hud .row { color: var(--dim); white-space: nowrap; }
   #hud .row b { color: var(--fg); font-weight: 500; font-variant-numeric: tabular-nums; }
   #mapPanel { top: 12px; right: 12px; overflow: hidden; }
-  #mapPanel .hdr { align-items: center; }
+  #mapPanel .hdr { align-items: center; padding: 6px 8px; gap: 6px; }
   #map { display: block; cursor: crosshair; }
   #map { touch-action: none; }
   #mapTip { position: fixed; z-index: 8; pointer-events: none; background: #000d; padding: 3px 7px; border-radius: 6px; font-size: 12px; display: none; white-space: nowrap; }
@@ -102,7 +102,7 @@
 
 <div id="mapPanel" class="panel">
   <div class="hdr"><span class="mapTitle"><span class="hint" id="mapHint"></span></span>
-    <span class="mapBtns" id="mapBtns"><button id="mapIn" title="Zoom in (or the mouse wheel, or pinch)">＋</button><button id="mapOut" title="Zoom out">−</button><button id="mapReset" title="Whole route">⟲</button><button id="mapBig" title="Enlarge the plan">⤢</button></span></div>
+    <span class="mapBtns" id="mapBtns"><button id="mapRot" title="Rotate floor plan 90° clockwise">↻</button><button id="mapReset" title="Reset floor plan view">⟲</button><button id="mapBig" title="Enlarge the plan">⤢</button></span></div>
   <canvas id="map"></canvas>
   <div id="mapResize" role="separator" aria-label="Resize floor plan" title="Drag to resize the floor plan (double-click to reset)"></div>
 </div>
@@ -166,7 +166,7 @@
     <tr><td>F / B</td><td>follow the robot / lock view to the building</td></tr>
     <tr><td>R</td><td>look straight ahead of the robot</td></tr>
     <tr><td>Tab</td><td>fold the control bar to the timeline (or ▾); hover the timeline to preview a moment</td></tr>
-    <tr><td>M / C</td><td>show / hide floor plan, front camera (also in the Display menu)</td></tr>
+    <tr><td>M / C</td><td>show / hide floor plan, robot's camera (also in the Display menu)</td></tr>
     <tr><td>N</td><td>new note: click around the object, double-click or Enter to finish (one click + Enter = pin); Ctrl+Enter saves the card</td></tr>
     <tr><td>Note card</td><td>drag its header to move it; ✥ Edit points, then drag the white points on the view (Done saves, Cancel puts them back, Esc stops)</td></tr>
     <tr><td>L</td><td>show / hide the notes list (click a note's time to jump to it)</td></tr>
@@ -200,9 +200,8 @@ const wrap180 = a => ((a % 360) + 540) % 360 - 180;
 $('title').textContent = T.title; document.title = T.title + ' - 360 viewer';
 
 // ---------------- state ----------------
-const LS_STEADY = 'robot360.steadyView';
 const st = { frame: 0, mode: 'follow', rel: 0, M: 0, pitch: -5, fov: 90, dirty: true, still: null, stillWanted: -1, mapOn: true, camOn: true,
-  steady: (() => { try { return localStorage.getItem(LS_STEADY) !== '0'; } catch { return true; } })() };
+  steady: true };
 // Steady view (on by default; Display menu). Turning the view with the robot's nose every frame shook it with
 // every step (indoor run: 0.59 deg sideways at the walking rhythm, 2.3 deg rms on turns), and the track's camera
 // direction (heading + robot-forward) wobbles about 0.7 deg per step where the picture itself moves 0.18 deg. Steady view
@@ -477,12 +476,12 @@ const gx = x => (x - MP.origin[0]) / MP.res, gy = y => MP.h - (y - MP.origin[1])
         if (v <= 100) { wx[px]++; wy[py]++; wTotal++; }
       }
     }
-    // Fit the full mapped floor (trimming 0.5% stray lidar window rays when walls exist), unioned with this run's route
+    // Fit the mapped building core (trimming 4% outer wall outliers / stray lidar window rays when walls exist), unioned with this run's route
     const trimSpan = (hist, total) => {
       let s = 0, lo = 0, hi = hist.length - 1;
-      for (let i = 0; i < hist.length; i++) { s += hist[i]; if (s >= total * 0.005) { lo = i; break; } }
+      for (let i = 0; i < hist.length; i++) { s += hist[i]; if (s >= total * 0.04) { lo = i; break; } }
       s = 0;
-      for (let i = hist.length - 1; i >= 0; i--) { s += hist[i]; if (s >= total * 0.005) { hi = i; break; } }
+      for (let i = hist.length - 1; i >= 0; i--) { s += hist[i]; if (s >= total * 0.04) { hi = i; break; } }
       return [lo, hi];
     };
     if (wTotal >= 40) {
@@ -490,7 +489,7 @@ const gx = x => (x - MP.origin[0]) / MP.res, gy = y => MP.h - (y - MP.origin[1])
       mx0 = x0; mx1 = x1; my0 = y0; my1 = y1;
     }
     if (mx1 >= mx0 && my1 >= my0) {
-      const mPad = Math.max(4, Math.round(1.5 / MP.res));
+      const mPad = Math.max(4, Math.round(2 / MP.res));
       crop = {
         x0: Math.max(0, Math.min(mx0, gx(bx0)) - mPad),
         x1: Math.min(MP.w, Math.max(mx1 + 1, gx(bx1)) + mPad),
@@ -498,17 +497,18 @@ const gx = x => (x - MP.origin[0]) / MP.res, gy = y => MP.h - (y - MP.origin[1])
         y1: Math.min(MP.h, Math.max(my1 + 1, gy(by0)) + mPad),
       };
     }
-    x.putImageData(d, 0, 0); mapImg = c; sizeMap(); drawMap();
+    x.putImageData(d, 0, 0); mapImg = c; restoreMapView(); sizeMap(); applyPendingMapCenter(); drawMap(); updateMapBtns();
   };
 }
-// zoom and pan: mv.z (1 = whole route) and an offset in CSS px; "big" enlarges the panel; "custom" is user-dragged size
-const mv = { z: 1, ox: 0, oy: 0, big: false, follow: true, custom: null };   // follow: keep the robot in view while zoomed in (off after a pan by hand)
-let mapW = 260, mapH = 260, viewX0 = 0, viewY0 = 0;
+// zoom, pan and rotation: mv.z (1 = default building view), mv.rot (0/90/180/270 deg CW), "big" enlarges, "custom" is user-dragged size
+const LS_MAP_VIEW = 'robot360.mapView:' + [MP.w, MP.h, MP.res, MP.origin[0], MP.origin[1]].join(',');
+const mv = { z: 1, ox: 0, oy: 0, rot: 0, big: false, follow: true, custom: null };   // follow: keep the robot in view while zoomed in (off after a pan by hand)
+let mapW = 260, mapH = 260, viewX0 = 0, viewY0 = 0, pendingMapCenter = null, saveMapT = 0;
 function mapMinW() {
   if (document.body.classList.contains('phone')) return 0;
   const hdr = $('mapPanel').querySelector('.hdr'); if (!hdr) return 0;
   const titleEl = hdr.querySelector('.mapTitle'), btnsEl = hdr.querySelector('.mapBtns');
-  return Math.ceil((titleEl ? titleEl.scrollWidth : 0) + (btnsEl ? btnsEl.scrollWidth : 0) + 32);
+  return Math.ceil((titleEl ? titleEl.scrollWidth : 0) + (btnsEl ? btnsEl.scrollWidth : 0) + 28);
 }
 function mapBox() {   // room for the plan: normal (top right), dragged custom size, or enlarged
   const small = innerWidth < 900, W = innerWidth, H = innerHeight;
@@ -522,16 +522,18 @@ function mapBox() {   // room for the plan: normal (top right), dragged custom s
 }
 function sizeMap() {
   const cw = crop.x1 - crop.x0, ch = crop.y1 - crop.y0, box = mapBox(), minW = mapMinW();
+  const rot90 = ((mv.rot || 0) % 180) !== 0;
+  const ew = rot90 ? ch : cw, eh = rot90 ? cw : ch;
   const targetW = Math.max(box.w, minW);
-  mScale = Math.min(targetW / cw, box.h / ch);
+  mScale = Math.min(targetW / ew, box.h / eh);
   if (mv.custom && !mv.big && !document.body.classList.contains('phone')) {
     mapW = Math.round(targetW);
     mapH = Math.round(box.h);
   } else {
-    mapW = Math.round(Math.max(cw * mScale, minW));
-    mapH = Math.round(ch * mScale);
+    mapW = Math.round(Math.max(ew * mScale, minW));
+    mapH = Math.round(eh * mScale);
   }
-  // Centre the route crop inside (mapW x mapH) with uniform scale mScale so the map never stretches and never leaves a blank strip
+  // Centre the map crop inside (mapW x mapH) with uniform scale mScale so the map never stretches and never leaves a blank strip
   viewX0 = crop.x0 - (mapW / mScale - cw) / 2;
   viewY0 = crop.y0 - (mapH / mScale - ch) / 2;
   const dpr = window.devicePixelRatio || 1;
@@ -541,28 +543,99 @@ function sizeMap() {
   clampPan();
 }
 const msx = x => (gx(x) - viewX0) * mScale * mv.z + mv.ox, msy = y => (gy(y) - viewY0) * mScale * mv.z + mv.oy;
-const mapToWorld = (px, py) => ({ x: ((px - mv.ox) / (mScale * mv.z) + viewX0) * MP.res + MP.origin[0], y: (MP.h - ((py - mv.oy) / (mScale * mv.z) + viewY0)) * MP.res + MP.origin[1] });
+function screenToMapPx(px, py) {
+  const a = -(mv.rot || 0) * D2R;
+  if (!a) return [px, py];
+  const cx = mapW / 2, cy = mapH / 2, dx = px - cx, dy = py - cy, c = Math.cos(a), s = Math.sin(a);
+  return [cx + dx * c - dy * s, cy + dx * s + dy * c];
+}
+function mapPxToScreen(px, py) {
+  const a = (mv.rot || 0) * D2R;
+  if (!a) return [px, py];
+  const cx = mapW / 2, cy = mapH / 2, dx = px - cx, dy = py - cy, c = Math.cos(a), s = Math.sin(a);
+  return [cx + dx * c - dy * s, cy + dx * s + dy * c];
+}
+const unrotToWorld = (ux, uy) => ({ x: ((ux - mv.ox) / (mScale * mv.z) + viewX0) * MP.res + MP.origin[0], y: (MP.h - ((uy - mv.oy) / (mScale * mv.z) + viewY0)) * MP.res + MP.origin[1] });
+const mapToWorld = (px, py) => { const [ux, uy] = screenToMapPx(px, py); return unrotToWorld(ux, uy); };
 function clampPan() {   // keep at least a third of the plan in the panel
   const W = mapW, H = mapH;
   if (mv.z <= 1) { mv.z = 1; mv.ox = 0; mv.oy = 0; return; }
   mv.ox = Math.min(W * 0.66, Math.max(W * 0.34 - W * mv.z, mv.ox)); mv.oy = Math.min(H * 0.66, Math.max(H * 0.34 - H * mv.z, mv.oy));
 }
-function zoomMap(k, px, py) {   // zoom by k around a point of the panel (CSS px); default: the robot
-  if (px === undefined) { px = msx(fx(st.frame)); py = msy(fy(st.frame)); }
-  const z = Math.max(1, Math.min(16, mv.z * k)); if (z === mv.z) return;
-  mv.ox = px - (px - mv.ox) * z / mv.z; mv.oy = py - (py - mv.oy) * z / mv.z; mv.z = z; clampPan(); drawMap(); updateMapBtns();
+function saveMapView(immediate = false) {
+  const write = () => {
+    try {
+      const c = mapToWorld(mapW / 2, mapH / 2);
+      const data = { z: +mv.z.toFixed(4), cx: +c.x.toFixed(3), cy: +c.y.toFixed(3), rot: ((mv.rot || 0) % 360 + 360) % 360, follow: !!mv.follow, big: !!mv.big, custom: mv.custom ? { w: mv.custom.w, h: mv.custom.h } : null };
+      localStorage.setItem(LS_MAP_VIEW, JSON.stringify(data));
+    } catch { }
+  };
+  clearTimeout(saveMapT);
+  if (immediate) write(); else saveMapT = setTimeout(write, 150);
 }
-function resetMap() { mv.z = 1; mv.follow = true; clampPan(); drawMap(); updateMapBtns(); }
-function enlargeMap(on = !mv.big) { const r = mv.z; mv.big = on; sizeMap(); mv.z = 1; mv.ox = mv.oy = 0; if (r > 1) zoomMap(r); drawMap(); updateMapBtns(); if (hooks.resize) hooks.resize(); }
-function updateMapBtns() { const b = $('mapBig'); if (b) { b.classList.toggle('on', mv.big); b.title = mv.big ? 'Make the plan small again' : 'Enlarge the plan'; } const r = $('mapReset'); if (r) r.disabled = mv.z <= 1; }
+function restoreMapView() {
+  try {
+    const s = JSON.parse(localStorage.getItem(LS_MAP_VIEW) || 'null');
+    if (s && typeof s === 'object') {
+      if (Number.isFinite(s.rot)) mv.rot = ((Math.round(s.rot / 90) * 90) % 360 + 360) % 360;
+      if (typeof s.big === 'boolean') mv.big = s.big;
+      if (s.custom && Number.isFinite(s.custom.w) && Number.isFinite(s.custom.h)) mv.custom = { w: s.custom.w, h: s.custom.h };
+      if (Number.isFinite(s.z) && s.z >= 1 && s.z <= 16) mv.z = s.z;
+      if (typeof s.follow === 'boolean') mv.follow = s.follow;
+      if (mv.z > 1 && Number.isFinite(s.cx) && Number.isFinite(s.cy)) pendingMapCenter = { cx: s.cx, cy: s.cy };
+      return;
+    }
+    const leg = JSON.parse(localStorage.getItem('robot360.mapSize') || 'null');
+    if (leg && Number.isFinite(leg.w) && Number.isFinite(leg.h)) mv.custom = { w: leg.w, h: leg.h };
+  } catch { }
+}
+function applyPendingMapCenter() {
+  if (!pendingMapCenter) return;
+  const { cx, cy } = pendingMapCenter; pendingMapCenter = null;
+  if (mv.z > 1) {
+    mv.ox = mapW / 2 - (gx(cx) - viewX0) * mScale * mv.z;
+    mv.oy = mapH / 2 - (gy(cy) - viewY0) * mScale * mv.z;
+    clampPan();
+  }
+}
+function zoomMap(k, px, py) {   // zoom by k around a screen point of the panel (CSS px); default: the robot
+  let ux, uy;
+  if (px === undefined) { ux = msx(fx(st.frame)); uy = msy(fy(st.frame)); }
+  else [ux, uy] = screenToMapPx(px, py);
+  const z = Math.max(1, Math.min(16, mv.z * k)); if (z === mv.z) return;
+  mv.ox = ux - (ux - mv.ox) * z / mv.z; mv.oy = uy - (uy - mv.oy) * z / mv.z; mv.z = z; clampPan(); drawMap(); updateMapBtns(); saveMapView();
+}
+function rotateMap(deg = 90) {
+  const c = mv.z > 1 ? mapToWorld(mapW / 2, mapH / 2) : null;
+  mv.rot = ((mv.rot || 0) + deg % 360 + 360) % 360;
+  sizeMap();
+  if (c && mv.z > 1) {
+    mv.ox = mapW / 2 - (gx(c.x) - viewX0) * mScale * mv.z;
+    mv.oy = mapH / 2 - (gy(c.y) - viewY0) * mScale * mv.z;
+    clampPan();
+  }
+  drawMap(); updateMapBtns(); saveMapView(true);
+  if (hooks.resize) hooks.resize();
+}
+function resetMap() { mv.z = 1; mv.ox = 0; mv.oy = 0; mv.rot = 0; mv.follow = true; sizeMap(); drawMap(); updateMapBtns(); saveMapView(true); if (hooks.resize) hooks.resize(); }
+function enlargeMap(on = !mv.big) { const r = mv.z, c = r > 1 ? mapToWorld(mapW / 2, mapH / 2) : null; mv.big = on; sizeMap(); mv.z = r; mv.ox = mv.oy = 0; if (c && mv.z > 1) { mv.ox = mapW / 2 - (gx(c.x) - viewX0) * mScale * mv.z; mv.oy = mapH / 2 - (gy(c.y) - viewY0) * mScale * mv.z; clampPan(); } drawMap(); updateMapBtns(); saveMapView(true); if (hooks.resize) hooks.resize(); }
+function updateMapBtns() {
+  const b = $('mapBig'); if (b) { b.classList.toggle('on', mv.big); b.title = mv.big ? 'Make the plan small again' : 'Enlarge the plan'; }
+  const rot = $('mapRot'); if (rot) { rot.classList.toggle('on', !!(mv.rot % 360)); rot.title = mv.rot ? `Rotate floor plan 90° clockwise (currently ${mv.rot}°)` : 'Rotate floor plan 90° clockwise'; }
+  const r = $('mapReset'); if (r) r.disabled = mv.z <= 1 && !(mv.rot % 360);
+}
 // While zoomed in, follow the robot when it walks off the visible part. A pan by hand stops that (the plan
 // snapped back to the robot as soon as it was let go), until the plan is reset (⟲), zoomed all the way out, or the
 // robot is sent somewhere else (a click on the path, the timeline).
 function keepRobotInView() {
   if (mv.z <= 1) mv.follow = true;
   if (mv.z <= 1 || !mv.follow || mapPtrs.size || mapDrag) return;
-  const X = msx(fx(st.frame)), Y = msy(fy(st.frame)), W = mapCv.clientWidth, H = mapCv.clientHeight, m = 24;
-  if (X < m || Y < m || X > W - m || Y > H - m) { mv.ox += W / 2 - X; mv.oy += H / 2 - Y; clampPan(); }
+  const [sx, sy] = mapPxToScreen(msx(fx(st.frame)), msy(fy(st.frame)));
+  const W = mapCv.clientWidth, H = mapCv.clientHeight, m = 24;
+  if (sx < m || sy < m || sx > W - m || sy > H - m) {
+    const dx = W / 2 - sx, dy = H / 2 - sy, a = -(mv.rot || 0) * D2R, c = Math.cos(a), s = Math.sin(a);
+    mv.ox += dx * c - dy * s; mv.oy += dx * s + dy * c; clampPan();
+  }
 }
 let mapHover = -1;
 function drawMap() {
@@ -571,6 +644,8 @@ function drawMap() {
   mctx.save(); mctx.setTransform(1, 0, 0, 1, 0, 0); mctx.fillStyle = '#12151b'; mctx.fillRect(0, 0, W, H); mctx.restore();
   mctx.imageSmoothingEnabled = false;
   keepRobotInView();
+  mctx.save();
+  if (mv.rot) { mctx.translate(mapW / 2, mapH / 2); mctx.rotate(mv.rot * D2R); mctx.translate(-mapW / 2, -mapH / 2); }
   const S = mScale * mv.z; mctx.drawImage(mapImg, mv.ox - viewX0 * S, mv.oy - viewY0 * S, MP.w * S, MP.h * S);
   if (hooks.beforePath) hooks.beforePath(mctx);
   const cur = st.frame;
@@ -594,13 +669,14 @@ function drawMap() {
     mctx.fillStyle = 'rgba(255,255,255,.28)'; mctx.fill(); mctx.strokeStyle = 'rgba(255,255,255,.7)'; mctx.lineWidth = 1; mctx.stroke();
     mctx.beginPath(); mctx.arc(hx, hy, 5, 0, 7); mctx.fillStyle = '#fff'; mctx.fill(); mctx.strokeStyle = '#001522'; mctx.lineWidth = 1.5; mctx.stroke();
   }
-  // scale bar (2 m)
+  if (hooks.afterMap) hooks.afterMap(mctx);
+  mctx.restore();
+  // scale bar (always upright in bottom-left)
   const sm = [1, 2, 5, 10, 20].find(m => m / MP.res * mScale * mv.z >= 30) || 50, sb = sm / MP.res * mScale * mv.z, sx = 10, sy = mapH - 10;
   mctx.save(); mctx.shadowColor = 'rgba(0,0,0,.9)'; mctx.shadowBlur = 4;
   mctx.strokeStyle = '#fff'; mctx.lineWidth = 2; mctx.beginPath(); mctx.moveTo(sx, sy - 4); mctx.lineTo(sx, sy); mctx.lineTo(sx + sb, sy); mctx.lineTo(sx + sb, sy - 4); mctx.stroke();
   mctx.fillStyle = '#fff'; mctx.font = '11px Segoe UI'; mctx.fillText(sm + ' m', sx + sb + 5, sy);
   mctx.restore();
-  if (hooks.afterMap) hooks.afterMap(mctx);
 }
 function pickPath(ev) {
   const r = mapCv.getBoundingClientRect(), { x: mx, y: my } = mapToWorld(ev.clientX - r.left, ev.clientY - r.top);
@@ -663,12 +739,16 @@ mapCv.addEventListener('pointermove', ev => {
   }
   if (!mapGesture) return;
   mapGesture.moved += Math.abs(dx) + Math.abs(dy);
-  if (mapGesture.moved > 5 && mv.z > 1) { mv.follow = false; mv.ox += dx; mv.oy += dy; clampPan(); mapCv.style.cursor = 'grabbing'; showMapTip(ev, null); drawMap(); }
+  if (mapGesture.moved > 5 && mv.z > 1) {
+    const a = -(mv.rot || 0) * D2R, c = Math.cos(a), s = Math.sin(a);
+    mv.follow = false; mv.ox += dx * c - dy * s; mv.oy += dx * s + dy * c; clampPan(); mapCv.style.cursor = 'grabbing'; showMapTip(ev, null); drawMap();
+  }
 });
 const mapUp = ev => {
   if (mapDrag && ev.pointerId === mapDrag.id) { const d = mapDrag; mapDrag = null; mapCv.style.cursor = ''; d.end(ev, ev.type === 'pointerup'); return; }
   const g = mapGesture; mapPtrs.delete(ev.pointerId);
   if (!mapPtrs.size) mapGesture = null;
+  if (g && g.moved > 5 && mv.z > 1) { saveMapView(true); return; }
   if (ev.type !== 'pointerup' || !g || g.moved > 5 || mapPtrs.size) return;
   if (hooks.mapClick && hooks.mapClick(ev)) return;
   const f = pickPath(ev); if (f >= 0) { pv.pause(); mv.follow = true; seekFrame(f); if (ev.pointerType !== 'mouse') showMapTip(ev, null); }
@@ -677,7 +757,7 @@ mapCv.addEventListener('pointerup', mapUp); mapCv.addEventListener('pointercance
 mapCv.addEventListener('pointerleave', ev => { if (ev.pointerType === 'mouse' && !mapPtrs.size && !mapDrag) { mapHover = -1; showMapTip(ev, null); drawMap(); } });
 mapCv.addEventListener('wheel', ev => { ev.preventDefault(); const r = mapCv.getBoundingClientRect(); zoomMap(ev.deltaY > 0 ? 1 / 1.2 : 1.2, ev.clientX - r.left, ev.clientY - r.top); }, { passive: false });
 mapCv.addEventListener('dblclick', ev => { if (hooks.mapDblClick && hooks.mapDblClick(ev)) return; });
-$('mapIn').onclick = () => zoomMap(1.5); $('mapOut').onclick = () => zoomMap(1 / 1.5); $('mapReset').onclick = resetMap; $('mapBig').onclick = () => enlargeMap();
+$('mapRot').onclick = () => rotateMap(90); $('mapReset').onclick = resetMap; $('mapBig').onclick = () => enlargeMap();
 updateMapBtns();
 
 // ---------------- timeline ----------------
@@ -783,7 +863,6 @@ function setMode(m) {
 function setSteady(on) {   // keeps looking where it looks now
   if (on === st.steady) return;
   const lon = viewLon(); st.steady = on; aimAt(lon);
-  try { localStorage.setItem(LS_STEADY, on ? '1' : '0'); } catch { }
   st.dirty = true; updateHud();
 }
 function setView(lon, pitch, fov) {   // point the view at an equirect longitude / pitch (deg) in the current frame
@@ -866,7 +945,7 @@ function loop() {
 }
 sizeTl(); updateHud(); requestAnimationFrame(loop);
 // hooks for tests and scripted demos: page coordinates of a moment on the floor plan / timeline
-const mapXY = t => { const i = clampF(Math.round(t * FPS)), r = mapCv.getBoundingClientRect(); return { x: r.left + msx(fx(i)), y: r.top + msy(fy(i)) }; };
+const mapXY = t => { const i = clampF(Math.round(t * FPS)), r = mapCv.getBoundingClientRect(), [sx, sy] = mapPxToScreen(msx(fx(i)), msy(fy(i))); return { x: r.left + sx, y: r.top + sy }; };
 const timelineXY = t => { const r = tl.getBoundingClientRect(); return { x: r.left + tlX(t), y: r.top + tl.clientHeight / 2 + 4 }; };
 window.__viewer = { st, pv, ctrl, rearV, seekTime, setMode, setSteady, steadyTrack, setSpeed, mapXY, timelineXY, get stillAvail() { return stillAvail; }, get stillTexFrame() { return stillTexFrame; }, viewLon, viewMapHeading,
   // used by notes.js
@@ -874,7 +953,7 @@ window.__viewer = { st, pv, ctrl, rearV, seekTime, setMode, setSteady, steadyTra
   get mScale() { return mScale; }, get occRaw() { return occRaw; }, get crop() { return crop; },
   seekFrame, setView, togglePlay, updateHud, draw, drawMap, drawTimeline, toggleCam, help,
   // used by tools.js and rooms.js
-  look, setLogo, barH, foldBar, lookAz, relToRobot, mv, zoomMap, resetMap, enlargeMap, updateMapBtns, mapMinW, mapToWorld, pickPath, sizeMap, gx, gy, get mapImg() { return mapImg; }, toggleMap, lookAhead, zoom };
+  look, setLogo, barH, foldBar, lookAz, relToRobot, mv, zoomMap, rotateMap, resetMap, enlargeMap, saveMapView, updateMapBtns, mapMinW, mapToWorld, unrotToWorld, screenToMapPx, mapPxToScreen, pickPath, sizeMap, gx, gy, get mapImg() { return mapImg; }, toggleMap, lookAhead, zoom };
 </script>
 <link rel="stylesheet" href="notes.css">
 <link rel="stylesheet" href="measure.css">

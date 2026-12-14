@@ -187,7 +187,8 @@ table.iss tr.iss-det > td { padding: 4px 0 12px; border-top: 0; }
 /* ---- run controls & docked inspection tab (inside a run's 360 viewer) ---- */
 /* the floor on the plan's header (run-panel.js floorPick): a name, or a menu when the site has more floors */
 #mapPanel .rp-floor { font-weight: 600; font-size: 12.5px; color: var(--fg); white-space: nowrap; }
-#mapPanel select.rp-floor { height: 24px; padding: 0 22px 0 8px; border-radius: 7px; max-width: 150px; }
+#mapPanel select.rp-floor { height: 24px; padding: 0 4px 0 7px; border-radius: 7px; max-width: 150px; }
+#mapPanel select.rp-floor option { background: #181c24; color: var(--fg); }
 
 /* bottom-left detached Date & Run stepper pill (outside #bar) + upward calendar popover */
 .rp-datewrap { position: fixed; left: 12px; bottom: 12px; height: var(--barBoxH, 54px); padding: 4px 6px; display: inline-flex; align-items: center; gap: 0; z-index: 6; }

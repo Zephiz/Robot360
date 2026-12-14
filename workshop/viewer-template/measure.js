@@ -568,7 +568,9 @@ function grabOn(ms, S, reach, ends, line, lineOk = () => true) {
 }
 function grabPlan(ev) {
   if (!showAll && !selected) return null;
-  const r = V.mapCv.getBoundingClientRect(), S = [ev.clientX - r.left, ev.clientY - r.top], P = p => [V.msx(p[0]), V.msy(p[1])];
+  const r = V.mapCv.getBoundingClientRect();
+  const S = V.screenToMapPx ? V.screenToMapPx(ev.clientX - r.left, ev.clientY - r.top) : [ev.clientX - r.left, ev.clientY - r.top];
+  const P = p => [V.msx(p[0]), V.msy(p[1])];
   const ms = doc.items.filter(m => showAll || m.id === selected), mouse = ev.pointerType === 'mouse';
   // the line only near its middle (its middle third, or 14 px around the middle of a short one), and for a finger only
   // on the selected one: the rest of the line stays free for the path under it, panning and pinching
@@ -596,13 +598,16 @@ hooks.mapGrab = (ev, peek) => {
   if (peek) return part === 'mid' ? `${name}: drag the middle to move the whole measurement (flat, heights kept)`
     : `${name}: drag this end to move it (flat, height kept; drag it in the 360 view or the cloud to put it on another surface)`;
   const r = V.mapCv.getBoundingClientRect(), P = part === 'mid' ? midOf(m) : m[part];
+  const [sx, sy] = V.screenToMapPx ? V.screenToMapPx(ev.clientX - r.left, ev.clientY - r.top) : [ev.clientX - r.left, ev.clientY - r.top];
   drag = { m, part, view: 'plan', snap: snapOf(m), from: P, moved: false, cancelled: false,
-    dx: V.msx(P[0]) - (ev.clientX - r.left), dy: V.msy(P[1]) - (ev.clientY - r.top) };   // grab offset: nothing jumps to the pointer
+    dx: V.msx(P[0]) - sx, dy: V.msy(P[1]) - sy };   // grab offset: nothing jumps to the pointer
   selected = m.id; refreshList(); redraw();
   return {
     move(e) {
       if (!drag || drag.cancelled) return;
-      const rr = V.mapCv.getBoundingClientRect(), w = V.mapToWorld(e.clientX - rr.left + drag.dx, e.clientY - rr.top + drag.dy);
+      const rr = V.mapCv.getBoundingClientRect();
+      const [ux, uy] = V.screenToMapPx ? V.screenToMapPx(e.clientX - rr.left, e.clientY - rr.top) : [e.clientX - rr.left, e.clientY - rr.top];
+      const w = V.unrotToWorld ? V.unrotToWorld(ux + drag.dx, uy + drag.dy) : V.mapToWorld(ux + drag.dx, uy + drag.dy);
       if (!drag.moved && Math.hypot(V.msx(w.x) - V.msx(drag.from[0]), V.msy(w.y) - V.msy(drag.from[1])) < 3) return;   // a click, not a drag
       drag.moved = true;
       // placed by eye on the plan: half a plan grid cell or half a screen pixel, whichever is coarser, on top of the 3 cm cloud grid

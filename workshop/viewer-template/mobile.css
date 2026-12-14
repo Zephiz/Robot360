@@ -21,7 +21,7 @@ body.phone.ui-folded #bar { left: calc(6px + var(--safeL)); right: calc(6px + va
 body.phone #mapPanel { top: calc(6px + var(--safeT) + var(--topH, 0px)); right: calc(6px + var(--safeR)); }
 body.phone #mapPanel .hdr { padding: 3px 4px 3px 8px; }
 body.phone #mapPanel .hdr > span:first-child { font-size: 11px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
-body.phone #mapHint, body.phone.touch #mapIn, body.phone.touch #mapOut { display: none; }
+body.phone #mapHint { display: none; }
 body.phone #mapPanel:not(:has(#mapBig.on)) #mapRooms { display: none; }
 body.phone .mapBtns button { height: 28px; min-width: 30px; }
 /* zoom buttons: a pinch does it; the measure button stays */

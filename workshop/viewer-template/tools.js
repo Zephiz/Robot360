@@ -19,7 +19,7 @@ const CAM = T.camera || { floorZ: -0.58 };
 const $ = id => document.getElementById(id);
 const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const LS_BRIGHT = 'robot360.brightness', LS_COVER = 'robot360.robotCover';
+const LS_BRIGHT = 'robot360.brightness';
 const LS_PATH = 'robot360.floorPath', LS_PATH_STYLE = 'robot360.floorPathStyle', LS_MAP_SIZE = 'robot360.mapSize', MP = T.map;
 let pathOn = localStorage.getItem(LS_PATH) !== '0', pathCache = { frame: -1, pts: [] }, pathScreen = [];   // path on the floor
 const pathStyle = (() => {
@@ -71,8 +71,8 @@ const item = (menu, text, key, fn, title) => {
 };
 
 const share = menuButton('shareBtn', 'Share ▾', 'Link to this view, picture, full 360 frame, one-page PDF');
-const disp = menuButton('dispBtn', '☀', 'Display: brightness, floor path, floor plan, front camera');
-const settings = menuButton('settingsBtn', '⚙', 'Settings: steady view, robot cover, camera height');
+const disp = menuButton('dispBtn', '☀', "Display: brightness, floor path, floor plan, robot's camera");
+const settings = menuButton('settingsBtn', '⚙', 'Settings: camera height');
 menus.push(share, disp, settings);
 const fsBtn = mk('button', '', '⛶'); fsBtn.id = 'fsBtn'; fsBtn.type = 'button'; fsBtn.title = 'Full screen';
 $('mute').before(share.wrap, disp.wrap, settings.wrap, fsBtn);
@@ -286,11 +286,9 @@ function logoCanvas() {
   return c;
 
 }
-let coverOn = localStorage.getItem(LS_COVER) === '1';
 function setCover(on) {
-  coverOn = on; if (on && !V.look.logo) V.setLogo(logoCanvas());
-  V.look.cap = on ? COVER_DEG : 0; st.dirty = true; coverChk.checked = on;
-  try { localStorage.setItem(LS_COVER, on ? '1' : '0'); } catch { }
+  if (on && !V.look.logo) V.setLogo(logoCanvas());
+  V.look.cap = on ? COVER_DEG : 0; st.dirty = true;
 }
 
 // ---------------- display menu (visual controls & overlays) & settings menu (camera & viewer preferences) ----------------
@@ -320,14 +318,12 @@ const syncPathSub = () => { pOpRow.classList.toggle('dimmed', !pathOn); pWRow.cl
 syncPathSub();
 dm.append(mk('div', 'tl-sep'));
 const planChk = chkIn(dm, 'Floor plan (M)', 'Show or hide the floor plan', st.mapOn, v => { if (v !== st.mapOn) V.toggleMap(); });
-const camChk = chkIn(dm, 'Front camera (C)', 'Show or hide the robot front camera', st.camOn, v => { if (v !== st.camOn) V.toggleCam(); });
+const camChk = chkIn(dm, "Robot's camera (C)", "Show or hide the robot's camera", st.camOn, v => { if (v !== st.camOn) V.toggleCam(); });
 if (!T.controller) camChk.parentElement.classList.add('hidden');
 dm.onopen = () => { planChk.checked = st.mapOn; camChk.checked = st.camOn; };
 
-const steadyChk = chkIn(sm, 'Steady view', 'Turns the view smoothly with the robot instead of with every step. Measuring and notes are not affected.', st.steady, v => V.setSteady(v));
-const coverChk = chkIn(sm, 'Cover the robot (logo)', 'Hide the robot under the camera with the Robot360 logo', coverOn, setCover);
-sm.onopen = () => { steadyChk.checked = st.steady; coverChk.checked = coverOn; };
-applyBright(bright.b); if (coverOn) setCover(true);
+applyBright(bright.b);
+V.look.cap = 0;
 
 // ---------------- camera height (calibration, inside Settings) ----------------
 const LS_CAMH = 'robot360.cameraHeight' + (T.id ? ':' + T.id : '');
@@ -337,7 +333,7 @@ const camFit = (() => {   // the pipeline's camera height above the floor (media
   const s = Array.from(T.camZ).sort((a, b) => a - b); return +(s[s.length >> 1] / 100 - fz).toFixed(3);
 })();
 let camH = { height: camFit, storage: 'loading' };
-sm.append(mk('div', 'tl-sep'), mk('div', 'tl-lab', 'Camera height above the floor'));
+sm.append(mk('div', 'tl-lab', 'Camera height above the floor'));
 const hRow = mk('div', 'tl-row'), hIn = mk('input'), hUnit = mk('span', 'tl-val', 'm'), hReset = mk('button', 'tl-small', 'Fitted');
 hIn.type = 'number'; hIn.id = 'camHeight'; hIn.min = '0.2'; hIn.max = '3'; hIn.step = '0.01'; hIn.className = 'tl-num';
 hIn.title = 'Height of the 360 camera lens above the floor, in metres. Measuring, notes and pins on the view use it.';
@@ -646,13 +642,6 @@ function updateRing() {
 // ---------------- minimap bottom-left corner drag resize ----------------
 const mapResize = $('mapResize');
 if (mapResize && V.mv) {
-  try {
-    const saved = JSON.parse(localStorage.getItem(LS_MAP_SIZE) || 'null');
-    if (saved && Number.isFinite(saved.w) && Number.isFinite(saved.h)) {
-      V.mv.custom = { w: saved.w, h: saved.h };
-      V.sizeMap(); V.drawMap();
-    }
-  } catch { }
   let rDrag = null;
   mapResize.addEventListener('pointerdown', ev => {
     if (ev.pointerType === 'mouse' && ev.button !== 0) return;
@@ -677,6 +666,7 @@ if (mapResize && V.mv) {
     if (!rDrag || ev.pointerId !== rDrag.id) return;
     rDrag = null; mapResize.classList.remove('active');
     try { if (V.mv.custom) localStorage.setItem(LS_MAP_SIZE, JSON.stringify(V.mv.custom)); } catch { }
+    if (V.saveMapView) V.saveMapView(true);
   };
   mapResize.addEventListener('pointerup', endResize);
   mapResize.addEventListener('pointercancel', endResize);
@@ -685,6 +675,7 @@ if (mapResize && V.mv) {
     V.mv.big = false; V.mv.custom = null;
     try { localStorage.removeItem(LS_MAP_SIZE); } catch { }
     V.sizeMap(); V.drawMap();
+    if (V.saveMapView) V.saveMapView(true);
     if (V.updateMapBtns) V.updateMapBtns();
     if (hooks.resize) hooks.resize();
     toast('Floor plan size reset', 1500);
@@ -767,10 +758,10 @@ const helpT = $('helpBox').querySelector('table');
 const helpRow = (k, t) => { const tr = mk('tr'); tr.append(mk('td', '', k), mk('td', '', t)); helpT.append(tr); };
 helpRow('path click', 'click anywhere on the blue floor ribbon to jump there (double-click off-path floor to jump to the nearest point)');
 helpRow('S', 'save a picture of the view (Share menu: link to this view, full 360 frame, one-page PDF)');
-helpRow('plan', 'wheel or pinch zooms, drag pans, ⤢ enlarges, drag the bottom-left corner to resize; hover the path for a picture of that spot');
+helpRow('plan', 'wheel or pinch zooms, drag pans, ↻ rotates 90°, ⤢ enlarges, drag the bottom-left corner to resize; hover the path for a picture of that spot');
 helpRow('W', 'show / hide the robot\'s path on the floor (opacity & width in Display)');
 helpRow('Tape check', 'Measurements list: type real lengths taped on site, see how far off the viewer is, print a tape sheet');
-helpRow('Display / Full', 'brightness, robot cover, path on the floor, panels on/off, camera height (if the X5 mast was moved) / full screen');
+helpRow('Display / Settings', 'brightness, path on the floor, floor plan, robot\'s camera / camera height (if the X5 mast was moved)');
 if (touch) { helpRow('tablet', 'one finger turns, two fingers zoom, tap plays / pauses, double-tap goes there'); }
 
 window.__tools = { menuButton, menuItem: item, addMenu: m => menus.push(m), closeMenus, placeMenu, setCamHeight, get camHeight() { return camH.height; }, camFit, toast, logoCanvas, copyLink, viewHash, viewLink, applyHash, savePicture, save360, printView, printSheet, viewCanvas, planCrop, applyBright, autoBright, meanLuma, setCover, setPath, setPathStyle, get pathStyle() { return pathStyle; }, get pathOn() { return pathOn; }, pathPoints, pathHitAt, toggleFs, floorPoint, nearestFrame, goTo, hooksPreview: () => hooks.pathPreview, renderPreview, get bright() { return bright; }, get ring() { return ring; } };

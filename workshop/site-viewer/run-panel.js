@@ -422,10 +422,13 @@ const prevResize = V.hooks.resize; V.hooks.resize = () => { if (prevResize) prev
 const prevMap = V.hooks.afterMap; V.hooks.afterMap = ctx => { if (prevMap) prevMap(ctx); drawStops(ctx); scheduleFar(); };
 function drawStops(ctx) {   // the route's stops on the viewer's floor plan
   if (!S) return; const F = S.floors.find(f => f.id === R.floor), Rt = F.routes.find(x => x.id === R.route); if (!Rt) return;
+  const rot = (V.mv && V.mv.rot ? -V.mv.rot : 0) * Math.PI / 180;
   for (const s of Rt.stops) {
     const X = V.msx(s.x), Y = V.msy(s.y), hit = R.stops.some(q => q.n === s.n);
-    ctx.beginPath(); ctx.arc(X, Y, 6.5, 0, 7); ctx.fillStyle = hit ? 'rgba(79,179,255,.9)' : 'rgba(255,107,90,.9)'; ctx.fill();
-    ctx.fillStyle = '#001522'; ctx.font = 'bold 9px Segoe UI'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(s.n, X, Y + .5); ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
+    ctx.save(); ctx.translate(X, Y); if (rot) ctx.rotate(rot);
+    ctx.beginPath(); ctx.arc(0, 0, 6.5, 0, 7); ctx.fillStyle = hit ? 'rgba(79,179,255,.9)' : 'rgba(255,107,90,.9)'; ctx.fill();
+    ctx.fillStyle = '#001522'; ctx.font = 'bold 9px Segoe UI'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(s.n, 0, 0.5);
+    ctx.restore();
   }
 }
 async function start() {

@@ -2,6 +2,9 @@
 
 ## 14 Dec 2026
 
+- **Floor plan rotation, saved map view & menu cleanup:**
+  - Replaced the minimap `＋` / `−` buttons with a **Rotate (↻)** button (90° clockwise; wheel/pinch still zooms), tightened the floor plan default framing to the mapped building core (trimming stray lidar window rays), fixed extra right padding on the floor dropdown, and persisted zoom, pan, rotation and panel size per floor across reloads and half-routes.
+  - **Steady view** is now always on by default, removed the redundant **Steady view** and **Cover the robot (logo)** toggles from **Settings**, and renamed **Front camera (C)** to **Robot's camera (C)** in **Display**.
 - **360 Viewer & Floor Plan polish (#47–#50):**
   - Hovering off the floor ribbon now shows a directional arrow inside the cursor ring pointing toward the nearest jump spot on the ribbon, plus a landing marker on the ribbon where double-clicking will move you.
   - Calibrated the floor ribbon **Width** slider to a practical range (`20%` thin guide line up to `150%` bold ribbon) with a cleaner sky-blue tint.

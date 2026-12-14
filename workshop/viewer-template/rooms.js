@@ -32,7 +32,10 @@ function drawOn(ctx, X, Y, opts = {}) {
     if (!sel) ctx.setLineDash([4, 3]); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
     if (opts.labels !== false && r.name) {
       const [cx, cy] = centroid(r.pts), tx = X(cx), ty = Y(cy), w = ctx.measureText(r.name).width + 8;
-      ctx.fillStyle = 'rgba(10,12,16,.75)'; ctx.fillRect(tx - w / 2, ty - 8, w, 16); ctx.fillStyle = c; ctx.fillText(r.name, tx, ty);
+      const rot = opts.rot ? -opts.rot * Math.PI / 180 : 0;
+      ctx.save(); ctx.translate(tx, ty); if (rot) ctx.rotate(rot);
+      ctx.fillStyle = 'rgba(10,12,16,.75)'; ctx.fillRect(-w / 2, -8, w, 16); ctx.fillStyle = c; ctx.fillText(r.name, 0, 0);
+      ctx.restore();
     }
   }
   ctx.restore();
@@ -40,7 +43,7 @@ function drawOn(ctx, X, Y, opts = {}) {
 const prevBefore = hooks.beforePath;
 hooks.beforePath = ctx => {
   if (prevBefore) prevBefore(ctx);
-  drawOn(ctx, V.msx, V.msy);
+  drawOn(ctx, V.msx, V.msy, { rot: V.mv ? V.mv.rot : 0 });
   if (mode && pts.length) {   // the room being drawn
     const all = hover ? [...pts, hover] : pts;
     ctx.beginPath(); all.forEach((p, k) => k ? ctx.lineTo(V.msx(p[0]), V.msy(p[1])) : ctx.moveTo(V.msx(p[0]), V.msy(p[1])));
