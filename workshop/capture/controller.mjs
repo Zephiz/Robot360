@@ -14,19 +14,12 @@ import {
   markWorkspace,
   findWorkspaces,
 } from '../lib/paths.mjs'
+import { gitIn, pullUpdate } from '../lib/update.mjs'
 import { actions, busyNow, INFLIGHT, mappingBusy } from './operations.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const exec = promisify(execFile)
-const git = async (...args) =>
-  (
-    await exec('git', args, {
-      cwd: root,
-      windowsHide: true,
-      timeout: 90000,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
-    })
-  ).stdout.trim()
+const git = (...args) => gitIn(root, ...args)
 
 function entries(markdown) {
   const items = []
@@ -63,16 +56,8 @@ async function changes(since) {
 async function update() {
   if (!process.env.R360_LAUNCHER)
     throw new Error('Start this workspace with Robot360.cmd to enable Update & restart.')
-  if (await git('status', '--porcelain', '--untracked-files=no'))
-    throw new Error('Save your local code changes in a commit before updating.')
-  const from = await git('rev-parse', 'HEAD')
-  await git('pull', '--ff-only')
-  const to = await git('rev-parse', 'HEAD')
-  return {
-    ok: true,
-    from,
-    out: from === to ? 'Already up to date.' : 'Updated to ' + to.slice(0, 8),
-  }
+  // a plain git pull, as in the original wizard: local edits are kept unless the update would overwrite one
+  return pullUpdate(root)
 }
 
 async function pickFolder(startDir) {

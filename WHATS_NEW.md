@@ -2,6 +2,7 @@
 
 ## 14 Dec 2026
 
+- **Update & restart works like the original wizard again:** it does a plain `git pull` and keeps local edits on this computer. It only stops when the update would overwrite one of those edited files, and then names the file.
 - **Date picker one-click jump (#52):** Clicking a calendar date with a single run now opens that run immediately (no extra list below); the run list below the calendar only appears on dates with 2 or more runs.
 - **Floor jump targeting & smooth forward glide (#51):**
   - Off-path floor clicks now snap strictly perpendicularly to the nearest point on the blue ribbon (eliminating backward drift), shrink the off-path jump reach to `0.85 m`, snap cleanly into a single ring near the ribbon (no overlapping circles), and draw an unwarped arrow aimed directly at the landing spot.

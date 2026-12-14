@@ -76,7 +76,7 @@ const FIXES = [
     fix: ['Go to step 1', 'go(0)'] },
 
   { g: 'update', test: /Update failed, nothing was changed/i,
-    try: 'Usually no internet, or a file changed on this computer is also in the update. Get on a Wi-Fi with internet and press <b>Update &amp; restart</b> again. If it says a local file would be overwritten, run <code>git status</code> and <code>git pull</code> in the Robot360 folder (or check with the team before discarding local edits).' },
+    try: 'Usually no internet, or a file changed on this computer is also in the update. Get on a Wi-Fi with internet and press <b>Update &amp; restart</b> again. If it says a local file would be overwritten, that file was edited on this computer and the update changes it too: commit that edit (or check with the team before discarding it), then press <b>Update &amp; restart</b> again. Local edits to other files never block the update.' },
 
   { g: 'node', test: /needs node:sqlite|Reading the robot's path recording .* needs Node\.js/i,
     try: 'This computer has an older Node.js. Click <b>Update &amp; restart</b> at the top (Node 22.5–22.12 is supported automatically), or upgrade Node with <code>winget upgrade OpenJS.NodeJS.LTS</code> and reopen <code>Robot360.cmd</code>.' },
