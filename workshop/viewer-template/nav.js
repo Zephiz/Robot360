@@ -1,6 +1,8 @@
 // nav.js - the Robot360 bar: the same navigation on every page ("standardise it"). Top left, always in
 // this order and with these names:   ‹ Back · Wizard · Site · 360 · Compare · Report
 //  - the page you are on is highlighted; a place that does not apply here is greyed, and its tooltip says why
+//  - the first spot is ‹ Back when there is a page to go back to, else the Robot360 name in the same spot (Hafiz 14 Dec:
+//    "if there is a back to go to, it will be back button, otherwise it will be the logo/text"); pages show no name of their own
 //  - ‹ Back returns to the page you came from, at the same moment and looking the same way: every link of the bar
 //    carries ?back=<the page you leave, with its moment>&bk=<which page>; the page you arrive at keeps it for this
 //    browser tab (sessionStorage), so it is still there after a reload or a detour to a page that sends you back
@@ -53,6 +55,7 @@ function mount(host, cfg) {
   const links = Object.assign({ wizard: !LOCAL(location.hostname) || cfg.page === '360' && !location.pathname.startsWith('/run/') ? null : { href: '/wizard.html', tip: 'Capture, import and review readiness' } }, cfg.links);
   const nav = mk('div', 'r360nav ' + (cfg.theme === 'light' ? 'light' : 'dark')); nav.id = 'r360nav'; nav.setAttribute('role', 'navigation'); nav.setAttribute('aria-label', 'Robot360 pages');   // a div: pages style their own <nav>
   const back = mk('a', 'r360-back'); back.id = 'r360Back';
+  const brand = mk('span', 'r360-brand', 'Robot360'); brand.id = 'r360Brand';
   const places = mk('span', 'r360-places');
   const menuBtn = mk('button', 'r360-menu'); menuBtn.type = 'button'; menuBtn.id = 'r360Menu';
   const drop = mk('div', 'r360-drop'); drop.hidden = true; drop.id = 'r360Drop';
@@ -61,7 +64,7 @@ function mount(host, cfg) {
   // the bar and the pill travel together (r360bar), so it is in the same place on every page. feedback.js replaces
   // this slot with its button; on a page without feedback.js the empty slot is not shown
   const fbSlot = mk('span', 'r360-fbslot'); fbSlot.setAttribute('data-feedback-slot', '');
-  nav.append(back, places, wrapMenu);
+  nav.append(back, brand, places, wrapMenu);
   const box = mk('div', 'r360bar'); box.append(nav, fbSlot);
   if (cfg.prepend) host.prepend(box); else host.append(box);
 
@@ -102,7 +105,7 @@ function mount(host, cfg) {
   for (const t of ['pointerup', 'pointercancel']) addEventListener(t, () => { if (!holding) return; holding = false; if (pending) { pending = false; setTimeout(render, 0); } }, true);
   function render() {
     if (holding) { pending = true; return; }
-    back.hidden = !came;
+    back.hidden = !came; brand.hidden = !!came;
     if (came) {
       back.href = came.url; back.replaceChildren(mk('span', 'r360-arrow', '‹'), mk('span', 'r360-bt', 'Back'));
       // the page and moment it returns to are in the tooltip only (UI_SYSTEM.md: say a thing once, short labels)

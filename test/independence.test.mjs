@@ -146,7 +146,7 @@ test('no code reads the original app checkout, its temp names or its environment
       if (['node_modules', '.git', 'test'].includes(e.name)) continue
       const p = join(d, e.name)
       if (e.isDirectory()) await walk(p)
-      else if (/\.(mjs|js|cmd)$/.test(e.name)) files.push(p)
+      else if (/\.(mjs|js|cmd|py)$/.test(e.name)) files.push(p)
     }
   }
   await walk(repo)
@@ -156,6 +156,7 @@ test('no code reads the original app checkout, its temp names or its environment
     [/tmpdir\(\),\s*'robot360[-_](stills|feedback-kept|part)/, 'the original app temp folders'],
     [/['"]robot360_part['"]/, 'the original app Process temp folder'],
     [/Legacy[\\/]+Robot360_Data/i, 'the original app data folder'],
+    [/["']wizard["'],\s*["']x5\.local\.json/, 'the original app X5 Wi-Fi file location'],
     [/@echo '\\r/, 'the robot password (it belongs in Tools/Robot360/robot.local.json)'],
     [/printf\s+["']'\\n["']\s*\|\s*sudo\s+-S/, 'a hardcoded robot sudo password (it belongs in Tools/Robot360/robot.local.json)'],
     [/\b10\.21\.31\.\d+/, 'a hardcoded robot IP address (it belongs in Tools/Robot360/robot.local.json)'],

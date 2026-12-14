@@ -7,6 +7,10 @@
 .r360nav a, .r360nav button { font: inherit; color: inherit; text-decoration: none; background: none; border: 0; margin: 0; cursor: pointer; }
 .r360-back { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px 0 7px; border-radius: 7px; border: 1px solid var(--nline); color: var(--nacc) !important; }
 .r360-back[hidden] { display: none; }
+/* in Back's spot when there is nowhere to go back to: the Robot360 name, same size and divider */
+.r360-brand { display: inline-flex; align-items: center; height: 28px; padding: 0 10px 0 8px; color: var(--nacc); font-weight: 700; font-size: 14.5px; letter-spacing: -.3px; cursor: default; }
+.r360-brand[hidden] { display: none; }
+body.touch .r360-brand { height: 34px; }
 .r360-back:hover { background: var(--nhov); text-decoration: none !important; }
 .r360-back .r360-arrow { font-size: 17px; line-height: 0; margin-top: -2px; }
 .r360-back .r360-sub { color: var(--ndim); font-size: 11.5px; max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
@@ -29,6 +33,8 @@
 .r360nav.folded .r360-places { display: none; }
 .r360nav.folded .r360-menuwrap { display: inline-flex; }
 .r360nav.folded .r360-back .r360-sub { display: none; }
+.r360-brand { margin-right: 5px; position: relative; }
+.r360-brand::after { content: ''; position: absolute; right: -6px; top: 6px; bottom: 6px; width: 1px; background: var(--nline); }
 body.touch .r360-back, body.touch .r360-i, body.touch .r360-menu { height: 34px; }
 @media print { .r360nav { display: none !important; } }
 /* the bar and, right after it, the Feedback pill (feedback.js): together, in the same place on every page (UI_SYSTEM.md) */

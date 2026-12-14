@@ -2,6 +2,9 @@
 
 ## 14 Dec 2026
 
+- Every page (Wizard, Site, 360, Compare, Report) has ‹ Back in the same spot at the left of the bar when there is a page to go back to; otherwise the Robot360 name sits there.
+- Feedback over a menu or a box such as What's new looks like the plain Feedback button, with no outline or glow.
+- Bluetooth wake-up of the X5 reads the camera's name from the workspace's Tools\Robot360\x5.local.json, not the original app's folder.
 - **Collect the files** now shows live X5 Wi-Fi transfer stages (waking X5 Wi-Fi over Bluetooth, waiting for the hotspot, joining X5 Wi-Fi, listing the card, downloading and reconnecting Wi-Fi) with a spinner instead of red "missing:" rows and "0% of 0.0 GB".
 - **Stitch** and **Process** now automatically enable `--experimental-sqlite` on Node.js 22.5–22.12 (such as 22.9.0) so `owner.sqlite` locking works without upgrading Node first; Node 22 LTS (22.5+) is now the baseline across docs, launcher and CI.
 - Robot360 now auto-locates your shared workspace across Google Drive folders (mirror, stream, shortcuts and Shared drives), and **Visits & file checks → Working folder** now includes **Choose folder…** and **Find on Google Drive** buttons to pick or switch folders on any PC.
@@ -9,7 +12,7 @@
 - **Map a floor** now focuses on floor mapping only (check robot, map in SSH, collect the map, save and align) — no camera/X5 recording, stitching or 360 processing.
 - All robot addresses, camera stream URLs and SSH/sudo credentials now stay out of public Git in `<workspace>/Tools/Robot360/robot.local.json`, and Check flags any missing field.
 - Robot360 no longer depends on the original app. The robot and X5 code is part of Robot360 again. It reads the robot password, the X5 Wi-Fi file and the Insta360 SDK from the workspace's Tools folder, downloads cloudflared by itself, and keeps its temp files in its own folder. Wizard's Check says what is missing on a new PC.
-- After you close Feedback with a menu still open, Feedback stays lit and can be pressed again.
+- After you close Feedback with a menu still open, Feedback can be pressed again.
 - Feedback can be pressed while a menu or box is open, such as Share on the site page or What's new in the wizard. The menu stays open, so it shows in your picture and is still there after you send.
 - Issue pictures on the site page come from the run when the site's copy is missing. An issue with no picture now says "no picture" instead of showing an empty box.
 - Compare labels no longer say "4K export". Hover over the label to see where the picture comes from.
