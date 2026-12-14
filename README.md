@@ -1,27 +1,24 @@
 # Robot360
-Automated Site Inspection Robot
 
-Review a stitched 360° walkthrough, follow the robot’s route, compare visits and leave findings where you saw them. The application runs on your computer. The team can use a shared Drive folder for sessions and feedback. This is an exploratory release. The operator controls movement with the vendor controller and starts recording explicitly.
+Capture a site visit with a robot and a 360° camera, inspect the recording against a floor plan, compare visits and export a report. Robot360 runs on the operator’s PC. Two teammates can work from a shared Google Drive workspace.
 
-[Quick start](#open-the-inspection-workspace) · [Training example](#training-and-standalone-recordings) · [Verified behavior](PROGRESS.md) · [Roadmap](#roadmap) · [Starting prompt for a new chat](STARTING_PROMPT.md)
+**Phase 0 · Migration review** · The team has verified the mapping controls. The current review covers recording and map integrity, timing, playback and sharing across devices. [See the checks still open](PROGRESS.md#phase-0-migration-review).
+
+[Quick start](#open-the-inspection-workspace) · [Capture and mapping](#capture-and-mapping) · [Review a visit](#review-a-visit) · [What’s new](WHATS_NEW.md) · [Field guide](docs/field.md) · [Roadmap](#roadmap) · [New chat](STARTING_PROMPT.md)
+
+## Choose how to start
+
+| Goal | Open | What you need |
+| --- | --- | --- |
+| Capture, process or review team visits | **Robot360.cmd** → **Wizard** | A Windows PC and the team workspace. Live capture also needs the private device settings. |
+| Explore without team data or equipment | [Standalone training example](#training-and-standalone-recordings) | Run `node app.mjs review --open` for a local practice visit. |
+| Test a change | [Development](#development) | A Git checkout, dependencies and disposable data. |
 
 ## Open the inspection workspace
 
-Install Node.js 22 LTS (22.5+ or 24 LTS) and FFmpeg with **ffprobe** and **libx264** on PATH. Use a current Edge or Chrome with H.264 playback. On Windows, double-click **Robot360.cmd**. From a terminal inside this folder you can also run
-
-```sh
-npm start
-```
-
-Open **What's new** in Wizard for [release notes](WHATS_NEW.md), recent Git commits and the original viewer history back to 8 December 2026. **Update & restart** shows the new release notes after an update.
-
-During **Collect the files** or **Collect the map**, follow the timestamped log in Wizard or the Robot360 terminal. It lists what the session already contains, what is still needed and where the search is running. **Save notes** remains available separately.
-
-**Robot360.cmd opens Wizard** for both new and existing projects. Keep the terminal open. If you used npm, open [Wizard](http://127.0.0.1:8370/wizard.html) on the port printed in the terminal. Use **Quit** in Wizard when finished. You can also use the command below to open the browser.
-
-```sh
-node app.mjs serve --open
-```
+1. Use a Git clone for **Update & restart**. Install Node.js 22.5+ or 24 LTS and make sure `ffmpeg` and `ffprobe` are on PATH. FFmpeg needs `libx264`. Use Edge or Chrome with H.264 and WebGL 2.
+2. Double-click **Robot360.cmd**. Keep the terminal open. The launcher opens **Wizard**. For a manual launch, run `node app.mjs serve --open` from the project folder. With `npm start`, append `/wizard.html` to the local origin printed in the terminal, for example `http://127.0.0.1:8370/wizard.html`.
+3. Confirm **Shared workspace** and the expected visits before editing. Open **What’s new** for [release notes](WHATS_NEW.md) and recent commits. Finish recording, mapping and transfers before **Update & restart** or **Quit**.
 
 **Set up a team workspace** — on first start, Robot360 automatically looks for your shared workspace across Google Drive (My Drive, streamed Drive letters, shared-folder shortcuts and Shared drives). If your folder lives in a different path, click **Choose folder…** or **Find on Google Drive** under **Wizard → Visits & file checks → Working folder**, or drop the folder containing `sessions`, `sites` and `feedback` onto `Robot360.cmd` once on each computer. Robot360 refuses the original app's `Legacy/Robot360_Data` and never reads the original app's code or folders. For multiple sites, select one by name from the terminal.
 
@@ -32,7 +29,24 @@ node app.mjs serve --open
 
 This selects the shared files directly. Edits and **Feedback → Team feedback** use that folder. Wait for Drive sync between computers. One person should edit a given visit or process a session at a time. If Drive is offline, reopen Wizard and choose **Try again** after sync. If the folder moved, use **Choose folder**, then **Quit** and reopen Robot360.cmd. The previous local copy stays available with `node app.mjs serve --local --open`. See [field setup, device requirements and sharing](docs/field.md).
 
-To assign a follow-up, use the number beside the status in **Team feedback**, such as **Feedback #12**. After Drive syncs, reopen the list on both PCs. If a number has a suffix, include it too.
+To assign a follow-up, use the number and any suffix beside the status in **Team feedback**. Reopen the list after Drive syncs. Use **Notes** in the viewer for findings tied to a location in an inspection.
+
+## Capture and mapping
+
+**Continue** lists both kinds of sessions. Selecting one opens its matching tab. The **Recent sessions** list on each tab is filtered. Check the session, site and floor before you start.
+
+| Wizard tab | Workflow |
+| --- | --- |
+| **Route capture** | Select the saved route, create a session and check the robot and X5. Start recording in Wizard, run the route from the controller, then stop and confirm the recordings. Collect the files, stitch, process and open **QA report**. |
+| **Map a floor** | Choose a floor, connect and start mapping. Wait for **Building map** before moving with the controller. Stop mapping, wait for verification, collect the map and check the library save. Mapping uses no camera recording or stitching. [Mapping and recovery](docs/field.md#mapping-and-recovery) |
+
+During collection, the timestamped log in Wizard and the terminal shows what is present and what is still missing. **Save notes** is available separately.
+
+**Check the timing before relying on a location.** A playable viewer can still have failed timing checks. Read the [QA guide](docs/field.md#review-the-qa-report) before using a visit for comparison, measurements or reports.
+
+## Review a visit
+
+If Wizard says the selected session has no viewer, the top links open the other visit named in the banner. Confirm the date and floor before adding evidence.
 
 1. In **Site**, select an inspection time. The map, stop pictures and review count follow that visit. A missed stop can show a labelled image from another visit.
 2. Choose **Open 360**. Drag to look around and press Space to play. Hover over the path on the floor plan or the timeline to preview a moment without moving playback. **Display → Stops on floor plan** shows reached stops in blue and missed stops in red. Each visit opens with the numbers hidden. Jump to a reached stop in **Inspection** with either setting.
@@ -44,7 +58,7 @@ To assign a follow-up, use the number beside the status in **Team feedback**, su
 4. **Compare** opens two visits. If one missed the stop, its first frame is labeled as a preview. **Linked → Play** starts the visit that reached the stop and syncs the other by position. A warning appears when the nearest match is over 0.5 m away. A shorter clip holds its last frame. Drag either timeline to move both, unlink to play independently, or use **Reveal**.
 5. **Report** can print to PDF or download a self-contained HTML report. It includes private photographs and comments. Review it before sharing.
 6. **Wizard → Visits & file checks** includes route endpoints, frame timing and QA. **Refresh runs** on Site rebuilds the index after sync.
-7. On trusted Wi-Fi, **Site → Share** immediately shows a QR code for view-only access to the whole site. Anyone on the network with the link can browse until you choose **Stop phone sharing** or quit Robot360. Closing the dialog keeps the link active. **Outside this network** requires a separate action.
+7. On trusted Wi-Fi, choose **Site → Share** for a visit or **360 → Share → Share on Wi-Fi or outside** for the current moment and direction. Scan the QR code or choose **Copy link**. Both links allow viewing the whole site, including reports. Closing the panel or switching tabs leaves the link active. Choose **Stop phone sharing** or quit Robot360 to end it. [Outside sharing](docs/field.md#work-together) requires a separate start.
 
 ## Training and standalone recordings
 
@@ -67,9 +81,6 @@ Start with a **copy** of a completed session. Open **Import run** for the inbox 
 
 ## What to expect
 
-**Inspection workspace.** Robot360.cmd opens Wizard on the host PC. Choose **Site → Share** or **360 → Share → Share on Wi-Fi or outside**. Both show a QR code and **Copy link** for view-only Wi-Fi access to the whole site, including reports. The 360 link opens the selected moment and direction. **Outside this network** is a separate option in the same panel. See the [sharing guide](docs/field.md#work-together).
-
-**Map a floor.** In step 2, use **Connect → Start mapping**. Wait for **Building map** before walking the route with the controller. Choose **Stop mapping** and wait for a verified new map before collection. See [mapping and recovery](docs/field.md#mapping-and-recovery).
 
 **Standalone review library.** The `node app.mjs review` server accepts connections only from this PC. It has no device controls or phone sharing. It accepts upright 2:1 equirectangular H.264 MP4, 8-bit 4:2:0, constant 1–60 fps, up to 4096 pixels wide, 216,000 frames and 240 stops. Keep the full-resolution master separately. Use a trusted single-user computer. Any local program with access to the account can read the library.
 
@@ -88,7 +99,7 @@ Start with a **copy** of a completed session. Open **Import run** for the inbox 
 
 ## Roadmap
 
-**Phase 0 is active.** The team is checking the migration through its own daily workflows. Work in this phase is limited to regression fixes and small improvements. Route timing starts after the team accepts the migration, except the exact route cut (no margins), which the team asked for on 13 Dec for the landmark test.
+**Phase 0 is active.** The team is testing the migration through everyday work and addressing regressions and small improvements. The exact route cut is already implemented. Phase 1 begins after team sign-off and will verify timing against physical landmarks.
 
 Use the [migration review checklist](PROGRESS.md#phase-0-migration-review) to record what needs retesting. The [engineering practices from the T3 Code study](docs/engineering.md#engineering-practices) apply throughout the roadmap. Each phase still needs its own evidence.
 
@@ -96,7 +107,7 @@ Use the [migration review checklist](PROGRESS.md#phase-0-migration-review) to re
 | --- | --- |
 | **0. Migration review · current** | Compare familiar workflows and saved evidence on both PCs. Reproduce reported differences, make small fixes and retest before sign-off. |
 | 1. Route timing and evidence | Verify the first and last frames against landmarks. Keep camera views, notes, measurements and stop IDs aligned after a new cut. |
-| 2. Field workflow and recovery | Separate mapping from recording. Resume the right visit after a disconnect and make the active visit clear before an edit. |
+| 2. Field workflow and recovery | Test reconnecting and resuming a session in both capture modes. Make the active visit clear before an edit. |
 | 3. 4K playback and Compare | Measure floor-plan jumps, panning and linked playback. Improve the largest delay and check both pictures still show the intended moment. |
 | 4. Maps, point clouds and measurements | Keep historic findings fixed across approved map changes. Check cloud coverage, rendering cost and measurement accuracy. |
 | 5. Processing and long sessions | Profile stitching, encoding, disk and sync time. Test interrupted saves, memory growth and sustained viewing on operator hardware. |

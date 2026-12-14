@@ -1,12 +1,16 @@
 # Acceptance status
 
-The integrated Wizard supports field preparation and shared site review. Device connections read private robot and X5 config files from the workspace's `Tools` folder. Keep the original capture environment available until the bench checks pass.
+**14 December 2026 · Phase 0** | [Latest application checks](https://github.com/Zephiz/Robot360/actions/runs/49251844238) passed on Node 22 and 24 for [3c145aa](https://github.com/Zephiz/Robot360/commit/3c145aa4298418600adb7f4b91957795c60dad8c). The team verified the Wizard mapping controls. Migration sign-off still requires both operators to review their everyday workflows.
 
 ## Phase 0 migration review
 
 **Team review pending.** Use familiar visits and compare with the original workflow. Keep the original installation and archive unchanged. Use disposable copies for edits and recovery tests.
 
+- [x] Verify **Connect**, **Start mapping** and **Stop mapping** on the robot.
+- [ ] Check **Save the map** separately. Reconcile any library conflicts against the file manifest before relying on the saved map.
+- [ ] Check **QA report** before accepting route timing. Investigate any ambiguous matches on a copy and compare the start, a turn and the end against landmarks.
 - [ ] On both PCs, open Wizard, confirm the intended workspace and visits, then check shared feedback and replies after sync.
+- [ ] Verify session selection in both Wizard tabs. **Continue** currently lists both kinds of sessions. **Recent sessions** filters by tab.
 - [ ] Follow the same visit through Site, 360, Compare and Report. Check Back, selected dates, missed stops and evidence after reopening.
 - [ ] Switch between 360 and Cloud. Check the toolbar, keyboard and pointer access to measurements, note positions and report pictures.
 - [ ] Check the daily developer controls, a missing workspace and recovery. Use approved test material for any sharing checks.
@@ -26,14 +30,14 @@ The results below describe specific checks. The team records migration acceptanc
 | Phase 0 retest | Linked Compare with different start and end positions | Browser checks cover a missed opening stop, holding the first frame, joining by position, finishing without a rewind and explicit replay. Retest with familiar recordings on both PCs. |
 | Phase 0 retest | Site opens a Wi-Fi QR code in one click | The loopback browser test checks QR display, the full address passed to Copy link, link reuse, guest access and stopping across tab changes. A physical phone scan on trusted Wi-Fi is pending. |
 | Team verified | Wizard mapping controls | The team confirmed the mapping controls on 14 December. Offline tests additionally cover a lost connection, failed Stop and rejection of old or incomplete maps. |
-| Browser check | Combined 360 sharing | Check automatic Wi-Fi QR display, the exact view link across tab changes, stopping and returning to exports. Outside delivery requires an approved live test. |
+| Browser checked | Combined 360 sharing | The browser test verified automatic QR display, the same view link across tab changes, stopping and returning to exports. Check the exact moment and direction on a phone. Outside delivery requires an approved live test. |
 | Phase 0 retest | Hover on the plan and timeline | Browser tests cover the shared viewer and standalone template, an alternate thumbnail folder and missing pictures. A disposable visit also passed simulated corrupt images and a temporary video fallback failure. |
 | Phase 0 retest | Show and hide numbered stops in Display | The browser test checks the default, verifies that turning markers off restores the original map and jumps to a stop using Inspection while markers are hidden. |
 | Phase 0 retest | Save an outline with Show on view off, reload the visit, expand the clock and swap camera views | Browser checks cover the saved polygon and camera swap. On a disposable copy, switching to Cloud kept the timeline and toolbar in place. Browser emulation checks the floating Feedback button in both orientations and verifies that the icon stays centred when opened. Check physical touch devices, Update & restart and the full release history on the team PCs. |
 | Ready locally | Copy indexed inspections while preserving local records | Interrupted import, retry, source isolation, no overwrite and content verification. |
 | Ready locally | Export per-session stop pictures | Wizard creates full-sized JPEGs and a hash index for reached stops. Missing stops have a record without a photograph. |
 | Ready locally | Clip start time and frame counts | Encode and decode test with a nonzero first input frame. Historical inspections remain unchanged. |
-| Computed, field check pending | Exact route cut (Hafiz, 13 Dec: no margins) | On the 10 Dec run's navigation log and path recording the window is 16:56:39.097 (point 1 reached) to 16:58:05.754 (last point), the same under UTC, Malaysia and New York time. That run measured a 0.90 s gyro lag against the 0.19 s default, so Process now re-cuts once with the measured clocks. Not yet processed end to end: check the first and last frames against landmarks on Monday's run. |
+| Field review pending | Exact route cut | Process targets the first arrival and final stop without margins. It can repeat the cut once using measured clocks. Review clock confidence and coverage before accepting the endpoints. [Read the QA checks](docs/field.md#review-the-qa-report). |
 | Ready locally | Start today fresh keeps every last copy | Unit tests run the real robot-side script on a made-up robot folder (size and MD5, wrong content, missing file, unfinished copy). A fake device kit run deleted only card and robot files with a verified session copy and refused a session that held the only copy. Not yet run against the real robot or X5. |
 | Field check | Confirm spatial alignment and accuracy | Check the map version, route endpoints, camera offsets and a physical reference length before sign-off. |
 | Ready locally | Start without a device, visit a stop, see a change between visits | Standalone training service bay and return visit exercised in Edge |
@@ -44,7 +48,7 @@ The results below describe specific checks. The team records migration acceptanc
 | Ready locally | Refuse external browser writes and competing imports | Origin, outside-link, path, lock and simultaneous request tests |
 | Ready locally | Validate raw copy, lidar, route cut and track math | File receipts, malformed PCD, LAS readback, clock zone fixture, equivalence benchmark |
 | Partly verified | Advanced viewer, measurement, site reports and IFC | Viewer and site loaded. Synthetic edge, map and comment suites passed. Verify a known physical length and an authorized IFC on the same floor. |
-| Partly verified | Raw X5 through stitch, camera calibration, bags and QA | Individual readers and synthetic cases exercised. Process one complete authorized run including a matched untrimmed export. Review drift, start, end, dropped frames and mount height. |
+| Partly verified | Raw X5 through stitch, camera calibration, bags and QA | Processed visits and QA reports exist. Verify the paired inputs, sync confidence, coverage, drift, dropped frames and camera height before accepting the result. |
 | Field check | Freshly recorded Lynx M20 Pro and X5 session | Keep the vendor controller and existing capture workflow. Check navigation timestamps, device IDs, disconnects, recording stop acknowledgements and retrieval on the bench. |
 | Field check | Large or long runs on operator hardware | Measure a full shift, low battery, cold disk, GPU frame drops, retention and power interruption with disposable data. Keep original media. |
 | Checked in isolation | Integrated Wizard, team feedback, guest access, restart and quit | Two test servers shared a folder. Phone links used loopback, the outside transport was simulated, and update used a disposable Git remote. |

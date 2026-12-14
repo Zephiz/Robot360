@@ -8,6 +8,16 @@ Shared mode uses the selected workspace directly. Drive provides synchronization
 
 Comparison uses the map identifier and grid geometry. Unknown map identity disables cross-run matching. It checks linked route positions against a half-metre tolerance and only loads the selected tracks. Similar geometry is not proof of physical alignment. Keep field checks in the review procedure.
 
+### What counts as a successful capture
+
+- **Mapping.** The start command waits for the robot’s “Building map” message. A normal stop requires a successful command and two matching observations of the new active map’s grid and point cloud sizes and modification times. The stored list of pre-existing maps prevents collection of an older map for this attempt. A lost reply leaves an uncertain result. Recheck before retrying.
+- **Library save.** A finished map on the robot and a verified library copy are separate outcomes. `saveMap` compares relative paths, sizes and SHA-256 hashes, including hidden files. The root `map.json` manifest is excluded. Check for filesystem metadata as well as changed map data when investigating conflicts.
+- **Route timing.** A playable video can still be paired with the wrong part of the route. Check alignment confidence, coverage and endpoint offsets in the QA report before using location-dependent evidence. A linked player can hold a first or last frame while waiting for a position match. A preview cannot establish that a missed stop was visited.
+
+### Updating the release notes
+
+Wizard reads dated `##` headings and single-line bullets in [WHATS_NEW.md](../WHATS_NEW.md). Subheadings group changes on GitHub. The restart summary compares bullet text with the previous revision, so editing an old bullet can show it again. Keep the original-version archive separate.
+
 The separate standalone review library and raw processor retain their own storage formats. The following notes describe those boundaries.
 
 ## Boundaries for two maintainers
