@@ -41,8 +41,8 @@ const setVar = (n, v) => { if (root.style.getPropertyValue(n) !== v) root.style.
 function measure() {
   setVar('--railH', px(rail && kind === 'phone-p' ? rail.offsetHeight : 0));
   setVar('--planW', px(plan && !plan.classList.contains('hidden') ? plan.offsetWidth : 0));
-  // Keep the portrait badge slot even in Cloud so the map stays put.
-  setVar('--topH', px(kind === 'phone-p' ? 26 : 0));
+  // Do not reserve a separate top row for the 4K badge: date pill (top-left) and floor plan (top-right) sit at the very top.
+  setVar('--topH', '0px');
   // the play bar moved (portrait: above the rail): tell everything that sits on it
   const h = Math.round(innerHeight - bar.getBoundingClientRect().top + 10);
   if (root.style.getPropertyValue('--barH') !== h + 'px') { setVar('--barH', h + 'px'); if (V.hooks.resize) V.hooks.resize(); }

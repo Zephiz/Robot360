@@ -18,7 +18,7 @@ body.phone #barFold { width: 28px; }
 body.phone #timeline { min-width: 60px; }
 body.phone.ui-folded #bar { left: calc(6px + var(--safeL)); right: calc(6px + var(--safeR)); }
 /* floor plan: top right, only its enlarge / whole-route buttons (pinch zooms); Rooms when enlarged */
-body.phone #mapPanel { top: calc(6px + var(--safeT) + var(--topH, 0px)); right: calc(6px + var(--safeR)); }
+body.phone #mapPanel { top: calc(6px + var(--safeT)); right: calc(6px + var(--safeR)); }
 body.phone #mapPanel .hdr { padding: 4px 5px 4px 6px; gap: 4px; }
 body.phone #mapPanel .hdr > span:first-child { font-size: 11px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
 body.phone #mapPanel select.rp-floor { height: 26px; font-size: 11.5px; padding: 0 3px 0 6px; max-width: 96px; }
@@ -47,17 +47,17 @@ body.ly:is(.phone, .touch) #fbBtn .fb-btnbadge { position: absolute; right: 0; t
 body.ly:is(.phone, .touch) #fbBtn.fb-draft::after { position: absolute; left: 5px; top: 4px; }
 body.ly:is(.phone, .touch):has(#fbBtn) .ly-strip { bottom: calc(var(--barH, 60px) + 50px); }
 body.ly.phone-p:has(#fbBtn) :is(#msPanel, #notesPanel, #hud.ly-info-pop) { bottom: calc(var(--barH, 60px) + 50px) !important; }
-body.phone #badge { top: calc(6px + var(--safeT) + var(--topH, 0px)); font-size: 11px; padding: 2px 8px; }
+body.phone #badge { top: calc(8px + var(--safeT)); font-size: 11px; padding: 2px 7px; z-index: 2; }
 body.ly.phone #hud.ly-info-pop { left: calc(8px + var(--safeL)); right: calc(8px + var(--safeR)); min-width: 0; max-width: none; }
 body.ly.phone #hud.ly-info-pop .row { white-space: normal; }
-body.phone .rp-datewrap { left: calc(6px + var(--safeL)); top: calc(6px + var(--safeT) + var(--topH, 0px)); bottom: auto; height: auto; padding: 3px; z-index: 4; }
+body.phone .rp-datewrap { left: calc(6px + var(--safeL)); top: calc(6px + var(--safeT)); bottom: auto; height: auto; padding: 3px; z-index: 4; }
 body.phone-l .rp-datewrap { left: calc(var(--railW) + 12px + var(--safeL)); top: calc(6px + var(--safeT)); }
 body.phone .rp-datewrap > .rp-step, body.phone .rp-droute { display: none; }
 body.phone .rp-datebtn { height: 28px; border-radius: 8px !important; border-left: 1px solid var(--line) !important; border-right: 1px solid var(--line) !important; padding: 0 8px; font-size: 11px; max-width: 132px; }
-body.phone #rpDatePop { top: calc(44px + var(--safeT) + var(--topH, 0px)); bottom: auto; left: calc(8px + var(--safeL)) !important; right: calc(8px + var(--safeR)) !important; width: auto; max-height: calc(100dvh - var(--barH, 60px) - var(--topH, 0px) - 56px); z-index: 12; }
+body.phone #rpDatePop { top: calc(44px + var(--safeT)); bottom: auto; left: calc(8px + var(--safeL)) !important; right: calc(8px + var(--safeR)) !important; width: auto; max-height: calc(100dvh - var(--barH, 60px) - 56px); z-index: 12; }
 /* menus from the rail (Share, Display): fixed sheets that never run off the screen */
 body.ly.phone .ly-rail .tl-menu { position: fixed; max-height: calc(100dvh - var(--barH, 60px) - 16px); overflow-y: auto; min-width: 0; }
-body.phone .tl-disp, body.phone .tl-settings { min-width: 0; }
+body.phone .tl-disp { min-width: 0; }
 /* lists and cards */
 body.phone #noteCard { max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); overflow-y: auto; }
 body.phone #noteBanner, body.phone #cloudBar { left: calc(8px + var(--safeL)); right: calc(8px + var(--safeR)); transform: none; min-width: 0; max-width: none; }
@@ -89,7 +89,6 @@ body.ly.phone-p .ly-rail .tl-menu { left: 8px !important; right: 8px !important;
 body.ly.phone-p.ui-folded .ly-rail { display: none !important; }
 body.phone-p.ui-folded #bar { bottom: calc(6px + var(--safeB)); }
 body.phone-p #mute { display: none; }
-body.phone-p #badge { top: calc(3px + var(--safeT)); }
 body.phone-p #camPanel.dual #camTitle { display: none; }
 body.phone-p .camHdrBtns { width: 100%; justify-content: flex-end; }
 body.phone-p #camBtns { margin-right: auto; }

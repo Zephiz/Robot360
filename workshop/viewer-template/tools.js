@@ -71,11 +71,11 @@ const item = (menu, text, key, fn, title) => {
 };
 
 const share = menuButton('shareBtn', 'Share ▾', 'Link to this view, picture, full 360 frame, one-page PDF');
-const disp = menuButton('dispBtn', '☀', "Display: brightness, floor path, floor plan, robot's camera");
-const settings = menuButton('settingsBtn', '⚙', 'Settings: camera height');
-menus.push(share, disp, settings);
+const disp = menuButton('dispBtn', '☀', "Display: brightness, floor path, floor plan, robot's camera, camera height");
+menus.push(share, disp);
+const updateBtn = mk('button', 'ly-hidden', '↻'); updateBtn.id = 'updateBtn'; updateBtn.type = 'button'; updateBtn.title = 'Update & restart: get the latest code (git pull) and restart Robot360';
 const fsBtn = mk('button', '', '⛶'); fsBtn.id = 'fsBtn'; fsBtn.type = 'button'; fsBtn.title = 'Full screen';
-$('mute').before(share.wrap, disp.wrap, settings.wrap, fsBtn);
+$('mute').before(share.wrap, disp.wrap, updateBtn, fsBtn);
 if ($('cloudBtn')) $('ahead').after($('cloudBtn'));   // the point cloud is a way of viewing: it sits with the view buttons
 
 const networkItem = item(share.menu, 'Share on Wi-Fi or outside', '', sharing, 'Start phone sharing and show the QR code for this view. Outside sharing is optional.');
@@ -291,9 +291,8 @@ function setCover(on) {
   V.look.cap = on ? COVER_DEG : 0; st.dirty = true;
 }
 
-// ---------------- display menu (visual controls & overlays) & settings menu (camera & viewer preferences) ----------------
+// ---------------- display menu (visual controls, overlays & camera height) ----------------
 const dm = disp.menu; dm.classList.add('tl-disp');
-const sm = settings.menu; sm.classList.add('tl-settings');
 dm.append(mk('div', 'tl-lab', 'Brightness'));
 const bRow = mk('div', 'tl-row'), bSlider = mk('input'), bVal = mk('span', 'tl-val');
 bSlider.type = 'range'; bSlider.min = 50; bSlider.max = 300; bSlider.step = 5; bSlider.title = 'Brighter for dark sites';
@@ -325,7 +324,7 @@ dm.onopen = () => { planChk.checked = st.mapOn; camChk.checked = st.camOn; };
 applyBright(bright.b);
 V.look.cap = 0;
 
-// ---------------- camera height (calibration, inside Settings) ----------------
+// ---------------- camera height (calibration, inside Display) ----------------
 const LS_CAMH = 'robot360.cameraHeight' + (T.id ? ':' + T.id : '');
 const camFit = (() => {   // the pipeline's camera height above the floor (median for a run with a height per frame)
   const fz = Number.isFinite(CAM.floorZ) ? CAM.floorZ : -0.58, cz = Number.isFinite(CAM.cz) ? CAM.cz : 0.615;
@@ -333,7 +332,7 @@ const camFit = (() => {   // the pipeline's camera height above the floor (media
   const s = Array.from(T.camZ).sort((a, b) => a - b); return +(s[s.length >> 1] / 100 - fz).toFixed(3);
 })();
 let camH = { height: camFit, storage: 'loading' };
-sm.append(mk('div', 'tl-lab', 'Camera height above the floor'));
+dm.append(mk('div', 'tl-sep'), mk('div', 'tl-lab', 'Camera height above the floor'));
 const hRow = mk('div', 'tl-row'), hIn = mk('input'), hUnit = mk('span', 'tl-val', 'm'), hReset = mk('button', 'tl-small', 'Fitted');
 hIn.type = 'number'; hIn.id = 'camHeight'; hIn.min = '0.2'; hIn.max = '3'; hIn.step = '0.01'; hIn.className = 'tl-num';
 hIn.title = 'Height of the 360 camera lens above the floor, in metres. Measuring, notes and pins on the view use it.';
@@ -341,7 +340,7 @@ hUnit.style.minWidth = '0'; hUnit.style.textAlign = 'left';
 hReset.type = 'button'; hReset.title = `Back to the height fitted to the lidar map when the run was processed (${camFit.toFixed(2)} m)`;
 const hInfo = mk('div', 'tl-lab tl-camh');
 const hGap = mk('span'); hGap.style.flex = '1';
-hRow.append(hIn, hUnit, hGap, hReset); sm.append(hRow, hInfo);
+hRow.append(hIn, hUnit, hGap, hReset); dm.append(hRow, hInfo);
 function setCamHeight(h, save = true) {
   h = Math.round(clamp(+h, 0.2, 3) * 100) / 100; if (!Number.isFinite(h)) h = camFit;
   const dz = Math.abs(h - camFit) < 0.005 ? 0 : +(h - camFit).toFixed(3);
@@ -374,6 +373,38 @@ setCamHeight(camFit, false);
   } catch { camH.storage = 'browser'; const v = parseFloat(localStorage.getItem(LS_CAMH) || ''); if (Number.isFinite(v)) saved = v; }
   if (saved !== null) setCamHeight(saved, false);
 })();
+
+// ---------------- update & restart (host site-viewer only; hidden on guest links and standalone viewers) ----------------
+if (/^\/run\//.test(location.pathname)) {
+  fetch('/api/capture/status', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Robot360-Action': 'capture' }, body: '{}' })
+    .then(r => { if (r.ok) updateBtn.classList.remove('ly-hidden'); }).catch(() => { });
+}
+updateBtn.onclick = async () => {
+  if (updateBtn.dataset.busy) return;
+  if (!confirm('Get the latest code (git pull) and restart Robot360? It takes about 5 s. Recordings on the robot and the X5 are not touched.')) return;
+  updateBtn.dataset.busy = '1'; updateBtn.classList.add('busy');
+  const lab = updateBtn.querySelector('.ly-lab'), prevLab = lab ? lab.textContent : '';
+  if (lab) lab.textContent = 'Updating';
+  const undo = () => { delete updateBtn.dataset.busy; updateBtn.classList.remove('busy'); if (lab) lab.textContent = prevLab; };
+  toast('Updating Robot360…', 8000);
+  try { history.replaceState(null, '', '#' + viewHash()); } catch { }
+  let r;
+  try {
+    r = await fetch('/api/capture/restart', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Robot360-Action': 'capture' }, body: '{}' }).then(x => x.json());
+  } catch (e) { r = { ok: false, error: 'The server is not answering: ' + e.message }; }
+  if (!r || !r.ok) { undo(); alert((r && r.error) || 'Update failed.'); return; }
+  if (lab) lab.textContent = 'Restart';
+  toast('Restarting Robot360…', 15000);
+  await new Promise(res => setTimeout(res, 1500));
+  for (let i = 0; i < 40; i++) {
+    try {
+      const s = await fetch('/api/capture/status', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Robot360-Action': 'capture' }, body: '{}' });
+      if (s.ok) { location.reload(); return; }
+    } catch { }
+    await new Promise(res => setTimeout(res, 500));
+  }
+  undo(); alert('Reopen Robot360.cmd to finish the restart.');
+};
 
 // ---------------- 9. full screen ----------------
 const fsEl = document.documentElement, fsOk = !!(fsEl.requestFullscreen || fsEl.webkitRequestFullscreen);
@@ -823,7 +854,7 @@ helpRow('S', 'save a picture of the view (Share menu: link to this view, full 36
 helpRow('plan', 'wheel or pinch zooms, drag pans, ↻ rotates 90°, ⤢ enlarges, drag the bottom-left corner to resize; hover the path for a picture of that spot');
 helpRow('W', 'show / hide the robot\'s path on the floor (opacity & width in Display)');
 helpRow('Tape check', 'Measurements list: type real lengths taped on site, see how far off the viewer is, print a tape sheet');
-helpRow('Display / Settings', 'brightness, path on the floor, floor plan, robot\'s camera / camera height (if the X5 mast was moved)');
+helpRow('Display', 'brightness, path on the floor, floor plan, robot\'s camera, camera height (if the X5 mast was moved)');
 if (touch) { helpRow('tablet', 'one finger turns, two fingers zoom, tap plays / pauses, double-tap goes there'); }
 
 window.__tools = { menuButton, menuItem: item, addMenu: m => menus.push(m), closeMenus, placeMenu, setCamHeight, get camHeight() { return camH.height; }, camFit, toast, logoCanvas, copyLink, viewHash, viewLink, applyHash, savePicture, save360, printView, printSheet, viewCanvas, planCrop, applyBright, autoBright, meanLuma, setCover, setPath, setPathStyle, get pathStyle() { return pathStyle; }, get pathOn() { return pathOn; }, pathPoints, pathHitAt, toggleFs, floorPoint, nearestFrame, goTo, hooksPreview: () => hooks.pathPreview, renderPreview, get bright() { return bright; }, get ring() { return ring; } };

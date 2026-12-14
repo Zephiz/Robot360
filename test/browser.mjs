@@ -521,11 +521,12 @@ try {
     const barBg = await page.locator('#bar').evaluate((e) => getComputedStyle(e).backgroundColor)
     assert.equal(hudBg, barBg, 'hud matches translucent --bg of other panels')
     assert.deepEqual(await bounds('#lyRail'), rail)
-    // Display menu: practical floor width (20-150%) and "Robot's camera (C)"; Settings menu: camera height only (steady view always on, no robot cover / Run info)
+    // Display menu: practical floor width (20-150%), "Robot's camera (C)", and camera height; Settings replaced by Update (& restart) on host rail
     await page.click('#dispBtn')
     assert.equal(await page.locator('#pathWidth').getAttribute('min'), '20')
     assert.equal(await page.locator('#pathWidth').getAttribute('max'), '150')
     assert.equal(await page.locator('.tl-disp').getByText("Robot's camera (C)").count(), 1, 'Display labels robot camera cleanly')
+    assert.equal(await page.locator('.tl-disp #camHeight').count(), 1, 'camera height lives back inside Display')
     await page.locator('#pathOpacity').fill('60')
     await page.locator('#pathOpacity').dispatchEvent('input')
     await page.locator('#pathWidth').fill('20')
@@ -535,18 +536,13 @@ try {
     await page.locator('#pathWidth').dispatchEvent('input')
     const pStyle = await page.evaluate(() => ({ ...window.__tools.pathStyle }))
     assert.deepEqual(pStyle, { opacity: 0.6, width: 1.5 })
-    assert.equal(await page.locator('.tl-disp #camHeight').count(), 0, 'camera height moved out of Display')
-    await page.click('#settingsBtn')
-    await visible('.tl-settings')
-    assert.equal(await page.locator('.tl-settings #camHeight').count(), 1, 'camera height lives in Settings')
-    assert.equal(await page.locator('.tl-settings').getByText('Run info').count(), 0, 'redundant Run info removed from Settings')
-    assert.equal(await page.locator('.tl-settings').getByText('Steady view').count(), 0, 'Steady view always on, toggle removed')
-    assert.equal(await page.locator('.tl-settings').getByText('Cover the robot (logo)').count(), 0, 'Robot cover toggle removed')
+    await page.click('#dispBtn')
+    assert.equal(await page.locator('#settingsBtn').count(), 0, 'Settings gear removed')
+    await visible('#updateBtn')
+    const dispBox = await bounds('#dispBtn'), updBox = await bounds('#updateBtn')
+    assert.ok(updBox.y > dispBox.y, 'Update button sits below Display on the left rail')
     assert.equal(await page.evaluate(() => window.__viewer.st.steady), true, 'Steady view is on by default')
     assert.equal(await page.evaluate(() => window.__viewer.look.cap), 0, 'Robot cover is off')
-    const dispBox = await bounds('#dispBtn'), setBox = await bounds('#settingsBtn')
-    assert.ok(setBox.y > dispBox.y, 'Settings sits below Display on the left rail')
-    await page.click('#settingsBtn')
     // #42 & #47: Floor path hover snap + off-path target arrow + single-click jump + fade canvas stays behind UI panels
     assert.equal(await page.locator('#panoFade').count(), 1)
     assert.equal(await page.locator('#panoFade').evaluate((e) => getComputedStyle(e).zIndex), 'auto', 'panoFade stays behind UI panels like #mapPanel')
@@ -706,9 +702,10 @@ try {
       // All visible buttons on mobile portrait bottom rail share the same vertical centre and height
       const mRailBoxes = await touch.locator('#lyRail .ly-btn:visible').evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return { y: r.y, h: r.height } }))
       assert.ok(mRailBoxes.length >= 4 && mRailBoxes.every((b) => Math.abs(b.y - mRailBoxes[0].y) <= 1.5 && Math.abs(b.h - mRailBoxes[0].h) <= 1.5), 'mobile bottom rail buttons align on one baseline')
-      // Mobile date pill sits top-left, clear of bottom bar and camera panel
+      // Mobile date pill sits top-most left and floor plan sits top-most right (no separate 4K top row)
       const mDate = await touch.locator('#rpDateWrap').boundingBox()
-      assert.ok(mDate && mDate.y < 120, 'mobile date pill sits top-left instead of floating over bottom camera/menus')
+      assert.ok(mDate && mDate.y <= 12 && mDate.x <= 12, 'mobile date pill sits top-most left')
+      assert.ok(mMapPanel && mMapPanel.y <= 12 && Math.abs(mMapPanel.y - mDate.y) <= 2, 'mobile floor plan aligns top-most right with date pill')
       for (const [width, height] of [
         [390, 844],
         [844, 390],
