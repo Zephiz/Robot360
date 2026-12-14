@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import {
   existsSync,
   realpathSync,
+  readdirSync,
   statSync,
   readFileSync,
   mkdirSync,
@@ -11,27 +12,6 @@ import {
 } from 'node:fs'
 export const HOME = resolve(process.env.R360_HOME || join(homedir(), '.robot360'))
 export const DATA_CONF = join(HOME, 'workspace.json')
-const useWorkspace =
-  (process.argv[2] || 'serve') === 'serve' &&
-  !process.argv.includes('--local') &&
-  !process.env.R360_PROJECT
-const config =
-  useWorkspace && existsSync(DATA_CONF) ? JSON.parse(readFileSync(DATA_CONF, 'utf8')) : null
-export const shared = !!(config?.root || process.env.R360_SHARED === '1')
-export const selectedSite = config?.site
-const machineFile = join(HOME, 'settings.json')
-if (existsSync(machineFile) && !process.env.INSTA360_MEDIASDK) {
-  const sdk = JSON.parse(readFileSync(machineFile, 'utf8')).sdk
-  if (sdk) process.env.INSTA360_MEDIASDK = sdk
-}
-if (config?.root) {
-  process.env.R360_PROJECT = config.root
-  process.env.R360_SHARED = '1'
-}
-export const DATA_ROOT = resolve(
-  process.env.R360_PROJECT ||
-    join(process.env.R360_HOME || join(homedir(), '.robot360'), 'workshop'),
-)
 // The original app (repo Veridian_Robotic) owns its data folder: Sync_Workspace\Legacy\Robot360_Data today, but it
 // is a test bed whose folder may be renamed or moved. So this app refuses, whatever the exact path:
 //   - anything inside a folder named Legacy, or a folder named Robot360_Data (the original app's folder name),
@@ -75,6 +55,131 @@ export function markWorkspace(root) {
   renameSync(tmp, file)
   return true
 }
+
+const subdirsOf = (dir) => {
+  try {
+    return readdirSync(dir, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && !e.name.startsWith('.'))
+      .map((e) => join(dir, e.name))
+  } catch {
+    return []
+  }
+}
+const isDir = (p) => {
+  try {
+    return statSync(p).isDirectory()
+  } catch {
+    return false
+  }
+}
+function isSharedWorkspace(dir) {
+  if (!isDir(join(dir, 'sessions'))) return false
+  try {
+    checkWorkspace(dir)
+  } catch {
+    return false
+  }
+  const mark = join(dir, WORKSPACE_MARK)
+  if (existsSync(mark)) {
+    try {
+      if (JSON.parse(readFileSync(mark, 'utf8'))?.app === 'robot360') return true
+    } catch {
+      return false
+    }
+  }
+  return isDir(join(dir, 'sites')) && isDir(join(dir, 'feedback'))
+}
+const sessionSig = (dir) => {
+  try {
+    const names = readdirSync(join(dir, 'sessions'))
+      .filter((x) => !x.startsWith('.') && x !== 'desktop.ini')
+      .sort()
+    return names.length ? names.join('|') : null
+  } catch {
+    return null
+  }
+}
+export function defaultDriveBases() {
+  const home = homedir()
+  const bases = [join(home, 'My Drive'), join(home, 'Google Drive')]
+  if (process.platform === 'win32') {
+    for (const letter of 'DEFGHIJKLMNOPQRSTUVWXYZ') {
+      const root = `${letter}:\\`
+      if (!existsSync(root)) continue
+      bases.push(
+        join(root, 'My Drive'),
+        ...subdirsOf(join(root, '.shortcut-targets-by-id')),
+        ...subdirsOf(join(root, 'Shared drives')),
+      )
+    }
+  }
+  return bases.filter((b) => isDir(b))
+}
+// Locate Robot360 shared workspaces across Google Drive mounts (mirror, stream, shortcuts, Shared drives).
+// Matches Sync_Workspace or any folder marked with .robot360-workspace.json (or sessions+sites+feedback),
+// refuses Legacy/Robot360_Data, and deduplicates two Drive mounts showing the same sessions (keeping home My Drive first).
+export function findWorkspaces(bases = defaultDriveBases()) {
+  const raw = []
+  for (const base of bases) {
+    if (!isDir(base)) continue
+    if (isSharedWorkspace(base)) raw.push(resolve(base))
+    const named = join(base, 'Sync_Workspace')
+    if (isSharedWorkspace(named)) raw.push(resolve(named))
+    for (const child of subdirsOf(base)) {
+      if (resolve(child) === resolve(named)) continue
+      if (isSharedWorkspace(child)) raw.push(resolve(child))
+    }
+  }
+  const seenPath = new Set()
+  const seenSessions = new Set()
+  const out = []
+  for (const dir of raw) {
+    let real = dir
+    try {
+      real = realpathSync(dir)
+    } catch {
+      real = dir
+    }
+    const key = process.platform === 'win32' ? real.toLowerCase() : real
+    if (seenPath.has(key)) continue
+    seenPath.add(key)
+    const sig = sessionSig(dir)
+    if (sig !== null) {
+      if (seenSessions.has(sig)) continue
+      seenSessions.add(sig)
+    }
+    out.push(dir)
+  }
+  return out
+}
+
+const useWorkspace =
+  (process.argv[2] || 'serve') === 'serve' &&
+  !process.argv.includes('--local') &&
+  !process.env.R360_PROJECT
+const config =
+  useWorkspace && existsSync(DATA_CONF) ? JSON.parse(readFileSync(DATA_CONF, 'utf8')) : null
+export const DATA_CANDIDATES =
+  useWorkspace && !config && !process.env.R360_NO_DISCOVER && !process.env.R360_HOME
+    ? findWorkspaces()
+    : []
+const discoveredRoot = !config && DATA_CANDIDATES.length === 1 ? DATA_CANDIDATES[0] : null
+const resolvedWorkspaceRoot = config?.root || discoveredRoot || null
+export const shared = !!(resolvedWorkspaceRoot || process.env.R360_SHARED === '1')
+export const selectedSite = config?.site
+const machineFile = join(HOME, 'settings.json')
+if (existsSync(machineFile) && !process.env.INSTA360_MEDIASDK) {
+  const sdk = JSON.parse(readFileSync(machineFile, 'utf8')).sdk
+  if (sdk) process.env.INSTA360_MEDIASDK = sdk
+}
+if (resolvedWorkspaceRoot) {
+  process.env.R360_PROJECT = resolvedWorkspaceRoot
+  process.env.R360_SHARED = '1'
+}
+export const DATA_ROOT = resolve(
+  process.env.R360_PROJECT ||
+    join(process.env.R360_HOME || join(homedir(), '.robot360'), 'workshop'),
+)
 checkWorkspace(DATA_ROOT)
 export const DATA_SOURCE = shared ? 'shared' : 'local'
 export const SESSIONS = join(DATA_ROOT, 'sessions')

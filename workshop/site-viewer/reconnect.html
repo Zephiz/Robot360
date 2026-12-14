@@ -20,14 +20,17 @@ code { overflow-wrap: anywhere; }
   <p>If the team moved the folder, choose its new location on this computer.</p>
   <div class="row">
     <button class="b primary" onclick="location.href='/wizard.html'">Try again</button>
-    <button class="b" id="choose">Choose folder</button>
+    <button class="b" id="choose">Choose folder…</button>
+    <button class="b" id="find">Find on Google Drive</button>
     <button class="b" id="quit">Quit</button>
   </div>
   <p id="result" role="status"></p>
+  <div id="choices"></div>
 </section>
 <script>
   const result = document.getElementById('result')
-  async function request(action, body) {
+  const choices = document.getElementById('choices')
+  async function request(action, body = {}) {
     try {
       const r = await fetch('/api/capture/' + action, {
         method: 'POST',
@@ -35,16 +38,64 @@ code { overflow-wrap: anywhere; }
         body: JSON.stringify(body)
       })
       const reply = await r.json()
-      result.textContent = reply.ok ? reply.out || 'Robot360 closed. You can close this tab.' : reply.error
+      return { ok: r.ok && reply.ok !== false, reply }
     } catch {
-      result.textContent = 'Open Robot360.cmd again to reconnect.'
+      return { ok: false, reply: { error: 'Open Robot360.cmd again to reconnect.' } }
     }
   }
-  document.getElementById('choose').onclick = () => {
-    const path = prompt('Paste the full path of the team folder containing sessions.')
-    if (path?.trim()) request('setDataRoot', {path})
+  async function useFolder(path) {
+    choices.replaceChildren()
+    const { ok, reply } = await request('setDataRoot', { path })
+    result.textContent = ok ? reply.out || 'Workspace saved.' : reply.error
+    if (ok && reply.canRestart) {
+      const btn = document.createElement('button')
+      btn.className = 'b primary'
+      btn.textContent = 'Restart now'
+      btn.onclick = async () => {
+        btn.disabled = true
+        result.textContent = 'Restarting Robot360…'
+        await request('relaunch')
+        setTimeout(() => location.href = '/wizard.html', 2000)
+      }
+      choices.replaceChildren(btn)
+    }
   }
-  document.getElementById('quit').onclick = () => request('quit', {})
+  document.getElementById('choose').onclick = async () => {
+    choices.replaceChildren()
+    const picked = await request('pickWorkspace')
+    if (picked.ok && picked.reply.path) return useFolder(picked.reply.path)
+    if (picked.reply.cancelled) return
+    const path = prompt('Paste the full path of the team folder containing sessions.')
+    if (path?.trim()) useFolder(path.trim())
+  }
+  document.getElementById('find').onclick = async () => {
+    choices.replaceChildren()
+    result.textContent = 'Searching Google Drive folders…'
+    const { ok, reply } = await request('findWorkspaces')
+    if (!ok) { result.textContent = reply.error; return }
+    const found = reply.candidates || []
+    if (!found.length) {
+      result.textContent = 'No shared workspace found automatically. Use Choose folder… to select it.'
+      return
+    }
+    result.textContent = `Found ${found.length} workspace(s):`
+    for (const dir of found) {
+      const p = document.createElement('p')
+      const code = document.createElement('code')
+      code.textContent = dir
+      const btn = document.createElement('button')
+      btn.className = 'b primary'
+      btn.style.marginLeft = '8px'
+      btn.textContent = 'Use'
+      btn.onclick = () => useFolder(dir)
+      p.append(code, btn)
+      choices.append(p)
+    }
+  }
+  document.getElementById('quit').onclick = async () => {
+    const { ok, reply } = await request('quit')
+    result.textContent = ok ? 'Robot360 closed. You can close this tab.' : reply.error
+  }
 </script>
 </body>
 </html>

@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process'
 import { join, relative } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
-import { checkWorkspace, LEGACY_MARK, WORKSPACE_MARK } from '../workshop/lib/paths.mjs'
+import { checkWorkspace, findWorkspaces, LEGACY_MARK, WORKSPACE_MARK } from '../workshop/lib/paths.mjs'
 import { findSdk, x5Conf, robotConf, robotHost, robotLogin, robotTarget, robotCameraUrl, robotConfMissing, askpass, elevateScript } from '../workshop/lib/setup.mjs'
 import { keptRoot, appHome } from '../workshop/viewer-template/feedback-store.mjs'
 import { TOOL_DIR } from '../workshop/viewer-template/outside.mjs'
@@ -39,7 +39,42 @@ test('the original app data is refused as a workspace, even after it is renamed 
   assert.doesNotThrow(() => checkWorkspace(own))
 })
 
-test("choosing the workspace marks it as this app's, so the original app can refuse it", async (t) => {
+test('findWorkspaces locates Sync_Workspace or a renamed marked workspace, deduplicates Drive mirrors and skips Legacy', async (t) => {
+  const dir = await scratch(t)
+  const myDrive = join(dir, 'home-drive')
+  const streamDrive = join(dir, 'g-drive')
+  const shortcut = join(dir, 'shortcut-target')
+
+  // Primary Sync_Workspace in home My Drive
+  const primary = join(myDrive, 'Sync_Workspace')
+  await mkdir(join(primary, 'sessions', '2026-12-10_office_l3_route'), { recursive: true })
+  await mkdir(join(primary, 'sites'), { recursive: true })
+  await mkdir(join(primary, 'feedback'), { recursive: true })
+  await writeFile(join(primary, WORKSPACE_MARK), JSON.stringify({ app: 'robot360' }))
+
+  // Legacy data inside Sync_Workspace and top-level Robot360_Data must never be returned
+  const legacyInside = join(primary, 'Legacy', 'Robot360_Data')
+  await mkdir(join(legacyInside, 'sessions', '2026-12-10_office_l3_route'), { recursive: true })
+  await writeFile(join(legacyInside, LEGACY_MARK), JSON.stringify({ app: 'veridian-robotic' }))
+  const oldTop = join(streamDrive, 'Robot360_Data')
+  await mkdir(join(oldTop, 'sessions', 'old_run'), { recursive: true })
+  await mkdir(join(oldTop, 'sites'), { recursive: true })
+  await mkdir(join(oldTop, 'feedback'), { recursive: true })
+
+  // Duplicate copy of the same sessions via a second Drive account/mount: must deduplicate to home My Drive
+  const duplicate = join(streamDrive, 'Team_Folder_Alias')
+  await mkdir(join(duplicate, 'sessions', '2026-12-10_office_l3_route'), { recursive: true })
+  await writeFile(join(duplicate, WORKSPACE_MARK), JSON.stringify({ app: 'robot360' }))
+
+  assert.deepEqual(findWorkspaces([myDrive, streamDrive]), [primary])
+
+  // Colleague using a different folder name directly as a shortcut target
+  await mkdir(join(shortcut, 'sessions', '2026-12-10_office_l3_route'), { recursive: true })
+  await writeFile(join(shortcut, WORKSPACE_MARK), JSON.stringify({ app: 'robot360' }))
+  assert.deepEqual(findWorkspaces([shortcut]), [shortcut])
+})
+
+test('choosing the workspace marks it as this app\'s, so the original app can refuse it', async (t) => {
   const dir = await scratch(t)
   const own = join(dir, 'Sync_Workspace')
   await mkdir(join(own, 'sessions'), { recursive: true })

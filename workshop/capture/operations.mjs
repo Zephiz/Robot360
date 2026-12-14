@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync, existsSync, readdirSync, statSync, mkdirSy
 import { join, dirname, basename, resolve, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
-import { SESSIONS, DATA_ROOT, SITES, MAPS as MAPLIB, DATA_SOURCE, HOME, workDir, partDir, saveLocalSettings, driveOf, onDriveStream } from '../lib/paths.mjs';
+import { SESSIONS, DATA_ROOT, SITES, MAPS as MAPLIB, DATA_SOURCE, DATA_CANDIDATES, HOME, workDir, partDir, saveLocalSettings, driveOf, onDriveStream } from '../lib/paths.mjs';
 import { spacePlan } from '../lib/space.mjs';
 import { saveMap, useMap, listLibrary, acceptAlign, readFloor, floorDir } from '../lib/maplib.mjs';
 import { findStitcher } from '../lib/stitch.mjs';
@@ -565,7 +565,7 @@ async function afterHop(maxMs = 150000) { const t = Date.now(); while (existsSyn
 
 // ---------- actions ----------
 export const actions = {
-  async status() { watchDevices(); return { devices:!!device, login:robotLogin(), busyWith: [...INFLIGHT.keys()], restartBlock: busyNow(), ble: BLE_SETUP, dataRoot: DATA_ROOT, dataSource: DATA_SOURCE, dataCandidates: [], sessions: listSessions(), job: jobView(), processing: procView(), conn: { ...CONN, now: Date.now(), nav: NAVLOG ? navText(NAVLOG.state()) : null }, x5: { ...X5S, now: Date.now() }, sites: siteNames(), library: library() }; },
+  async status() { watchDevices(); return { devices:!!device, login:robotLogin(), busyWith: [...INFLIGHT.keys()], restartBlock: busyNow(), ble: BLE_SETUP, dataRoot: DATA_ROOT, dataSource: DATA_SOURCE, dataCandidates: DATA_CANDIDATES, sessions: listSessions(), job: jobView(), processing: procView(), conn: { ...CONN, now: Date.now(), nav: NAVLOG ? navText(NAVLOG.state()) : null }, x5: { ...X5S, now: Date.now() }, sites: siteNames(), library: library() }; },
 
   // robot check: answers on its app port (position, battery, localisation), read-only
   async check() {

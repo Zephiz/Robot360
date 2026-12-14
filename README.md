@@ -21,7 +21,7 @@ Open **What's new** in Wizard for [release notes](WHATS_NEW.md), recent Git comm
 node app.mjs serve --open
 ```
 
-**Set up a team workspace** by dropping the trusted folder containing `sessions`, `sites` and `feedback` onto Robot360.cmd once on each computer. Choose the new workspace. Robot360 refuses the original app's `Legacy/Robot360_Data` and never reads the original app's code or folders. For multiple sites, select one by name from the terminal.
+**Set up a team workspace** — on first start, Robot360 automatically looks for your shared workspace across Google Drive (My Drive, streamed Drive letters, shared-folder shortcuts and Shared drives). If your folder lives in a different path, click **Choose folder…** or **Find on Google Drive** under **Wizard → Visits & file checks → Working folder**, or drop the folder containing `sessions`, `sites` and `feedback` onto `Robot360.cmd` once on each computer. Robot360 refuses the original app's `Legacy/Robot360_Data` and never reads the original app's code or folders. For multiple sites, select one by name from the terminal.
 
 ```sh
 node app.mjs workspace "path/to/team-folder" SITE

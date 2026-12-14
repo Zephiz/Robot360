@@ -21,6 +21,137 @@ let busy = false,
   poll,
   lastResult
 const fail = (e) => el('activity').replaceChildren(make('p', e.message, 'bad'))
+const capture = async (name, body = {}) => {
+  const response = await fetch('/api/capture/' + name, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Robot360-Action': 'capture' },
+    body: JSON.stringify(body),
+  })
+  const data = await response.json()
+  if (!response.ok) throw new Error(data.error || 'Could not update workspace.')
+  return data
+}
+let currentRoot = ''
+function setFolderNote(text, style = 'hint', extra = null) {
+  const box = el('folderStatus')
+  box.className = style
+  box.replaceChildren(text)
+  if (extra) box.append(' ', extra)
+}
+async function relaunchNow(btn) {
+  btn.disabled = true
+  btn.textContent = 'Restarting…'
+  try {
+    await capture('relaunch')
+    setFolderNote('Restarting Robot360 into the new workspace…')
+    await new Promise((r) => setTimeout(r, 1500))
+    for (let i = 0; i < 40; i++) {
+      try {
+        const s = await fetch('/api/capture/status', {
+          method: 'POST',
+          headers: { 'X-Robot360-Action': 'capture' },
+          body: '{}',
+        })
+        if (s.ok) return location.reload()
+      } catch {
+        // Wait for relaunched server to bind.
+      }
+      await new Promise((r) => setTimeout(r, 500))
+    }
+    setFolderNote('Reopen Robot360.cmd to finish switching workspace.', 'caution')
+  } catch (e) {
+    setFolderNote(e.message, 'bad')
+    btn.disabled = false
+    btn.textContent = 'Restart now'
+  }
+}
+async function applyWorkspace(path) {
+  el('folderChoices').replaceChildren()
+  setFolderNote('Saving workspace…')
+  try {
+    const res = await capture('setDataRoot', { path })
+    if (res.canRestart) {
+      const btn = make('button', 'Restart now', 'small on')
+      btn.onclick = () => relaunchNow(btn)
+      setFolderNote(res.out, 'hint', btn)
+    } else {
+      setFolderNote(res.out, 'hint')
+    }
+  } catch (e) {
+    setFolderNote(e.message, 'bad')
+  }
+}
+el('chooseFolder').onclick = async () => {
+  const btn = el('chooseFolder')
+  btn.disabled = true
+  el('folderChoices').replaceChildren()
+  setFolderNote('Opening folder picker…')
+  try {
+    const picked = await capture('pickWorkspace')
+    if (picked.ok && picked.path) {
+      await applyWorkspace(picked.path)
+      return
+    }
+    if (picked.cancelled) {
+      setFolderNote('')
+      return
+    }
+    const typed = prompt(
+      'Paste the full path of your Sync_Workspace folder (containing sessions).',
+      currentRoot,
+    )
+    if (typed?.trim()) await applyWorkspace(typed.trim())
+    else setFolderNote('')
+  } catch (e) {
+    setFolderNote(e.message, 'bad')
+  } finally {
+    btn.disabled = false
+  }
+}
+el('findDrive').onclick = async () => {
+  const btn = el('findDrive')
+  const list = el('folderChoices')
+  btn.disabled = true
+  list.replaceChildren()
+  setFolderNote('Searching Google Drive folders…')
+  try {
+    const res = await capture('findWorkspaces')
+    const found = res.candidates || []
+    if (!found.length) {
+      setFolderNote(
+        'No shared workspace found in standard Google Drive folders. Use Choose folder… to pick it manually.',
+        'caution',
+      )
+      return
+    }
+    const same = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase()
+    setFolderNote(
+      found.length === 1
+        ? same(found[0], res.current)
+          ? 'Already using the workspace found on Google Drive.'
+          : 'Found 1 shared workspace on Google Drive:'
+        : `Found ${found.length} shared workspaces on Google Drive:`,
+    )
+    for (const dir of found) {
+      const row = make('div', '', 'station-run')
+      row.append(make('code', dir))
+      const bar = make('div', '', 'buttons')
+      if (same(dir, res.current)) {
+        bar.append(make('span', 'Current working folder', 'hint'))
+      } else {
+        const use = make('button', 'Use this folder', 'small on')
+        use.onclick = () => applyWorkspace(dir)
+        bar.append(use)
+      }
+      row.append(bar)
+      list.append(row)
+    }
+  } catch (e) {
+    setFolderNote(e.message, 'bad')
+  } finally {
+    btn.disabled = false
+  }
+}
 const request = async (body) => {
   const response = await fetch(
     '/api/station',
@@ -182,6 +313,7 @@ async function refresh() {
     job = data.job
   busy = job?.state === 'running'
   el('title').textContent = data.site ? data.site + ' · Field preparation' : 'Prepare a visit'
+  currentRoot = data.root || ''
   el('path').textContent = data.root
   el('space').textContent = (data.free / 1e9).toFixed(1) + ' GB available'
   document.querySelector('.local-tag').textContent = data.shared

@@ -513,6 +513,8 @@ try {
         '/wizard.html',
         '/api/station',
         '/api/capture/status',
+        '/api/capture/findWorkspaces',
+        '/api/capture/pickWorkspace',
         '/viewer/id',
       ]) {
         assert.equal((await guest.request.get(new URL(path, phone).href)).status(), 403)
@@ -525,6 +527,20 @@ try {
     await visible('text=Show QR code')
     await page.goto(url + '/prepare.html')
     await page.waitForFunction(() => document.querySelectorAll('#ready .station-run').length === 2)
+    await visible('#chooseFolder')
+    await visible('#findDrive')
+    await page.click('#findDrive')
+    await page.waitForFunction(() => Boolean(document.querySelector('#folderStatus')?.textContent?.trim()))
+    const badRoot = await page.evaluate(async () => {
+      const r = await fetch('/api/capture/setDataRoot', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Robot360-Action': 'capture' },
+        body: JSON.stringify({ path: 'C:\\Temp\\Legacy\\Robot360_Data' }),
+      })
+      return { status: r.status, body: await r.json() }
+    })
+    assert.equal(badRoot.status, 400)
+    assert.match(badRoot.body.error, /original app/i)
     await page.getByText('Check timing', { exact: true }).first().click()
     await visible('text=Aligned frame counts')
     await page.getByText('Save stop files', { exact: true }).first().click()

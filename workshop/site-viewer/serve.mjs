@@ -502,7 +502,7 @@ async function handle(req, res, visitor=null) {
         return html(res,200,readFileSync(join(HERE,'reconnect.html'),'utf8').replace('<!--folder-->',()=>folder));
       }
       // Keep controls for an ongoing recording or share available during a Drive interruption.
-      if (visitor || !/^\/api\/(?:capture\/(?:status|quit|restart|whatsNew|setDataRoot|processStop|runStop|camsStop|bagStop|runStatus|camsStatus|bagStatus)|share|outside)$/.test(url.pathname))
+      if (visitor || !/^\/api\/(?:capture\/(?:status|quit|restart|relaunch|whatsNew|setDataRoot|findWorkspaces|pickWorkspace|processStop|runStop|camsStop|bagStop|runStatus|camsStatus|bagStatus)|share|outside)$/.test(url.pathname))
         return json(res,503,{error:'Shared folder unavailable. Check Drive sync and reopen Wizard.'});
     }
     if(visitor && (p==='/feedback.js'||p.endsWith('/feedback.js'))){

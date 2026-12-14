@@ -1,10 +1,19 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
-import { readFile, stat } from 'node:fs/promises'
+import { mkdir, readFile, stat } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { atomic } from '../../core/store.mjs'
-import { DATA_CONF, checkWorkspace } from '../lib/paths.mjs'
+import { sourceSites } from '../../core/inspections.mjs'
+import {
+  HOME,
+  DATA_CONF,
+  DATA_ROOT,
+  checkWorkspace,
+  markWorkspace,
+  findWorkspaces,
+} from '../lib/paths.mjs'
 import { actions, busyNow, INFLIGHT } from './operations.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -66,18 +75,42 @@ async function update() {
   }
 }
 
+async function pickFolder(startDir) {
+  if (process.platform !== 'win32') return { ok: false, unsupported: true }
+  const initial = startDir && existsSync(startDir) ? startDir.replace(/'/g, "''") : ''
+  const script =
+    'Add-Type -AssemblyName System.Windows.Forms; ' +
+    '$d = New-Object System.Windows.Forms.FolderBrowserDialog; ' +
+    "$d.Description = 'Select the Robot360 shared workspace folder (containing sessions)'; " +
+    '$d.ShowNewFolderButton = $false; ' +
+    (initial ? `$d.SelectedPath = '${initial}'; ` : '') +
+    '$f = New-Object System.Windows.Forms.Form; $f.TopMost = $true; ' +
+    'if ($d.ShowDialog($f) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.SelectedPath) }'
+  const { stdout } = await exec('powershell.exe', ['-NoProfile', '-STA', '-Command', script], {
+    windowsHide: true,
+    timeout: 600000,
+  })
+  const picked = stdout.trim()
+  return picked ? { ok: true, path: picked } : { ok: false, cancelled: true }
+}
+
 export function controller({ visits, openResult, active, shutdown, reload }) {
   let closing = false
   const blocked = () => busyNow() || active()
   async function invoke(name, body) {
     if (closing) throw new Error('The workspace is closing.')
     if (name === 'whatsNew') return changes(body.since)
-    if (name === 'restart' || name === 'quit') {
+    if (name === 'findWorkspaces')
+      return { ok: true, current: DATA_ROOT, candidates: findWorkspaces() }
+    if (name === 'pickWorkspace') return pickFolder(DATA_ROOT)
+    if (name === 'restart' || name === 'quit' || name === 'relaunch') {
       const reason = blocked()
       if (reason) throw new Error(reason + '. Wait until this finishes.')
+      if (name === 'relaunch' && !process.env.R360_LAUNCHER)
+        throw new Error('Close this terminal and reopen Robot360.cmd to switch workspace.')
       closing = true
       try {
-        const reply = name === 'quit' ? { ok: true } : await update()
+        const reply = name === 'quit' || name === 'relaunch' ? { ok: true } : await update()
         setTimeout(() => shutdown(name === 'quit' ? 0 : 75), 300)
         return reply
       } catch (e) {
@@ -97,8 +130,27 @@ export function controller({ visits, openResult, active, shutdown, reload }) {
       checkWorkspace(folder)
       if (!body.path || !(await stat(join(folder, 'sessions'))).isDirectory())
         throw new Error('Choose the workspace containing sessions.')
-      await atomic(DATA_CONF, { root: folder })
-      return { ok: true, out: 'Workspace saved. Quit and reopen Robot360.cmd to switch.' }
+      const sites = await sourceSites(folder).catch((e) => {
+        if (e.code === 'ENOENT') return []
+        throw e
+      })
+      const site = sites.length === 1 ? sites[0] : null
+      await mkdir(HOME, { recursive: true })
+      await atomic(DATA_CONF, { root: folder, site })
+      try {
+        markWorkspace(folder)
+      } catch {
+        // Non-fatal if Drive is briefly busy; serve will mark on next start.
+      }
+      const canRestart = !!process.env.R360_LAUNCHER
+      return {
+        ok: true,
+        root: folder,
+        canRestart,
+        out: canRestart
+          ? 'Workspace saved. Click Restart now to switch.'
+          : 'Workspace saved. Quit and reopen Robot360.cmd to switch.',
+      }
     }
     if (!Object.hasOwn(actions, name)) throw new Error('Unknown capture action.')
     if (name === 'processStart' && active()) throw new Error(active())
