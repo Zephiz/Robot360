@@ -41,7 +41,8 @@
   .camNote { position: absolute; left: 0; right: 0; top: 50%; text-align: center; color: var(--dim); font-size: 12px; }
   #camPanel .hdr { display: flex; align-items: center; gap: 6px; padding: 4px 6px 4px 10px; min-height: 30px; box-sizing: border-box; }   /* one slim row: which camera, then the buttons */
   #camTitle { flex: 1; min-width: 0; font-weight: 600; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #camBtns { margin-left: auto; flex: none; }
+  .camHdrBtns { margin-left: auto; flex: none; align-items: center; }
+  #camBtns { flex: none; }
   #bar { left: 12px; right: 12px; bottom: 12px; display: flex; flex-direction: column; gap: 4px; padding: 6px 10px; transition: opacity .25s; }
   #barTop { display: flex; align-items: center; gap: 8px; }
   #barBtns { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; row-gap: 4px; }
@@ -102,7 +103,7 @@
 
 <div id="mapPanel" class="panel">
   <div class="hdr"><span class="mapTitle"><span class="hint" id="mapHint"></span></span>
-    <span class="mapBtns" id="mapBtns"><button id="mapRot" title="Rotate floor plan 90° clockwise">↻</button><button id="mapReset" title="Reset floor plan view">⟲</button><button id="mapBig" title="Enlarge the plan">⤢</button></span></div>
+    <span class="mapBtns" id="mapBtns"><button id="mapRot" title="Rotate floor plan 90° clockwise">↻</button><button id="mapReset" title="Reset floor plan view">⟲</button><button id="mapBig" title="Enlarge the plan">⤢</button><button id="mapClose" title="Hide floor plan (M)">×</button></span></div>
   <canvas id="map"></canvas>
   <div id="mapResize" role="separator" aria-label="Resize floor plan" title="Drag to resize the floor plan (double-click to reset)"></div>
 </div>
@@ -110,7 +111,7 @@
 
 <div id="camPanel" class="panel">
   <div class="hdr" title="Robot cameras, in step with the 360 video · C hides them"><span id="camTitle">Robot front camera</span>
-    <span class="mapBtns" id="camBtns" style="display:none"><button data-cam="front" title="Front camera">Front</button><button data-cam="rear" title="Rear camera">Rear</button><button data-cam="both" title="Both cameras. Click the inset to swap.">Both</button></span></div>
+    <span class="mapBtns camHdrBtns"><span class="mapBtns" id="camBtns" style="display:none"><button data-cam="front" title="Front camera">Front</button><button data-cam="rear" title="Rear camera">Rear</button><button data-cam="both" title="Both cameras. Click the inset to swap.">Both</button></span><button id="camClose" title="Hide robot's camera (C)">×</button></span></div>
   <div id="camViews">
     <div id="ctrlBox" class="camView"><video id="ctrl" muted playsinline preload="auto"></video><div id="camNote" class="camNote"></div></div>
     <div id="rearBox" class="camView" style="display:none"><video id="rearVid" class="camVid" muted playsinline preload="auto"></video><div id="rearNote" class="camNote"></div></div>
@@ -758,7 +759,7 @@ mapCv.addEventListener('pointerup', mapUp); mapCv.addEventListener('pointercance
 mapCv.addEventListener('pointerleave', ev => { if (ev.pointerType === 'mouse' && !mapPtrs.size && !mapDrag) { mapHover = -1; showMapTip(ev, null); drawMap(); } });
 mapCv.addEventListener('wheel', ev => { ev.preventDefault(); const r = mapCv.getBoundingClientRect(); zoomMap(ev.deltaY > 0 ? 1 / 1.2 : 1.2, ev.clientX - r.left, ev.clientY - r.top); }, { passive: false });
 mapCv.addEventListener('dblclick', ev => { if (hooks.mapDblClick && hooks.mapDblClick(ev)) return; });
-$('mapRot').onclick = () => rotateMap(90); $('mapReset').onclick = resetMap; $('mapBig').onclick = () => enlargeMap();
+$('mapRot').onclick = () => rotateMap(90); $('mapReset').onclick = resetMap; $('mapBig').onclick = () => enlargeMap(); $('mapClose').onclick = () => toggleMap(); $('camClose').onclick = () => toggleCam();
 updateMapBtns();
 
 // ---------------- timeline ----------------

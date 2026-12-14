@@ -2,6 +2,7 @@
 
 ## 14 Dec 2026
 
+- **Panel close (`×`) buttons & mobile alignment polish:** Added matching `×` close buttons to the right end of both the floor plan and robot camera headers, vertically centered all mobile bottom-rail icons/labels to the exact same height and baseline, and moved the mobile Date pill to top-left (below the `4K` badge, clear of the robot camera and `360 ▾` page menu).
 - **Mobile viewer layout fixes:** Removed `‹ Back` and the Robot360 brand slot from the mobile bottom/side rail, matched the `360 ▾` page menu button height and vertical alignment to the rest of the mobile rail, and fixed the mobile floor plan canvas so it fills `#mapPanel` edge-to-edge without a blank right half.
 - **Update & restart lists changes made on this computer:** when a fix was committed in this folder before you pressed Update & restart, it now says "Updated to …" and shows What's new, instead of "Already up to date."
 - **Smooth inertial camera pan, one-click off-path jump & clean transition layering:** Dragging the 360 view now eases out smoothly with subtle momentum; clicking any active floor target ring (on or beside the ribbon) jumps straight there in one click without accidentally toggling Play at the end of a run; and the jump crossfade now stays strictly behind the floor plan and UI panels.

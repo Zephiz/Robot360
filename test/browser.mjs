@@ -597,10 +597,20 @@ try {
       await page.mouse.click(pathPt.x, pathPt.y)
       await page.waitForFunction(() => window.__viewer.st.frame >= 5 && window.__viewer.pv.paused)
     }
-    // Minimap header: Rotate replaces + / -, persists rotation + zoom + custom size across reload, and resets cleanly
+    // Minimap header: Rotate replaces + / -, close × hides floor plan, persists rotation + zoom + custom size across reload
     assert.equal(await page.locator('#mapIn').count(), 0, '+ button removed from minimap')
     assert.equal(await page.locator('#mapOut').count(), 0, '- button removed from minimap')
     assert.equal(await page.locator('#mapRot').count(), 1, 'Rotate button present on minimap')
+    assert.equal(await page.locator('#mapClose').count(), 1, 'Close × button present on minimap')
+    assert.equal(await page.locator('#camClose').count(), 1, 'Close × button present on camera panel')
+    await page.click('#mapClose')
+    assert.equal(await page.locator('#mapPanel').isVisible(), false, 'minimap × button hides floor plan')
+    await page.keyboard.press('m')
+    await visible('#mapPanel')
+    await page.click('#camClose')
+    assert.equal(await page.locator('#camPanel').isVisible(), false, 'camera × button hides camera panel')
+    await page.keyboard.press('c')
+    await visible('#camPanel')
     const fullCrop = await page.evaluate(() => ({ crop: window.__viewer.crop, w: window.__viewer.T.map.w, h: window.__viewer.T.map.h }))
     assert.deepEqual(fullCrop.crop, { x0: 0, x1: fullCrop.w, y0: 0, y1: fullCrop.h }, 'minimap crop covers mapped floor')
     const mapBefore = await bounds('#mapPanel')
@@ -693,6 +703,12 @@ try {
       const mMapPanel = await touch.locator('#mapPanel').boundingBox()
       const mMapCv = await touch.locator('#map').boundingBox()
       assert.ok(mMapPanel && mMapCv && Math.abs(mMapPanel.width - mMapCv.width) <= 4, 'mobile minimap canvas fills #mapPanel width')
+      // All visible buttons on mobile portrait bottom rail share the same vertical centre and height
+      const mRailBoxes = await touch.locator('#lyRail .ly-btn:visible').evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return { y: r.y, h: r.height } }))
+      assert.ok(mRailBoxes.length >= 4 && mRailBoxes.every((b) => Math.abs(b.y - mRailBoxes[0].y) <= 1.5 && Math.abs(b.h - mRailBoxes[0].h) <= 1.5), 'mobile bottom rail buttons align on one baseline')
+      // Mobile date pill sits top-left, clear of bottom bar and camera panel
+      const mDate = await touch.locator('#rpDateWrap').boundingBox()
+      assert.ok(mDate && mDate.y < 120, 'mobile date pill sits top-left instead of floating over bottom camera/menus')
       for (const [width, height] of [
         [390, 844],
         [844, 390],
