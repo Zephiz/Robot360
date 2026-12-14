@@ -70,10 +70,8 @@
 - Robot360 no longer depends on the original app. The robot and X5 code is part of Robot360 again. It reads the robot password, the X5 Wi-Fi file and the Insta360 SDK from the workspace's Tools folder, downloads cloudflared by itself, and keeps its temp files in its own folder. Wizard's Check says what is missing on a new PC.
 - Process targets the first route point and the final stop without extra seconds. Check **Cut ends**, timing confidence and coverage in the QA report before relying on the result.
 - Process preserves the original frame rate when cutting 4K video and motion data on FFmpeg 7 and 8. This prevents a frame count mismatch with 24 fps recordings.
-- Process reads robot recordings (`.db3`) on Node.js 22.5–22.12 even when the SQLite iterator is unavailable.
+- Robot360, **Stitch**, **Process** and the review library work on Node.js 22.5–22.12 (such as 22.9.0): they turn on `--experimental-sqlite` by themselves and read robot recordings (`.db3`) without the SQLite iterator. Node 22.5+ is the baseline across docs, launcher and CI.
 - **Stitch** and **Process** no longer fail with `replaceFile is not defined` when saving the finished 360 video or hover previews; linting now checks all workshop scripts for undefined identifiers.
-- **Stitch** and **Process** now automatically enable `--experimental-sqlite` on Node.js 22.5–22.12 (such as 22.9.0) so `owner.sqlite` locking works without upgrading Node first; Node 22 LTS (22.5+) is now the baseline across docs, launcher and CI.
-- Robot360 now starts cleanly on Node.js 22.5–22.12 (such as 22.9.0) without crashing on `node:sqlite`, and review-library commands automatically enable `--experimental-sqlite` when needed.
 - **What's new** and the restart summary now format emphasis and inline code.
 - What's new includes the original viewer's history back to 8 December.
 
