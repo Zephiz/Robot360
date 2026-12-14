@@ -446,7 +446,7 @@ function startFadeTransition(destX, destY) {
   fadeTimer = setTimeout(finish, 260);
 }
 const MAX_JUMP_DIST = 0.85;   // max off-path distance (m) where double-clicking can jump onto the route
-const SNAP_PATH_DIST = 0.32;  // within this distance of the route centreline, snap directly onto the ribbon
+const SNAP_PATH_DIST = 0.36;  // within this distance of the route centreline, snap directly onto the ribbon
 const dirToC = ([lon, lat]) => { const a = lon * D2R, b = lat * D2R; return [Math.cos(b) * Math.sin(a), Math.sin(b), Math.cos(b) * Math.cos(a)]; };
 const c2w = (cam, d) => { const s = Math.sin(cam.K), c = Math.cos(cam.K); return [s * d[0] + c * d[2], -c * d[0] + s * d[2], d[1]]; };
 function floorPoint(x, y, lidar) {   // screen point -> {x, y} on the plan: lidar surface (if asked) or the floor plane
@@ -625,23 +625,19 @@ function drawFloorDisc(c, x, y, r, z, fill, stroke, lw) {
   if (stroke) { c.lineWidth = lw; c.strokeStyle = stroke; c.stroke(); }
   return true;
 }
-function drawScreenArrow(c, x0, y0, x1, y1, size) {
-  // Screen-space directional chevron/pointer aimed directly from (x0, y0) toward (x1, y1), avoiding floor-foreshortening illusions
-  const dx = x1 - x0, dy = y1 - y0, L = Math.hypot(dx, dy);
-  if (L < 1) return;
-  const ang = Math.atan2(dy, dx), s = clamp(size, 6, 15);
-  c.save();
-  c.translate(x0, y0);
-  c.rotate(ang);
-  c.beginPath();
-  c.moveTo(s * 0.9, 0);
-  c.lineTo(-s * 0.65, -s * 0.6);
-  c.lineTo(-s * 0.25, 0);
-  c.lineTo(-s * 0.65, s * 0.6);
-  c.closePath();
+function drawFloorArrow(c, x, y, dir, scale, z, wing = 0.11) {
+  const [tx, ty] = dir, nx = -ty, ny = tx;
+  const arrow3 = [
+    [x + tx * 0.17 * scale, y + ty * 0.17 * scale, z],
+    [x - tx * 0.09 * scale + nx * wing * scale, y - ty * 0.09 * scale + ny * wing * scale, z],
+    [x - tx * 0.025 * scale, y - ty * 0.025 * scale, z],
+    [x - tx * 0.09 * scale - nx * wing * scale, y - ty * 0.09 * scale - ny * wing * scale, z],
+  ];
+  const ap = NT.projectPoly(arrow3);
+  if (!ap || ap.length < 3) return;
+  c.beginPath(); ap.forEach((q, k) => k ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1])); c.closePath();
   c.fillStyle = 'rgba(255,255,255,.96)';
   c.fill();
-  c.restore();
 }
 function drawRing() {
   const dpr = Math.min(devicePixelRatio || 1, 2), W = innerWidth, H = innerHeight;
@@ -653,24 +649,15 @@ function drawRing() {
   c.save();
   c.shadowColor = 'rgba(0,18,36,.45)'; c.shadowBlur = 6;
   if (ring.onPath) {
-    drawFloorDisc(c, ring.x, ring.y, 0.24, z, 'rgba(255,255,255,.22)', 'rgba(255,255,255,.95)', 2.4);
-    if (ring.dir) {
-      const s0 = NT.project([ring.x, ring.y, z]), s1 = NT.project([ring.x + ring.dir[0] * 0.35, ring.y + ring.dir[1] * 0.35, z]);
-      const edge = NT.project([ring.x - ring.dir[1] * 0.24, ring.y + ring.dir[0] * 0.24, z]);
-      if (s0 && s1) drawScreenArrow(c, s0[0], s0[1], s1[0], s1[1], edge ? Math.hypot(edge[0] - s0[0], edge[1] - s0[1]) * 0.45 : 10);
-    }
+    drawFloorDisc(c, ring.x, ring.y, 0.28, z, 'rgba(255,255,255,.22)', 'rgba(255,255,255,.95)', 2.5);
+    if (ring.dir) drawFloorArrow(c, ring.x, ring.y, ring.dir, 1, z, 0.115);
   } else if (ring.tx !== null && ring.ty !== null) {
     // landing marker on the nearest point of the blue ribbon
-    drawFloorDisc(c, ring.tx, ring.ty, 0.14, z, 'rgba(255,255,255,.22)', 'rgba(255,255,255,.92)', 2);
-    drawFloorDisc(c, ring.tx, ring.ty, 0.045, z, 'rgba(255,255,255,.98)', null, 0);
-    // cursor ring with crisp arrow aimed directly at the landing marker on screen
-    drawFloorDisc(c, ring.x, ring.y, 0.16, z, 'rgba(255,255,255,.15)', 'rgba(255,255,255,.9)', 2);
-    const s0 = NT.project([ring.x, ring.y, z]), s1 = NT.project([ring.tx, ring.ty, z]);
-    if (s0 && s1) {
-      const edge = NT.project([ring.x + 0.16, ring.y, z]);
-      const rPx = edge ? Math.hypot(edge[0] - s0[0], edge[1] - s0[1]) : 18;
-      drawScreenArrow(c, s0[0], s0[1], s1[0], s1[1], rPx * 0.42);
-    }
+    drawFloorDisc(c, ring.tx, ring.ty, 0.16, z, 'rgba(255,255,255,.22)', 'rgba(255,255,255,.92)', 2);
+    drawFloorDisc(c, ring.tx, ring.ty, 0.05, z, 'rgba(255,255,255,.98)', null, 0);
+    // cursor ring with sleek 3D floor arrow aimed perpendicularly toward the landing marker (scales 1:1 with the ring)
+    drawFloorDisc(c, ring.x, ring.y, 0.2, z, 'rgba(255,255,255,.15)', 'rgba(255,255,255,.9)', 2.1);
+    if (ring.dir) drawFloorArrow(c, ring.x, ring.y, ring.dir, 0.74, z, 0.09);
   }
   c.restore();
 }
