@@ -82,6 +82,9 @@ function preferredStop(r) {
   return r.stops.find(q=>S.runs.some(other=>other!==r && other.floor===r.floor && other.route===r.route &&
     other.alignment===r.alignment && other.stops.some(p=>p.n===q.n))) || r.stops[0];
 }
+// Compare for a run: at a shared stop when it reached one, else along the route (a run that missed every stop still has
+// its video to compare, Hafiz 14 Dec)
+const compareHref = R => `compare.html?run=${encodeURIComponent(R.id)}` + (R.stops.length ? `&stop=${preferredStop(R).n}` : '');
 function renderBack() {   // the places of the bar for the run you came from, else the newest run
   if (!NAV) return;
   const R = selected || S.runs.at(-1);
@@ -90,7 +93,7 @@ function renderBack() {   // the places of the bar for the run you came from, el
   const same = S.runs.filter(r => r.floor === R.floor && r.route === R.route && r.alignment === R.alignment);
   NAV.update({
     '360': { href: `run/${encodeURIComponent(R.id)}/`, tip: `${R.label} (${which}) in the 360 view` },
-    compare: same.length > 1 && R.stops.length ? { href: `compare.html?run=${encodeURIComponent(R.id)}&stop=${preferredStop(R).n}`, tip: `${R.label} (${which}) side by side with another run, at a shared stop when available` }
+    compare: same.length > 1 ? { href: compareHref(R), tip: `${R.label} (${which}) side by side with another run, ${R.stops.length ? 'at a shared stop when available' : 'along the route'}` }
       : { off: `Only one run of ${R.label.replace(/^\S+ /, '')}'s route so far: nothing to compare yet` },
     report: { href: `report/${encodeURIComponent(R.id)}`, tip: `The printable report of ${R.label} (${which})` },
   });
@@ -193,7 +196,7 @@ function renderVisits() {   // one card per calendar day (Hafiz 14 Dec), then a 
         const a = (text, href, title) => { const e = mk('a', 'sv-btn small', text); e.href = href; if (title) e.title = title; return e; };
         const open = a('Open 360', `run/${R.id}/`, 'Open this run in the 360 viewer, from its start'); open.classList.add('pri');
         acts.append(open);
-        if (sameRoute.length > 1 && R.stops.length) acts.append(a('Compare', `compare.html?run=${encodeURIComponent(R.id)}&stop=${preferredStop(R).n}`, 'Stand at a stop and compare with another run'));
+        if (sameRoute.length > 1) acts.append(a('Compare', compareHref(R), R.stops.length ? 'Stand at a stop and compare with another run' : 'Play along the route beside another run (this run reached no stops)'));
         acts.append(a('Report', `report/${R.id}`, 'Printable one-page report of this run'));
         row.append(when, facts, acts); card.append(row);
       }

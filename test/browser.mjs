@@ -976,6 +976,25 @@ try {
       )
       await halfPage.selectOption('#routeSel', 'l2-half-loop-2')
       await halfPage.waitForFunction(() => window.__compare?.runsHere.every((r) => r.route === 'l2-half-loop-2'))
+      // A run that reached no stop still compares with the route's other runs (Hafiz 14 Dec): Compare in its row and in
+      // the bar, opening along the route instead of at a stop it never stood at
+      const mockMissedStops = {
+        ...mockSite,
+        runs: [
+          { ...mockSite.runs[0], id: 'Older', label: '10 Dec 16:54', start: '2026-12-10T16:54:00', stopsReached: 1 },
+          { ...mockSite.runs[0], stops: [] },
+        ],
+      }
+      await halfPage.unroute(url + '/api/site')
+      await halfPage.route(url + '/api/site', (route) => route.fulfill({ json: mockMissedStops }))
+      await halfPage.goto(url + '/site.html?floor=L3&run=First')
+      await halfPage.locator('#visits .run.selected').waitFor()
+      assert.equal(await halfPage.locator('#visits .run.selected a', { hasText: 'Compare' }).getAttribute('href'), 'compare.html?run=First')
+      assert.equal(await halfPage.locator('#r360nav [data-place=compare]:visible').getAttribute('aria-disabled'), null)
+      await shot(halfPage, 'compare-no-stops')
+      await halfPage.goto(url + '/compare.html?run=First')
+      await halfPage.waitForFunction(() => window.__compare?.runsHere.length === 2 && window.__compare.view.where === 'route')
+      assert.equal(await halfPage.locator('#stopSel').inputValue(), 'route')
     } finally {
       await halfPage.unrouteAll({ behavior: 'wait' })
       await halfPage.close()
