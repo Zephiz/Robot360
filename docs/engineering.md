@@ -75,6 +75,8 @@ For Phase 0, reproduce a familiar workflow on the migrated data, check the saved
 
 ## Scorecard
 
+The [360° viewer performance study](viewer-performance.md) covers opening a visit, playback, floor jumps and timeline scrubbing. It includes synthetic browser measurements and proposed checks on the operator PCs.
+
 Local measurements used Windows x64, Ryzen 7 4800HS, 16 logical CPUs, approximately 15.4 GiB RAM, Node 26.14, npm 11.21.3, FFmpeg and FFprobe 9.0.2. They cover synthetic inputs. Maxima below are observed maxima, not population percentiles.
 
 | Experiment | Earlier behavior | Result and cost |
