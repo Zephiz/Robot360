@@ -37,6 +37,18 @@ The Wizard has its own session, recording, collection, stitching and processing 
 
 Use **Check** before a recording and confirm the map and device status. A reconnect alone does not establish that a recording has ended. Check acknowledgements before collecting files. Some field actions can remove recordings from the devices or shared workspace. Review the selected files and verify backups before using cleanup. Keep the original installation available until the complete hardware workflow has been checked.
 
+## Mapping and recovery
+
+Use one capture PC. Start a new **Map a floor** session and check the floor. Connect to the robot Wi-Fi. **Check robot** reads the position and current map. **Connect** verifies SSH access with the private robot settings. Both checks are read-only.
+
+1. Keep the robot stationary and confirm **Start mapping**. Wait for **Building map**. Keep the PC connected during the walk. All movement stays with the operator.
+2. When the walk is complete, confirm **Stop mapping**. The new map becomes active on the robot. The Wizard waits for the command to finish, then looks for a new active map for this floor with a nonempty grid, metadata and point cloud that stay unchanged across two checks.
+3. Verify the new active map on the controller. **Collect the map** copies the verified folder for this attempt. Older maps stay in place.
+
+If confirmation fails, check the robot before moving or repeating a command. **Check result** only reads the map files. A reopened session may need **Connect** first. The **Manual SSH fallback** still has the original commands. After a manual stop, use **Check result** for a Wizard-started attempt. **Disconnect** only releases the Wizard once you have independently confirmed mapping has stopped. An unfinished attempt remains unverified. Use a fresh session for another walk.
+
+**Field verification pending.** During a supervised test compare the displayed start and finish with the robot, confirm the map name and inspect the collected map before using it for routes.
+
 ## Move safely
 
 For the separate `node app.mjs review` library, use the following commands.

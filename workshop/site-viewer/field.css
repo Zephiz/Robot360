@@ -342,7 +342,12 @@
 #shareDialog{color:inherit;background:#151e28;border:1px solid #394552;border-radius:16px;width:min(380px,95vw)}
 #shareDialog form{float:right}
 #shareDialog button[aria-pressed="true"]{background:#50b5ff;color:#071522;border-color:#50b5ff}
-#shareDialog .tl-phone{display:grid;gap:12px;margin-top:18px}
+#shareDialog .tl-phone{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin-top:18px}
+#shareDialog .phone-link{display:flex;align-items:stretch;gap:8px}
+#shareDialog .phone-link input,#shareDialog .tl-phone select{min-width:0;width:100%;box-sizing:border-box;color:inherit;background:#0c141d;border:1px solid #445565;border-radius:9px;padding:9px;font:inherit;font-size:13px;user-select:text}
+#shareDialog .phone-link input:focus-visible{outline:2px solid #50b5ff;outline-offset:1px}
+#shareDialog .phone-link input:not(:focus){text-overflow:ellipsis}
+#shareDialog .phone-link button{flex:none;height:auto;min-width:86px;color:#91d4ff}
 #shareDialog .tl-phone svg{max-width:220px;background:white;margin:auto;display:block}
 #shareDialog::backdrop{background:#0008}
 #siteShare[hidden]{display:none}

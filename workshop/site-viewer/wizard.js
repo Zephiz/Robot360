@@ -44,9 +44,9 @@ const STEPS = [
   // Map a floor (Hafiz, 13–14 Dec): general floor mapping only — no camera/X5 recording, stitching or 360 processing.
   // Check the robot, run drmap in SSH while driving with the controller, collect the map, then save & align it.
   { id: 'maprun', where: 'robot', title: 'Map the floor', kind: 'maprun', when: isMap, inline: true,
-    what: () => `Robot standing where mapping should start on ${esc(P().floor || 'the floor')}, laptop on the robot Wi-Fi, an SSH window to the robot open. Mapping builds the floor map only (no X5 or robot camera recording). You drive the robot with the controller; the wizard never moves it.`,
-    checks: () => ['Mapping started: the SSH window shows Building map', 'Mapping route walked smoothly, looping back through places already seen with doors open', 'Mapping stopped: the end message in the SSH window'],
-    expect: 'Mapping stopped cleanly in SSH, and the new map is on the robot ready to collect.' },
+    what: () => `Position the robot at the start of the route on ${esc(P().floor || 'this floor')} and join its Wi-Fi. You control all movement. Mapping uses no X5 or robot cameras.`,
+    checks: () => ['Robot reported Building map', 'Walked the route smoothly, looping through familiar areas with doors open', 'Robot finished saving the map'],
+    expect: 'Wait for the new map to be ready before collecting it.' },
   { id: 'collect', where: 'laptop', title: () => isMap() ? 'Collect the map' : 'Collect the files', kind: 'collect',
     what: () => isMap()
       ? 'Press <b>Collect the map</b>: the wizard copies the new map from the robot into this session while this page is open (checking every 5 s until it is in) and saves a dated copy in the map library (never overwriting older maps). No X5 or robot camera files are recorded or copied for floor mapping. Then put the laptop on a Wi-Fi with internet so Google Drive uploads the map.'
@@ -180,6 +180,8 @@ function header() {
   if (needsSetup() && !ST.offline) { sp.textContent = 'set the data folder (step 1)'; sp.className = 'pill bad'; }
   // what is running in the background, whichever step is open; click to go to its step
   const jp = document.getElementById('jobPill'), Pr = ST.processing, J = [];
+  if (['starting','building','stopping','checking','uncertain'].includes(ST.mapping?.phase))
+    J.push(['Mapping · ' + ST.mapping.phase, 'maprun', ST.mapping.session]);
   if (Pr && Pr.running) {
     const ls = String(Pr.tail || '').split('\n'), st = [...ls].reverse().find(l => /^\[\d+\/\d+\]/.test(l)), pc = /(\d+)%\s*$/.exec(ls.at(-1) || '');
     J.push([Pr.only ? `Stitching ${pc ? pc[1] + '%' : '…'}` : `Processing${st ? ' ' + st.match(/^\[(\d+\/\d+)\]/)[1] : ''}${pc ? ' · ' + pc[1] + '%' : ''}`, Pr.only ? 'stitch' : 'process', Pr.session]);
@@ -241,6 +243,7 @@ function jobHtml(J) {
     ${bar}${J.state === 'failed' ? fixHtml(J.out, 'copy') : ''}${J.out ? `<pre class="out">${esc(J.out)}</pre>` : ''}`;
 }
 function liveUpdate() {
+  drawMapping();
   const pb = document.getElementById('procBox'), Pr = ST.processing;
   if (pb && Pr && Pr.only) setBox(pb, Pr.running ? `<div class="live spin">Stitching ${esc(Pr.session)} (Stitch step)… Process can start when it is done.</div>` : '<div class="note">Not processed in this window yet.</div>', '');
   else if (pb) {
@@ -383,7 +386,10 @@ function renderNav() {
     return `<button class="${i === S.step ? 'cur' : ''} ${done ? 'done' : ''}" onclick="go(${i})"><span class="n">${i + 1}</span><span>${esc(val(s.title))}</span></button>`;
   }).join('');
 }
-const goStep = id => { const i = steps().findIndex(s => s.id === id); if (i >= 0) go(i); };
+const goStep = id => {
+  if (id === 'maprun' && ST.mapping?.session) { setTab('map'); pickSession(ST.mapping.session); }
+  const i = steps().findIndex(s => s.id === id); if (i >= 0) go(i);
+};
 function go(i) { S.step = Math.max(0, Math.min(steps().length - 1, i)); save(); render(); window.scrollTo(0, 0); if ((cur() || {}).kind === 'collect' && COL_ON === S.session) collectPass(); }
 function startCollect() { collectHistory = []; COL_ON = S.session; COL_DONE = null; sessionStorage.setItem('r360Collect', COL_ON); COL = null; drawCollect(); collectPass(); }
 function copyText(t, btn) {
@@ -479,12 +485,13 @@ function body(s) {
     case 'maprun': return `${noSess}<div class="label">1. Check robot</div><div class="row"><button class="b primary" onclick="doReady(this)">Check robot</button></div>${outBox('ready')}
         <div class="note">Check robot reads its position and current map (read-only). Floor mapping does not use the X5 or robot cameras.</div>
         <div class="label">2. Map the floor</div>
-        <div>In your SSH window, start mapping (it names the map <code>${esc(P().mapName)}-&lt;date&gt;-&lt;time&gt;</code>; older maps stay on the robot):</div>
+        <div id="mappingControls"></div>
+        <div>Wait for <b>Building map</b> before moving. Keep the walk within about 50 × 50 m. Stop mapping when the walk is complete.</div>
+        ${tickHtml(s, 1)}
+        <details><summary>Manual SSH fallback</summary>
+        <p class="note">Use one method at a time. If the connection drops, check the robot before repeating a command. After a manual stop, use Check result for a run started here.</p>
         ${ST.login ? cmdHtml('Connect',ST.login) : '<p class="note">Open your usual robot terminal on the capture PC.</p>'}${cmdHtml('start mapping', `sudo drmap mapping -n ${P().mapName}`)}${tickHtml(s, 0)}
-        <div>Walk the mapping route with the controller (about 50 × 50 m at most per map). ${tickHtml(s, 1)}</div>
-        <div>Then stop mapping and wait for its end message (run it again if it stutters). The new map then becomes the robot's active map.</div>
-        ${cmdHtml('stop mapping', 'sudo drmap stop_mapping')}${tickHtml(s, 2)}
-        <div class="note">If mapping has to be restarted, stop mapping in SSH first — any partial map stays untouched on the robot, and the next mapping gets a new date and time.</div>
+        ${cmdHtml('stop mapping', 'sudo drmap stop_mapping')}${tickHtml(s, 2)}</details>
         <div class="row"><button class="b" onclick="clearResults()" title="Empties the result boxes on this page and stops waiting for Check robot. Nothing on the robot or in the session is touched.">Clear the results on this page</button></div>${clearNoteHtml()}`;
     case 'mapsave': return `${noSess}${mapSaveHtml()}`;
     case 'collect': return `${noSess}${dataHtml()}<div id="collectBox"></div>
@@ -637,11 +644,69 @@ async function doMapAlign(b, from, to) { const p = P(); await busy(b, 'Lining up
 async function doMapAccept(b, from, to) { const p = P(); if (!confirm(`Accept this alignment of ${from} to ${to}? Do this only if the pink walls sit on the black ones.`)) return;
   await busy(b, 'Saving…', async () => { const r = await api('mapAccept', { site: p.site, floor: p.floor, from, to }); if (r.library) ST.library = r.library; setOut('accept', r.ok ? r.out : r.error, r.ok ? 'ok' : 'bad', ''); }); }
 
+let mapRequest = null, mapError = null;
+function drawMapping() {
+  const box = document.getElementById('mappingControls');
+  if (!box) return;
+  const session = ST.sessions.find(x => x.name === S.session && /-mapping$/.test(x.route));
+  const state = ST.mapping || {};
+  const here = session && session.name === state.session;
+  const phase = here ? state.phase : 'idle';
+  const other = !here && ['starting','building','stopping','checking','uncertain'].includes(state.phase);
+  const busy = !!(mapRequest || state.pending);
+  const available = session && ST.devices && !ST.offline && !busy && !other;
+  const uncertain = phase === 'uncertain';
+  const finished = phase === 'finished' || (session?.mapping && session.mapping !== 'unfinished');
+  const btn = (op, label, enabled) => `<button class="b${enabled && op !== 'release' && !(uncertain && op === 'stop') ? ' primary' : ''}" onclick="doMapping('${op}')" ${available && enabled ? '' : 'disabled'}>${label}</button>`;
+  let message = here && state.message || 'Connect using the workspace robot settings. Older maps stay on the robot.';
+  if (finished && !here) message = session.mapping + ' is ready to collect.';
+  if (!here && session?.mapping === 'unfinished') message = 'Reconnect to check the previous mapping attempt.';
+  if (other) message = 'Return to ' + state.session + ' to finish mapping.';
+  if (!ST.devices) message = 'Device access is off on this computer.';
+  if (ST.offline) message = 'Wizard disconnected. Check the robot before continuing.';
+  if (mapError?.session === S.session) message = mapError.message;
+  if (mapRequest?.session === S.session && !state.pending) message = mapRequest.message;
+  const style = busy ? 'waiting spin' : uncertain || mapError?.session === S.session || ST.offline ? 'warnbox' : phase === 'building' || finished ? 'confirmed' : 'note';
+  const html = `<div class="row">
+    ${btn('connect', 'Connect', phase === 'idle' && !finished)}
+    ${btn('start', 'Start mapping', phase === 'connected')}
+    ${btn('stop', 'Stop mapping', phase === 'building' || uncertain)}
+    ${uncertain ? btn('check', 'Check result', true) + btn('release', 'Disconnect', true) : ''}
+  </div><div role="status" class="${style}">${esc(message)}</div>`;
+  if (box.dataset.content !== html) { box.dataset.content = html; box.innerHTML = html; }
+  const next = document.querySelector('#card .foot .primary');
+  if (next) next.disabled = busy || !!other || (!finished && (session?.mapping === 'unfinished' || ['starting','building','stopping','checking','uncertain'].includes(phase)));
+}
+
+async function doMapping(op) {
+  const session = S.session;
+  if (!session || mapRequest) return;
+  const prompts = {
+    start: `Start a new map for ${ST.mapping?.prefix}? Confirm nobody else is mapping. The new map becomes active when saved.`,
+    stop: 'Stop mapping and save the new active map? Keep the robot connected until the result is verified.',
+    release: 'Only disconnect if you verified that mapping is no longer running. This does not stop the robot or confirm a saved map. Disconnect?'
+  };
+  if (prompts[op] && !confirm(prompts[op])) return;
+  mapError = null;
+  mapRequest = { session, message: ({ connect: 'Connecting…', start: 'Waiting for Building map…', stop: 'Waiting for mapping to finish…', check: 'Checking the saved map…', release: 'Disconnecting…' })[op] };
+  drawMapping();
+  try {
+    const result = await api('mapping', { session, op, confirmed: !!prompts[op] });
+    if (!result.ok) throw new Error(result.error || 'Mapping could not be confirmed.');
+    ST.mapping = result.mapping;
+    if (session === S.session && isMap()) {
+      if (result.mapping.phase === 'building') S.checks.maprun = { 0: true };
+      if (result.mapping.phase === 'finished') (S.checks.maprun ||= {})[2] = true;
+      save(); renderNav();
+    }
+  } catch (e) { mapError = { session, message: e.message }; }
+  finally { mapRequest = null; drawMapping(); await refresh(); }
+}
 // ---------- actions ----------
 async function doNew(b) { await busy(b, 'Creating…', async () => {
   const p = P(); if (!p.site || !p.floor) return alert('Type or pick the site and the floor first.');
   const r = await api('newSession', { name: document.getElementById('sName').value, site: p.site, floor: p.floor, route: p.route });
-  if (r.session) { S.session = r.session; S.rec = null; } await refresh();
+  if (r.session) { S.session = r.session; S.rec = null; if (isMap()) S.checks.maprun = {}; } await refresh();
   setOut('session', r.session ? `Session ${r.session}` : (r.error || 'Failed'), r.session ? 'ok' : 'bad', r.out || r.error);
   if (r.session) go(S.step + 1); }); }
 async function doReady(b) { await busy(b, 'Checking… (about 15 s)', async (op) => {

@@ -52,12 +52,28 @@
         const select = state.urls.length > 1 ? add('select') : null
         select?.setAttribute('aria-label', 'Network address')
         for (const base of state.urls) select?.add(new Option(new URL(base).hostname, base))
-        const qr = add('div'),
-          input = add('input')
+        const qr = add('div'), row = add('div')
+        row.className = 'phone-link'
+        const input = document.createElement('input'), copy = document.createElement('button')
+        row.append(input, copy)
         input.readOnly = true
         input.setAttribute('aria-label', 'Phone link')
         input.onclick = () => input.select()
+        copy.setAttribute('aria-live', 'polite')
+        copy.onclick = async (event) => {
+          event.stopPropagation()
+          const link = input.value
+          try {
+            await navigator.clipboard.writeText(link)
+            if (input.value === link) copy.textContent = 'Copied'
+          } catch {
+            input.focus()
+            input.select()
+            copy.textContent = 'Press Ctrl+C'
+          }
+        }
         const update = () => {
+          copy.textContent = 'Copy link'
           const base = new URL(select?.value || state.urls[0])
           const url = new URL(path(), base)
           url.searchParams.set('join', base.searchParams.get('join'))

@@ -594,6 +594,47 @@ try {
     assert.equal(await page.getByRole('button', { name: 'Check robot' }).count(), 1)
     assert.equal(await page.getByRole('button', { name: 'Check X5' }).count(), 0)
     assert.equal(await page.getByRole('button', { name: 'Start all recording' }).count(), 0)
+    assert.ok(await page.getByRole('button', { name: 'Start mapping', exact: true }).isDisabled())
+    const mapping = await browser.newPage()
+    mapping.on('pageerror', e => errors.push(e.message))
+    try {
+      let phase = 'idle'
+      const state = () => ({ phase, prefix: 'demo-l1', session: 'demo',
+        message: phase === 'building' ? 'Building map. Walk the route with the controller.' : phase })
+      await mapping.route('**/api/capture/status', async route => {
+        const status = await (await route.fetch()).json()
+        status.sessions.push({ name: 'demo', site: 'demo', floor: 'L1', route: 'l1-mapping', maps: [] })
+        await route.fulfill({ json: { ...status, devices: true, mapping: state() } })
+      })
+      const commands = []
+      await mapping.route('**/api/capture/mapping', async route => {
+        const { op, session, confirmed } = route.request().postDataJSON()
+        commands.push([op, session, confirmed])
+        phase = { connect: 'connected', start: 'building', stop: 'finished' }[op]
+        await route.fulfill({ json: { ok: true, mapping: state() } })
+      })
+      await mapping.goto(url + '/wizard.html')
+      await mapping.locator('#sessionList').selectOption('demo')
+      await mapping.locator('#nav button', { hasText: 'Map the floor' }).click()
+      const control = name => mapping.locator('#mappingControls').getByRole('button', { name, exact: true })
+      await control('Connect').click()
+      mapping.once('dialog', d => d.dismiss())
+      await control('Start mapping').click()
+      assert.equal(commands.length, 1)
+      mapping.once('dialog', d => d.accept())
+      await control('Start mapping').click()
+      await mapping.locator('#mappingControls [role=status]', { hasText: 'Building map' }).waitFor()
+      assert.ok(await mapping.locator('#card .foot .primary').isDisabled())
+      await shot(mapping, 'mapping')
+      mapping.once('dialog', d => d.accept())
+      await control('Stop mapping').click()
+      await mapping.locator('#mappingControls [role=status]', { hasText: 'finished' }).waitFor()
+      assert.ok(await mapping.locator('#card .foot .primary').isEnabled())
+      assert.deepEqual(commands, [['connect', 'demo', false], ['start', 'demo', true], ['stop', 'demo', true]])
+    } finally {
+      await mapping.unrouteAll({ behavior: 'wait' })
+      await mapping.close()
+    }
     await page.getByText('Route capture', { exact: true }).first().click()
     const routeSteps = await page.locator('#nav button').allInnerTexts()
     assert.ok(routeSteps.some((t) => /Stitch the 360 video/.test(t)))
@@ -771,6 +812,13 @@ try {
     await visible('#shareDialog .tl-phone svg')
     const phoneLink = page.locator('[aria-label="Phone link"]')
     const phone = await phoneLink.inputValue()
+    await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+      configurable: true, value: { writeText: async link => { window.copiedPhone = link } }
+    }))
+    await page.locator('#shareDialog .phone-link button').click()
+    assert.equal(await page.evaluate(() => window.copiedPhone), phone)
+    await page.evaluate(() => { delete navigator.clipboard })
+    assert.equal(await page.locator('#shareDialog').evaluate(d => d.scrollWidth <= d.clientWidth), true)
     await shot(page, 'site-share')
     await page.click('[aria-label="Close sharing"]')
     await page.click('#siteShare')
@@ -792,6 +840,9 @@ try {
         assert.equal((await guest.request.get(new URL(path, phone).href)).status(), 403)
       }
       assert.equal((await guest.request.post(new URL('/api/build', phone).href)).status(), 403)
+      assert.equal((await guest.request.post(new URL('/api/capture/mapping', phone).href, {
+        headers: { Origin: new URL(phone).origin, 'X-Robot360-Action': 'capture' }, data: { op: 'connect' },
+      })).status(), 403)
     } finally {
       await guest.close()
     }

@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import { SESSIONS, DATA_ROOT, SITES, MAPS as MAPLIB, DATA_SOURCE, DATA_CANDIDATES, HOME, workDir, partDir, saveLocalSettings, driveOf, onDriveStream } from '../lib/paths.mjs';
 import { spacePlan } from '../lib/space.mjs';
+import { createMapping, MAPS } from './mapping.mjs';
 import { saveMap, useMap, listLibrary, acceptAlign, readFloor, floorDir } from '../lib/maplib.mjs';
 import { findStitcher } from '../lib/stitch.mjs';
 import { toolsOf, x5Conf, robotConf, robotConfMissing } from '../lib/setup.mjs';
@@ -20,7 +21,8 @@ const hostOf = () => robotHost() || null;
 const protocolHostOf = () => robotProtocolHost() || null;
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PIPE = resolve(HERE, '..');
-const MAPS = '/var/opt/robot/data/maps';
+const mappingControl = createMapping({ connect: () => device.mappingConnection() });
+export const mappingBusy = () => mappingControl.active() || mappingControl.status().pending;
 export const SAFE_NAME = /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/;
 // ---------- helpers ----------
 function run(cmd, args, { cwd = undefined, env = undefined, timeoutMs = 120000, input = undefined, verbatim = false } = {}) {
@@ -169,6 +171,7 @@ function listSessions() {
       const robot = join(dir, 'robot'), files = existsSync(robot) ? readdirSync(robot) : [];
       return { name: d.name, dir, title: meta.name || d.name, site: meta.site, floor: meta.floor, route: meta.route,
         created: meta.created || new Date(statSync(dir).mtimeMs).toISOString(),
+        mapping: meta.run?.mapping ? (meta.run.mapping.name || 'unfinished') : null,
         viewer: existsSync(join(dir, 'viewer', 'data', 'track.js')), poseLogs: files.filter(f => /^pose_log.*\.jsonl$/.test(f)), maps: files.filter(f => existsSync(join(robot, f)) && statSync(join(robot, f)).isDirectory()) };
     })
     .sort((a, b) => Date.parse(b.created) - Date.parse(a.created));
@@ -642,7 +645,21 @@ async function afterHop(maxMs = 150000) { const t = Date.now(); while (existsSyn
 
 // ---------- actions ----------
 export const actions = {
-  async status() { watchDevices(); return { collecting, devices:!!device, login:robotLogin(), busyWith: [...INFLIGHT.keys()], restartBlock: busyNow(), ble: BLE_SETUP, dataRoot: DATA_ROOT, dataSource: DATA_SOURCE, dataCandidates: DATA_CANDIDATES, sessions: listSessions(), job: jobView(), processing: procView(), conn: { ...CONN, now: Date.now(), nav: NAVLOG ? navText(NAVLOG.state()) : null }, x5: { ...X5S, now: Date.now() }, sites: siteNames(), library: library() }; },
+  async status() { watchDevices(); return { mapping: mappingControl.status(), collecting, devices:!!device, login:robotLogin(), busyWith: [...INFLIGHT.keys()], restartBlock: busyNow(), ble: BLE_SETUP, dataRoot: DATA_ROOT, dataSource: DATA_SOURCE, dataCandidates: DATA_CANDIDATES, sessions: listSessions(), job: jobView(), processing: procView(), conn: { ...CONN, now: Date.now(), nav: NAVLOG ? navText(NAVLOG.state()) : null }, x5: { ...X5S, now: Date.now() }, sites: siteNames(), library: library() }; },
+
+  async mapping({ session, op, confirmed }) {
+    if (!device) return unavailable();
+    const dir = sessionDir(session);
+    if (!isMapping(dir)) throw new Error('Choose a Map a floor session.');
+    if (['start', 'stop', 'release'].includes(op) && confirmed !== true) throw new Error('Confirm this mapping action first.');
+    if (op === 'start' && (CONN.recording || X5S.recording || riskyNow().some(k => k !== 'mapping')))
+      throw new Error('Finish recording or copying before starting a map.');
+    if (op === 'start' && folderStatus(dir).has.map) throw new Error('This session already has a map. Create a new mapping session.');
+    const saved = readJson(join(dir, 'session.json'))?.run?.mapping;
+    const result = await mappingControl.act({ op, session, prefix: mapPrefix(dir), saved,
+      save(mapping) { setRun(dir, { mapping }); lastRobotTry.delete(session); } });
+    return { ok: true, mapping: result };
+  },
 
   // robot check: answers on its app port (position, battery, localisation), read-only
   async check() {
@@ -764,9 +781,11 @@ export const actions = {
     const dir = sessionDir(session), robot = join(dir, 'robot'); mkdirSync(robot, { recursive: true });
     let a;
     if (isMapping(dir)) {
+      const attempt = readJson(join(dir, 'session.json'))?.run?.mapping;
+      if (attempt && !attempt.name) return { ok: false, out: 'Finish mapping and check the result in Map the floor first.' };
       const pre = mapPrefix(dir), l = await ssh(`ls -t ${MAPS}`);
       if (l.code !== 0) return { ok: false, out: 'robot not reachable\n' + l.out };
-      const name = l.out.split('\n').map(x => x.trim()).find(n => n.startsWith(pre + '-') && SAFE_NAME.test(n));
+      const name = l.out.split('\n').map(x => x.trim()).find(n => n.startsWith(pre + '-') && SAFE_NAME.test(n) && (!attempt || attempt.name === n));
       if (!name) return { ok: false, out: `no map named ${pre}-<date>-<time> on the robot yet (mapping not started with -n ${pre}, or not stopped yet)` };
       const done = await ssh(`test -s ${MAPS}/${name}/occ_grid.yaml && test -s ${MAPS}/${name}/occ_grid.pgm && test -s ${MAPS}/${name}/full_cloud.pcd && echo DONE`);
       if (!/^DONE$/m.test(done.out)) return { ok: false, out: `${name} is not finished yet (no grid or point cloud): stop mapping first (sudo drmap stop_mapping)` };
@@ -790,7 +809,7 @@ export const actions = {
   // Stop: the X5 first, then the robot. Each part reports on its own; a part that fails does not stop the others.
   async runStart({ session, x5 = true }) {
     const dir = sessionDir(session), out = [], res = {};
-    if (isMapping(dir)) return { ok: false, parts: {}, error: 'Map a floor does not record cameras or X5. Run drmap in SSH, then use Collect the map.' };
+    if (isMapping(dir)) return { ok: false, parts: {}, error: 'Map a floor does not record cameras or X5. Use Map the floor, then Collect the map.' };
     if (!await reach()) return { ok: false, unreachable: true, parts: {}, out: `Robot not reachable (${hostOf() || 'robot.local.json not configured'}), laptop Wi-Fi: ${await wlanSsid() || 'not connected'}. Nothing was started.\nJoin the robot Wi-Fi next to the robot and press Start all recording again.` };
     const sp = await robotSpace();
     if (sp.freeMB !== null && sp.freeMB < MIN_FREE_MB) return { ok: false, lowSpace: true, parts: {}, out: `Not enough space on the robot: ${sp.text}. Nothing was started.\nCopy the last run's files in (Collect the files), or delete set-aside attempts in ~/robot360_cams/discarded and ~/robot360_bags/discarded.` };
@@ -1210,6 +1229,6 @@ const RISKY_NAME = { collect: 'collecting the files', copyIn: 'a copy into the s
   processStart: 'starting processing', processStop: 'stopping processing', mapSave: 'saving a map', mapUse: 'switching the map', mapAlign: 'aligning a map',
   mapAccept: 'accepting a map', setDataRoot: 'setting the data folder', setWorkDir: 'setting the temp folder', saveNotes: 'saving notes', pickFile: 'a file picker' };
 const riskyNow = () => [...INFLIGHT.keys()].filter(k => !HARMLESS.has(k));
-export const busyNow = () => proc.proc ? `${proc.only ? 'Stitching' : 'Processing'} ${proc.session} is running` : job && job.state === 'copying' ? 'Files are being copied into the session'
+export const busyNow = () => mappingBusy() ? 'Return to Map the floor and finish mapping first' : proc.proc ? `${proc.only ? 'Stitching' : 'Processing'} ${proc.session} is running` : job && job.state === 'copying' ? 'Files are being copied into the session'
   : CONN.recording || X5S.recording ? 'A run is recording' : riskyNow().length ? `The wizard is still busy with ${riskyNow().map(k => RISKY_NAME[k] || k).join(', ')}` : null;
 export { withX5s, x5WifiDownload, folderStatus, jobView };

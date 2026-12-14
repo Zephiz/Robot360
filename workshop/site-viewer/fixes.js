@@ -26,7 +26,7 @@ const FIXES = [
     fix: ['Check robot', 'doReady(this)'] },
   // ---- map a floor and the map library ----
   { g: 'map', test: /is not finished yet \(no grid or point cloud\)|no map named .* on the robot yet/i,
-    try: 'Stop mapping in your SSH window first (<code>sudo drmap stop_mapping</code>, again if it stutters) and wait for its end message. The map is copied by itself on the next look. If mapping was started without <code>-n &lt;site&gt;-&lt;floor&gt;</code>, the wizard cannot tell which map is this run\'s: tell team, nothing is lost on the robot.' },
+    try: 'Return to Map the floor. Check whether mapping is still running before pressing Stop mapping. If the result is uncertain, use Check result. For a manual SSH run, wait for the end message and verify the site and floor in the map name.' },
   { g: 'map', test: /never written over/i,
     try: 'The library already has a different map under the same name. Nothing was changed. Look at both folders in your workspace\'s <code>maps</code> folder before doing anything; ask before renaming or removing one.' },
   { g: 'map', test: /not a complete map|cut short|copy of .* does not match/i,

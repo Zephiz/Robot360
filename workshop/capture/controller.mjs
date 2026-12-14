@@ -14,7 +14,7 @@ import {
   markWorkspace,
   findWorkspaces,
 } from '../lib/paths.mjs'
-import { actions, busyNow, INFLIGHT } from './operations.mjs'
+import { actions, busyNow, INFLIGHT, mappingBusy } from './operations.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const exec = promisify(execFile)
@@ -99,6 +99,8 @@ export function controller({ visits, openResult, active, shutdown, reload }) {
   const blocked = () => busyNow() || active()
   async function invoke(name, body) {
     if (closing) throw new Error('The workspace is closing.')
+    if (mappingBusy() && ['runStart', 'bagStart', 'camsStart', 'x5', 'collect', 'copyMap', 'freshList', 'freshDelete', 'setDataRoot'].includes(name))
+      throw new Error('Finish mapping before recording, collecting or switching workspaces.')
     if (name === 'whatsNew') return changes(body.since)
     if (name === 'findWorkspaces')
       return { ok: true, current: DATA_ROOT, candidates: findWorkspaces() }

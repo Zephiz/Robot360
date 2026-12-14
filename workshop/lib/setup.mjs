@@ -93,7 +93,7 @@ export function robotConfMissing(root) {
   return miss
 }
 
-function robotPassword(root) {
+export function robotPassword(root) {
   const password = readRobotConf(root)?.password
   if (typeof password !== 'string' || !password)
     throw new Error(`No robot password: ${robotConfHint(root)}`)

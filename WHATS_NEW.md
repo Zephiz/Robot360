@@ -2,6 +2,9 @@
 
 ## 14 Dec 2026
 
+- **Map a floor** adds Connect, Start mapping and Stop mapping. The Wizard waits for the robot to report Building map and checks the new map before collection. Manual SSH remains available. Robot verification is pending.
+- **Phone or tablet** has a clearer address field and a **Copy link** button beneath the QR code.
+
 - **Linked Compare** shows the first frame for a missed stop and starts playback with the visit that reached it. The shorter video now holds its last frame without flashing back to the beginning.
 - **Collect the files** and **Collect the map** now show live search progress in Wizard and the terminal. The optional `notes.txt` row is gone. You can still save run notes.
 - **What's new** and the restart summary now format emphasis and inline code.

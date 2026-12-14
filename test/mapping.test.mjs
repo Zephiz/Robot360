@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { createMapping } from '../workshop/capture/mapping.mjs'
+
+const result = (out, code = 0) => ({ code, out })
+const map = (name, bytes = 300) => result('ACTIVE=' + name + '\n21 1\n100 2\n' + bytes + ' 3\n')
+
+function fixture(proofs, options = {}) {
+  let saved
+  const calls = []
+  const issued = Promise.withResolvers()
+  const end = Promise.withResolvers()
+  async function send(script, opts) {
+    calls.push(script)
+    if (script.startsWith('SU drmap mapping')) {
+      assert.equal(opts.timeoutMs, 0)
+      issued.resolve(opts.onOutput)
+      return end.promise
+    }
+    if (script === 'SU drmap stop_mapping') return options.stop || result('')
+    if (script.includes('readlink')) return proofs.shift() || result('', 255)
+    return result('active\nsite-l1-old\n')
+  }
+  const control = createMapping({ connect: () => send, delay: async () => {}, ...options })
+  const act = (op, session = 'visit') =>
+    control.act({ session, prefix: 'site-l1', op, saved, save: value => { saved = value } })
+  return { ...control, calls, act, issued: issued.promise, end, saved: () => saved }
+}
+
+test('mapping waits for a real start and two stable observations of a fresh active map', async () => {
+  const f = fixture([map('site-l1-old'), map('site-l2-new'), map('site-l1-new', 0),
+    map('site-l1-new', 100), map('site-l1-new'), map('site-l1-new')])
+  await assert.rejects(f.act('start'), /Connect/)
+  await f.act('connect')
+  const start = f.act('start')
+  const output = await f.issued
+  output('Not Building map\nBuilding map failed\n正在建图，Build')
+  assert.equal(f.status().phase, 'starting')
+  await assert.rejects(f.act('stop'), /Wait/)
+  output('正在建图，Building map')
+  assert.equal((await start).phase, 'building')
+  assert.equal(f.active(), true)
+  await assert.rejects(f.act('connect', 'other'), /Finish mapping/)
+  await assert.rejects(f.act('start'), /unavailable/)
+  assert.equal((await f.act('stop')).phase, 'finished')
+  assert.equal(f.calls.filter(s => s.includes('readlink')).length, 6)
+  assert.deepEqual(f.saved(), { name: 'site-l1-new' })
+  assert.equal(f.active(), false)
+  f.end.resolve(result('', 255))
+  await assert.rejects(f.act('start'), /Connect/)
+  assert.equal(f.status().phase, 'finished')
+})
+
+test('lost SSH, a failed stop and an old map never confirm completion or retry Stop automatically', async () => {
+  const f = fixture([map('site-l1-old'), map('site-l1-old'), map('site-l1-new'), map('site-l1-new')],
+    { attempts: 2, stop: result('', 255) })
+  await f.act('connect')
+  const start = f.act('start')
+  await f.issued
+  f.end.resolve(result('', 255))
+  assert.equal((await start).phase, 'uncertain')
+  assert.equal((await f.act('stop')).phase, 'uncertain')
+  assert.equal((await f.act('check')).phase, 'uncertain')
+  assert.deepEqual(f.saved(), { before: ['site-l1-old'] })
+  await f.act('release')
+  assert.equal((await f.act('connect')).phase, 'uncertain')
+  assert.equal((await f.act('check')).phase, 'finished')
+  assert.equal(f.calls.filter(s => s === 'SU drmap stop_mapping').length, 1)
+})
+
+test('no confirmation on timeout or a late start message', async () => {
+  const f = fixture([], { startWait: 5 })
+  await f.act('connect')
+  const start = f.act('start')
+  const output = await f.issued
+  assert.equal((await start).phase, 'uncertain')
+  output('Building map')
+  assert.equal(f.status().phase, 'uncertain')
+  f.end.resolve(result(''))
+})

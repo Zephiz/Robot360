@@ -92,5 +92,8 @@ body.touch .tl-menu { bottom: 48px; }
 .rm-bar .danger { color: #ff8a80; }
 
 .tl-phone input,.tl-phone select,.tl-phone button{max-width:100%;min-width:0}
+.tl-phone .phone-link{display:flex;gap:6px;align-items:center}
+.tl-phone .phone-link input{flex:1}
+.tl-phone .phone-link button{flex:none;width:auto;white-space:nowrap}
 .tl-phone>div>svg{width:min(100%,222px);height:auto;background:white}
 .tl-menu .tl-item[hidden]{display:none}
