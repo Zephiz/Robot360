@@ -520,6 +520,45 @@ try {
     await page.click('#mReveal')
     await visible('#revealBar')
     await feedbackOverMenu(page, '#helpBtn', '.cp-help')
+    // B missed A's opening stop and reaches its last frame while A is still running.
+    await page.route(url + '/api/site', async (route) => {
+      const site = await (await route.fetch()).json()
+      site.runs.find((run) => run.id === 'Second').stops = []
+      const first = site.runs.find((run) => run.id === 'First')
+      Object.assign(first.stops[0], { frame: 0, from: 0, to: 1.5 })
+      await route.fulfill({ json: site })
+    }, { times: 1 })
+    await page.route(url + '/api/track?*', async (route) => {
+      const t = await (await route.fetch()).json()
+      for (let f = 0; f < t.frames; f++) {
+        t.rows[4 * f] = t.run === 'First' ? Math.min(600, Math.max(100, f * 10)) : 100 + 500 * f / 79
+      }
+      await route.fulfill({ json: t })
+    }, { times: 2 })
+    await page.goto(url + '/compare.html?a=First&run=Second&stop=1')
+    await page.waitForFunction(() => window.__compare?.panes.every((p) => window.__compare.shown(p)))
+    assert.match(await page.locator('#msgB').innerText(), /missed.*First frame/)
+    await page.click('#playAll')
+    await page.waitForFunction(() => window.__compare.panes[0].frame > 1)
+    assert.ok(await page.evaluate(() => {
+      const b = window.__compare.panes[1]
+      return b.frame === 0 && b.video.paused && !window.__compare.panes[0].video.paused
+    }))
+    await page.waitForFunction(() => window.__compare.state().panes.every((p) => p.playing && p.frame > 0))
+    await page.evaluate(() => {
+      const [a, b] = window.__compare.panes
+      b.video.onseeking = () => {
+        if (a.frame > 50 && b.video.currentTime < 1) b.rewound = true
+      }
+    })
+    await page.waitForFunction(() => window.__compare.panes[0].video.ended)
+    assert.ok(await page.evaluate(() => {
+      const b = window.__compare.panes[1]
+      return b.frame === 79 && b.video.paused && b.video.currentTime > 7.8 && !b.rewound
+    }))
+    await page.click('#playAll')
+    await page.waitForFunction(() => window.__compare.panes.every((p) => p.frame < 15))
+    await page.click('#playAll')
     const action = { 'X-Robot360-Action': 'capture' }
     for (const headers of [action, { Origin: url }, { ...action, Origin: 'https://example.org' }]) {
       const response = await fetch(url + '/api/capture/quit', { method: 'POST', headers })

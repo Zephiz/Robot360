@@ -2,6 +2,7 @@
 
 ## 14 Dec 2026
 
+- **Linked Compare** shows the first frame for a missed stop and starts playback with the visit that reached it. The shorter video now holds its last frame without flashing back to the beginning.
 - **Collect the files** and **Collect the map** now show live search progress in Wizard and the terminal. The optional `notes.txt` row is gone. You can still save run notes.
 - **What's new** and the restart summary now format emphasis and inline code.
 - **Outside this network** highlights the selected access level and shows when a password is required.
