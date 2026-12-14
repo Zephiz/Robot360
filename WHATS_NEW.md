@@ -2,6 +2,7 @@
 
 ## 14 Dec 2026
 
+- Robot360 now starts cleanly on Node.js 22.5–22.12 (such as 22.9.0) without crashing on `node:sqlite`, and review-library commands automatically enable `--experimental-sqlite` when needed.
 - **Map a floor** now focuses on floor mapping only (check robot, map in SSH, collect the map, save and align) — no camera/X5 recording, stitching or 360 processing.
 - All robot addresses, camera stream URLs and SSH/sudo credentials now stay out of public Git in `<workspace>/Tools/Robot360/robot.local.json`, and Check flags any missing field.
 - Robot360 no longer depends on the original app. The robot and X5 code is part of Robot360 again. It reads the robot password, the X5 Wi-Fi file and the Insta360 SDK from the workspace's Tools folder, downloads cloudflared by itself, and keeps its temp files in its own folder. Wizard's Check says what is missing on a new PC.

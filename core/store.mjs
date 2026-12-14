@@ -14,7 +14,6 @@ import {
   rm,
 } from 'node:fs/promises'
 import { join, basename, relative, isAbsolute } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 import { legacyTour, sampleTrack, summarize, check } from './track.mjs'
 import { probe, verifyVideo, still } from './media.mjs'
 
@@ -22,6 +21,14 @@ export const validId = (id) => /^[a-f0-9]{64}$/.test(id)
 
 export async function lock(home) {
   await mkdir(home, { recursive: true, mode: 0o700 })
+  let DatabaseSync
+  try {
+    ;({ DatabaseSync } = await import('node:sqlite'))
+  } catch {
+    throw new Error(
+      `This command needs node:sqlite (Node 22.13+ or 24 LTS; this PC has ${process.version}). Run with "node --experimental-sqlite app.mjs ..." or upgrade Node (winget upgrade OpenJS.NodeJS.LTS).`,
+    )
+  }
   const db = new DatabaseSync(join(home, 'owner.sqlite'))
   try {
     db.exec('BEGIN IMMEDIATE')

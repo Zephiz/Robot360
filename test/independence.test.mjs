@@ -124,6 +124,7 @@ test('no code reads the original app checkout, its temp names or its environment
     [/@echo '\\r/, 'the robot password (it belongs in Tools/Robot360/robot.local.json)'],
     [/printf\s+["']'\\n["']\s*\|\s*sudo\s+-S/, 'a hardcoded robot sudo password (it belongs in Tools/Robot360/robot.local.json)'],
     [/\b10\.21\.31\.\d+/, 'a hardcoded robot IP address (it belongs in Tools/Robot360/robot.local.json)'],
+    [/^\s*import\b[^;\n]*['"]node:sqlite['"]/m, 'a static node:sqlite import (breaks Node 22.5-22.12; use lazy dynamic import)'],
   ]
   const hits = []
   for (const f of files) {

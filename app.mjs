@@ -17,6 +17,28 @@ import { homedir } from 'node:os'
 import { serve, message } from './server.mjs'
 import { atomic, lock, inspect, ingest, archive, library, verify } from './core/store.mjs'
 
+async function relaunchWithSqlite() {
+  try {
+    await import('node:sqlite')
+    return false
+  } catch {
+    if (process.execArgv.includes('--experimental-sqlite')) return false
+    const child = spawn(
+      process.execPath,
+      ['--experimental-sqlite', '--no-warnings', ...process.execArgv, ...process.argv.slice(1)],
+      { stdio: 'inherit' },
+    )
+    await new Promise((done, fail) => {
+      child.on('error', fail)
+      child.on('exit', (code, sig) => {
+        process.exitCode = code ?? (sig ? 1 : 0)
+        done(undefined)
+      })
+    })
+    return true
+  }
+}
+
 const [action = 'serve', input] = process.argv.slice(2)
 const home = resolve(process.env.R360_HOME || join(homedir(), '.robot360'))
 async function run() {
@@ -86,6 +108,7 @@ async function run() {
     await import('./workshop/site-viewer/serve.mjs')
     return
   }
+  if (await relaunchWithSqlite()) return
   const close = await lock(home)
   if (action === 'review') {
     const inbox = resolve(process.env.R360_INBOX || SESSIONS)
