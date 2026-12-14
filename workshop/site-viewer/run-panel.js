@@ -15,6 +15,7 @@ const post = (url, body) => fetch(url, { method: 'POST', headers: { 'Content-Typ
 const STATE_LBL = { new: 'new this run', present: 'still there', gone: 'gone', 'not visible': 'not visible', 'not checked': 'not checked yet', closed: 'closed' };
 const STATE_CLS = { new: 'new', present: 'present', gone: 'gone', 'not visible': 'notvisible', 'not checked': 'notchecked', closed: 'closed' };
 const SAME_SPOT = 0.5;
+const APPROX_SPOT = 3.0;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const CAL_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg>';
@@ -178,10 +179,12 @@ function renderDatePop() {
           cell.onclick = () => { selDateKey = key; renderDatePop(); };
         } else {
           const only = entry.runs[0].r, isOnlyCur = only.id === R.id;
+          const diffAlign = only.alignment !== R.alignment;
+          const far = !isOnlyCur && (diffAlign || (farMap.has(only.id) && farMap.get(only.id) < 0));
           cell.append(mk('span', 'rp-cal-dot'));
           cell.title = isOnlyCur
             ? `${entry.info.dayTitle} · ${entry.runs[0].info.time || only.label} (current run)`
-            : `${entry.info.dayTitle} · ${entry.runs[0].info.time || only.label}${only.route ? ' · ' + only.route : ''} — click to open`;
+            : `${entry.info.dayTitle} · ${entry.runs[0].info.time || only.label}${only.route ? ' · ' + only.route : ''} — ${far ? `opens at start (${diffAlign ? 'different map' : 'not near this spot'})` : 'click to open at this spot'}`;
           cell.onclick = () => { if (isOnlyCur) toggleDatePop(false); else goRun(only); };
         }
       } else {
@@ -217,7 +220,7 @@ function renderDatePop() {
       else if (far) tags.append(mk('span', 'chip', diffAlign ? 'different map' : 'not at this spot'));
       if (r.issues && r.issues.open) tags.append(mk('span', 'chip present', `${r.issues.open} open`));
       if (tags.childElementCount) row.append(tags);
-      row.title = isCur ? 'Currently viewing this run' : far ? 'Never within 0.5 m of this spot — opens at start' : `Open ${r.label} at this spot`;
+      row.title = isCur ? 'Currently viewing this run' : far ? (diffAlign ? 'Different map — opens at start' : `Never within ${APPROX_SPOT} m of this spot — opens at start`) : `Open ${r.label} at this spot`;
       row.onclick = () => { if (!isCur) goRun(r); else toggleDatePop(false); };
       list.append(row);
     }
@@ -241,14 +244,14 @@ function goRun(r) {
   location.href = `/run/${encodeURIComponent(r.id)}/#at=${h.x.toFixed(3)},${h.y.toFixed(3)},${h.az.toFixed(1)},${h.pitch.toFixed(1)},${h.fov.toFixed(0)}`;
 }
 let farCache = { frame: -1 };
-async function updateFar(force = false) {   // mark runs that never passed within 0.5 m of where we are now
+async function updateFar(force = false) {   // mark runs that never passed within APPROX_SPOT of where we are now
   if (!R || alignedRuns.length < 2) return;
   if (!force && farCache.frame === V.st.frame) return;
   if (!force && datePop.classList.contains('hidden')) return;
   farCache.frame = V.st.frame;
   const h = here(), request = farCache.frame;
   try {
-    const j = await fetch(`/api/spot?floor=${encodeURIComponent(R.floor)}&x=${h.x}&y=${h.y}`).then(r => r.json());
+    const j = await fetch(`/api/spot?floor=${encodeURIComponent(R.floor)}&x=${h.x}&y=${h.y}&max=${APPROX_SPOT}`).then(r => r.json());
     if (request !== farCache.frame) return;
     farMap.clear();
     for (const q of j.items || []) farMap.set(q.run, q.frame);
@@ -267,18 +270,28 @@ function compareHere() {
   const nav = window.__layout && window.__layout.nav, b = nav && nav.el.querySelector('[data-place="compare"]');
   if (b) b.click(); else location.href = compareUrl();
 }
-// arriving from another run: same spot (prefer this run's stop there), same direction in the building
+// arriving from another run: stay at the same or nearest spot (within APPROX_SPOT), looking the same way in the building
 function arrive() {
   const m = /#at=([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+)/.exec(location.hash); if (!m) return;
   const [x, y, az, pitch, fov] = m.slice(1).map(Number);
-  let f = -1, best = SAME_SPOT;
-  for (const q of R.stops) { const d = Math.hypot(q.x - x, q.y - y); if (d <= best) { best = d; f = q.frame; } }
-  if (f < 0) { let bd = SAME_SPOT; for (let i = 0; i < V.N; i++) { const d = Math.hypot(V.fx(i) - x, V.fy(i) - y); if (d < bd) { bd = d; f = i; } } best = bd; }
+  let nf = -1, nd = Infinity;
+  for (let i = 0; i < V.N; i++) { const d = Math.hypot(V.fx(i) - x, V.fy(i) - y); if (d < nd) { nd = d; nf = i; } }
+  let f = nf >= 0 && nd <= APPROX_SPOT ? nf : -1, best = f >= 0 ? nd : Infinity;
+  let sf = -1, sd = SAME_SPOT;
+  for (const q of R.stops) { const d = Math.hypot(q.x - x, q.y - y); if (d <= sd) { sd = d; sf = q.frame; } }
+  if (sf >= 0 && sd <= nd + 0.15) { f = sf; best = sd; }
   history.replaceState(null, '', location.pathname);
-  if (f < 0) { let nd = 1e9; for (let i = 0; i < V.N; i += 3) nd = Math.min(nd, Math.hypot(V.fx(i) - x, V.fy(i) - y));
-    say(`${R.label} never came within ${SAME_SPOT} m of that spot (closest ${nd.toFixed(1)} m), so the view stays at the start of this run.`, 7000); return; }
-  V.pv.pause(); V.seekFrame(f); V.setMode('world'); V.st.M = V.wrap180(az); V.st.pitch = pitch; V.st.fov = fov; V.st.dirty = true; V.updateHud();
-  say(`${R.label}: same spot (${(best * 100).toFixed(0)} cm away), looking the same way in the building`, 3000);
+  if (f < 0) {
+    say(`${R.label} did not pass near that spot (closest ${Number.isFinite(nd) ? nd.toFixed(1) + ' m' : 'far'}) — opened at the start.`, 6000);
+    return;
+  }
+  V.pv.pause(); V.seekFrame(f); V.setMode('world');
+  if (V.lookAz) V.lookAz(az, f); else V.st.M = V.wrap180(az);
+  V.st.pitch = Math.max(-85, Math.min(85, pitch));
+  V.st.fov = Math.max(30, Math.min(120, fov));
+  V.st.dirty = true; V.updateHud();
+  const where = best <= SAME_SPOT ? `same spot (${Math.round(best * 100)} cm away)` : `nearest spot (${best.toFixed(1)} m away)`;
+  say(`${R.label}: ${where}, looking the same way`, 3000);
 }
 
 // ---------------- inspection pane (docked inside unified Notes | Inspect drawer) ----------------
@@ -452,9 +465,11 @@ async function start() {
   }
   renderControls();
   V.drawMap();
+  const onArrive = () => { if (V.pv.readyState >= 1) arrive(); else V.pv.addEventListener('loadedmetadata', arrive, { once: true }); };
+  onArrive();
+  addEventListener('hashchange', onArrive);
   await loadIssues();
   if (new URLSearchParams(location.search).get('inspect') === '1') togglePanel(true);
-  if (V.pv.readyState >= 1) arrive(); else V.pv.addEventListener('loadedmetadata', arrive, { once: true });
 }
 window.__runPanel = { get site() { return S; }, get run() { return R; }, get floorRuns() { return floorRuns; }, togglePanel, toggleDatePop, goRun, compareHere, loadIssues };
 start().catch(e => console.warn('run panel', e));

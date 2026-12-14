@@ -1,5 +1,9 @@
 # What's new in Robot360
 
+## 15 Dec 2026
+
+- **Stay near the same place when jumping between dates:** Switching runs via the Date & Run picker now stays at the closest matching position up to `3 m` away (instead of snapping back to the start whenever a route shifted more than `0.5 m`), keeps the exact building compass direction with Steady view active, and opens at the start only when there is a full location mismatch (`> 3 m` or different map).
+
 ## 14 Dec 2026
 
 - **Smooth curved floor-ribbon corners:** Spatially decimated stationary turning-in-place jitter at corners and applied Chaikin corner-cutting with inner-edge fold-back guards so 90° hallway turns render as smooth, clean curves with no tangled self-intersecting lines.

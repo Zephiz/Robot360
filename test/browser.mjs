@@ -508,6 +508,33 @@ try {
     assert.equal(await page.locator('#rpDatePop .rp-runrow').count(), 2)
     await page.keyboard.press('Escape')
     await page.waitForFunction(() => document.querySelector('#rpDatePop').classList.contains('hidden'))
+    // Date-jump arrival: stays at nearest spot within 3 m (and keeps exact building look direction with steady on),
+    // while a full mismatch (> 3 m away) stays at the start of the run.
+    const approxTest = await page.evaluate(() => {
+      const V = window.__viewer, mid = Math.min(V.N - 1, Math.max(4, Math.floor(V.N * 0.6)))
+      const x = V.fx(mid), y = V.fy(mid) + 1.2, az = 123.4
+      V.seekFrame(0)
+      location.hash = `#at=${x.toFixed(3)},${y.toFixed(3)},${az},-8.0,82`
+      return { mid, x, y, az }
+    })
+    await page.waitForFunction(() => window.__viewer.st.frame > 0)
+    const afterApprox = await page.evaluate((az) => {
+      const V = window.__viewer, f = V.st.frame
+      const d = Math.hypot(V.fx(f) - V.fx(f), 0)
+      const err = Math.abs(V.wrap180(V.viewMapHeading(f) - az))
+      return { f, err, pitch: V.st.pitch, fov: V.st.fov, msg: document.getElementById('rpMsg')?.textContent || '', d }
+    }, approxTest.az)
+    assert.ok(afterApprox.f > 0, `expected approximate date-jump to seek near mid-run, got frame ${afterApprox.f}`)
+    assert.ok(afterApprox.err < 1.5, `expected building heading match within 1.5 deg, got ${afterApprox.err.toFixed(2)} deg`)
+    assert.equal(afterApprox.pitch, -8)
+    assert.equal(afterApprox.fov, 82)
+    assert.match(afterApprox.msg, /nearest spot/i)
+    await page.evaluate(() => {
+      window.__viewer.seekFrame(0)
+      location.hash = '#at=999.000,999.000,45.0,-5.0,90'
+    })
+    await page.waitForFunction(() => /opened at the start/i.test(document.getElementById('rpMsg')?.textContent || ''))
+    assert.equal(await page.evaluate(() => window.__viewer.st.frame), 0, 'full location mismatch keeps view at start of run')
     const bounds = (selector) => page.locator(selector).boundingBox()
     const rail = await bounds('#lyRail')
     const topNav = await bounds('#lyTopL')
