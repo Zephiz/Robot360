@@ -71,15 +71,15 @@ const fsBtn = mk('button', '', '⛶'); fsBtn.id = 'fsBtn'; fsBtn.type = 'button'
 $('mute').before(share.wrap, disp.wrap, fsBtn);
 if ($('cloudBtn')) $('ahead').after($('cloudBtn'));   // the point cloud is a way of viewing: it sits with the view buttons
 
-const phoneItem=item(share.menu, 'Open on a phone or tablet', '', () => sharing(false), 'Show a QR code for this view on Wi-Fi');
-const outsideItem=item(share.menu, 'Share outside this network', '', () => sharing(true), 'Share this site with a temporary link');
-phoneItem.hidden=outsideItem.hidden=true;
-if (window.R360Share) R360Share.available().then(enabled=>{phoneItem.hidden=outsideItem.hidden=!enabled;});
-function sharing(outside) {
+const networkItem = item(share.menu, 'Share on Wi-Fi or outside', '', sharing, 'Start phone sharing and show the QR code for this view. Outside sharing is optional.');
+networkItem.hidden = true;
+if (window.R360Share?.openPanel) R360Share.available().then(enabled => { networkItem.hidden = !enabled; });
+function sharing() {
   share.menu.classList.remove('hidden'); share.b.classList.add('on'); picked();
-  const box = outside ? outBox : phoneBox;
-  box.classList.remove('hidden');
-  R360Share.show(box, outside, () => location.pathname + '#' + viewHash(), () => placeMenu(share.menu));
+  networkPanel.classList.remove('hidden');
+  const view = location.pathname + '#' + viewHash();
+  R360Share.openPanel(networkPanel, () => view, () => placeMenu(share.menu));
+  placeMenu(share.menu);
 }
 item(share.menu, 'Copy link to this view', '', copyLink, 'A link that opens this run at this moment, looking this way');
 item(share.menu, 'Save picture of the view', 'S', savePicture, 'JPG of what you see, stamped with the run, time, position and direction');
@@ -87,15 +87,14 @@ item(share.menu, 'Save full 360 frame', '', save360, 'The whole 360 picture of t
 item(share.menu, 'One-page PDF of this view', '', printView, 'Picture, floor plan, notes and measurements in view: print or save as PDF');
 const linkBox = mk('div', 'tl-link hidden'), linkIn = mk('input'); linkIn.readOnly = true; linkIn.type = 'text';
 linkBox.append(mk('div', 'tl-lab', 'Link to this view'), linkIn); share.menu.append(linkBox);
-const phoneBox = mk('div', 'tl-phone hidden'); share.menu.append(phoneBox);
-const outBox = mk('div', 'tl-phone hidden'); outBox.id = 'outBox'; share.menu.append(outBox);
+const networkPanel = mk('div', 'share-panel hidden'); share.menu.append(networkPanel);
 // Once an option is picked, the menu shows only that one, with "‹ All share options" at the top (the
 // options, the phone QR code and the outside QR code made one long menu that had to be scrolled)
 const shareBack = mk('button', 'tl-item tl-back'); shareBack.type = 'button'; shareBack.append(mk('span', '', '‹ All share options')); shareBack.id = 'shareBack';
-shareBack.onclick = ev => { ev.stopPropagation(); share.menu.classList.remove('picked'); for (const b of [linkBox, phoneBox, outBox]) b.classList.add('hidden'); placeMenu(share.menu); };
+shareBack.onclick = ev => { ev.stopPropagation(); share.menu.onopen(); placeMenu(share.menu); networkItem.focus(); };
 share.menu.prepend(shareBack);
 const picked = () => share.menu.classList.add('picked');
-share.menu.onopen = () => { share.menu.classList.remove('picked'); linkBox.classList.add('hidden'); phoneBox.classList.add('hidden'); outBox.classList.add('hidden'); };
+share.menu.onopen = () => { share.menu.classList.remove('picked'); linkBox.classList.add('hidden'); networkPanel.classList.add('hidden'); networkPanel.replaceChildren(); };
 
 // ---------------- 1. link to the exact view ----------------
 // #view=<video s>,<direction in the building, deg>,<pitch>,<fov>,<f|b> - the direction is on the floor plan, so the link
@@ -110,7 +109,7 @@ async function copyLink() {
   try { await navigator.clipboard.writeText(url); ok = true; } catch { }
   if (!ok) { const ta = mk('textarea'); ta.value = url; ta.style.cssText = 'position:fixed;opacity:0'; document.body.append(ta); ta.select(); try { ok = document.execCommand('copy'); } catch { } ta.remove(); }
   history.replaceState(null, '', '#' + viewHash());
-  linkIn.value = url; share.menu.classList.remove('hidden'); share.b.classList.add('on'); phoneBox.classList.add('hidden'); outBox.classList.add('hidden'); picked(); linkBox.classList.remove('hidden'); placeMenu(share.menu); linkIn.focus(); linkIn.select();
+  linkIn.value = url; share.menu.classList.remove('hidden'); share.b.classList.add('on'); networkPanel.classList.add('hidden'); picked(); linkBox.classList.remove('hidden'); placeMenu(share.menu); linkIn.focus(); linkIn.select();
   toast(ok ? 'Link copied: it opens this run at this moment, looking this way' : 'Copy the link from the box (select it and copy)');
 }
 function applyHash() {

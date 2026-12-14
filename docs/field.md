@@ -10,7 +10,7 @@ On each PC, Robot360 automatically looks for the shared workspace across Google 
 - Finish syncing before changing machines. Coordinate edits to the same visit. Avoid simultaneous processing, cleanup or changes to the same shared file. Keep a backup. Processing markers cannot prevent conflicting updates while either computer is offline.
 - **What's new** shows recent commits. **Update & restart** uses the current Robot360 branch and its configured upstream, with a fast-forward-only pull. Commit local edits first. **Quit** stops the application. Both release shared links. Finish recording, processing and copies first.
 - On trusted Wi-Fi, **Site → Share** starts a view-only link to the whole site and shows its QR code immediately. Scan it on the same network to open the selected floor and visit. Closing the dialog leaves the link active. Reopening **Share** reuses the link or starts a new one if you stopped it. Choose **Stop phone sharing** or quit Robot360 to end access.
-- In **360**, choose **Share → Open on a phone or tablet → Show QR code** to open the current frame and direction. This also gives view-only access to the whole site. Outside access must be started separately.
+- In **360**, choose **Share → Share on Wi-Fi or outside** to start the view-only Wi-Fi link and show its QR code for the current frame and direction. The link gives access to the whole site. Switch to **Outside this network** in the same panel to start outside access separately. Switching tabs leaves existing links active. **All share options** returns to picture and PDF exports.
 - Outside sharing uses cloudflared. Robot360 looks in `R360_HOME/tools`, then on PATH, and otherwise downloads it once from Cloudflare's GitHub releases (Windows checks Cloudflare's signature). Set `R360_CLOUDFLARED` to use another copy. A temporary link routes viewer traffic through Cloudflare while this PC is running. Only share material you are authorized to disclose. Anyone with an unprotected link can see the site and reports. Use a password, especially when granting edits. Treat the link and any downloaded reports as sensitive. The guest pages cannot launch capture, view the team's feedback or administer the host.
 
 ## Keep an independent local copy
@@ -47,7 +47,7 @@ Use one capture PC. Start a new **Map a floor** session and check the floor. Con
 
 If confirmation fails, check the robot before moving or repeating a command. **Check result** only reads the map files. A reopened session may need **Connect** first. The **Manual SSH fallback** still has the original commands. After a manual stop, use **Check result** for a Wizard-started attempt. **Disconnect** only releases the Wizard once you have independently confirmed mapping has stopped. An unfinished attempt remains unverified. Use a fresh session for another walk.
 
-**Field verification pending.** During a supervised test compare the displayed start and finish with the robot, confirm the map name and inspect the collected map before using it for routes.
+Confirm the active map name and inspect the collected map before using it for routes.
 
 ## Move safely
 

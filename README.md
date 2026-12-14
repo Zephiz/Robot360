@@ -67,9 +67,9 @@ Start with a **copy** of a completed session. Open **Import run** for the inbox 
 
 ## What to expect
 
-**Inspection workspace.** Robot360.cmd opens Wizard on the host PC. Use **Share** in Site or 360 to enable a separate view-only Wi-Fi link for a phone. Scan the QR code or use **Copy link** below it. That link can show the whole site, including reports. The [sharing guide](docs/field.md#work-together) covers outside links and editing permissions.
+**Inspection workspace.** Robot360.cmd opens Wizard on the host PC. Choose **Site → Share** or **360 → Share → Share on Wi-Fi or outside**. Both show a QR code and **Copy link** for view-only Wi-Fi access to the whole site, including reports. The 360 link opens the selected moment and direction. **Outside this network** is a separate option in the same panel. See the [sharing guide](docs/field.md#work-together).
 
-**Map a floor.** In step 2, use **Connect → Start mapping**. Wait for **Building map** before walking the route with the controller. Choose **Stop mapping** and wait for a verified new map before collection. These controls have been tested offline and still need a supervised robot check. See [mapping and recovery](docs/field.md#mapping-and-recovery).
+**Map a floor.** In step 2, use **Connect → Start mapping**. Wait for **Building map** before walking the route with the controller. Choose **Stop mapping** and wait for a verified new map before collection. See [mapping and recovery](docs/field.md#mapping-and-recovery).
 
 **Standalone review library.** The `node app.mjs review` server accepts connections only from this PC. It has no device controls or phone sharing. It accepts upright 2:1 equirectangular H.264 MP4, 8-bit 4:2:0, constant 1–60 fps, up to 4096 pixels wide, 216,000 frames and 240 stops. Keep the full-resolution master separately. Use a trusted single-user computer. Any local program with access to the account can read the library.
 

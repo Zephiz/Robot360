@@ -2,7 +2,8 @@
 
 ## 14 Dec 2026
 
-- **Map a floor** adds Connect, Start mapping and Stop mapping. The Wizard waits for the robot to report Building map and checks the new map before collection. Manual SSH remains available. Robot verification is pending.
+- **360 → Share → Share on Wi-Fi or outside** shows the QR code immediately. Switch to **Outside this network** in the same panel, just like Site.
+- **Map a floor** adds Connect, Start mapping and Stop mapping. The Wizard waits for the robot to report Building map and checks the new map before collection. Manual SSH remains available.
 - **Phone or tablet** has a clearer address field and a **Copy link** button beneath the QR code.
 
 - **Linked Compare** shows the first frame for a missed stop and starts playback with the visit that reached it. The shorter video now holds its last frame without flashing back to the beginning.

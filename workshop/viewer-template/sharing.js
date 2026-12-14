@@ -95,30 +95,37 @@
       layout()
     }
   }
-  window.R360Share = { available, show }
+  function openPanel(panel, path, layout) {
+    const tabs = document.createElement('div'), box = document.createElement('div')
+    tabs.className = 'share-tabs'
+    box.className = 'tl-phone'
+    const phone = document.createElement('button'), outside = document.createElement('button')
+    phone.type = outside.type = 'button'
+    phone.dataset.phone = outside.dataset.outside = ''
+    phone.textContent = 'Phone or tablet'
+    outside.textContent = 'Outside this network'
+    tabs.append(phone, outside)
+    panel.replaceChildren(tabs, box)
+    const select = (external, action) => {
+      phone.setAttribute('aria-pressed', String(!external))
+      outside.setAttribute('aria-pressed', String(external))
+      show(box, external, path, layout, action)
+    }
+    for (const button of [phone, outside]) button.onclick = () => {
+      if (button.getAttribute('aria-pressed') !== 'true') select(button === outside)
+    }
+    select(false, 'start')
+  }
+  window.R360Share = { available, openPanel }
   const button = document.getElementById('siteShare')
   if (button)
     available().then((enabled) => {
       if (!enabled) return
       button.hidden = false
-      const dialog = document.getElementById('shareDialog'),
-        box = dialog.querySelector('.tl-phone'),
-        phone = dialog.querySelector('[data-phone]'),
-        outside = dialog.querySelector('[data-outside]')
-      const select = (external, action) => {
-        phone.setAttribute('aria-pressed', String(!external))
-        outside.setAttribute('aria-pressed', String(external))
-        show(box, external, () => location.pathname + location.search, undefined, action)
-      }
+      const dialog = document.getElementById('shareDialog')
       button.onclick = () => {
         dialog.showModal()
-        select(false, 'start')
-      }
-      phone.onclick = () => {
-        if (phone.getAttribute('aria-pressed') !== 'true') select(false)
-      }
-      outside.onclick = () => {
-        if (outside.getAttribute('aria-pressed') !== 'true') select(true)
+        openPanel(dialog.querySelector('.share-panel'), () => location.pathname + location.search)
       }
     })
 })()

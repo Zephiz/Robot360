@@ -95,5 +95,10 @@ body.touch .tl-menu { bottom: 48px; }
 .tl-phone .phone-link{display:flex;gap:6px;align-items:center}
 .tl-phone .phone-link input{flex:1}
 .tl-phone .phone-link button{flex:none;width:auto;white-space:nowrap}
+.tl-menu .share-tabs{display:flex;gap:5px;margin:2px 0 8px}
+.tl-menu .share-tabs button{flex:auto;min-width:0;padding:6px;font-size:12px;height:auto;white-space:normal}
+.tl-menu .share-tabs button[aria-pressed=true]{background:var(--acc);color:#071522;border-color:var(--acc)}
+.tl-menu .share-panel{width:min(288px,calc(100vw - 40px))}
+.tl-menu .tl-phone>div>svg{display:block;margin:4px auto}
 .tl-phone>div>svg{width:min(100%,222px);height:auto;background:white}
 .tl-menu .tl-item[hidden]{display:none}
