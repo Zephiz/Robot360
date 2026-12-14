@@ -2,6 +2,7 @@
 
 ## 14 Dec 2026
 
+- **Compare & Site half-route support:** **Compare** now scopes runs strictly to the same floor, route and map alignment (so separate half-routes on the same floor are never paired together unless they genuinely overlap at a spot), adds a **Route** selector in Compare's header when a floor has multiple comparable routes, and supports comparing routes with 0 stops. The **Inspections** list on the Site page now groups cleanly by calendar day (no duplicate date headings), defaults to **This floor** (with an **All floors** toggle and route filter pills when a floor has multiple routes), bolds the route name on each card, and hides `Stops 0/0`.
 - **360 Viewer UI overhaul:** removed the second top-left run bar so the left rail stays pinned under the single navigation row; moved run switching to a bottom-bar Date & Run calendar picker (supporting multiple runs and half-routes per day); moved run info to a floating **ⓘ** popover above the player bar (without duplicate clock time); combined **Notes** and **Inspect** into one tabbed left drawer with an unchecked-issue badge; added single-click jump with a hover-snapped target ring on the 3D floor path (with opacity and width sliders in **Display**) and a draggable bottom-left corner to resize the floor plan.
 
 - **Continue** now shows only route sessions in **Route capture** and mapping sessions in **Map a floor**. Switch tabs to return to the last selection in each. All session folders stay where they are.

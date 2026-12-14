@@ -18,7 +18,7 @@ const SAME_SPOT = 0.5;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const CAL_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg>';
-let S = null, R = null, floorRuns = [], alignedRuns = [], issues = [];
+let S = null, R = null, floorRuns = [], alignedRuns = [], sameRouteRuns = [], issues = [];
 const farMap = new Map();
 const msgEl = mk('div'); msgEl.id = 'rpMsg'; document.body.append(msgEl);
 let msgT = 0; const say = (t, ms = 4000) => { msgEl.textContent = t; msgEl.style.display = 'block'; clearTimeout(msgT); msgT = setTimeout(() => msgEl.style.display = 'none', ms); };
@@ -247,7 +247,7 @@ function compareUrl() {   // this run at the nearest stop (within 1 m), else at 
     : `/compare.html?run=${encodeURIComponent(R.id)}&x=${h.x.toFixed(3)}&y=${h.y.toFixed(3)}&az=${h.az.toFixed(1)}`;
 }
 function compareHere() {
-  if (!alignedRuns.some(r => r.id !== R.id)) { say('Only one aligned run on this floor so far: nothing to compare yet'); return; }
+  if (!sameRouteRuns.some(r => r.id !== R.id)) { say(`Only one run of ${R.route || 'this route'} so far: nothing to compare yet`); return; }
   const nav = window.__layout && window.__layout.nav, b = nav && nav.el.querySelector('[data-place="compare"]');
   if (b) b.click(); else location.href = compareUrl();
 }
@@ -292,10 +292,11 @@ panel.querySelectorAll('#rpFilt button').forEach(b => b.onclick = () => { pfilte
 
 function renderControls() {
   const F = S.floors.find(f => f.id === R.floor);
-  const nav = window.__layout && window.__layout.nav, others = alignedRuns.filter(r => r.id !== R.id);
+  const nav = window.__layout && window.__layout.nav, others = sameRouteRuns.filter(r => r.id !== R.id);
+  const rName = R.route || 'this route';
   if (nav) nav.update({
     site: { href: `/?floor=${encodeURIComponent(R.floor)}&run=${encodeURIComponent(R.id)}`, tip: `${S.name}: every run, compare at the stops, issues across runs, run reports` },
-    compare: others.length ? { go: compareUrl, tip: 'This spot side by side with another run on this floor' } : { off: 'Only one aligned run on this floor so far: nothing to compare yet' },
+    compare: others.length ? { go: compareUrl, tip: `Compare ${rName} side by side with another run` } : { off: `Only one run of ${rName} so far: nothing to compare yet` },
     report: { href: `/report/${encodeURIComponent(R.id)}`, tip: `The printable report of ${R.label}` },
   });
   floorPick(F);
@@ -423,6 +424,7 @@ async function start() {
   S = await fetch('/api/site').then(r => r.json()); R = S.runs.find(r => r.id === RUN); if (!R) return;
   floorRuns = S.runs.filter(r => r.floor === R.floor);
   alignedRuns = floorRuns.filter(r => r.alignment === R.alignment);
+  sameRouteRuns = alignedRuns.filter(r => r.route === R.route);
   document.title = `${R.label} · ${S.floors.find(f => f.id === R.floor).name} - ${S.name}`;
   if (window.__notes && window.__notes.attachInspect) {
     window.__notes.attachInspect(panel, { onOpen: () => loadIssues() });

@@ -12,7 +12,8 @@
 <header class="cp-top">
   <span id="navSlot"></span>
   <span class="ttl" id="ttl"></span>
-  <span class="cp-stepper" role="group" aria-label="Stop">
+  <select id="routeSel" title="Switch route on this floor" aria-label="Route" hidden></select>
+  <span class="cp-stepper" id="stopStepper" role="group" aria-label="Stop">
     <button id="prevStop" title="Previous stop ([)" aria-label="Previous stop">‹</button>
     <select id="stopSel" title="Stop"></select>
     <button id="nextStop" title="Next stop (])" aria-label="Next stop">›</button>
@@ -136,43 +137,140 @@ function matchFrame(t, x, y, near) {
   return scan(0, N - 1, false);
 }
 
+function comparableRoutes(F) {
+  if (!F) return [];
+  return F.routes.filter(rt => {
+    const byAlign = new Map();
+    for (const r of S.runs) if (r.floor === F.id && r.route === rt.id) byAlign.set(r.alignment, (byAlign.get(r.alignment) || 0) + 1);
+    return [...byAlign.values()].some(n => n >= 2);
+  });
+}
+function fillRoutePicker(F) {
+  const rs = $('routeSel'), comp = comparableRoutes(F);
+  rs.innerHTML = '';
+  const show = comp.length > 1;
+  rs.hidden = !show;
+  if (!show) return;
+  for (const rt of comp) {
+    const o = mk('option', '', rt.name || rt.id);
+    o.value = rt.id;
+    rs.append(o);
+  }
+  if (comp.some(rt => rt.id === route)) rs.value = route;
+}
+function fillStopPicker(Rt) {
+  const sel = $('stopSel'), stepper = $('stopStepper');
+  sel.innerHTML = '';
+  for (const s of Rt.stops) { const o = mk('option', '', `Stop ${s.n}${s.name ? ' · ' + s.name : ''}`); o.value = s.n; sel.append(o); }
+  const along = mk('option', '', 'Along the route'); along.value = 'route'; along.hidden = Rt.stops.length > 0 && !spot; sel.append(along);
+  if (spot) {
+    const o = mk('option', '', `Spot x ${spot.x.toFixed(1)}, y ${spot.y.toFixed(1)}`); o.value = 'spot'; sel.prepend(o); sel.value = 'spot';
+    stepper.hidden = false;
+  } else if (Rt.stops.length) {
+    sel.value = stop;
+    stepper.hidden = false;
+  } else {
+    sel.value = 'route';
+    stepper.hidden = true;
+  }
+}
+async function switchRoute(nextRoute) {
+  const F = S.floors.find(f => f.id === floor); if (!F) return;
+  const Rt = F.routes.find(x => x.id === nextRoute); if (!Rt) return;
+  const candidates = S.runs.filter(r => r.floor === floor && r.route === nextRoute);
+  // Pick the newest run whose alignment has at least one peer on this route
+  const B = [...candidates].reverse().find(r => candidates.some(q => q.id !== r.id && q.alignment === r.alignment)) || candidates.at(-1);
+  if (!B) return;
+  panes.forEach(pausePane);
+  alignment = B.alignment; route = nextRoute; spot = null;
+  runsHere = S.runs.filter(r => r.alignment === alignment && r.floor === floor && r.route === route);
+  const sharedStop = B.stops.find(q => runsHere.some(o => o.id !== B.id && o.stops.some(p => p.n === q.n))) || B.stops[0];
+  stop = sharedStop ? sharedStop.n : null;
+  view.where = stop != null ? 'stop' : 'route';
+  const bIdx = runsHere.indexOf(B);
+  const has = r => stop == null ? true : r.stops.some(q => q.n === stop);
+  const A = [...runsHere.slice(0, bIdx)].reverse().find(has) || runsHere.slice(bIdx + 1).find(has) || runsHere.find(r => r !== B);
+  if (!A) return;
+  panes[0].run = A.id; panes[1].run = B.id;
+  $('ttl').textContent = $('routeSel').hidden ? `${F.name} · ${Rt.name}` : F.name;
+  fillStopPicker(Rt);
+  navLinks();
+  if (stop != null) {
+    await setTarget(true);
+  } else {
+    await startAlongRoute();
+  }
+  transport();
+}
+async function startAlongRoute() {
+  for (const r of runsHere) r._at = null;
+  const [tb, ta] = await Promise.all([track(panes[1].run), track(panes[0].run)]);
+  if (!tb || !ta) return;
+  tracks.set(panes[1].run, tb); panes[1]._t = tb;
+  tracks.set(panes[0].run, ta); panes[0]._t = ta;
+  view.where = 'route';
+  view.leader = 1;
+  panes[1].miss = ''; panes[1].preview = false; panes[1].notice = ''; panes[1].away = null;
+  seekPane(panes[1], 0); panes[1].hFrame = 0;
+  const [x0, y0] = posAt(tb, 0);
+  const m = matchFrame(ta, x0, y0, -1);
+  panes[0].miss = ''; panes[0].preview = false; panes[0].away = m.d > NOT_HERE_M ? m.d : null;
+  panes[0].notice = m.d > NOT_HERE_M ? `This run was not here · ${m.d.toFixed(1)} m away` : '';
+  seekPane(panes[0], m.frame); panes[0].hFrame = m.frame;
+  if (!Q.get('az')) view.az = headOf(tb, 0);
+  renderSheet(); labels(); updateUrl(); view.dirty = true;
+}
+
 async function init() {
   // Feedback and playback controls are available while the site request is pending.
   for (const p of panes) makeVideo(p);
   S = await fetch('/api/site').then(r => r.json());
   const B = runById(Q.get('run') || Q.get('b')) || S.runs.at(-1); if (!B) { toast('No runs in this site'); return; }
-  alignment=B.alignment; floor = B.floor; route = B.route;
+  alignment = B.alignment; floor = B.floor; route = B.route;
+  const F = S.floors.find(f => f.id === floor), Rt = F.routes.find(x => x.id === route);
   if (Q.get('x') && Q.get('y')) { spot = { x: +Q.get('x'), y: +Q.get('y') }; view.where = 'spot'; }
-  else stop = +(Q.get('stop') || (B.stops[0] || {}).n || 1);
-  runsHere = S.runs.filter(r => r.alignment === alignment && r.floor === floor && (spot || r.route === route));
-  const has = r => spot ? true : r.stops.some(q => q.n === stop);
+  else if (Rt && Rt.stops.length) { stop = +(Q.get('stop') || (B.stops[0] || {}).n || Rt.stops[0].n); view.where = 'stop'; }
+  else { stop = null; view.where = 'route'; }
+  // Scope Compare strictly to the same floor + route + alignment so distinct half-runs are never mixed.
+  // Only in spot mode with no peer on the same route, allow another aligned run on the same floor if it genuinely passed within 0.5 m.
+  runsHere = S.runs.filter(r => r.alignment === alignment && r.floor === floor && r.route === route);
+  if (spot && runsHere.length < 2) {
+    try {
+      const sp = await fetch(`/api/spot?floor=${encodeURIComponent(floor)}&x=${spot.x}&y=${spot.y}`).then(r => r.json());
+      const nearIds = new Set((sp.items || []).filter(q => q.frame >= 0).map(q => q.run));
+      const overlap = S.runs.filter(r => r.alignment === alignment && r.floor === floor && (r.id === B.id || nearIds.has(r.id)));
+      if (overlap.length >= 2) runsHere = overlap;
+    } catch { }
+  }
+  const has = r => spot || stop == null ? true : r.stops.some(q => q.n === stop);
   const bIdx = runsHere.indexOf(B);
-  const A = runsHere.find(r=>r.id===Q.get('a')) || [...runsHere.slice(0, bIdx)].reverse().find(has) || runsHere.slice(bIdx + 1).find(has) || runsHere.find(r=>r!==B);
-  if(!A) {
-    $('msgA').textContent='No other visit has a matching map. Return to Site to choose another inspection.';
-    $('msgA').style.cssText='left:0;top:40%;width:100%';
-    NAV?.update({site:{href:'/'},'360':{href:'/run/'+B.id+'/'},report:{href:'/report/'+B.id}});
+  const A = runsHere.find(r => r.id === Q.get('a')) || [...runsHere.slice(0, bIdx)].reverse().find(has) || runsHere.slice(bIdx + 1).find(has) || runsHere.find(r => r !== B);
+  fillRoutePicker(F);
+  $('routeSel').onchange = () => switchRoute($('routeSel').value);
+  if (!A) {
+    $('ttl').textContent = $('routeSel').hidden ? `${F.name} · ${Rt ? Rt.name : route}` : F.name;
+    $('stopStepper').hidden = true;
+    $('msgA').textContent = `No other run of ${Rt ? Rt.name : route} has a matching map yet. Return to Site to choose another inspection.`;
+    $('msgA').style.cssText = 'left:0;top:40%;width:100%';
+    NAV?.update({ site: { href: `/?floor=${encodeURIComponent(floor)}&run=${encodeURIComponent(B.id)}` }, '360': { href: '/run/' + B.id + '/' }, report: { href: '/report/' + B.id } });
     return;
   }
   panes[0].run = A.id; panes[1].run = B.id;
   navLinks();   // 360 and Report work as soon as the two runs are known, not after every run's track and video loaded (they stayed grey)
   if (Q.get('az')) view.az = +Q.get('az'); if (Q.get('pitch')) view.pitch = +Q.get('pitch'); if (Q.get('fov')) view.fov = +Q.get('fov');
   if (Q.get('speed')) { view.speed = +Q.get('speed') || 1; $('speed').value = String(view.speed); }
-  const F = S.floors.find(f => f.id === floor), Rt = F.routes.find(x => x.id === route);
-  $('ttl').textContent = `${F.name} · ${spot ? 'same spot' : Rt.name}`;
-  const sel = $('stopSel');
-  for (const s of Rt.stops) { const o = mk('option', '', `Stop ${s.n}${s.name ? ' · ' + s.name : ''}`); o.value = s.n; sel.append(o); }
-  const along = mk('option', '', 'Along the route'); along.value = 'route'; along.hidden = true; sel.append(along);
-  if (spot) { const o = mk('option', '', `Spot x ${spot.x.toFixed(1)}, y ${spot.y.toFixed(1)}`); o.value = 'spot'; sel.prepend(o); sel.value = 'spot'; } else sel.value = stop;
+  $('ttl').textContent = $('routeSel').hidden ? `${F.name} · ${spot ? 'same spot' : Rt.name}` : F.name;
+  fillStopPicker(Rt);
   setLock(view.locked);
-  await setTarget(!Q.get('az'));
+  if (view.where === 'route' && !spot && stop == null) await startAlongRoute();
+  else await setTarget(!Q.get('az'));
   // reopened along the route (fa / fb in the link): put each side back where it was
   if (Q.get('fa') || Q.get('fb')) {
     view.where = 'route'; showAlong();
     panes.forEach((p, i) => { const f = +Q.get(i ? 'fb' : 'fa'), t = trk(p); if (t && Number.isFinite(f) && Q.get(i ? 'fb' : 'fa') !== null) { p.miss = ''; p.preview = false; p.notice = ''; seekPane(p, clamp(f, 0, t.frames - 1)); p.hFrame = p.frame; } });
   }
   setMode(view.mode);
-  if (runsHere.length < 2) toast('Only one run on this floor so far: nothing to compare yet');
+  if (runsHere.length < 2) toast(`Only one run of ${Rt ? Rt.name : route} so far: nothing to compare yet`);
 }
 async function setTarget(lookAhead) {   // frames of every run at the current stop / spot
   const request=++selection;
@@ -437,7 +535,8 @@ function labels() {
       el.append(tag, prev, sel, next, mk('span', 's'), open);
     }
     const sel = el.querySelector('.runSel'), idx = runsHere.findIndex(x => x.id === p.run);
-    if (sel.options.length !== runsHere.length) { sel.innerHTML = ''; for (const x of runsHere) { const o = mk('option', '', x.label); o.value = x.id; sel.append(o); } }
+    const sig = runsHere.map(x => x.id).join('|');
+    if (sel.dataset.sig !== sig) { sel.dataset.sig = sig; sel.innerHTML = ''; for (const x of runsHere) { const o = mk('option', '', x.label); o.value = x.id; sel.append(o); } }
     for (const o of sel.options) { const x = runById(o.value); o.textContent = x.label + (view.where !== 'route' && !x._at ? ' (missed)' : ''); }
     sel.value = p.run; el.querySelector('.prev').disabled = idx <= 0; el.querySelector('.next').disabled = idx >= runsHere.length - 1;
     const showStill = p.stillRun === p.run && p.stillFrame === p.frame && !playing(p);
@@ -518,22 +617,24 @@ function transport() {
 }
 function renderSheet() {
   const box = $('sheet'); box.innerHTML = '';
-  // what the strip shows, said once at its start (not "stop 3" on every picture)
-  const cap = mk('div', 'sheet-h'); cap.append(mk('b', '', spot ? 'This spot' : `Stop ${stop}`), mk('span', 'dim', 'in every run')); box.append(cap);
+  const hasPos = spot || stop != null;
+  const cap = mk('div', 'sheet-h'); cap.append(mk('b', '', spot ? 'This spot' : stop != null ? `Stop ${stop}` : 'Route runs'), mk('span', 'dim', hasPos ? 'in every run' : 'click to load')); box.append(cap);
   for (const r of runsHere) {
     const el = mk('div', 'th'), at = r._at;
     if (r.id === panes[0].run) el.classList.add('a'); if (r.id === panes[1].run) el.classList.add('b');
     el.append(mk('span', 'tag ta', 'A'), mk('span', 'tag tb', 'B'));
-    if (at) { const img = mk('img'); img.loading = 'lazy'; img.src = `thumb/${r.id}/${at.frame}.jpg`; el.append(img); } else { el.classList.add('miss'); const placeholder=mk('div'); placeholder.style.height='72px'; el.append(placeholder); }
-    const l = mk('div', 'l'); l.append(mk('span', '', r.label)); if (!at) l.append(mk('span', 'dim', 'missed')); el.append(l);
-    el.title = (at ? 'Click: show on the right (B). Shift-click: show on the left (A).' : (spot ? 'Never within 0.5 m of this spot' : 'Stop missed in this run')) + (view.where === 'route' ? ' It opens at the place the other side shows.' : '');
-    el.onclick = ev => { if (!at && view.where !== 'route') return; pick(panes[ev.shiftKey ? 0 : 1], r.id); };
+    if (at) { const img = mk('img'); img.loading = 'lazy'; img.src = `thumb/${r.id}/${at.frame}.jpg`; el.append(img); }
+    else if (!hasPos) { const img = mk('img'); img.loading = 'lazy'; img.src = `/run/${encodeURIComponent(r.id)}/thumb?s=0`; el.append(img); }
+    else { el.classList.add('miss'); const placeholder = mk('div'); placeholder.style.height = '72px'; el.append(placeholder); }
+    const l = mk('div', 'l'); l.append(mk('span', '', r.label)); if (hasPos && !at) l.append(mk('span', 'dim', 'missed')); el.append(l);
+    el.title = (at || !hasPos ? 'Click: show on the right (B). Shift-click: show on the left (A).' : (spot ? 'Never within 0.5 m of this spot' : 'Stop missed in this run')) + (view.where === 'route' ? ' It opens at the place the other side shows.' : '');
+    el.onclick = ev => { if (hasPos && !at && view.where !== 'route') return; pick(panes[ev.shiftKey ? 0 : 1], r.id); };
     box.append(el);
   }
 }
 function updateUrl() {
   const q = new URLSearchParams({ run: panes[1].run, a: panes[0].run });
-  if (spot) { q.set('x', spot.x); q.set('y', spot.y); } else q.set('stop', stop);
+  if (spot) { q.set('x', spot.x); q.set('y', spot.y); } else if (stop != null) q.set('stop', stop);
   q.set('az', view.az.toFixed(1)); if (view.mode === 'reveal') q.set('mode', 'reveal');
   if (view.where === 'route') { panes.forEach((p, i) => { if (p.frame >= 0) q.set(i ? 'fb' : 'fa', p.frame); }); }
   if (!view.locked) q.set('link', '0'); if (view.speed !== 1) q.set('speed', view.speed);

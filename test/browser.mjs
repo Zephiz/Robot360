@@ -713,6 +713,140 @@ try {
     await page.click('#playAll')
     await page.waitForFunction(() => window.__compare.panes.every((p) => p.frame < 15))
     await page.click('#playAll')
+    // Half-runs on a multi-floor site: Site Inspections filters by floor & route, groups strictly by calendar day,
+    // puts route names in bold, hides Stops 0/0, and Compare never pairs two different half-routes.
+    const halfPage = await browser.newPage({ viewport: { width: 1280, height: 800 } })
+    halfPage.on('pageerror', (e) => errors.push(e.message))
+    try {
+      const baseSite = await fetch(url + '/api/site').then((r) => r.json())
+      const baseRun = baseSite.runs[0]
+      const baseFloor = baseSite.floors[0]
+      const mockSite = {
+        ...baseSite,
+        floors: [
+          {
+            ...baseFloor,
+            id: 'L2',
+            name: 'Level 2',
+            openIssues: 0,
+            routes: [
+              { id: 'l2-half-loop', name: 'l2-half-loop', stops: [] },
+              { id: 'l2-half-loop-2', name: 'l2-half-loop-2', stops: [] },
+            ],
+          },
+          {
+            ...baseFloor,
+            id: 'L3',
+            name: 'Level 3',
+            openIssues: 0,
+            routes: [{ id: 'l3-loop', name: 'l3-loop', stops: baseFloor.routes[0].stops }],
+          },
+        ],
+        runs: [
+          {
+            ...baseRun,
+            id: 'First',
+            label: '14 Dec 10:33',
+            start: '2026-12-14T10:33:00',
+            end: '2026-12-14T10:34:27',
+            duration: 87,
+            floor: 'L3',
+            route: 'l3-loop',
+            stopsReached: 0,
+            stopsTotal: 2,
+          },
+          {
+            ...baseRun,
+            id: 'Second',
+            label: '14 Dec 14:55',
+            start: '2026-12-14T14:55:00',
+            end: '2026-12-14T14:55:51',
+            duration: 51,
+            floor: 'L2',
+            route: 'l2-half-loop',
+            stops: [],
+            stopsReached: 0,
+            stopsTotal: 0,
+          },
+          {
+            ...baseRun,
+            id: 'Third',
+            label: '14 Dec 16:54',
+            start: '2026-12-14T16:54:00',
+            end: '2026-12-14T16:55:04',
+            duration: 64,
+            floor: 'L2',
+            route: 'l2-half-loop-2',
+            stops: [],
+            stopsReached: 0,
+            stopsTotal: 0,
+          },
+        ],
+      }
+      await halfPage.route(url + '/api/site', (route) => route.fulfill({ json: mockSite }))
+      await halfPage.route(url + '/api/issues*', (route) => route.fulfill({ json: { categories: [], items: [] } }))
+      await halfPage.route(url + '/api/spot*', (route) =>
+        route.fulfill({
+          json: {
+            items: [
+              { run: 'Second', frame: 5, dist: 0.1, K: 0, heading: 0 },
+              { run: 'Third', frame: -1, dist: 9.5, K: 0, heading: 0 },
+            ],
+          },
+        }),
+      )
+      await halfPage.goto(url + '/?floor=L2')
+      await halfPage.waitForFunction(() => document.querySelectorAll('#visits .run').length === 2)
+      // Default scope = This floor (Level 2): shows 2 runs under 1 day heading, bold route name, no Stops 0/0, no Compare
+      assert.equal(await halfPage.locator('#visits .visit h3').count(), 1)
+      assert.deepEqual(await halfPage.locator('#visits .run .l1 b').allInnerTexts(), ['l2-half-loop-2', 'l2-half-loop'])
+      assert.equal(await halfPage.locator('#visits .chip', { hasText: 'Stops 0/0' }).count(), 0)
+      assert.equal(await halfPage.locator('#visits a', { hasText: 'Compare' }).count(), 0)
+      // Route filter pills filter Level 2 half-runs cleanly
+      assert.deepEqual(await halfPage.locator('#visitRoutes button').allInnerTexts(), [
+        'All (2)',
+        'l2-half-loop',
+        'l2-half-loop-2',
+      ])
+      await halfPage.locator('#visitRoutes button', { hasText: 'l2-half-loop-2' }).click()
+      assert.deepEqual(await halfPage.locator('#visits .run .l1 b').allInnerTexts(), ['l2-half-loop-2'])
+      // All floors groups Level 2 + Level 3 under one single "Mon 14 Dec 2026" heading (no duplicate date split)
+      await halfPage.locator('#visitScope button[data-scope=all]').click()
+      assert.equal(await halfPage.locator('#visits .visit h3').count(), 1)
+      assert.equal(await halfPage.locator('#visits .run').count(), 3)
+      // Compare in spot mode refuses to pair non-overlapping half-runs
+      await halfPage.goto(url + '/compare.html?run=Second&x=1&y=1')
+      await halfPage.waitForFunction(() => /No other run of l2-half-loop/.test(document.querySelector('#msgA').textContent))
+      // When a floor has 2 comparable routes (each with 2 runs, 0 stops), #routeSel switches between them without mixing
+      const mockTwoRoutes = {
+        ...mockSite,
+        runs: [
+          { ...mockSite.runs[1], id: 'First', label: '13 Dec 14:55', start: '2026-12-13T14:55:00' },
+          { ...mockSite.runs[1], id: 'Second', label: '14 Dec 14:55', start: '2026-12-14T14:55:00' },
+          { ...mockSite.runs[2], id: 'First2', label: '13 Dec 16:54', start: '2026-12-13T16:54:00' },
+          { ...mockSite.runs[2], id: 'Second2', label: '14 Dec 16:54', start: '2026-12-14T16:54:00' },
+        ],
+      }
+      await halfPage.unroute(url + '/api/site')
+      await halfPage.route(url + '/api/site', (route) => route.fulfill({ json: mockTwoRoutes }))
+      await halfPage.route(url + '/api/track?*', async (route) => {
+        const res = await fetch(url + '/api/track?run=First')
+        const t = await res.json()
+        const reqRun = new URL(route.request().url()).searchParams.get('run')
+        await route.fulfill({ json: { ...t, run: reqRun } })
+      })
+      await halfPage.goto(url + '/compare.html?run=Second')
+      await halfPage.waitForFunction(() => !document.querySelector('#routeSel').hidden && window.__compare?.runsHere.length === 2)
+      assert.deepEqual(
+        await halfPage.evaluate(() => window.__compare.runsHere.map((r) => r.route)),
+        ['l2-half-loop', 'l2-half-loop'],
+      )
+      await halfPage.selectOption('#routeSel', 'l2-half-loop-2')
+      await halfPage.waitForFunction(() => window.__compare?.runsHere.every((r) => r.route === 'l2-half-loop-2'))
+    } finally {
+      await halfPage.unrouteAll({ behavior: 'wait' })
+      await halfPage.close()
+    }
     const action = { 'X-Robot360-Action': 'capture' }
     for (const headers of [action, { Origin: url }, { ...action, Origin: 'https://example.org' }]) {
       const response = await fetch(url + '/api/capture/quit', { method: 'POST', headers })
