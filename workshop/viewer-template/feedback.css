@@ -99,6 +99,10 @@ body.touch .fb-ov .fb-b.fb-small { height: 32px; }
 .fb-ov .fb-thumb { width: 84px; height: 56px; object-fit: cover; border-radius: 5px; flex: none; background: #000; }
 .fb-ov .fb-itx { min-width: 0; flex: 1; }
 .fb-ov .fb-itop { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.fb-ov .fb-item .fb-itop { flex-wrap: nowrap; align-items: center; }
+.fb-ov .fb-item .fb-itop > .fb-number, .fb-ov .fb-item .fb-itop > .fb-st, .fb-ov .fb-item .fb-itop > .fb-openhint { flex: none; }
+.fb-ov .fb-item .fb-itop > .fb-dimtext { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fb-ov .fb-item .fb-itop > .fb-grow { flex: 0 0 0; }
 .fb-ov .fb-number { color: #75c6ff; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .fb-ov .fb-inote { white-space: pre-wrap; word-break: break-word; font-size: 13px; margin-top: 2px; }
 .fb-ov .fb-answer { margin-top: 5px; padding: 5px 8px; border-left: 3px solid #4fb3ff; background: rgba(79,179,255,.08); border-radius: 0 6px 6px 0; font-size: 13px; white-space: pre-wrap; }

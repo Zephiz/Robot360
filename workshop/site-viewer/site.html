@@ -45,17 +45,7 @@
     </div>
   </section>
   <aside class="sp-side">
-    <div class="sp-card">
-      <div class="sp-ins-head">
-        <h2 title="Grouped by day, newest first.">Inspections <span class="cnt" id="visitCount"></span></h2>
-        <div class="seg sp-ins-scope" id="visitScope" role="group" aria-label="Inspections floor scope" hidden>
-          <button type="button" data-scope="floor" class="on">This floor</button>
-          <button type="button" data-scope="all">All floors</button>
-        </div>
-      </div>
-      <div class="sp-ins-routes" id="visitRoutes" hidden></div>
-      <div id="visits"></div>
-    </div>
+    <div class="sp-card"><h2 title="Newest first. Runs recorded within 4 hours of each other form one inspection.">Inspections</h2><div id="visits"></div></div>
     <details class="sp-card" id="skipCard" hidden><summary>Excluded from the source index</summary><div id="skipped" class="dim"></div></details>
   </aside>
 </main>
@@ -92,10 +82,6 @@ function preferredStop(r) {
   return r.stops.find(q=>S.runs.some(other=>other!==r && other.floor===r.floor && other.route===r.route &&
     other.alignment===r.alignment && other.stops.some(p=>p.n===q.n))) || r.stops[0];
 }
-function compareHrefFor(R) {
-  const stop = preferredStop(R);
-  return stop ? `compare.html?run=${encodeURIComponent(R.id)}&stop=${stop.n}` : `compare.html?run=${encodeURIComponent(R.id)}`;
-}
 function renderBack() {   // the places of the bar for the run you came from, else the newest run
   if (!NAV) return;
   const R = selected || S.runs.at(-1);
@@ -104,15 +90,14 @@ function renderBack() {   // the places of the bar for the run you came from, el
   const same = S.runs.filter(r => r.floor === R.floor && r.route === R.route && r.alignment === R.alignment);
   NAV.update({
     '360': { href: `run/${encodeURIComponent(R.id)}/`, tip: `${R.label} (${which}) in the 360 view` },
-    compare: same.length > 1 ? { href: compareHrefFor(R), tip: `${R.label} (${which}) side by side with another run of ${R.route}` }
-      : { off: `Only one run of ${R.route || 'this route'} so far: nothing to compare yet` },
+    compare: same.length > 1 && R.stops.length ? { href: `compare.html?run=${encodeURIComponent(R.id)}&stop=${preferredStop(R).n}`, tip: `${R.label} (${which}) side by side with another run, at a shared stop when available` }
+      : { off: `Only one run of ${R.label.replace(/^\S+ /, '')}'s route so far: nothing to compare yet` },
     report: { href: `report/${encodeURIComponent(R.id)}`, tip: `The printable report of ${R.label} (${which})` },
   });
 }
 
 let selected, loadId=0, routePoints=[];
 let S = null, floor = new URLSearchParams(location.search).get('floor') || localStorage.getItem('robot360.site.floor') || null, issues = { items: [], categories: [] }, ifilter = 'open';
-let visitScope = 'floor', visitRoute = '';
 let openIssueId = null, openIssueTab = 'comments';
 const runById = id => S.runs.find(r => r.id === id);
 const floorOf = id => S.floors.find(f => f.id === id);
@@ -165,76 +150,27 @@ function renderSkipped() {
   $('skipCard').hidden = !S.skipped.length; $('skipped').innerHTML = '';
   for (const s of S.skipped) $('skipped').append(mk('div', '', `${s.id}: ${s.reason}`));
 }
-function renderVisits() {   // grouped by calendar day (newest first); filterable by floor and route
-  const box = $('visits'), scopeEl = $('visitScope'), routesEl = $('visitRoutes'), cntEl = $('visitCount');
-  box.innerHTML = '';
-  const multiFloor = S.floors.filter(f => S.runs.some(r => r.floor === f.id)).length > 1;
-  scopeEl.hidden = !multiFloor;
-  if (!multiFloor) visitScope = 'floor';
-  for (const b of scopeEl.querySelectorAll('button')) b.classList.toggle('on', b.dataset.scope === visitScope);
-
-  const floorOnly = S.runs.filter(r => r.floor === floor);
-  const floorRoutes = [...new Set(floorOnly.map(r => r.route).filter(Boolean))];
-  if (visitScope !== 'floor' || !floorRoutes.includes(visitRoute)) visitRoute = '';
-  routesEl.innerHTML = '';
-  routesEl.hidden = !(visitScope === 'floor' && floorRoutes.length > 1);
-  if (!routesEl.hidden) {
-    const Fcur = floorOf(floor);
-    const pill = (val, label) => {
-      const b = mk('button', 'sp-rpill' + (visitRoute === val ? ' on' : ''), label);
-      b.type = 'button';
-      b.onclick = () => { visitRoute = val; renderVisits(); };
-      routesEl.append(b);
-    };
-    pill('', `All (${floorOnly.length})`);
-    for (const rid of floorRoutes) {
-      const rt = Fcur && Fcur.routes.find(x => x.id === rid);
-      pill(rid, rt ? rt.name : rid);
-    }
-  }
-
-  const base = visitScope === 'all' ? S.runs : floorOnly;
-  const shown = visitRoute ? base.filter(r => r.route === visitRoute) : base;
-  cntEl.textContent = shown.length ? String(shown.length) : '';
-  if (!shown.length) {
-    box.append(mk('div', 'empty', S.runs.length ? 'No runs match this filter.' : 'No processed runs say they belong to this site yet.'));
-    return;
-  }
-
-  // Group strictly by calendar day (YYYY-MM-DD), newest day first, newest run first inside each day
-  const days = new Map();
-  for (const R of shown) {
-    const key = (R.start || '').slice(0, 10) || 'unknown';
-    if (!days.has(key)) days.set(key, []);
-    days.get(key).push(R);
-  }
-  const orderedDays = [...days.entries()].sort((a, b) => b[0].localeCompare(a[0]));
-  for (const [dayKey, dayRuns] of orderedDays) {
-    const floors = [...new Set(dayRuns.map(r => floorOf(r.floor).name))];
-    const card = mk('div', 'visit'), h = mk('h3', '', dayKey === 'unknown' ? 'Other runs' : dayLabel(dayKey));
-    const sub = visitScope === 'all' ? floors.join(', ') : (dayRuns.length > 1 ? `${dayRuns.length} runs` : '');
-    if (sub) h.append(mk('span', 'dim', sub));
-    card.append(h);
-    const sortedRuns = [...dayRuns].sort((a, b) => String(b.start || '').localeCompare(String(a.start || '')) || b.id.localeCompare(a.id));
-    for (const R of sortedRuns) {
-      const row = mk('div', 'run'), when = mk('button', 'when', (R.start || '').slice(11, 16) || R.label);
-      when.title = 'Show this route and coverage on the map';
-      when.setAttribute('aria-label', 'Select ' + R.label);
-      when.setAttribute('aria-pressed', String(selected === R));
-      row.onclick = ev => { if (!ev.target.closest('a') && selected !== R) selectFloor(R.floor, R.id); };
+function renderVisits() {   // one card per inspection (runs within 4 h), newest first; each run: when, what, the numbers that matter, then its actions
+  const box = $('visits'); box.innerHTML = '';
+  if (!S.runs.length) { box.append(mk('div', 'empty', 'No processed runs say they belong to this site yet.')); return; }
+  for (const v of [...S.visits].reverse()) {
+    const runsV = v.runs.map(runById), floors = [...new Set(runsV.map(r => floorOf(r.floor).name))];
+    const card = mk('div', 'visit'), h = mk('h3', '', dayLabel(v.start)); h.append(mk('span', 'dim', floors.join(', '))); card.append(h);
+    for (const R of [...runsV].reverse()) {
+      const row = mk('div', 'run'), when = mk('button', 'when', R.start.slice(11, 16));
+      when.title='Show this route and coverage on the map';
+      when.setAttribute('aria-label','Select '+R.label);
+      when.setAttribute('aria-pressed',String(selected===R));
+      row.onclick = ev => { if (!ev.target.closest('a') && selected !== R) selectFloor(R.floor,R.id); };
       const F = floorOf(R.floor), Rt = F.routes.find(x => x.id === R.route), I = R.issues;
       const facts = mk('div', 'facts'), l1 = mk('div', 'l1');
-      const rName = (Rt && Rt.name) || R.route || `${R.kind} run`;
-      const metaParts = [];
-      if (visitScope === 'all' && floors.length > 1) metaParts.push(F.name);
-      if (R.kind && R.kind !== 'Route') metaParts.push(R.kind);
-      metaParts.push(fmtDur(R.duration));
-      l1.append(mk('b', '', rName), mk('span', 'dim', ` · ${metaParts.join(' · ')}`));
+      // the floor is in the inspection's heading; named here only when the inspection covered more than one floor
+      l1.append(mk('b', '', `${R.kind} run`), mk('span', 'dim', ` · ${floors.length > 1 ? F.name + ' · ' : ''}${Rt.name} · ${fmtDur(R.duration)}`));
       const l2 = mk('div', 'l2'), stat = (txt, cls, tip) => { const c = mk('span', 'chip ' + (cls || ''), txt); if (tip) c.title = tip; l2.append(c); };
-      if (R.stopsTotal > 0) stat(`Stops ${R.stopsReached}/${R.stopsTotal}`, R.stopsReached < R.stopsTotal ? 'warn' : '', R.stopsReached < R.stopsTotal ? `${R.stopsTotal - R.stopsReached} stop(s) missed` : 'Every stop of the route reached');
+      stat(`Stops ${R.stopsReached}/${R.stopsTotal}`, R.stopsReached < R.stopsTotal ? 'warn' : '', R.stopsReached < R.stopsTotal ? `${R.stopsTotal - R.stopsReached} stop(s) missed` : 'Every stop of the route reached');
       if (I.new) stat(`${I.new} new`, 'new', 'Issues first noted in this run');
       if (I.open) stat(`${I.open} open`, 'present', 'Issues from earlier runs still open in this run');
-      if (I.unchecked) stat(`${I.unchecked} not checked`, 'notchecked', 'Open issues nobody has marked for this run yet (Inspect tab in its 360 view)');
+      if (I.unchecked) stat(`${I.unchecked} not checked`, 'notchecked', 'Open issues nobody has marked for this run yet (Inspection in its 360 view)');
       if (I.closed) stat(`${I.closed} closed`, 'closed');
       if (!I.new && !I.open && !I.closed) stat('No issues');
       if (/synthetic/i.test(R.title + ' ' + (R.verdict || ''))) stat('synthetic test run', 'synth');
@@ -243,25 +179,22 @@ function renderVisits() {   // grouped by calendar day (newest first); filterabl
       const sameRoute = S.runs.filter(r => r.floor === R.floor && r.route === R.route && r.alignment === R.alignment);
       const acts = mk('div', 'acts');
       const a = (text, href, title) => { const e = mk('a', 'sv-btn small', text); e.href = href; if (title) e.title = title; return e; };
-      const open = a('Open 360', `run/${R.id}/`, 'Open this run in the 360 viewer (use the bottom date picker to switch runs on this floor)'); open.classList.add('pri');
+      const open = a('Open 360', `run/${R.id}/`, 'Open this run in the 360 viewer, from its start'); open.classList.add('pri');
       acts.append(open);
-      if (sameRoute.length > 1) acts.append(a('Compare', compareHrefFor(R), `Compare ${rName} side by side with another run`));
+      if (sameRoute.length > 1 && R.stops.length) acts.append(a('Compare', `compare.html?run=${encodeURIComponent(R.id)}&stop=${preferredStop(R).n}`, 'Stand at a stop and compare with another run'));
       acts.append(a('Report', `report/${R.id}`, 'Printable one-page report of this run'));
       row.append(when, facts, acts); card.append(row);
     }
     box.append(card);
   }
 }
-$('visitScope').querySelectorAll('button').forEach(b => {
-  b.onclick = () => { visitScope = b.dataset.scope; visitRoute = ''; renderVisits(); };
-});
 
 // ---------------- floor: plan, stops, issues ----------------
 let planImg = null, tour = null, pins = [];
 async function selectFloor(id,run) {
   const attempt=++loadId;
   $('peek').hidden=true;
-  if (floor !== id) { openIssueId = null; visitRoute = ''; }
+  if (floor !== id) openIssueId = null;
   floor = id; localStorage.setItem('robot360.site.floor', id);
   const F = floorOf(id); if (!F) return;
   const tabs = $('floorTabs'); tabs.innerHTML = '';

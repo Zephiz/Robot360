@@ -1067,7 +1067,9 @@ function showList(list) {
       im.onclick = e => { e.stopPropagation(); lightbox(pics, 0); }; row.append(im);
     }
     const tx = mk('div', 'fb-itx');
-    const top = itemHeading(it); top.append(mk('span', 'fb-dimtext', `${when(it.created)}${it.name ? ' · ' + it.name : ''}${it.page ? ' · ' + it.page : ''}${it.edited ? ' · edited' : ''}`), mk('span', 'fb-grow'), mk('span', 'fb-openhint', 'Open ›'));
+    const metaText = `${when(it.created)}${it.name ? ' · ' + it.name : ''}${it.page ? ' · ' + it.page : ''}${it.edited ? ' · edited' : ''}`;
+    const metaEl = mk('span', 'fb-dimtext', metaText); metaEl.title = metaText;
+    const top = itemHeading(it); top.append(metaEl, mk('span', 'fb-grow'), mk('span', 'fb-openhint', 'Open ›'));
     tx.append(top, mk('div', 'fb-inote fb-clamp', it.note));
     if (it.attachments) tx.append(mk('div', 'fb-dimtext', `+ ${it.attachments} more picture${it.attachments > 1 ? 's' : ''}`));
     if (it.answer && it.answer.earlier) tx.append(mk('div', 'fb-dimtext', 'Edited after the answer: waiting for a new one'));

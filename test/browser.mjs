@@ -497,8 +497,12 @@ try {
     assert.match(await page.locator('#npStore').innerText(), /site issues/i)
     await page.click('#npClose')
     await page.waitForFunction(() => document.querySelector('#notesPanel').classList.contains('hidden'))
-    // Bottom-bar Date & Run picker opens upward and lists both same-day runs
+    // Bottom-left Date & Run picker (#44) is detached outside #bar, with Play + Time + Timeline to its right
     await visible('#rpDateWrap')
+    const dateBox = await page.locator('#rpDateWrap').boundingBox()
+    const barBox = await page.locator('#bar').boundingBox()
+    assert.equal(await page.locator('#bar #rpDateWrap').count(), 0, 'date picker is outside #bar')
+    assert.ok(dateBox.x + dateBox.width <= barBox.x + 1, 'date picker sits separated to the left of #bar')
     await page.click('#rpDateBtn')
     await visible('#rpDatePop')
     assert.equal(await page.locator('#rpDatePop .rp-runrow').count(), 2)
@@ -512,8 +516,12 @@ try {
     await page.click('#infoBtn')
     await visible('#hud')
     assert.equal(await page.locator('#hud .hud-vtime').isVisible(), false)
+    // #45: floating #hud keeps the exact translucent panel background (--bg) and hugs content tightly
+    const hudBg = await page.locator('#hud').evaluate((e) => getComputedStyle(e).backgroundColor)
+    const barBg = await page.locator('#bar').evaluate((e) => getComputedStyle(e).backgroundColor)
+    assert.equal(hudBg, barBg, 'hud matches translucent --bg of other panels')
     assert.deepEqual(await bounds('#lyRail'), rail)
-    // Display: path opacity & width sliders adjust floor path style
+    // #41: Display menu has display controls; Settings menu sits below Display with calibration/camera height
     await page.click('#dispBtn')
     await page.locator('#pathOpacity').fill('60')
     await page.locator('#pathOpacity').dispatchEvent('input')
@@ -521,11 +529,18 @@ try {
     await page.locator('#pathWidth').dispatchEvent('input')
     const pStyle = await page.evaluate(() => ({ ...window.__tools.pathStyle }))
     assert.deepEqual(pStyle, { opacity: 0.6, width: 1.5 })
-    await page.click('#dispBtn')
-    // Floor path hover snap + single-click jump
+    assert.equal(await page.locator('.tl-disp #camHeight').count(), 0, 'camera height moved out of Display')
+    await page.click('#settingsBtn')
+    await visible('.tl-settings')
+    assert.equal(await page.locator('.tl-settings #camHeight').count(), 1, 'camera height lives in Settings')
+    const dispBox = await bounds('#dispBtn'), setBox = await bounds('#settingsBtn')
+    assert.ok(setBox.y > dispBox.y, 'Settings sits below Display on the left rail')
+    await page.click('#settingsBtn')
+    // #42: Floor path hover snap + single-click jump (with smooth fade canvas)
+    assert.equal(await page.locator('#panoFade').count(), 1)
     await page.evaluate(() => { window.__viewer.pv.pause(); window.__viewer.seekFrame(0); window.__viewer.lookAhead(); window.__viewer.draw(); })
     const pathPt = await page.evaluate(() => {
-      const pts = window.__tools.pathPoints(), z = (window.__viewer.T.camera?.floorZ ?? 0) + 0.02
+      const pts = window.__tools.pathPoints(), z = (window.__viewer.T.camera?.floorZ ?? 0) + 0.015
       for (let k = pts.length - 1; k >= 0; k--) {
         const p = pts[k]; if (!p || !p.seen || p.i < 8) continue
         const s = window.__notes.project([p.x, p.y, z])
@@ -540,15 +555,19 @@ try {
       await page.mouse.click(pathPt.x, pathPt.y)
       await page.waitForFunction(() => window.__viewer.st.frame >= 5 && window.__viewer.pv.paused)
     }
-    // Minimap bottom-left corner drag resize & double-click reset
+    // #39 & #43: Minimap canvas fills #mapPanel width (no blank dark right strip) before and after corner drag resize
     const mapBefore = await bounds('#mapPanel')
+    const mapCvBefore = await bounds('#map')
+    assert.ok(Math.abs(mapBefore.width - mapCvBefore.width) <= 4, 'map canvas fills panel width initially')
     const grip = await bounds('#mapResize')
     await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2)
     await page.mouse.down()
     await page.mouse.move(grip.x - 80, grip.y + 60, { steps: 4 })
     await page.mouse.up()
     const mapAfter = await bounds('#mapPanel')
+    const mapCvAfter = await bounds('#map')
     assert.ok(mapAfter.width > mapBefore.width + 40, 'dragging bottom-left corner widens minimap')
+    assert.ok(Math.abs(mapAfter.width - mapCvAfter.width) <= 4, 'map canvas fills panel width after resize')
     await page.locator('#mapResize').dblclick()
     const mapReset = await bounds('#mapPanel')
     assert.ok(Math.abs(mapReset.width - mapBefore.width) < 4, 'double-clicking resize grip resets minimap size')
@@ -791,7 +810,6 @@ try {
         ],
       }
       await halfPage.route(url + '/api/site', (route) => route.fulfill({ json: mockSite }))
-      await halfPage.route(url + '/api/issues*', (route) => route.fulfill({ json: { categories: [], items: [] } }))
       await halfPage.route(url + '/api/spot*', (route) =>
         route.fulfill({
           json: {
@@ -802,25 +820,6 @@ try {
           },
         }),
       )
-      await halfPage.goto(url + '/?floor=L2')
-      await halfPage.waitForFunction(() => document.querySelectorAll('#visits .run').length === 2)
-      // Default scope = This floor (Level 2): shows 2 runs under 1 day heading, bold route name, no Stops 0/0, no Compare
-      assert.equal(await halfPage.locator('#visits .visit h3').count(), 1)
-      assert.deepEqual(await halfPage.locator('#visits .run .l1 b').allInnerTexts(), ['l2-half-loop-2', 'l2-half-loop'])
-      assert.equal(await halfPage.locator('#visits .chip', { hasText: 'Stops 0/0' }).count(), 0)
-      assert.equal(await halfPage.locator('#visits a', { hasText: 'Compare' }).count(), 0)
-      // Route filter pills filter Level 2 half-runs cleanly
-      assert.deepEqual(await halfPage.locator('#visitRoutes button').allInnerTexts(), [
-        'All (2)',
-        'l2-half-loop',
-        'l2-half-loop-2',
-      ])
-      await halfPage.locator('#visitRoutes button', { hasText: 'l2-half-loop-2' }).click()
-      assert.deepEqual(await halfPage.locator('#visits .run .l1 b').allInnerTexts(), ['l2-half-loop-2'])
-      // All floors groups Level 2 + Level 3 under one single "Mon 14 Dec 2026" heading (no duplicate date split)
-      await halfPage.locator('#visitScope button[data-scope=all]').click()
-      assert.equal(await halfPage.locator('#visits .visit h3').count(), 1)
-      assert.equal(await halfPage.locator('#visits .run').count(), 3)
       // Compare in spot mode refuses to pair non-overlapping half-runs
       await halfPage.goto(url + '/compare.html?run=Second&x=1&y=1')
       await halfPage.waitForFunction(() => /No other run of l2-half-loop/.test(document.querySelector('#msgA').textContent))
@@ -872,6 +871,19 @@ try {
     await page.locator('.fb-foot .fb-link').click()
     await page.locator('.fb-item .fb-number').first().waitFor()
     assert.deepEqual(await page.locator('.fb-item .fb-number').allInnerTexts(), ['#2', '#1'])
+    // #46: long page title truncates cleanly so "Open ›" never wraps onto a second line
+    const fbTopCheck = await page.evaluate(() => {
+      const itop = document.querySelector('.fb-item .fb-itop')
+      const dim = itop.querySelector('.fb-dimtext')
+      const orig = dim.textContent
+      dim.textContent = 'Dec 14, 09:26 PM · office · Level 3 · 8 Dec 15:04 - very long run report title that would wrap'
+      const nr = itop.querySelector('.fb-number').getBoundingClientRect()
+      const or = itop.querySelector('.fb-openhint').getBoundingClientRect()
+      const ok = Math.abs(or.top - nr.top) < 6 && dim.scrollWidth > dim.clientWidth
+      dim.textContent = orig
+      return ok
+    })
+    assert.equal(fbTopCheck, true, 'long feedback header metadata truncates without wrapping Open ›')
     await shot(page, 'feedback-number')
     await page.locator('.fb-item .fb-number').first().click()
     assert.equal(await page.locator('.fb-detail .fb-number').innerText(), '#2')

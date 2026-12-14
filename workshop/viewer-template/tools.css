@@ -15,7 +15,7 @@
 .tl-qr svg { display: block; width: 100%; height: 100%; }
 .tl-phone-hint { color: var(--dim); font-size: 12px; }
 .tl-phone-warn { color: var(--warm); font-size: 12px; line-height: 1.35; }
-.tl-disp { min-width: 270px; padding: 8px 10px; }
+.tl-disp, .tl-settings { min-width: 270px; padding: 8px 10px; }
 .tl-row { display: flex; align-items: center; gap: 8px; padding: 2px 4px 6px; }
 .tl-row.tl-sub { padding: 1px 4px 4px 24px; }
 .tl-row.tl-sub.dimmed { opacity: .42; }
@@ -31,7 +31,10 @@
 .tl-camh { max-width: 250px; padding-top: 0; }
 .tl-camh.set { color: var(--warm); }
 .tl-small:disabled { opacity: .45; cursor: default; }
-#shareBtn.on, #dispBtn.on, #fsBtn.on { background: var(--acc); color: #001522; border-color: var(--acc); }
+#shareBtn.on, #dispBtn.on, #settingsBtn.on, #fsBtn.on { background: var(--acc); color: #001522; border-color: var(--acc); }
+#panoFade { position: fixed; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; z-index: 1; opacity: 0; transform: scale(1); transform-origin: center center; }
+#panoFade.show { opacity: 1; transition: none; transform: scale(1); }
+#panoFade.show.fading { opacity: 0; transform: scale(1.055); transition: opacity .28s ease-out, transform .28s ease-out; }
 #tlOv { position: fixed; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
 body.cloud-on #tlOv { display: none; }
 #mapResize { position: absolute; left: 0; bottom: 0; width: 18px; height: 18px; cursor: nesw-resize; touch-action: none; z-index: 3; }

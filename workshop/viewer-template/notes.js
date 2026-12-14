@@ -1307,6 +1307,12 @@ window.__notes = { get doc() { return doc; }, get wallGrid() { return wallGrid; 
   // lidar points within r of p (measure.js: is there really a surface there?)
   pointsNear(p, r) { if (!cloud) return 0; let n = 0; const r2 = r * r; for (let k = 0; k < cloud.length; k += 3) { const dx = cloud[k] - p[0], dy = cloud[k + 1] - p[1], dz = cloud[k + 2] - p[2]; if (dx * dx + dy * dy + dz * dz < r2) n++; } return n; }, startDrawing, finishDrawing, addVertex, jumpTo, openCard, commitCard, toggleList, attachInspect, setDrawerTab, setInspectBadge, get activeTab() { return activeTab; }, get drawerOpen() { return !panel.classList.contains('hidden'); }, exportCsv, render, flush,
   project(p, i = st.frame) { const P = viewParams(), cam = camAt(i), v = c2v(P, w2c(cam, p[0] - cam.x, p[1] - cam.y, p[2] - cam.z)); return v[2] > ZN ? v2s(P, v) : null; },
+  projectPoly(pts, i = st.frame) {
+    const P = viewParams(), cam = camAt(i);
+    const vs = pts.map(p => c2v(P, w2c(cam, p[0] - cam.x, p[1] - cam.y, p[2] - cam.z)));
+    const c = clipPoly(vs);
+    return c.length >= 3 ? c.map(v => v2s(P, v)) : null;
+  },
   screenToDir(x, y) { return cToDir(s2c(viewParams(), x, y)); } };
 load();
 })();

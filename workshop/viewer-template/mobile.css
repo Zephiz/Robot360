@@ -48,12 +48,14 @@ body.ly.phone-p:has(#fbBtn) :is(#msPanel, #notesPanel, #rpDatePop, #hud.ly-info-
 body.phone #badge { top: calc(6px + var(--safeT) + var(--topH, 0px)); font-size: 11px; padding: 2px 8px; }
 body.ly.phone #hud.ly-info-pop { left: calc(8px + var(--safeL)); right: calc(8px + var(--safeR)); min-width: 0; max-width: none; }
 body.ly.phone #hud.ly-info-pop .row { white-space: normal; }
+body.phone .rp-datewrap { left: calc(6px + var(--safeL)); bottom: calc(var(--barH, 60px) + 2px); height: auto; padding: 3px; }
+body.phone-l .rp-datewrap { left: calc(var(--railW) + 12px + var(--safeL)); }
 body.phone .rp-datewrap > .rp-step, body.phone .rp-droute { display: none; }
-body.phone .rp-datebtn { border-radius: 8px !important; border-left: 1px solid var(--line) !important; border-right: 1px solid var(--line) !important; padding: 0 7px; font-size: 11px; max-width: 116px; }
+body.phone .rp-datebtn { height: 28px; border-radius: 8px !important; border-left: 1px solid var(--line) !important; border-right: 1px solid var(--line) !important; padding: 0 8px; font-size: 11px; max-width: 132px; }
 body.phone #rpDatePop { left: calc(8px + var(--safeL)) !important; right: calc(8px + var(--safeR)) !important; width: auto; }
 /* menus from the rail (Share, Display): fixed sheets that never run off the screen */
 body.ly.phone .ly-rail .tl-menu { position: fixed; max-height: calc(100dvh - var(--barH, 60px) - 16px); overflow-y: auto; min-width: 0; }
-body.phone .tl-disp { min-width: 0; }
+body.phone .tl-disp, body.phone .tl-settings { min-width: 0; }
 /* lists and cards */
 body.phone #noteCard { max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); overflow-y: auto; }
 body.phone #noteBanner, body.phone #cloudBar { left: calc(8px + var(--safeL)); right: calc(8px + var(--safeR)); transform: none; min-width: 0; max-width: none; }

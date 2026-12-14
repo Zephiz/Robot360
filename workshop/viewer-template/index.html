@@ -473,28 +473,47 @@ const gx = x => (x - MP.origin[0]) / MP.res, gy = y => MP.h - (y - MP.origin[1])
 }
 // zoom and pan: mv.z (1 = whole route) and an offset in CSS px; "big" enlarges the panel; "custom" is user-dragged size
 const mv = { z: 1, ox: 0, oy: 0, big: false, follow: true, custom: null };   // follow: keep the robot in view while zoomed in (off after a pan by hand)
+let mapW = 260, mapH = 260, viewX0 = 0, viewY0 = 0;
+function mapMinW() {
+  if (document.body.classList.contains('phone')) return 0;
+  const hdr = $('mapPanel').querySelector('.hdr'); if (!hdr) return 0;
+  const titleEl = hdr.querySelector('.mapTitle'), btnsEl = hdr.querySelector('.mapBtns');
+  return Math.ceil((titleEl ? titleEl.scrollWidth : 0) + (btnsEl ? btnsEl.scrollWidth : 0) + 32);
+}
 function mapBox() {   // room for the plan: normal (top right), dragged custom size, or enlarged
   const small = innerWidth < 900, W = innerWidth, H = innerHeight;
   if (Math.min(W, H) < 520) return mv.big ? { w: W - 20, h: H * (H > W ? 0.62 : 0.74) } : H > W ? { w: W * 0.4, h: H * 0.26 } : { w: W * 0.26, h: H * 0.36 };   // phones (mobile.js)
+  const minW = Math.max(160, mapMinW());
   if (mv.custom && !mv.big) {
-    const maxW = Math.max(180, W - 24), maxH = Math.max(120, H - barH() - 56);
-    return { w: Math.max(160, Math.min(maxW, mv.custom.w)), h: Math.max(120, Math.min(maxH, mv.custom.h)) };
+    const maxW = Math.max(minW, W - 24), maxH = Math.max(120, H - barH() - 56);
+    return { w: Math.max(minW, Math.min(maxW, mv.custom.w)), h: Math.max(120, Math.min(maxH, mv.custom.h)) };
   }
-  return mv.big ? { w: Math.min(innerWidth * (small ? 0.92 : 0.5), 760), h: innerHeight * (small ? 0.6 : 0.72) } : { w: small ? Math.min(220, innerWidth * 0.34) : 260, h: innerHeight * (small ? 0.38 : 0.5) };
+  return mv.big ? { w: Math.min(innerWidth * (small ? 0.92 : 0.5), 760), h: innerHeight * (small ? 0.6 : 0.72) } : { w: Math.max(minW, small ? Math.min(220, innerWidth * 0.34) : 260), h: innerHeight * (small ? 0.38 : 0.5) };
 }
 function sizeMap() {
-  const cw = crop.x1 - crop.x0, ch = crop.y1 - crop.y0, box = mapBox();
-  mScale = Math.min(box.w / cw, box.h / ch);
+  const cw = crop.x1 - crop.x0, ch = crop.y1 - crop.y0, box = mapBox(), minW = mapMinW();
+  const targetW = Math.max(box.w, minW);
+  mScale = Math.min(targetW / cw, box.h / ch);
+  if (mv.custom && !mv.big && !document.body.classList.contains('phone')) {
+    mapW = Math.round(targetW);
+    mapH = Math.round(box.h);
+  } else {
+    mapW = Math.round(Math.max(cw * mScale, minW));
+    mapH = Math.round(ch * mScale);
+  }
+  // Centre the route crop inside (mapW x mapH) with uniform scale mScale so the map never stretches and never leaves a blank strip
+  viewX0 = crop.x0 - (mapW / mScale - cw) / 2;
+  viewY0 = crop.y0 - (mapH / mScale - ch) / 2;
   const dpr = window.devicePixelRatio || 1;
-  mapCv.style.width = (cw * mScale) + 'px'; mapCv.style.height = (ch * mScale) + 'px';
-  mapCv.width = Math.round(cw * mScale * dpr); mapCv.height = Math.round(ch * mScale * dpr);
+  mapCv.style.width = mapW + 'px'; mapCv.style.height = mapH + 'px';
+  mapCv.width = Math.round(mapW * dpr); mapCv.height = Math.round(mapH * dpr);
   mctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   clampPan();
 }
-const msx = x => (gx(x) - crop.x0) * mScale * mv.z + mv.ox, msy = y => (gy(y) - crop.y0) * mScale * mv.z + mv.oy;
-const mapToWorld = (px, py) => ({ x: ((px - mv.ox) / (mScale * mv.z) + crop.x0) * MP.res + MP.origin[0], y: (MP.h - ((py - mv.oy) / (mScale * mv.z) + crop.y0)) * MP.res + MP.origin[1] });
+const msx = x => (gx(x) - viewX0) * mScale * mv.z + mv.ox, msy = y => (gy(y) - viewY0) * mScale * mv.z + mv.oy;
+const mapToWorld = (px, py) => ({ x: ((px - mv.ox) / (mScale * mv.z) + viewX0) * MP.res + MP.origin[0], y: (MP.h - ((py - mv.oy) / (mScale * mv.z) + viewY0)) * MP.res + MP.origin[1] });
 function clampPan() {   // keep at least a third of the plan in the panel
-  const W = (crop.x1 - crop.x0) * mScale, H = (crop.y1 - crop.y0) * mScale;
+  const W = mapW, H = mapH;
   if (mv.z <= 1) { mv.z = 1; mv.ox = 0; mv.oy = 0; return; }
   mv.ox = Math.min(W * 0.66, Math.max(W * 0.34 - W * mv.z, mv.ox)); mv.oy = Math.min(H * 0.66, Math.max(H * 0.34 - H * mv.z, mv.oy));
 }
@@ -522,7 +541,7 @@ function drawMap() {
   mctx.save(); mctx.setTransform(1, 0, 0, 1, 0, 0); mctx.fillStyle = '#12151b'; mctx.fillRect(0, 0, W, H); mctx.restore();
   mctx.imageSmoothingEnabled = false;
   keepRobotInView();
-  const S = mScale * mv.z; mctx.drawImage(mapImg, mv.ox - crop.x0 * S, mv.oy - crop.y0 * S, MP.w * S, MP.h * S);
+  const S = mScale * mv.z; mctx.drawImage(mapImg, mv.ox - viewX0 * S, mv.oy - viewY0 * S, MP.w * S, MP.h * S);
   if (hooks.beforePath) hooks.beforePath(mctx);
   const cur = st.frame;
   const path = (a, b, color, w) => { mctx.beginPath(); for (let i = a; i <= b; i += 3) { const X = msx(fx(i)), Y = msy(fy(i)); i === a ? mctx.moveTo(X, Y) : mctx.lineTo(X, Y); } mctx.strokeStyle = color; mctx.lineWidth = w; mctx.lineJoin = 'round'; mctx.stroke(); };
@@ -546,7 +565,7 @@ function drawMap() {
     mctx.beginPath(); mctx.arc(hx, hy, 5, 0, 7); mctx.fillStyle = '#fff'; mctx.fill(); mctx.strokeStyle = '#001522'; mctx.lineWidth = 1.5; mctx.stroke();
   }
   // scale bar (2 m)
-  const sm = [1, 2, 5, 10, 20].find(m => m / MP.res * mScale * mv.z >= 30) || 50, sb = sm / MP.res * mScale * mv.z, sx = 10, sy = (crop.y1 - crop.y0) * mScale - 10;
+  const sm = [1, 2, 5, 10, 20].find(m => m / MP.res * mScale * mv.z >= 30) || 50, sb = sm / MP.res * mScale * mv.z, sx = 10, sy = mapH - 10;
   mctx.strokeStyle = '#fff'; mctx.lineWidth = 2; mctx.beginPath(); mctx.moveTo(sx, sy - 4); mctx.lineTo(sx, sy); mctx.lineTo(sx + sb, sy); mctx.lineTo(sx + sb, sy - 4); mctx.stroke();
   mctx.fillStyle = '#fff'; mctx.font = '11px Segoe UI'; mctx.fillText(sm + ' m', sx + sb + 5, sy);
   if (hooks.afterMap) hooks.afterMap(mctx);
@@ -823,7 +842,7 @@ window.__viewer = { st, pv, ctrl, rearV, seekTime, setMode, setSteady, steadyTra
   get mScale() { return mScale; }, get occRaw() { return occRaw; }, get crop() { return crop; },
   seekFrame, setView, togglePlay, updateHud, draw, drawMap, drawTimeline, toggleCam, help,
   // used by tools.js and rooms.js
-  look, setLogo, barH, foldBar, lookAz, relToRobot, mv, zoomMap, resetMap, enlargeMap, updateMapBtns, mapToWorld, pickPath, sizeMap, gx, gy, get mapImg() { return mapImg; }, toggleMap, lookAhead, zoom };
+  look, setLogo, barH, foldBar, lookAz, relToRobot, mv, zoomMap, resetMap, enlargeMap, updateMapBtns, mapMinW, mapToWorld, pickPath, sizeMap, gx, gy, get mapImg() { return mapImg; }, toggleMap, lookAhead, zoom };
 </script>
 <link rel="stylesheet" href="notes.css">
 <link rel="stylesheet" href="measure.css">

@@ -48,8 +48,8 @@ During collection, the timestamped log in Wizard and the terminal shows what is 
 
 If Wizard says the selected session has no viewer, the top links open the other visit named in the banner. Confirm the date and floor before adding evidence.
 
-1. In **Site**, select an inspection from the **Inspections** list (grouped by calendar day, filtered to **This floor** by default with an **All floors** toggle and route pills when a floor has multiple routes). The map, stop pictures and review count follow that visit. A missed stop can show a labelled image from another visit.
-2. Choose **Open 360**. Drag to look around and press Space to play. Click anywhere on the blue floor path to jump there (adjust its opacity and width in **Display**), or hover over the floor plan or timeline to preview a moment without moving playback. Drag the floor plan's bottom-left corner to resize it (double-click to reset). Use the bottom-bar date picker to switch between runs on the same floor, **ⓘ** for floating run info, and **Notes** (`Notes` | `Inspect` tabs) for findings and optional stop jumps.
+1. In **Site**, select an inspection time. The map, stop pictures and review count follow that visit. A missed stop can show a labelled image from another visit.
+2. Choose **Open 360**. Drag to look around and press Space to play. Click anywhere on the blue floor ribbon to jump smoothly there (adjust its opacity and width in **Display**), or hover over the floor plan or timeline to preview a moment without moving playback. Drag the floor plan's bottom-left corner to resize it (double-click to reset). Use the separate bottom-left date picker to switch between runs on the same floor, **ⓘ** for floating run info, **Settings** (below Display) for steady view, robot cover and camera height, and **Notes** (`Notes` | `Inspect` tabs) for findings and optional stop jumps.
 
    The viewer checks both `thumbs` and `thumbs (1)` in the visit’s data folder. Leave synced folders in place. If a picture is missing, the viewer tries to make that preview from video.
 

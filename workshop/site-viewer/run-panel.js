@@ -57,23 +57,30 @@ function floorPick(F) {
     el.onchange = () => { const r = S.runs.filter(q => q.floor === el.value).at(-1); if (r) location.href = `/run/${encodeURIComponent(r.id)}/`; };
   }
   el.id = 'rpFloor'; host.prepend(el);
+  if (V.sizeMap) { V.sizeMap(); V.drawMap(); }
 }
 
-// ---------------- bottom-bar Date & Run picker ----------------
-const dateWrap = mk('div', 'rp-datewrap hidden'); dateWrap.id = 'rpDateWrap';
+// ---------------- bottom-left Date & Run picker (separate floating pill beside the timeline bar) ----------------
+const dateWrap = mk('div', 'panel rp-datewrap hidden'); dateWrap.id = 'rpDateWrap';
 const prevBtn = mk('button', 'rp-step', '‹'); prevBtn.id = 'rpPrev'; prevBtn.type = 'button';
 const dateBtn = mk('button', 'rp-datebtn'); dateBtn.id = 'rpDateBtn'; dateBtn.type = 'button'; dateBtn.setAttribute('aria-expanded', 'false');
 const nextRunBtn = mk('button', 'rp-step', '›'); nextRunBtn.id = 'rpNextRun'; nextRunBtn.type = 'button';
 dateWrap.append(prevBtn, dateBtn, nextRunBtn);
+document.body.append(dateWrap);
 
 const datePop = mk('div', 'panel hidden'); datePop.id = 'rpDatePop';
 document.body.append(datePop);
 let calYear = 0, calMonth = 0, selDateKey = '';
 
+function syncDateBarWidth() {
+  const shown = !dateWrap.classList.contains('hidden') && !document.body.classList.contains('phone');
+  const w = shown ? Math.ceil(dateWrap.getBoundingClientRect().width) : 0;
+  document.documentElement.style.setProperty('--dateBarW', w ? (w + 8) + 'px' : '0px');
+}
+new ResizeObserver(syncDateBarWidth).observe(dateWrap);
 function mountDateWrap() {
-  const timeEl = $('time'), barTop = $('barTop');
-  if (timeEl && timeEl.parentElement === barTop) timeEl.after(dateWrap);
-  else if (barTop) barTop.prepend(dateWrap);
+  if (dateWrap.parentElement !== document.body) document.body.append(dateWrap);
+  syncDateBarWidth();
 }
 function runsByDay() {
   const byDay = new Map();
@@ -85,7 +92,7 @@ function runsByDay() {
   return byDay;
 }
 function updateDateTrigger() {
-  if (!R || floorRuns.length < 2) { dateWrap.classList.add('hidden'); return; }
+  if (!R || floorRuns.length < 2) { dateWrap.classList.add('hidden'); syncDateBarWidth(); return; }
   dateWrap.classList.remove('hidden');
   const idx = floorRuns.findIndex(r => r.id === R.id);
   const info = parseRunDate(R);
@@ -101,6 +108,7 @@ function updateDateTrigger() {
   nextRunBtn.disabled = idx < 0 || idx >= floorRuns.length - 1;
   prevBtn.title = idx > 0 ? `Previous run: ${floorRuns[idx - 1].label}${floorRuns[idx - 1].route ? ' · ' + floorRuns[idx - 1].route : ''} (PageUp)` : 'First run on this floor';
   nextRunBtn.title = idx >= 0 && idx < floorRuns.length - 1 ? `Next run: ${floorRuns[idx + 1].label}${floorRuns[idx + 1].route ? ' · ' + floorRuns[idx + 1].route : ''} (PageDown)` : 'Latest run on this floor';
+  syncDateBarWidth();
 }
 function placeDatePop() {
   if (datePop.classList.contains('hidden')) return;
@@ -410,7 +418,7 @@ V.hooks.keydown = ev => {
 };
 const helpT = document.querySelector('#helpBox table');
 if (helpT) for (const [k, t] of [['PageUp / PageDown', 'previous / next run on this floor, at the same spot looking the same way (or the date picker on the bottom bar)'], ['I', 'inspection tab in the Notes drawer: mark each open issue still there / gone / not visible for this run, close or reopen (name typed)']]) { const tr = mk('tr'); tr.append(mk('td', '', k), mk('td', '', t)); helpT.append(tr); }
-const prevResize = V.hooks.resize; V.hooks.resize = () => { if (prevResize) prevResize(); placeDatePop(); };
+const prevResize = V.hooks.resize; V.hooks.resize = () => { if (prevResize) prevResize(); syncDateBarWidth(); placeDatePop(); };
 const prevMap = V.hooks.afterMap; V.hooks.afterMap = ctx => { if (prevMap) prevMap(ctx); drawStops(ctx); scheduleFar(); };
 function drawStops(ctx) {   // the route's stops on the viewer's floor plan
   if (!S) return; const F = S.floors.find(f => f.id === R.floor), Rt = F.routes.find(x => x.id === R.route); if (!Rt) return;
