@@ -5,6 +5,7 @@
 - Every page (Wizard, Site, 360, Compare, Report) has ‹ Back in the same spot at the left of the bar when there is a page to go back to; otherwise the Robot360 name sits there.
 - Feedback over a menu or a box such as What's new looks like the plain Feedback button, with no outline or glow.
 - Bluetooth wake-up of the X5 reads the camera's name from the workspace's Tools\Robot360\x5.local.json, not the original app's folder.
+- **Stitch** and **Process** no longer fail with `replaceFile is not defined` when saving the finished 360 video or hover previews; linting now checks all workshop scripts for undefined identifiers.
 - **Collect the files** now shows live X5 Wi-Fi transfer stages (waking X5 Wi-Fi over Bluetooth, waiting for the hotspot, joining X5 Wi-Fi, listing the card, downloading and reconnecting Wi-Fi) with a spinner instead of red "missing:" rows and "0% of 0.0 GB".
 - **Stitch** and **Process** now automatically enable `--experimental-sqlite` on Node.js 22.5–22.12 (such as 22.9.0) so `owner.sqlite` locking works without upgrading Node first; Node 22 LTS (22.5+) is now the baseline across docs, launcher and CI.
 - Robot360 now auto-locates your shared workspace across Google Drive folders (mirror, stream, shortcuts and Shared drives), and **Visits & file checks → Working folder** now includes **Choose folder…** and **Find on Google Drive** buttons to pick or switch folders on any PC.
