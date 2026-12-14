@@ -3,47 +3,62 @@
 ## 14 Dec 2026
 
 - Numbered stops show on the floor plan in 360 and Cloud again, reached in blue and missed in red. The Stops on floor plan switch in Display is gone.
-- **360 → Share → Share on Wi-Fi or outside** shows the QR code immediately. Switch to **Outside this network** in the same panel, just like Site.
-- **Map a floor** adds Connect, Start mapping and Stop mapping. The Wizard waits for the robot to report Building map and checks the new map before collection. Manual SSH remains available.
-- **Phone or tablet** has a clearer address field and a **Copy link** button beneath the QR code.
+- **Field guide** now covers choosing the right session, checking map conflicts and reading the QA report. This documentation update also clarifies earlier changes listed below.
 
-- **Linked Compare** shows the first frame for a missed stop and starts playback with the visit that reached it. The shorter video now holds its last frame without flashing back to the beginning.
-- **Collect the files** and **Collect the map** now show live search progress in Wizard and the terminal. The optional `notes.txt` row is gone. You can still save run notes.
-- **What's new** and the restart summary now format emphasis and inline code.
-- **Outside this network** highlights the selected access level and shows when a password is required.
-- **Compare** no longer flashes black while seeking or during Linked follower playback, while keeping the strict `0.5 m` *"This run was not here"* banner when two paths diverge.
-- **Team feedback** now shows a number on each submission, including older items. Use it to tell a teammate which issue to tackle.
-- **Check robot** and navigation-state logging (`navstate.jsonl`) now use the robot's inspection-protocol address (`protocolHost`) from `Tools\Robot360\robot.local.json` instead of the Linux SSH host, fixing `ECONNREFUSED` while connected to robot Wi-Fi (Feedback `0618`).
+### Sharing and comparison
+
+- **360 → Share → Share on Wi-Fi or outside** shows the QR code immediately. Switch to **Outside this network** in the same panel, just like Site.
 - **Site → Share** now shows the QR code immediately. Use **Stop phone sharing** to end view-only Wi-Fi access to the site.
-- Route-cut transcoding during Process now passes `-fps_mode passthrough` to the 4K video and raw motion/body-band outputs so FFmpeg 7/8 does not resample 24 fps raw streams to 25 fps and trigger a frame-count mismatch (Feedback `68bf`).
-- Reading on-board robot recordings (`.db3`) during Process now works on Node.js 22.5–22.12 (such as 22.9.0) by falling back from `StatementSync.iterate()` to `.all()` when `.iterate()` is absent (Feedback `d144`).
+- **Phone or tablet** has a clearer address field and a **Copy link** button beneath the QR code.
+- **Outside this network** highlights the selected access level and shows when a password is required.
+- **Linked Compare** shows the first frame for a missed stop and starts playback with the visit that reached it. The shorter video now holds its last frame without flashing back to the beginning.
+- **Compare** keeps the picture visible during seeks and linked playback. It warns when the nearest route position is more than `0.5 m` away.
+- Compare labels no longer say "4K export". Hover over the label to see where the picture comes from.
+
+### Capture and floor maps
+
+- **Map a floor** adds Connect, Start mapping and Stop mapping. The Wizard waits for the robot to report Building map and checks the new map before collection. Manual SSH remains available.
+- **Map a floor** has four steps to select the floor, map it, collect the map and save it. It skips camera recording, stitching and 360 processing.
+- **Check robot** and navigation logging use the inspection address (`protocolHost`). **Connect** uses the SSH address (`host`). Check both settings if only one connection works.
+- **Collect the files** and **Collect the map** now show live search progress in Wizard and the terminal. The optional `notes.txt` row is gone. You can still save run notes.
+- **Collect the files** now shows live X5 Wi-Fi transfer stages (waking X5 Wi-Fi over Bluetooth, waiting for the hotspot, joining X5 Wi-Fi, listing the card, downloading and reconnecting Wi-Fi) with a spinner instead of red "missing:" rows and "0% of 0.0 GB".
+- Bluetooth wake-up of the X5 reads the camera's name from the workspace's Tools\Robot360\x5.local.json, not the original app's folder.
+- Start today fresh deletes a card clip or robot file only when a session that stays holds a matching copy, and a session only while its recordings are still on the card and the robot. Anything without a verified copy is kept and listed.
+
+### 360, Cloud and Site
+
+- Floor plan and timeline hover pictures work again when sync creates a second thumbnail folder. A missing picture can come from the video, and a failed preview no longer switches off the others.
+- Saving a new note makes its outline visible even if you previously hid notes. Turn off Show on view in Notes to hide them again.
+- The camera panel lines up with the left edge. Choose Both and click the small picture to swap the front and rear views.
+- The 4K and 4K still badges now use the same subtle styling as Feedback.
+- The video quality stays at the top. Switching between 360 and Cloud keeps the timeline in place. Opening the clock details leaves the navigation buttons where they are.
+- With the clock details open, the 360 button on the left works again.
+- Issue pictures on the site page come from the run when the site's copy is missing. An issue with no picture now says "no picture" instead of showing an empty box.
+
+### Navigation and team feedback
+
+- **Team feedback** now shows a number on each submission, including older items. Use it to tell a teammate which issue to tackle.
 - Every page (Wizard, Site, 360, Compare, Report) has ‹ Back in the same spot at the left of the bar when there is a page to go back to; otherwise the Robot360 name sits there, shrunk to the size of ‹ Back so the tabs never move.
 - ‹ Back works like the browser's back: it no longer bounces between two pages, and the page you first opened shows the Robot360 name again.
 - Feedback over a menu or a box such as What's new looks like the plain Feedback button, with no outline or glow.
-- Bluetooth wake-up of the X5 reads the camera's name from the workspace's Tools\Robot360\x5.local.json, not the original app's folder.
-- **Stitch** and **Process** no longer fail with `replaceFile is not defined` when saving the finished 360 video or hover previews; linting now checks all workshop scripts for undefined identifiers.
-- **Collect the files** now shows live X5 Wi-Fi transfer stages (waking X5 Wi-Fi over Bluetooth, waiting for the hotspot, joining X5 Wi-Fi, listing the card, downloading and reconnecting Wi-Fi) with a spinner instead of red "missing:" rows and "0% of 0.0 GB".
-- **Stitch** and **Process** now automatically enable `--experimental-sqlite` on Node.js 22.5–22.12 (such as 22.9.0) so `owner.sqlite` locking works without upgrading Node first; Node 22 LTS (22.5+) is now the baseline across docs, launcher and CI.
-- Robot360 now auto-locates your shared workspace across Google Drive folders (mirror, stream, shortcuts and Shared drives), and **Visits & file checks → Working folder** now includes **Choose folder…** and **Find on Google Drive** buttons to pick or switch folders on any PC.
-- Robot360 now starts cleanly on Node.js 22.5–22.12 (such as 22.9.0) without crashing on `node:sqlite`, and review-library commands automatically enable `--experimental-sqlite` when needed.
-- **Map a floor** now focuses on floor mapping only (check robot, map in SSH, collect the map, save and align) — no camera/X5 recording, stitching or 360 processing.
-- All robot addresses, camera stream URLs and SSH/sudo credentials now stay out of public Git in `<workspace>/Tools/Robot360/robot.local.json`, and Check flags any missing field.
-- Robot360 no longer depends on the original app. The robot and X5 code is part of Robot360 again. It reads the robot password, the X5 Wi-Fi file and the Insta360 SDK from the workspace's Tools folder, downloads cloudflared by itself, and keeps its temp files in its own folder. Wizard's Check says what is missing on a new PC.
 - After you close Feedback with a menu still open, Feedback can be pressed again.
 - Feedback can be pressed while a menu or box is open, such as Share on the site page or What's new in the wizard. The menu stays open, so it shows in your picture and is still there after you send.
-- Issue pictures on the site page come from the run when the site's copy is missing. An issue with no picture now says "no picture" instead of showing an empty box.
-- Compare labels no longer say "4K export". Hover over the label to see where the picture comes from.
-- With the clock details open, the 360 button on the left works again.
 - In the Feedback box, write your note first, then choose Something is wrong, Idea or Question under it. The note and name boxes line up their text properly.
-- Process cuts a route run exactly: the 360 video starts when the robot reaches point 1 and ends when it stops at the last point, with no extra seconds. The QA report's Cut ends line shows how close each end is.
-- Start today fresh deletes a card clip or robot file only when a session that stays holds a matching copy, and a session only while its recordings are still on the card and the robot. Anything without a verified copy is kept and listed.
 - The Feedback icon stays centred when you tap it on a phone or tablet.
-- Floor plan and timeline hover pictures work again when sync creates a second thumbnail folder. A missing picture can come from the video, and a failed preview no longer switches off the others.
-- The 4K and 4K still badges now use the same subtle styling as Feedback.
 - In 360 and Cloud on phones and tablets, Feedback floats above the right end of the timeline, leaving more room for navigation.
-- Saving a new note makes its outline visible even if you previously hid notes. Turn off Show on view in Notes to hide them again.
-- The video quality stays at the top. Switching between 360 and Cloud keeps the timeline in place. Opening the clock details leaves the navigation buttons where they are.
-- The camera panel lines up with the left edge. Choose Both and click the small picture to swap the front and rear views.
+
+### Workspace, processing and updates
+
+- Robot360 now auto-locates your shared workspace across Google Drive folders (mirror, stream, shortcuts and Shared drives), and **Visits & file checks → Working folder** now includes **Choose folder…** and **Find on Google Drive** buttons to pick or switch folders on any PC.
+- All robot addresses, camera stream URLs and SSH/sudo credentials now stay out of public Git in `<workspace>/Tools/Robot360/robot.local.json`, and Check flags any missing field.
+- Robot360 no longer depends on the original app. The robot and X5 code is part of Robot360 again. It reads the robot password, the X5 Wi-Fi file and the Insta360 SDK from the workspace's Tools folder, downloads cloudflared by itself, and keeps its temp files in its own folder. Wizard's Check says what is missing on a new PC.
+- Process targets the first route point and the final stop without extra seconds. Check **Cut ends**, timing confidence and coverage in the QA report before relying on the result.
+- Process preserves the original frame rate when cutting 4K video and motion data on FFmpeg 7 and 8. This prevents a frame count mismatch with 24 fps recordings.
+- Process reads robot recordings (`.db3`) on Node.js 22.5–22.12 even when the SQLite iterator is unavailable.
+- **Stitch** and **Process** no longer fail with `replaceFile is not defined` when saving the finished 360 video or hover previews; linting now checks all workshop scripts for undefined identifiers.
+- **Stitch** and **Process** now automatically enable `--experimental-sqlite` on Node.js 22.5–22.12 (such as 22.9.0) so `owner.sqlite` locking works without upgrading Node first; Node 22 LTS (22.5+) is now the baseline across docs, launcher and CI.
+- Robot360 now starts cleanly on Node.js 22.5–22.12 (such as 22.9.0) without crashing on `node:sqlite`, and review-library commands automatically enable `--experimental-sqlite` when needed.
+- **What's new** and the restart summary now format emphasis and inline code.
 - What's new includes the original viewer's history back to 8 December.
 
 ## 13 Dec 2026

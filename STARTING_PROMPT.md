@@ -43,7 +43,7 @@ the folder containing Robot360-Handoff.md.
    Apply the relevant lessons throughout every phase.
 
 4) In the current Robot360 repository, read AGENTS.md, README.md,
-   PROGRESS.md, docs/engineering.md and docs/field.md. Inspect other
+   PROGRESS.md, WHATS_NEW.md, docs/engineering.md and docs/field.md. Inspect other
    relevant documentation, source code and tests.
 
 5) For viewer or workflow changes, review the original demonstration
@@ -63,6 +63,11 @@ Check the current working directory and Git remote. Work in the
 Robot360 checkout, even if the chat opens in the reference project.
 Check the branch, local changes, recent commits and remote status.
 Respect work in progress from both developers and other agents.
+Check the latest remote revision and its CI result. Compare the
+handoff with the work actually shipped. For feedback tasks, read the
+current numbered item and its attachments. For field questions,
+check the relevant saved session and QA report read-only. Distinguish
+a completed process, a passing check and the team's sign-off.
 
 The private handoff identifies the original project and data archive.
 Preserve both completely. Treat them and T3 Code as read-only.
@@ -159,7 +164,7 @@ authorization.
 
 After every meaningful milestone, review and update where needed:
 - The private Robot360-Handoff.md in the shared workspace
-- README.md and PROGRESS.md in the active repository
+- README.md, PROGRESS.md and relevant release notes in WHATS_NEW.md
 - Relevant engineering and user documentation
 
 Re-read the latest shared handoff before editing so the other

@@ -4,18 +4,19 @@
 
 On each PC, Robot360 automatically looks for the shared workspace across Google Drive (home `My Drive`, streamed Drive letters, shared-folder shortcuts and Shared drives), even if a teammate syncs it under a different directory name. To pick or switch folders manually, use **Choose folder…** or **Find on Google Drive** inside **Wizard → Visits & file checks → Working folder**, or drop the trusted team folder onto **Robot360.cmd**. Choose the folder that directly contains `sessions`, `sites` and `feedback`. The original app keeps its own data in `Legacy/Robot360_Data`. Robot360 refuses any folder inside a `Legacy` folder, any folder named `Robot360_Data` and any folder the original app marked as its own, even after it moves. On first start Robot360 marks its workspace with `.robot360-workspace.json`, so the original app refuses it too. Pick the local path shown by Drive for that account. For a folder with multiple indexed sites, run `node app.mjs workspace "path/to/team-folder" SITE` first. The choice lives under `R360_HOME` in `workspace.json`. The launcher opens **Wizard** on every start. Check that it says **Shared workspace** before working on a team session.
 
-- **Route capture** and **Map a floor** use the integrated Wizard. Choose **Continue** to resume a session. Use the top bar to review a processed visit. **Visits & file checks** opens the preparation and timing tools.
+- **Continue** lists all sessions and switches to the corresponding tab when you select one. To see only captures or only mapping sessions, open the relevant tab and use **Recent sessions** on step 1. Each tab remembers its own selection. If the selected session has no viewer, the banner names the processed visit that the top links will open.
 - Use **Feedback → Team feedback** to read submissions and replies from everyone in the workspace. Enter your name when submitting. Drafts and kept snips stay on the device until submitted. Reopen the list after Drive sync. Earlier local-only feedback stays in the separate local workspace.
 - Refer to an item by its number, such as **Feedback #12**. The list shows newest first. Older items get numbers from submission filenames, including reserved places for deleted items. New items save their number. If two PCs used the same number before sync, quote the suffix shown on each item, such as **#12-abcd**. The full ID remains at the bottom of the item.
 - Finish syncing before changing machines. Coordinate edits to the same visit. Avoid simultaneous processing, cleanup or changes to the same shared file. Keep a backup. Processing markers cannot prevent conflicting updates while either computer is offline.
 - **What's new** shows recent commits. **Update & restart** uses the current Robot360 branch and its configured upstream, with a fast-forward-only pull. Commit local edits first. **Quit** stops the application. Both release shared links. Finish recording, processing and copies first.
 - On trusted Wi-Fi, **Site → Share** starts a view-only link to the whole site and shows its QR code immediately. Scan it on the same network to open the selected floor and visit. Closing the dialog leaves the link active. Reopening **Share** reuses the link or starts a new one if you stopped it. Choose **Stop phone sharing** or quit Robot360 to end access.
 - In **360**, choose **Share → Share on Wi-Fi or outside** to start the view-only Wi-Fi link and show its QR code for the current frame and direction. The link gives access to the whole site. Switch to **Outside this network** in the same panel to start outside access separately. Switching tabs leaves existing links active. **All share options** returns to picture and PDF exports.
-- Outside sharing uses cloudflared. Robot360 looks in `R360_HOME/tools`, then on PATH, and otherwise downloads it once from Cloudflare's GitHub releases (Windows checks Cloudflare's signature). Set `R360_CLOUDFLARED` to use another copy. A temporary link routes viewer traffic through Cloudflare while this PC is running. Only share material you are authorized to disclose. Anyone with an unprotected link can see the site and reports. Use a password, especially when granting edits. Treat the link and any downloaded reports as sensitive. The guest pages cannot launch capture, view the team's feedback or administer the host.
+- **Outside this network** offers **View only** with an optional password or **Can edit notes** with a required password of at least four characters. Editing also permits changes to measurements. Choose **Share outside this network** to start the temporary link. Keep the host awake and use **Stop sharing outside** to revoke it. Stop Wi-Fi access separately.
+- Outside sharing uses cloudflared. Robot360 checks `R360_HOME/tools`, then PATH, then downloads it from Cloudflare’s GitHub releases if needed. Only share approved material. Anyone with an unprotected link can view the site and reports. Guest pages cannot launch capture, view team feedback or administer the host.
 
 ## Keep an independent local copy
 
-Use `node app.mjs connect "path/to/Robot360_Data" SITE` on a trusted data folder, then run `node app.mjs serve --local --open`. A site needs `sites/SITE/site.json` and the corresponding `sessions/RUN` folders with processed viewer data and media. Wait for the capture station to finish indexing the run and the source to finish syncing first. Make files available offline if necessary.
+Use `node app.mjs connect "path/to/verified-copy" SITE` on a trusted, independent data folder. Then run `node app.mjs serve --local --open`. A site needs `sites/SITE/site.json` and the corresponding `sessions/RUN` folders with processed viewer data and media. Wait for indexing and sync to finish. Make files available offline if necessary.
 
 The first copy preserves the site index, issues and snapshots. It includes viewer data, media, per-run measurements, QA and the referenced relative master export when available. It skips raw capture folders, the capture software and separate map libraries. Reconnecting copies missing runs only. Existing local runs, issue decisions and stop names are left in place. After a command-line reconnect with additions, select **Refresh runs**. New issue edits from other computers and regenerated versions of existing runs require manual reconciliation.
 
@@ -27,15 +28,19 @@ Open **Wizard → Visits & file checks → Check timing** before a review. Check
 
 ## What stays on each PC
 
-Only local, disposable files and installed tools stay on a PC. `R360_HOME` (default `~/.robot360`) holds `workspace.json` (which workspace this PC opens), `settings.json` (an optional temp drive or SDK override), `cache/` (picture previews), `feedback-kept/` (snips kept for a note) and `tools/` (cloudflared). Process writes large in-between files to `R360_HOME/tmp` or the temp drive chosen in Wizard. Installed tools are Node, FFmpeg, Windows ssh and netsh, and Python with bleak for X5 Bluetooth. The standalone review library (`node app.mjs review`) and the `--local` copy also live under `R360_HOME`.
+The local `R360_HOME` folder (default `~/.robot360`) holds the workspace selection, local settings, cached pictures, kept feedback snips and tools. It can also contain the standalone review library and independent local copies. Back up any unique local work before moving or clearing this folder. Process writes scratch files to `R360_HOME/tmp` or the selected temp drive. Windows SSH, netsh and Python with bleak for X5 Bluetooth are installed on each capture PC.
 
-The original app (repo Veridian_Robotic) runs beside Robot360 without sharing anything with it: its ports are 8460–8479 (Robot360 uses 8360–8379 and checks that a server answering there is Robot360), and it keeps its own temp folders, `%LOCALAPPDATA%\Robot360` and `ROBOT360_*` settings. Robot360 uses `R360_*` names. Both apps record into the same robot folders and X5 card, so run the robot from one app at a time. The Wi-Fi switching lock is shared on purpose so the two never move the laptop's Wi-Fi at once.
+The original installation and Robot360 have separate settings, data and local servers. Wizard tries ports 8370–8379 by default. Use the address in the terminal. Both installations can reach the same robot and X5 card. Run only one capture operator at a time.
 
 ## Capture equipment
 
 The Wizard has its own session, recording, collection, stitching and processing steps for route runs, and a dedicated map-only flow (**Map a floor**) with no camera recording or stitching. The robot and X5 code is in this repository, as in the original app (`workshop/capture/devices.mjs`, `workshop/lib/x5*.mjs`, `workshop/lib/frontcam.mjs`). The repository is public, so all robot addresses, credentials and camera stream URLs stay out of Git in the team workspace at `Tools/Robot360/robot.local.json`, X5 Wi-Fi details at `Tools/Robot360/x5.local.json`, and the licensed Insta360 MediaSDK at `Tools/Insta360_SDK`. Robot360 reads them from there, so a new PC needs only the repository, Drive sync and the workspace choice. **Check** says when any file or field is missing. `R360_ROBOT_CONF`, `R360_X5_CONF`, `R360_TOOLS` and `INSTA360_MEDIASDK` point elsewhere for testing. X5 over Bluetooth needs Python with bleak (`winget install Python.Python.3.12`, then `python -m pip install bleak`); without it the Wizard uses the X5's Wi-Fi, as the original app does. Set `R360_OFFLINE=1` to disable device access. Do not run two capture operators against the same devices. The vendor controller remains responsible for motion.
 
 Use **Check** before a recording and confirm the map and device status. A reconnect alone does not establish that a recording has ended. Check acknowledgements before collecting files. Some field actions can remove recordings from the devices or shared workspace. Review the selected files and verify backups before using cleanup. Keep the original installation available until the complete hardware workflow has been checked.
+
+### Check robot or Connect?
+
+**Check robot** reads the robot’s operating status through the inspection protocol. **Connect** checks SSH login and access to the map directory. One can succeed while the other fails. Check the private `protocolHost` for inspection status and navigation logging, and `host`, `user` and `password` for SSH. Keep the actual values out of screenshots, issues and commits.
 
 ## Mapping and recovery
 
@@ -47,7 +52,18 @@ Use one capture PC. Start a new **Map a floor** session and check the floor. Con
 
 If confirmation fails, check the robot before moving or repeating a command. **Check result** only reads the map files. A reopened session may need **Connect** first. The **Manual SSH fallback** still has the original commands. After a manual stop, use **Check result** for a Wizard-started attempt. **Disconnect** only releases the Wizard once you have independently confirmed mapping has stopped. An unfinished attempt remains unverified. Use a fresh session for another walk.
 
-Confirm the active map name and inspect the collected map before using it for routes.
+Confirm the active map name and inspect the collected map before using it for routes. The robot’s active map, the session copy and the saved library map are separate. Check the result of **Save the map** even when Stop succeeded.
+
+If the library reports a **same-name conflict**, preserve both folders. Wait for sync to finish, then compare the session’s `robot/<map>` files with the library’s `maps/<site>/<floor>/<map>/map.json` manifest. Compare relative names, sizes and SHA-256 hashes. Include hidden map data. Extra Windows files such as `desktop.ini` can also trigger a difference. Record the discrepancy before deciding which copy to use. Avoid deleting or renaming a map referenced by an existing visit.
+
+## Review the QA report
+
+Open **Wizard → Route capture → Process and view → QA report** or the session’s `qa/report.html`. **Report** on the top bar is the inspection report for findings.
+
+1. Read **X5 ↔ robot timing** and **Timing is unambiguous** first. If either fails, set the visit aside for timing review. A second plausible offset can put the right image at the wrong position.
+2. Check recorded coverage, sync turns, gyro drift and camera timing. Verify that the X5 files, robot recording and untrimmed export belong to the same attempt. Keep the originals and the current QA report.
+3. Check **Cut ends** against the start and end landmarks. Compare a turn in the middle with the floor-plan marker and camera views. A close endpoint or a matching frame count alone cannot establish sync.
+4. If a repeat is needed, work on a verified copy. Keep findings, measurements and reports tied to the original visit until the new timing has been checked.
 
 ## Move safely
 
@@ -67,7 +83,7 @@ Preview probes metadata and computes the track and stop summary without writing 
 
 The default library is `~/.robot360`. The inbox is `workshop/sessions` inside it. Copy one run at a time and wait for the copy to finish. Source metadata, photographs, identifiable voices, paths, site geometry, notes and models can all be sensitive. Keep the directory on a protected local disk with appropriate OS access and backup controls. Nothing expires automatically.
 
-To roll back, stop the new app and reopen the old one with its original data. Edits to directly shared files persist in both. Independent local copies do not synchronize edits. The review library imports video, track, task events and selected labels. Existing issues, attached images, measurements, map alignment, cloud, IFC, camera streams and reports stay with the workshop or original. Back up new findings separately as `RUN_ID/findings.json` together with the capture. Archive hides a run and is reversible. For permanent removal, close the app, confirm the ID against `capture.json`, back up anything required and remove only that ID directory. Separately check the inbox, workshop, temporary `.partial-*` and `.incoming-*` copies and backups. Removing staging data discards resume progress.
+To roll back, stop the new app and reopen the old one with its original data. Changes in the team workspace stay there. Switching applications does not undo edits or transfer them to the original archive. The review library imports video, track, task events and selected labels. Existing issues, attached images, measurements, map alignment, cloud, IFC, camera streams and reports stay with the workshop or original. Back up new findings separately as `RUN_ID/findings.json` together with the capture. Archive hides a run and is reversible. For permanent removal, close the app, confirm the ID against `capture.json`, back up anything required and remove only that ID directory. Separately check the inbox, workshop, temporary `.partial-*` and `.incoming-*` copies and backups. Removing staging data discards resume progress.
 
 ## Simple recording format
 
@@ -123,11 +139,14 @@ The Node cloud check accepts float32 XYZ binary and ASCII up to 64 MiB for ASCII
 | Setting | Effect |
 |---|---|
 | `R360_HOME` | Private local library. Defaults to the user’s home directory under .robot360. |
-| `R360_PROJECT` | Separate workshop data root. Defaults to the library’s workshop subdirectory. |
+| `R360_PROJECT` | Explicit workshop data root. Overrides the configured workspace. Use a disposable root for tests. |
+| `R360_OFFLINE=1` | Disables Wizard device access. Local and shared file writes are still possible. |
+| `R360_TOOLS` | Overrides the workspace Tools directory. |
+| `R360_ROBOT_CONF` and `R360_X5_CONF` | Override the private robot and X5 settings files on this PC. |
 | `R360_INBOX` | Optional review input directory containing session folders. Defaults to the workshop sessions folder. |
 | `R360_TEMP` | Workshop processing scratch directory. |
 | `R360_NO_SAMPLE=1` | Skip automatic training content in the standalone review library. |
 | `INSTA360_MEDIASDK` | Optional directory containing MediaSDKTest.exe. |
 | `FFMPEG_PATH` and `FFPROBE_PATH` | Workshop overrides. Keep FFmpeg and FFprobe on PATH for review. |
 
-Keep credentials, local settings, temporary processing files and the standalone library in private folders outside Git and Drive. Select the shared workspace explicitly. Test navigation logging with `node workshop/test/navlog-fake.mjs` on loopback. Do not use telemetry as a control or safety signal.
+Keep private settings out of Git. Restrict the team workspace and its device settings to authorized operators. For PC-specific credentials, use the configuration overrides above. Keep scratch files and the standalone library outside the shared folder. Test navigation logging with `node workshop/test/navlog-fake.mjs` on loopback. Do not use telemetry as a control or safety signal.
