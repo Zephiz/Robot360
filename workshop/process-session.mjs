@@ -15,7 +15,7 @@ import os from 'node:os';
 import { FFMPEG, FFPROBE, IS_WIN, log, warn, setLog, readJson, writeJson, fileSig, Steps, probe, ffmpeg, decodeCheck, ffBuffer, ffSync, motionSignal, grayFrames, audioClip, saveImage, progress, wrap180, writeThumbs } from './lib/util.mjs';
 import { findMapDir, readMap, pathOnMap, drawPath } from './lib/map.mjs';
 import { findPoseLogs, readPoseLogs, poseLogStats, keyframesFromLog, navEvents, videoWindow } from './lib/poselog.mjs';
-import { findBags, readBagPoses } from './lib/bag.mjs';
+import { findBags, readBagPoses, sqliteSupport } from './lib/bag.mjs';
 import { readImu, activity, gyroBias, yawRate } from './lib/insv.mjs';
 import { fitRobot, xcorrMotion, audioLag } from './lib/sync.mjs';
 import { bodyShift, smoothShift } from './lib/bodyshift.mjs';
@@ -164,6 +164,15 @@ function studioInstructions(sess, insv, lrv) {
 }
 
 async function main() {
+  if ((await sqliteSupport()) === 'flag' && !process.execArgv.includes('--experimental-sqlite')) {
+    const r = spawnSync(
+      process.execPath,
+      ['--experimental-sqlite', '--no-warnings', ...process.execArgv, ...process.argv.slice(1)],
+      { stdio: 'inherit', windowsHide: true },
+    );
+    process.exitCode = r.status ?? 1;
+    return;
+  }
   if (!FFMPEG || !FFPROBE) throw new Error('ffmpeg / ffprobe not found. Install them with:  winget install Gyan.FFmpeg   (then open a new window)');
   const sess = await chooseSession(), id = basename(sess);
   if (dirname(realpathSync(sess)) !== realpathSync(SESSIONS)) throw new Error('Process a copy inside the workshop sessions folder.');

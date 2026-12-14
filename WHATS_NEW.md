@@ -2,6 +2,7 @@
 
 ## 14 Dec 2026
 
+- **Stitch** and **Process** now automatically enable `--experimental-sqlite` on Node.js 22.5–22.12 (such as 22.9.0) so `owner.sqlite` locking works without upgrading Node first; Node 22 LTS (22.5+) is now the baseline across docs, launcher and CI.
 - Robot360 now auto-locates your shared workspace across Google Drive folders (mirror, stream, shortcuts and Shared drives), and **Visits & file checks → Working folder** now includes **Choose folder…** and **Find on Google Drive** buttons to pick or switch folders on any PC.
 - Robot360 now starts cleanly on Node.js 22.5–22.12 (such as 22.9.0) without crashing on `node:sqlite`, and review-library commands automatically enable `--experimental-sqlite` when needed.
 - **Map a floor** now focuses on floor mapping only (check robot, map in SSH, collect the map, save and align) — no camera/X5 recording, stitching or 360 processing.

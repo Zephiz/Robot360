@@ -21,5 +21,5 @@ exit /b
 pause
 exit /b
 :missing
-echo Install Node 24 or newer and FFmpeg with FFprobe. See README.md.
+echo Install Node.js 22 LTS (22.5+) or newer and FFmpeg with FFprobe. See README.md.
 pause

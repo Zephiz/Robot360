@@ -7,7 +7,7 @@ Review a stitched 360° walkthrough, follow the robot’s route, compare visits 
 
 ## Open the inspection workspace
 
-Install Node.js 24 LTS (Node 22.5+ is also supported) and FFmpeg with **ffprobe** and **libx264** on PATH. Use a current Edge or Chrome with H.264 playback. On Windows, double-click **Robot360.cmd**. From a terminal inside this folder you can also run
+Install Node.js 22 LTS (22.5+ or 24 LTS) and FFmpeg with **ffprobe** and **libx264** on PATH. Use a current Edge or Chrome with H.264 playback. On Windows, double-click **Robot360.cmd**. From a terminal inside this folder you can also run
 
 ```sh
 npm start

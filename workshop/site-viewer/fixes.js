@@ -78,6 +78,8 @@ const FIXES = [
   { g: 'update', test: /Update failed, nothing was changed/i,
     try: 'Usually no internet, or a file changed on this computer is also in the update. Get on a Wi-Fi with internet and press <b>Update &amp; restart</b> again. If it says a local file would be overwritten, run <code>git status</code> and <code>git pull</code> in the Robot360 folder (or check with the team before discarding local edits).' },
 
+  { g: 'node', test: /needs node:sqlite|Reading the robot's path recording .* needs Node\.js/i,
+    try: 'This computer has an older Node.js. Click <b>Update &amp; restart</b> at the top (Node 22.5–22.12 is supported automatically), or upgrade Node with <code>winget upgrade OpenJS.NodeJS.LTS</code> and reopen <code>Robot360.cmd</code>.' },
   // ---- Stitch step (Stitch the 360 video) ----
   { g: 'sdk', boxes: ['stitch'], test: /Insta360 SDK \(MediaSDKTest\.exe\) was not found|INSTA360_MEDIASDK is set to/i,
     try: 'Put the licensed Insta360 SDK in your workspace\'s <code>Tools\\Insta360_SDK</code> folder (or set <code>INSTA360_MEDIASDK</code>), then reopen <code>Robot360.cmd</code>. Or put the full-length Studio export in the <code>export</code> folder.',

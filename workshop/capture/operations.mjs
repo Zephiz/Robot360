@@ -913,7 +913,9 @@ export const actions = {
     writeFileSync(join(dir, 'processing.json'), JSON.stringify({ host: os.hostname(), started: new Date().toISOString() }));
     only = only === 'stitch' ? 'stitch' : null;
     const args = [join(PIPE, 'process-session.mjs'), dir, '--no-wait', ...(redo ? ['--redo', only ? 'stitch' : 'all'] : []), ...(only ? ['--only', 'stitch'] : [])];
-    const p = spawn(process.execPath, args, { windowsHide: true, cwd: PIPE });
+    const needSqliteFlag = (await sqliteSupport()) === 'flag' && !process.execArgv.includes('--experimental-sqlite');
+    const nodeArgs = [...(needSqliteFlag ? ['--experimental-sqlite', '--no-warnings'] : []), ...process.execArgv];
+    const p = spawn(process.execPath, [...nodeArgs, ...args], { windowsHide: true, cwd: PIPE });
     Object.assign(proc, { proc: p, session, only, text: '', started: Date.now(), exit: null, result: null });
     const add = d => { proc.text += d; if (proc.text.length > 400000) proc.text = proc.text.slice(-200000); };
     p.stdout.on('data', add); p.stderr.on('data', add);
