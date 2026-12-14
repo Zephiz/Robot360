@@ -121,7 +121,7 @@ npm ci --ignore-scripts
 npm run check
 ```
 
-The check runs a source build, lint, type checks, unit and recovery tests, compatibility suites, browser journeys and a benchmark. Browser tests use installed Edge on Windows and Chrome on Linux. Set `BROWSER_CHANNEL` to an installed Playwright channel if needed. The main app uses Node built-ins. The optional IFC importer uses web-ifc from the lockfile.
+The check runs a source build, lint, type checks, unit and recovery tests, compatibility suites, browser journeys and a benchmark. For minor fixes (labels, wording, small styling, one-file UI tweaks), run only the tests that cover the change and let GitHub CI run the full check on the pull request; see [AGENTS.md](AGENTS.md). Browser tests use installed Edge on Windows and Chrome on Linux. Set `BROWSER_CHANNEL` to an installed Playwright channel if needed. The main app uses Node built-ins. The optional IFC importer uses web-ifc from the lockfile.
 
 See [engineering notes and measurements](docs/engineering.md), [acceptance status](PROGRESS.md) and [source origins](NOTICE.md). To contribute, use synthetic data and a short branch. Include the command that proves the change and what an operator should see. Keep recordings, addresses, device configuration, vendor software, logs and credentials out of Git. Check both ordinary playback and recovery for changes to import or storage.
 
