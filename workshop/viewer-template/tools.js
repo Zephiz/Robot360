@@ -576,6 +576,55 @@ function pathPoints() {   // per frame: smoothed points of the route near the ca
   }
   pathCache = { frame: i0, walls: !!(NT && NT.wallGrid), pts }; return pts;
 }
+function smoothRibbonRun(items, hw) {
+  // 1. Spatially decimate so stationary turning-in-place jitter at corners collapses to a single clean vertex.
+  const minStep = Math.max(0.34, hw * 2.4), resampled = [items[0]];
+  for (let k = 1; k < items.length - 1; k++) {
+    const prev = resampled[resampled.length - 1], p = items[k];
+    if (Math.hypot(p.x - prev.x, p.y - prev.y) >= minStep) resampled.push(p);
+  }
+  const tail = items[items.length - 1], last = resampled[resampled.length - 1];
+  if (Math.hypot(tail.x - last.x, tail.y - last.y) >= 0.08) resampled.push(tail);
+  else resampled[resampled.length - 1] = tail;
+  if (resampled.length < 2) return [];
+  // 2. Split at extreme 180-deg fold-backs so an out-and-back reversal never twists the ribbon.
+  const parts = [];
+  let seg = [resampled[0]];
+  for (let k = 1; k < resampled.length; k++) {
+    if (k < resampled.length - 1) {
+      const a = resampled[k - 1], b = resampled[k], c = resampled[k + 1];
+      const ux = b.x - a.x, uy = b.y - a.y, vx = c.x - b.x, vy = c.y - b.y;
+      const lu = Math.hypot(ux, uy), lv = Math.hypot(vx, vy);
+      if (lu > 1e-4 && lv > 1e-4 && (ux * vx + uy * vy) / (lu * lv) < -0.75) {
+        seg.push(b);
+        if (seg.length >= 2) parts.push(seg);
+        seg = [b];
+        continue;
+      }
+    }
+    seg.push(resampled[k]);
+  }
+  if (seg.length >= 2) parts.push(seg);
+  // 3. Apply 3 passes of Chaikin corner-cutting so 90-deg hallway turns become smooth sweeping curves.
+  const lerp = (a, b, t) => ({
+    i: Math.round(a.i + (b.i - a.i) * t),
+    x: a.x + (b.x - a.x) * t,
+    y: a.y + (b.y - a.y) * t,
+    d: a.d + (b.d - a.d) * t,
+  });
+  return parts.map(part => {
+    let cur = part;
+    for (let pass = 0; pass < 3 && cur.length >= 3; pass++) {
+      const next = [cur[0]];
+      for (let k = 0; k < cur.length - 1; k++) {
+        next.push(lerp(cur[k], cur[k + 1], 0.25), lerp(cur[k], cur[k + 1], 0.75));
+      }
+      next.push(cur[cur.length - 1]);
+      cur = next;
+    }
+    return cur;
+  });
+}
 function drawFloorPath(c) {
   pathScreen = [];
   if (!pathOn || !NT || !NT.projectPoly || cloudOn()) return;
@@ -599,36 +648,43 @@ function drawFloorPath(c) {
     cur.items.push(p);
   }
   c.save();
+  c.lineJoin = 'round';
   for (const run of runs) {
     if (run.items.length < 2) continue;
-    const left3 = [], right3 = [];
-    for (let k = 0; k < run.items.length; k++) {
-      const p = run.items[k];
-      const prev = run.items[Math.max(0, k - 1)], next = run.items[Math.min(run.items.length - 1, k + 1)];
-      const dx = next.x - prev.x, dy = next.y - prev.y, L = Math.hypot(dx, dy);
-      if (L < 1e-4) continue;
-      const nx = -dy / L, ny = dx / L;
-      const Lp = [p.x + nx * hw, p.y + ny * hw, z], Rp = [p.x - nx * hw, p.y - ny * hw, z];
-      left3.push(Lp); right3.push(Rp);
-      const sC = NT.project([p.x, p.y, z]);
-      if (sC) {
-        const sL = NT.project(Lp), sR = NT.project(Rp);
-        const w = sL && sR ? Math.hypot(sR[0] - sL[0], sR[1] - sL[1]) : Math.max(20, 48 / Math.max(0.8, p.d));
-        pathScreen.push({ i: p.i, x: p.x, y: p.y, sx: sC[0], sy: sC[1], w, d: p.d });
+    for (const smooth of smoothRibbonRun(run.items, hw)) {
+      if (smooth.length < 2) continue;
+      const left3 = [], right3 = [];
+      for (let k = 0; k < smooth.length; k++) {
+        const p = smooth[k];
+        const prev = smooth[Math.max(0, k - 1)], next = smooth[Math.min(smooth.length - 1, k + 1)];
+        const dx = next.x - prev.x, dy = next.y - prev.y, L = Math.hypot(dx, dy);
+        if (L < 1e-4) continue;
+        const tx = dx / L, ty = dy / L, nx = -ty, ny = tx;
+        const Lp = [p.x + nx * hw, p.y + ny * hw, z], Rp = [p.x - nx * hw, p.y - ny * hw, z];
+        // Guard against inner-edge fold-back on very tight turns at maximum width
+        const pL = left3[left3.length - 1], pR = right3[right3.length - 1];
+        if (!pL || (Lp[0] - pL[0]) * tx + (Lp[1] - pL[1]) * ty >= -0.01) left3.push(Lp);
+        if (!pR || (Rp[0] - pR[0]) * tx + (Rp[1] - pR[1]) * ty >= -0.01) right3.push(Rp);
+        const sC = NT.project([p.x, p.y, z]);
+        if (sC) {
+          const sL = NT.project(Lp), sR = NT.project(Rp);
+          const w = sL && sR ? Math.hypot(sR[0] - sL[0], sR[1] - sL[1]) : Math.max(20, 48 / Math.max(0.8, p.d));
+          pathScreen.push({ i: p.i, x: p.x, y: p.y, sx: sC[0], sy: sC[1], w, d: p.d });
+        }
       }
+      if (left3.length < 2 || right3.length < 2) continue;
+      const worldPoly = [...left3, ...right3.reverse()];
+      const poly = NT.projectPoly(worldPoly);
+      if (!poly || poly.length < 3) continue;
+      c.beginPath();
+      poly.forEach((pt, idx) => idx ? c.lineTo(pt[0], pt[1]) : c.moveTo(pt[0], pt[1]));
+      c.closePath();
+      c.fillStyle = run.walked ? `rgba(48,138,245,${(a * 0.66).toFixed(2)})` : `rgba(76,168,255,${(a * 0.56).toFixed(2)})`;
+      c.fill();
+      c.lineWidth = 1.2;
+      c.strokeStyle = `rgba(180,224,255,${(a * 0.42).toFixed(2)})`;
+      c.stroke();
     }
-    if (left3.length < 2) continue;
-    const worldPoly = [...left3, ...right3.reverse()];
-    const poly = NT.projectPoly(worldPoly);
-    if (!poly || poly.length < 3) continue;
-    c.beginPath();
-    poly.forEach((pt, idx) => idx ? c.lineTo(pt[0], pt[1]) : c.moveTo(pt[0], pt[1]));
-    c.closePath();
-    c.fillStyle = run.walked ? `rgba(48,138,245,${(a * 0.66).toFixed(2)})` : `rgba(76,168,255,${(a * 0.56).toFixed(2)})`;
-    c.fill();
-    c.lineWidth = 1.2;
-    c.strokeStyle = `rgba(180,224,255,${(a * 0.42).toFixed(2)})`;
-    c.stroke();
   }
   c.restore();
 }
