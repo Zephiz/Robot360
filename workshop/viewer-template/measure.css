@@ -132,7 +132,7 @@ body.phone-p.cloud-split { --splitY: calc((100dvh - var(--barH, 60px)) / 2); }
 body.phone-p.cloud-split #pano, body.phone-p.cloud-split #ov, body.phone-p.cloud-split #msOv, body.phone-p.cloud-split #tlOv, body.phone-p.cloud-split #panoFade, body.phone-p.cloud-split #bimPov { width: 100%; height: var(--splitY); bottom: auto; }
 body.phone-p.cloud-split #cloudCv, body.phone-p.cloud-split #cloudOv { left: 0; width: 100%; top: var(--splitY); height: var(--splitY); bottom: auto; }
 body.phone-p.cloud-split .cloud-div { left: 0; right: 0; width: auto; top: var(--splitY); bottom: auto; height: 2px; margin: -1px 0 0; }
-body.phone-p.cloud-split .cloud-lock { left: auto; right: calc(10px + var(--safeR, 0px)); top: 50%; transform: translateY(-50%); }
+body.phone-p.cloud-split .cloud-lock { left: 50%; right: auto; top: 50%; transform: translate(-50%, -50%); }
 body.phone-p.cloud-split .cloud-tag-360 { right: auto; left: 8px; bottom: auto; top: calc(var(--splitY) - 28px); }
 body.phone-p.cloud-split .cloud-tag-cloud { left: 8px; bottom: auto; top: calc(var(--splitY) + 8px); }
 body.phone-p.cloud-split .cloud-mini { left: 8px; right: auto; bottom: calc(var(--barH, 60px) + 6px); max-width: calc(100vw - 72px); overflow-x: auto; scrollbar-width: none; }
