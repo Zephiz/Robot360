@@ -45,7 +45,7 @@
         };
         row.append(inp, copy);
         const accessNote = st.edit
-          ? `Anyone with the link can view and edit notes${st.password ? ' (password required)' : ''}`
+          ? `Anyone with the link can view, edit notes and send feedback${st.password ? ' (password required)' : ''}`
           : `View only${st.password ? ' (password required)' : ', no password'}`;
         sec.append(
           el('div', '', `Scan on any network. ${accessNote}. Keep this PC on and awake until you stop sharing or quit Robot360.`),

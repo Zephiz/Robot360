@@ -18,7 +18,14 @@ export function viewerRoute(path, method, edit) {
   )
     return true
   if (/^\/api\/issues(?:\/[\w-]+\/(?:observe|close|reopen|comment))?$/.test(path)) return true
-  if (edit && /^\/api\/(?:stop-name|floor-name)$/.test(path)) return true
+  if (
+    edit &&
+    (/^\/api\/(?:stop-name|floor-name)$/.test(path) ||
+      /^\/api\/feedback(?:\/(?:kept(?:\/k\d+(?:\.jpg)?)?|fb-[0-9a-z-]+(?:\.a[1-9]\d?)?(?:\.jpg)?))?$/.test(
+        path,
+      ))
+  )
+    return true
   const run = /^\/run\/[\w.-]+(?:\/(.*))?$/.exec(path)
   if (!run) return false
   const rest = run[1] || ''
@@ -36,7 +43,7 @@ export function sharing(handle, title, loopback = process.env.R360_SHARE_TEST ==
     opening,
     urls = []
   const status = () => ({ lan: !!urls.length, urls, outside: outsideStatus() })
-  const guest = (req, res, edit = false) => {
+  const guest = (req, res, edit = false, scheme = 'https') => {
     const deny = () => {
       res.writeHead(403)
       res.end('Only the shared viewer is available here.')
@@ -50,7 +57,7 @@ export function sharing(handle, title, loopback = process.env.R360_SHARE_TEST ==
     if (!viewerRoute(path, req.method, edit)) return deny()
     if (
       !['GET', 'HEAD'].includes(req.method) &&
-      (!req.headers.origin || req.headers.origin !== 'https://' + req.headers.host)
+      (!req.headers.origin || req.headers.origin !== scheme + '://' + req.headers.host)
     )
       return deny()
     res.setHeader('X-Robots-Tag', 'noindex')
@@ -95,7 +102,7 @@ export function sharing(handle, title, loopback = process.env.R360_SHARE_TEST ==
         res.writeHead(401)
         return res.end('Scan the current QR code in Robot360.')
       }
-      return guest(req, res)
+      return guest(req, res, true, 'http')
     })
     server.listen(0, loopback ? '127.0.0.1' : '0.0.0.0')
     await once(server, 'listening')

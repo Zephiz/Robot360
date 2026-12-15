@@ -1556,9 +1556,10 @@ try {
     try {
       await guest.goto(phone)
       await guest.waitForSelector('#focus .on')
+      await guest.waitForSelector('#fbBtn')
       assert.ok((await guest.request.get(new URL('/run/First/thumb?s=4', phone).href)).ok())
+      assert.equal((await guest.request.get(new URL('/api/feedback', phone).href)).status(), 200)
       for (const path of [
-        '/api/feedback',
         '/wizard.html',
         '/api/station',
         '/api/capture/status',

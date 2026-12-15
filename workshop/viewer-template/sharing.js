@@ -45,8 +45,8 @@
       add(
         'div',
         state.lan
-          ? 'Scan on the same Wi-Fi. Anyone with the link can view this site until you stop sharing or quit Robot360.'
-          : 'Share this site for viewing on the same Wi-Fi. The link stays active until stopped or Robot360 closes.',
+          ? 'Scan on the same Wi-Fi. Anyone with the link can view, edit notes and send feedback until you stop sharing or quit Robot360.'
+          : 'Share this site on the same Wi-Fi (view, edit notes and send feedback). The link stays active until stopped or Robot360 closes.',
       )
       if (state.lan) {
         const select = state.urls.length > 1 ? add('select') : null

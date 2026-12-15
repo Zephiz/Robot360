@@ -540,7 +540,7 @@ async function handle(req, res, visitor=null) {
       if (visitor || !/^\/api\/(?:capture\/(?:status|quit|restart|relaunch|whatsNew|setDataRoot|findWorkspaces|pickWorkspace|processStop|runStop|camsStop|bagStop|runStatus|camsStatus|bagStatus)|share|outside)$/.test(url.pathname))
         return json(res,503,{error:'Shared folder unavailable. Check Drive sync and reopen Wizard.'});
     }
-    if(visitor && (p==='/feedback.js'||p.endsWith('/feedback.js'))){
+    if(visitor && !visitor.edit && (p==='/feedback.js'||p.endsWith('/feedback.js'))){
       res.writeHead(200,{'Content-Type':'text/javascript','Cache-Control':'no-store'});return res.end('window.__robot360Guest=true;')
     }
     if (p.startsWith('/api/')) return await api(req, res, url,visitor);
