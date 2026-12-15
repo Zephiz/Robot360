@@ -22,6 +22,7 @@ const ICON = {
   ahead: '<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>',
   cloud: '<circle cx="6" cy="8" r="1.2"/><circle cx="12" cy="5" r="1.2"/><circle cx="18" cy="9" r="1.2"/><circle cx="8" cy="14" r="1.2"/><circle cx="15" cy="13" r="1.2"/><circle cx="11" cy="19" r="1.2"/><circle cx="18" cy="18" r="1.2"/>',
   pano: '<circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c3 3 3 13 0 16M12 4c-3 3-3 13 0 16"/>',
+  split: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/>',
   note: '<path d="M12 21s-6-5.5-6-11a6 6 0 0 1 12 0c0 5.5-6 11-6 11z"/><path d="M12 7v6M9 10h6"/>',
   list: '<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/>',
   share: '<circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="M8.2 10.8l7.6-4.4M8.2 13.2l7.6 4.4"/>',
@@ -61,26 +62,25 @@ if (C) {
   b360.onclick = () => { C.show(false); b360.blur(); }; bCl.onclick = () => { C.show(true); bCl.blur(); };
   sw.append(b360, bCl); group().append(sw);
 }
-const gView = group(); gView.classList.add('ly-360only');
+const gView = group();
 const segF = document.querySelector('.seg button[data-mode="follow"]'), segW = document.querySelector('.seg button[data-mode="world"]');
-const modeBtn = dress(mk('button'), 'follow', 'Follow'); modeBtn.type = 'button'; modeBtn.id = 'lyMode';
+const modeBtn = dress(mk('button'), 'follow', 'Follow'); modeBtn.type = 'button'; modeBtn.id = 'lyMode'; modeBtn.classList.add('ly-360only');
 const paintMode = () => { const w = st.mode === 'world'; modeBtn.querySelector('svg').outerHTML = svg(ICON[w ? 'lock' : 'follow']); modeBtn.querySelector('.ly-lab').textContent = w ? 'Locked' : 'Follow';
   modeBtn.title = w ? 'View locked to the building (B). Click: turn with the robot (F)' : 'View turns with the robot (F). Click: lock it to the building (B)'; };
 modeBtn.onclick = () => { (st.mode === 'world' ? segF : segW).click(); modeBtn.blur(); };
 new MutationObserver(paintMode).observe(segF, { attributes: true, attributeFilter: ['class'] }); paintMode();
-gView.append(modeBtn, dress($('ahead'), 'ahead', 'Ahead', 'Look straight ahead of the robot (R)'));
+const aheadBtn = dress($('ahead'), 'ahead', 'Ahead', 'Look straight ahead of the robot (R)');
+aheadBtn.classList.add('ly-360only');
+gView.append(modeBtn, aheadBtn);
 // cloud tools (feedback field report, the 360 and the cloud should have the same rail, so
-// switching doesn't feel odd). Slot for slot the same number of buttons as in the 360 view:
-//   360:   360|Cloud · Follow, Ahead · Notes · Share, Display
-//   Cloud: 360|Cloud · View ▾ (Robot / Free / Top), Show ▾ (what is drawn) · Notes · Share, Display
-// Note and Measure are tools used on the picture: bottom right, with zoom (UI_SYSTEM.md).
-// The LAS download of the full cloud is in the Share menu while the cloud is shown.
+// switching doesn't feel odd). Option B keeps 360|Cloud as a 2-way switch and places Split right under Ahead / No ceiling
+// so Split works cleanly now for 360 + Cloud and stays ready for BIM in the future.
 const cloudBtns = {};
 const TL = window.__tools;
+let splitBtn = null;
 if (C && TL && TL.menuButton) {
-  const gC = group(); gC.classList.add('ly-cloudonly');
   const menuBtn = (key, icon, label, tip) => {   // a rail button with its menu beside it (tools.js menus: one open at a time)
-    const m = TL.menuButton('lyC_' + key, '', tip); dress(m.b, icon, label); TL.addMenu(m); gC.append(m.wrap); return m;
+    const m = TL.menuButton('lyC_' + key, '', tip); dress(m.b, icon, label); TL.addMenu(m); m.wrap.classList.add('ly-cloudonly'); gView.append(m.wrap); return m;
   };
   const vm = menuBtn('view', 'robot', 'Robot', 'How you look at the cloud: robot view, free view or from the top');
   const vi = (key, text, k, tip, fn) => { const b = TL.menuItem(vm.menu, text, k, () => { fn(); setTimeout(paintCloud, 30); }, tip); b.id = 'lyC_' + key; cloudBtns[key] = b; };
@@ -91,6 +91,12 @@ if (C && TL && TL.menuButton) {
   const setCut = label => { for (let k = 0; k < 6 && C.cutLabel !== label; k++) C.nextCut(); };
   const cutItems = Object.values(C.cuts || {}).map(label => { const b = TL.menuItem(sm.menu, label, '', () => { setCut(label); paintCloud(); }); b.dataset.cut = label; return b; });
   cloudBtns.view = vm.b; cloudBtns.cut = sm.b;
+  if (C.setSplit) {
+    splitBtn = dress(mk('button'), 'split', 'Split', 'Side-by-side 360 view and point cloud (Shift+P)');
+    splitBtn.type = 'button'; splitBtn.id = 'lySplit';
+    splitBtn.onclick = () => { C.setSplit(!C.split); splitBtn.blur(); };
+    gView.append(splitBtn);
+  }
   if (C.las && $('shareBtn')) {   // the full cloud as LAS: with the other ways of taking things out, in Share
     const menu = $('shareBtn').parentElement.querySelector('.tl-menu');
     const a = mk('a', 'tl-item ly-cloudonly'); a.id = 'lyC_las'; a.download = ''; a.append(mk('span', '', 'Download the point cloud (LAS)'), mk('kbd', '', 'LAS'));
@@ -109,7 +115,8 @@ if (C && TL && TL.menuButton) {
     vm.b.title = `${now ? lab + ' view' : 'Orbiting'}: click for robot, free or top view (V, F, T)`;
     const L = sm.b.querySelector('.ly-lab'); L.textContent = C.cutLabel; sm.b.classList.toggle('wrap', C.cutLabel.length > 10);
     for (const b of cutItems) b.classList.toggle('on', b.dataset.cut === C.cutLabel);
-    $('lySw360').classList.toggle('on', !C.on); $('lySwCloud').classList.toggle('on', C.on);
+    $('lySw360').classList.toggle('on', !C.on); $('lySwCloud').classList.toggle('on', C.on && !C.split);
+    if (splitBtn) splitBtn.classList.toggle('on', !!C.split);
   };
   C.onChange = paintCloud;
   const prevToggle = C.onToggle; C.onToggle = v => { if (prevToggle) prevToggle(v); paintCloud(); if (V.hooks.resize) V.hooks.resize(); };
@@ -123,12 +130,12 @@ listP.id = 'lyNotesBtn';
 gNotes.append(listP);
 const gOut = group();
 for (const [id, icon, label] of [['shareBtn', 'share', 'Share'], ['dispBtn', 'sun', 'Display']]) { const b = $(id); if (b) { dress(b, icon, label); gOut.append(b.parentElement); } }
-if ($('updateBtn')) gOut.append(dress($('updateBtn'), 'update', 'Update'));
-// run info, full screen and help: in the player on desktop; on a phone at the end of the rail (homeBar)
+// run info, full screen, help and update: in the player on desktop; on a phone at the end of the rail (homeBar)
 const infoBtn = dress(mk('button'), 'info', 'Info', 'Run info: frame, route time, robot position, view');
 infoBtn.id = 'infoBtn'; infoBtn.type = 'button'; infoBtn.setAttribute('aria-expanded', 'false');
 if ($('fsBtn')) dress($('fsBtn'), 'full', 'Full');
 dress($('helpBtn'), 'help', 'Help', 'Help and keys (H)');
+if ($('updateBtn')) dress($('updateBtn'), 'update', 'Update');
 // The Robot360 bar (nav.js, the same navigation on every page): single row top left, "‹ Back · Wizard · Site · 360 ·
 // Compare · Report · Feedback". On a phone it is the rail's first group, folded into ‹ Back and one Pages menu.
 const topL = mk('div', 'ly-topl'); topL.id = 'lyTopL'; document.body.append(topL);
@@ -164,16 +171,16 @@ if (NAV && !inSite) fetch('api/site-link').then(r => r.ok ? r.json() : {}).then(
 const strip = mk('div', 'panel ly-strip'); strip.id = 'lyStrip'; document.body.append(strip);
 const zIn = dress(mk('button'), 'plus', '', 'Zoom in (+, wheel, pinch)'), zOut = dress(mk('button'), 'minus', '', 'Zoom out (−)');
 zIn.type = zOut.type = 'button';
-zIn.onclick = () => (C && C.on ? C.zoom(1 / 1.2) : V.zoom(1 / 1.2)); zOut.onclick = () => (C && C.on ? C.zoom(1.2) : V.zoom(1.2));
+zIn.onclick = () => (C && C.on && !C.split ? C.zoom(1 / 1.2) : V.zoom(1 / 1.2)); zOut.onclick = () => (C && C.on && !C.split ? C.zoom(1.2) : V.zoom(1.2));
 strip.append(noteP);
 if ($('measureBtn')) strip.append(dress($('measureBtn'), 'ruler', 'Measure', 'Measure between two points on the 360 view or the cloud (D)'));
 const zSep = mk('div', 'ly-ssep'); strip.append(zSep, zIn, zOut);
 
 // ---------------- bottom: slim bar & floating info popover ----------------
 $('barFold').before($('speedWrap'), $('mute'), infoBtn);
-function homeBar() {   // info, full screen and help: the player's right end; on a phone the end of the rail
+function homeBar() {   // info, full screen, help and update: the player's right end; on a phone the end of the rail
   const ph = document.body.classList.contains('phone');
-  for (const id of ['infoBtn', 'fsBtn', 'helpBtn']) { const b = $(id); if (!b) continue;
+  for (const id of ['infoBtn', 'fsBtn', 'helpBtn', 'updateBtn']) { const b = $(id); if (!b) continue;
     if (ph && b.parentElement !== gOut) gOut.append(b);
     if (!ph && b.parentElement !== $('barTop')) $('barFold').before(b);
   }

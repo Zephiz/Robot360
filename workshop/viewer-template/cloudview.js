@@ -28,6 +28,25 @@ const fmtMapped = iso => { if (!iso) return null; const d = new Date(iso); retur
 const cv = mk('canvas'); cv.id = 'cloudCv'; cv.className = 'hidden';
 const ov = mk('canvas'); ov.id = 'cloudOv'; ov.className = 'hidden';
 $('ov').after(cv, ov);
+// Split-view (360 left + Point cloud right, or top/bottom on portrait phones) divider, lock, pane badges & quick controls
+const splitDiv = mk('div', 'cloud-div hidden');
+const splitLock = mk('button', 'cloud-lock on', '🔒 Linked');
+splitLock.type = 'button'; splitLock.id = 'cloudLock';
+splitLock.title = 'Locked: the point cloud turns and moves with the 360 view (click to explore the cloud freely)';
+splitDiv.append(splitLock);
+const tag360 = mk('div', 'cloud-tag cloud-tag-360 hidden', '360°');
+const tagCloud = mk('div', 'cloud-tag cloud-tag-cloud hidden', 'Point cloud');
+const splitMini = mk('div', 'panel cloud-mini hidden'); splitMini.id = 'cloudMini';
+const smRobot = mk('button', 'on', 'Robot'), smFree = mk('button', '', 'Free'), smTop = mk('button', '', 'Top');
+const smSep = mk('span', 'cm-sep');
+const smCut = mk('button', '', 'No ceiling ▾');
+smRobot.type = smFree.type = smTop.type = smCut.type = 'button';
+smRobot.title = 'Lock point cloud to the 360 camera (V)';
+smFree.title = 'Walk freely through the point cloud (F)';
+smTop.title = 'Top-down view of the point cloud (T)';
+smCut.title = 'Cycle what is drawn: no ceiling, no ceiling or floor, everything, or slice (K)';
+splitMini.append(smRobot, smFree, smTop, smSep, smCut);
+document.body.append(splitDiv, tag360, tagCloud, splitMini);
 const bar = mk('div', 'panel hidden'); bar.id = 'cloudBar';
 const title = mk('div', 'cb-title', 'Point cloud');
 const sub = mk('div', 'cb-sub');
@@ -120,7 +139,7 @@ const pathArr = new Float32Array(pathPts.length * 3); pathPts.forEach((f, k) => 
 // ---------------- camera (orbit around a target, z up) ----------------
 const cam = { tx: 0, ty: 0, tz: 0, yaw: 0, pitch: 45, dist: 12, fov: 55 };
 const ORBIT_FOV = cam.fov;
-let cut = 'ceiling', dirty = true, on = false, mvp = null, eye = [0, 0, 0], follow = true;
+let cut = 'ceiling', dirty = true, on = false, split = false, mvp = null, eye = [0, 0, 0], follow = true;
 let view = 'robot';   // 'robot' (the eye at the 360 camera), 'free' (walking on your own), 'orbit' (around a point: top view, measurements)
 const FREE_FOV = 75, eyeZ = () => CAM.cz + (V.camDz || 0);   // free: eye at the 360 camera's height above the floor
 const camPos = i => { const h = fh(i) * D2R, c = Math.cos(h), s = Math.sin(h); return [fx(i) + CAM.dfwd * c - CAM.dleft * s, fy(i) + CAM.dfwd * s + CAM.dleft * c, (T.camZ ? T.camZ[i] / 100 : CAM.cz) + (V.camDz || 0)]; };   // V.camDz: camera height set by hand (tools.js)
@@ -150,6 +169,14 @@ function setView(v) {
 }
 function paintState() {
   eyeRow.textContent = view === 'free' ? `Free view at x ${cam.tx.toFixed(2)} m, y ${cam.ty.toFixed(2)} m, ${(cam.tz - CAM.floorZ).toFixed(2)} m above the floor` : '';
+  const top = view === 'orbit' && cam.pitch > 85;
+  splitLock.classList.toggle('on', follow);
+  splitLock.textContent = follow ? '🔒 Linked' : '🔓 Free';
+  splitLock.title = follow ? 'Locked: the point cloud turns and moves with the 360 view (click to explore the cloud freely)' : 'Unlocked: exploring the cloud independently (click to lock back to the 360 view)';
+  smRobot.classList.toggle('on', view === 'robot');
+  smFree.classList.toggle('on', view === 'free');
+  smTop.classList.toggle('on', top);
+  smCut.textContent = `${CUTS[cut]} ▾`;
   if (C.onChange) C.onChange();
 }
 // free view: stand at (x, y) on the floor plan, eye at camera height, keep looking the same way
@@ -339,7 +366,7 @@ cv.addEventListener('pointerup', ev => {
   if (dbl) { const h = pick(ev.clientX, ev.clientY, 10); if (h) { if (view === 'free') { standAt(h.p[0], h.p[1]); return; } setFollow(false); cam.tx = h.p[0]; cam.ty = h.p[1]; cam.tz = h.p[2]; dirty = true; } return; }
   if (C.click && C.click(ev)) return;
   const n = pickNote(ev.clientX, ev.clientY);
-  if (n && window.__notes) { show(false); window.__notes.jumpTo(n, true); return; }
+  if (n && window.__notes) { if (!split) show(false); window.__notes.jumpTo(n, true); return; }
   const f = pickPath(ev.clientX, ev.clientY);
   if (f >= 0) { pv.pause(); V.seekFrame(f); dirty = true; }
 });
@@ -359,25 +386,54 @@ cv.addEventListener('mousemove', ev => {
 // comes back as it was (free position, a measurement, top view); otherwise it opens in robot view at the 360's moment
 let left = null;
 const look360 = () => [st.frame, Math.round(V.viewMapHeading() * 10), Math.round(st.pitch * 10), Math.round(st.fov)].join();
-function show(v) {
-  v = v === undefined ? !on : !!v; if (v === on) return;
-  if (C.beforeToggle) C.beforeToggle(v);   // measure.js: is a selected measurement on screen? then it stays in view
-  on = v;
+function syncDom() {
   for (const e of [cv, ov]) e.classList.toggle('hidden', !on);
+  for (const e of [splitDiv, tag360, tagCloud, splitMini]) e.classList.toggle('hidden', !(on && split));
   bar.classList.add('hidden');   // the cloud's tools are on the rail now (layout.js)
-  toggleBtn.classList.toggle('on', on); toggleBtn.textContent = on ? '360 view' : 'Point cloud';
-  document.body.classList.toggle('cloud-on', on);
+  toggleBtn.classList.toggle('on', on && !split); toggleBtn.textContent = on && !split ? '360 view' : 'Point cloud';
+  document.body.classList.toggle('cloud-on', on && !split);
+  document.body.classList.toggle('cloud-split', on && split);
+}
+function show(v) {
+  v = v === undefined ? !(on && !split) : !!v;
+  if (v === (on && !split) && (!split || !v)) {
+    if (!v && !on) return;
+    if (v && on && !split) return;
+  }
+  const wasOn = on, wasSplit = split;
+  if (C.beforeToggle && wasOn !== v) C.beforeToggle(v);   // measure.js: is a selected measurement on screen? then it stays in view
+  on = v; split = false;
+  syncDom();
   if (on) {
     load(); if (!shown) { overview(); shown = true; }
-    if (left && left.look === look360() && left.view !== 'robot') { Object.assign(cam, left.cam); view = left.view; follow = false; bFollow.classList.remove('on'); }
-    else setView('robot');
+    if (!wasSplit) {
+      if (left && left.look === look360() && left.view !== 'robot') { Object.assign(cam, left.cam); view = left.view; follow = false; bFollow.classList.remove('on'); }
+      else setView('robot');
+    }
     dirty = true; paintState();
   } else {
-    if (view !== 'robot') focus360();
-    left = { view, cam: { ...cam }, look: look360() };
+    if (wasOn && !wasSplit && view !== 'robot') focus360();
+    if (wasOn) left = { view, cam: { ...cam }, look: look360() };
     V.draw();
   }
   if (C.onToggle) C.onToggle(on);
+  if (wasSplit) { V.draw(); if (hooks.resize) hooks.resize(); }
+}
+function setSplit(v) {
+  v = v === undefined ? !split : !!v;
+  if (v === split && (v ? on : !on)) return;
+  const wasOn = on;
+  on = v; split = v;
+  syncDom();
+  if (split) {
+    load(); if (!shown) { overview(); shown = true; }
+    setView('robot');
+    dirty = true; paintState();
+  } else if (wasOn) {
+    left = { view, cam: { ...cam }, look: look360() };
+  }
+  if (C.onToggle) C.onToggle(on);
+  V.draw(); V.drawMap(); if (hooks.resize) hooks.resize();
 }
 // leaving the cloud from a free or orbit view: the 360 view goes to the moment the robot passed closest to what the
 // cloud showed (the point looked at), and looks at it
@@ -394,7 +450,7 @@ function focus360() {
   st.dirty = true; V.updateHud();
 }
 let shown = false;
-function setCut(v) { cut = v; bCeil.textContent = CUTS[v]; dirty = true; if (C.onChange) C.onChange(); }
+function setCut(v) { cut = v; bCeil.textContent = CUTS[v]; dirty = true; paintState(); }
 const nextCut = () => setCut(CUT_ORDER[(CUT_ORDER.indexOf(cut) + 1) % CUT_ORDER.length]);
 const setCeiling = v => setCut(v ? 'all' : 'ceiling');
 toggleBtn.onclick = () => show();
@@ -402,27 +458,37 @@ bCeil.onclick = nextCut;
 bFollow.onclick = () => setFollow(true);
 bRobot.onclick = () => goRobot();
 bTop.onclick = () => overview(89.5);
+splitLock.onclick = () => { if (follow) setView('free'); else setView('robot'); splitLock.blur(); };
+smRobot.onclick = () => { setView('robot'); smRobot.blur(); };
+smFree.onclick = () => { setView('free'); smFree.blur(); };
+smTop.onclick = () => { overview(89.5); paintState(); smTop.blur(); };
+smCut.onclick = () => { nextCut(); smCut.blur(); };
 window.addEventListener('resize', () => { dirty = true; });
+const prevAfterDraw = hooks.afterDraw;
+hooks.afterDraw = () => { if (prevAfterDraw) prevAfterDraw(); if (on && split) dirty = true; };
 
-// keys: P everywhere; the rest while the cloud is showing
+// keys: P switches 360 / Cloud, Shift+P toggles Split; the rest while the cloud is showing
 const prevKey = hooks.keydown;
 hooks.keydown = ev => {
   if (C.keydown && C.keydown(ev)) return true;
   const k = ev.key;
-  if ((k === 'p' || k === 'P') && !(window.__notes && window.__notes.drawing)) { show(); return true; }
+  if ((k === 'p' || k === 'P') && !ev.ctrlKey && !ev.metaKey && !(window.__notes && window.__notes.drawing)) {
+    if (ev.shiftKey) setSplit(); else show();
+    return true;
+  }
   if (on) {
     if (k === 'k' || k === 'K') { nextCut(); return true; }
     if (k === 'g' || k === 'G') { goRobot(); return true; }
     if (k === 'v' || k === 'V') { setFollow(true); return true; }
-    if (k === 'f' || k === 'F') { setView('free'); return true; }
+    if (k === 'f' || k === 'F') { if (!split) { setView('free'); return true; } }
     if (view === 'free') {
       const sp = ev.shiftKey ? 1.2 : 0.4;
       if (k === 'ArrowUp' || k === 'ArrowDown') { ev.preventDefault(); walk(k === 'ArrowUp' ? sp : -sp, 0, 0); return true; }
       if (k === 'ArrowLeft' || k === 'ArrowRight') { ev.preventDefault(); walk(0, k === 'ArrowRight' ? sp : -sp, 0); return true; }
       if (k === 'q' || k === 'Q' || k === 'e' || k === 'E') { walk(0, 0, (k === 'e' || k === 'E' ? 1 : -1) * sp / 2); return true; }
     }
-    if (k === 't' || k === 'T') { overview(89.5); return true; }
-    if (k === '+' || k === '=' || k === '-' || k === '_') { zoom(k === '+' || k === '=' ? 1 / 1.15 : 1.15); return true; }
+    if (k === 't' || k === 'T') { overview(89.5); paintState(); return true; }
+    if (!split && (k === '+' || k === '=' || k === '-' || k === '_')) { zoom(k === '+' || k === '=' ? 1 / 1.15 : 1.15); return true; }
   }
   return prevKey ? prevKey(ev) : false;
 };
@@ -444,7 +510,7 @@ hooks.mapClick = ev => {
 };
 
 const C = window.__cloud = {
-  show, get on() { return on; }, load, pick, project: p => project(p), ray, redraw() { dirty = true; }, drawNow: () => draw(), paint: () => paintState(),
+  show, setSplit, get on() { return on; }, get split() { return split; }, load, pick, project: p => project(p), ray, redraw() { dirty = true; }, drawNow: () => draw(), paint: () => paintState(),
   flyTo(p, dist) { setFollow(false); cam.tx = p[0]; cam.ty = p[1]; cam.tz = p[2]; if (dist) cam.dist = dist; dirty = true; },
   get cam() { return cam; }, overview, get points() { return P; }, setCeiling, setCut, get cut() { return cut; }, goRobot, canvas: cv, info: INFO, setFollow, get follow() { return follow; },
   get view() { return view; }, setView, standAt, walk, zoom, nextCut, get cutLabel() { return CUTS[cut]; }, cuts: CUTS, get eye() { return eye; }, las: aLas, hints: HINTS,

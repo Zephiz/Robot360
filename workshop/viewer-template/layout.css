@@ -117,7 +117,7 @@ body.ly .ms-seg > button.on { z-index: 1; }
 .ly-ssep { height: 1px; background: var(--line); margin: 3px 4px; flex: none; }
 body.cloud-on .ly-strip #lyNote { display: none !important; }
 .ly-strip #lyNote.on { background: var(--acc) !important; color: #001522 !important; }
-#badge:empty, body.ui-folded #badge, body.ui-folded #barTop #fsBtn, body.ui-folded #barTop #helpBtn { display: none; }
+#badge:empty, body.ui-folded #badge, body.ui-folded #barTop #fsBtn, body.ui-folded #barTop #helpBtn, body.ui-folded #barTop #updateBtn { display: none; }
 #barTop > .ly-btn { width: 36px !important; min-height: 0 !important; height: 32px !important; padding: 0 !important; flex: none; flex-direction: row; justify-content: center;
   background: rgba(255,255,255,.07); border: 1px solid var(--line) !important; border-radius: 8px !important; }
 #barTop > .ly-btn:hover { background: rgba(255,255,255,.14); }

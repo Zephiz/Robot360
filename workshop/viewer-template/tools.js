@@ -452,9 +452,10 @@ hooks.startJump = (id, destX, destY) => {
     const vh = V.viewMapHeading(st.frame) * D2R;
     forward = (vx * Math.cos(vh) + vy * Math.sin(vh)) >= 0;
     const sc = NT.project([destX, destY, CAM.floorZ + 0.45]);
-    if (sc && innerWidth > 0 && innerHeight > 0) {
-      ox = Math.round(clamp(sc[0] / innerWidth * 100, 22, 78));
-      oy = Math.round(clamp(sc[1] / innerHeight * 100, 22, 78));
+    const W = cv.clientWidth || innerWidth, H = cv.clientHeight || innerHeight;
+    if (sc && W > 0 && H > 0) {
+      ox = Math.round(clamp(sc[0] / W * 100, 22, 78));
+      oy = Math.round(clamp(sc[1] / H * 100, 22, 78));
     }
   }
   const origin = `${ox}% ${oy}%`;
@@ -750,7 +751,7 @@ function drawFloorArrow(c, x, y, dir, scale, z, wing = 0.11) {
   c.fill();
 }
 function drawRing() {
-  const dpr = Math.min(devicePixelRatio || 1, 2), W = innerWidth, H = innerHeight;
+  const dpr = Math.min(devicePixelRatio || 1, 2), W = tov.clientWidth || innerWidth, H = tov.clientHeight || innerHeight;
   if (tov.width !== Math.round(W * dpr) || tov.height !== Math.round(H * dpr)) { tov.width = Math.round(W * dpr); tov.height = Math.round(H * dpr); }
   const c = tov.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H);
   drawFloorPath(c);
@@ -772,7 +773,8 @@ function drawRing() {
   c.restore();
 }
 function updateRing() {
-  if (!mouse || busy() || drawingDrag) {
+  const inPano = mouse && mouse.x >= 0 && mouse.y >= 0 && mouse.x <= (cv.clientWidth || innerWidth) && mouse.y <= (cv.clientHeight || innerHeight);
+  if (!inPano || busy() || drawingDrag) {
     if (ring && ring.onPath && cv.style.cursor === 'pointer') cv.style.cursor = '';
     ring = null; drawRing(); return;
   }

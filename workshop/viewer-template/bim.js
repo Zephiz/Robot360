@@ -334,8 +334,9 @@ function setOn(on) {
   for (const e of [cv, ov, bar, paneLbl]) e.classList.toggle('hidden', !view.on);
   divider.classList.toggle('hidden', !(view.on && view.mode === 'split'));
   opacWrap.classList.toggle('hidden', view.mode !== 'overlay');
-  if (!view.on) { stopMeasure(); info.classList.add('hidden'); }
+  if (!view.on) { stopMeasure(); info.classList.remove('hidden'); info.classList.add('hidden'); }
   else if (selected !== null) info.classList.remove('hidden');
+  if (C && C.on) { cc.classList.toggle('hidden', !(view.on && view.inCloud)); C.redraw(); }
   label(); st.dirty = true; V.draw(); V.drawMap(); if (hooks.resize) hooks.resize();
 }
 function setMode(m) { view.mode = m; segSplit.classList.toggle('on', m === 'split'); segOver.classList.toggle('on', m === 'overlay'); setOn(true); }

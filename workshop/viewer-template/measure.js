@@ -54,6 +54,7 @@ const EDG = window.__edges || null;
 const edgeSnap = (x, y, view, ev) => EDG && opts.edges && !(view === 'cloud' && !cloudOn()) ? EDG.snap(x, y, view, ev) : null;
 const undoStack = [];
 const cloudOn = () => !!(C && C.on);
+const cloudFull = () => !!(C && C.on && !C.split);
 
 // ---------------- geometry ----------------
 const dirToC = ([lon, lat]) => { const a = lon * D2R, b = lat * D2R; return [Math.cos(b) * Math.sin(a), Math.sin(b), Math.cos(b) * Math.cos(a)]; };
@@ -452,7 +453,7 @@ function segOn360(a, b) {
 }
 function draw360() {
   const dpr = sizeOv(), ctx = ovc.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, ovc.clientWidth, ovc.clientHeight);
-  if (cloudOn()) return;
+  if (cloudFull()) return;
   drawAll(ctx, '360', p => NT.project(p), segOn360);
 }
 function redraw() { draw360(); V.drawMap(); if (C) C.redraw(); }
@@ -585,7 +586,7 @@ function grabPlan(ev) {
 function endAt(ev) { const g = grabPlan(ev); return g && g.part !== 'mid' ? { m: g.m, end: g.part } : null; }   // kept for older checks
 // in the 360 view or the cloud: mouse, any drawn one; finger, the selected one (any = true: a tap that selects)
 function grab3d(ev, view, any) {
-  if ((view === 'cloud') !== cloudOn()) return null;
+  if (view === 'cloud' ? !cloudOn() : cloudFull()) return null;
   const cam = view === '360' ? NT.camAt(st.frame) : null, P = projIn(view), line = view === 'cloud' ? m => segOnCloud(m.a, m.b) : m => segOn360(m.a, m.b);
   const r = view === 'cloud' ? C.canvas.getBoundingClientRect() : { left: 0, top: 0 };
   const ms = doc.items.filter(m => shownIn(m, view, cam) && (any || ev.pointerType === 'mouse' || m.id === selected));
