@@ -1184,7 +1184,7 @@ listBtn.onclick = () => { listBtn.blur(); toggleList(); };
 async function takeSnapshot(n) {
   if (!V.frameReady()) return;
   try {
-    highlightId = n.id; V.draw();   // fresh frame with the note highlighted; copy it before the browser presents it
+    highlightId = n.id; V.draw(true);   // fresh frame with the note highlighted; copy it before the browser presents it
     const s = shown.find(q => q.n.id === n.id), W = cv.clientWidth, H = cv.clientHeight, A = 16 / 9;
     let b = s ? { ...s.g.box } : { x0: W * 0.3, y0: H * 0.3, x1: W * 0.7, y1: H * 0.7 };
     if (s && s.g.label) { const L = s.g.label; b.x0 = Math.min(b.x0, L.x); b.y0 = Math.min(b.y0, L.y); b.x1 = Math.max(b.x1, L.x + L.w); b.y1 = Math.max(b.y1, L.y + L.h); }

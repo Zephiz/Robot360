@@ -140,7 +140,7 @@ function download(blob, name) {
 const cloudOn = () => !!(C && document.body.classList.contains('cloud-on'));
 function viewCanvas() {   // what is on screen now: the 360 view with the notes and measurements drawn on it
   const layers = ['pano', 'tlOv', 'ov', 'msOv'], r = ring; ring = null;
-  V.draw();   // the WebGL picture is only readable in the same task that drew it (also redraws the path, without the ring)
+  V.draw(true);   // the WebGL picture is only readable in the same task that drew it (also redraws the path, without the ring)
   ring = r;
   const base = $(layers[0]), W = base.width, H = base.height, out = mk('canvas'); out.width = W; out.height = H;
   const c = out.getContext('2d'); c.drawImage(base, 0, 0);
@@ -304,6 +304,12 @@ bSlider.oninput = () => { bright.auto = false; autoChk.checked = false; applyBri
 bRow.append(bSlider, bVal); dm.append(bRow);
 const chkIn = (host, text, title, on, fn) => { const l = mk('label', 'tl-chk'), i = mk('input'); i.type = 'checkbox'; i.checked = on; i.onchange = () => fn(i.checked); l.title = title; l.append(i, mk('span', '', text)); host.append(l); return i; };
 const autoChk = chkIn(dm, 'Auto brightness', 'Brighten dark places automatically', bright.auto, v => { bright.auto = v; if (!v) applyBright(bright.b); else autoBright(); });
+const lightKey = 'robot360.lighterPlayback';
+try { st.lighterPlayback = localStorage.getItem(lightKey) === '1'; } catch { }
+chkIn(dm, 'Lighter playback', 'Render fewer pixels while playing. Paused views and saved pictures keep full detail.', st.lighterPlayback, on => {
+  st.lighterPlayback = on; st.dirty = true;
+  try { localStorage.setItem(lightKey, on ? '1' : '0'); } catch { }
+});
 const bReset = mk('button', 'tl-small', 'Normal'); bReset.type = 'button'; bReset.onclick = () => { bright.auto = false; autoChk.checked = false; applyBright(1); }; bRow.append(bReset);
 dm.append(mk('div', 'tl-sep'));
 const pathChk = chkIn(dm, 'Path on the floor (W)', 'The route drawn on the floor: hover snaps to the ribbon and click jumps there', pathOn, setPath);
@@ -848,7 +854,13 @@ if (mapResize && V.mv) {
   });
 }
 let drawingDrag = false;
-cv.addEventListener('pointermove', ev => { if (ev.pointerType !== 'mouse') return; drawingDrag = !!ev.buttons; mouse = { x: ev.clientX, y: ev.clientY }; updateRing(); });
+cv.addEventListener('pointermove', ev => {
+  if (ev.pointerType !== 'mouse') return;
+  drawingDrag = !!ev.buttons;
+  mouse = { x: ev.clientX, y: ev.clientY };
+  // During a pan the panorama render already draws the ribbon and ring.
+  if (!drawingDrag || !st.dirty) updateRing();
+});
 cv.addEventListener('pointerleave', () => { mouse = null; updateRing(); });
 const prevDraw = hooks.afterDraw; hooks.afterDraw = () => { if (prevDraw) prevDraw(); if (mouse) updateRing(); else { ring = null; drawRing(); } };
 addEventListener('resize', drawRing);

@@ -46,9 +46,15 @@ During collection, the timestamped log in Wizard and the terminal shows what is 
 If Wizard says the selected session has no viewer, the top links open the other visit named in the banner. Confirm the date and floor before adding evidence.
 
 1. In **Site**, select an inspection time. The map, stop pictures and review count follow that visit. A missed stop can show a labelled image from another visit.
-2. Choose **Open 360**. Drag to look around and press Space to play. Click anywhere on the blue floor ribbon to jump smoothly there (adjust its opacity and width in **Display**), or hover over the floor plan or timeline to preview a moment without moving playback. Drag the floor plan's bottom-left corner to resize it (double-click to reset). Use the separate bottom-left date picker to switch between runs on the same floor, **ⓘ** for floating run info, **Settings** (below Display) for steady view, robot cover and camera height, and **Notes** (`Notes` | `Inspect` tabs) for findings and optional stop jumps.
+2. Choose **Open 360**. A labelled **Preview** from the selected visit can appear while the video loads. Wait for the label to clear before adding notes, measuring or saving pictures. Existing visits work without reprocessing.
 
-   The viewer checks both `thumbs` and `thumbs (1)` in the visit’s data folder. Leave synced folders in place. If a picture is missing, the viewer tries to make that preview from video.
+   Drag the panorama to look around and press Space to play. Hover over the map or timeline to preview a moment. Drag the timeline to browse and release to jump. If the video was playing, it resumes at your selection. Click the blue floor ribbon to jump there. The previous picture stays visible until the destination is ready.
+
+   Drag the floor plan’s bottom-left corner to resize it or double-click to reset it. Use **Display** for floor path width, opacity and camera height, the date picker to switch runs, **ⓘ** for run info and **Notes** for findings and inspections.
+
+   **Display → Lighter playback** reduces the number of pixels drawn while playing on slower PCs. It is off by default and remembered in this browser. The same 4K video plays in both modes. Pausing or saving a picture restores full rendering detail.
+
+   The viewer checks both `thumbs` and `thumbs (1)` in the visit’s data folder. Leave synced folders in place. If the opening preview is missing, playback loads directly. Pausing the pointer on a missing hover preview lets the viewer request it from video.
 
    With two camera recordings, choose **Both** and click the small picture to swap the main view. Saving a new note turns **Show on view** back on. You can hide outlines again in **Notes**. On phones and tablets, tap the speech bubble above the right end of the timeline for **Feedback**. **P** switches between the panorama and point cloud. **D** starts a measurement. Check the mapping date before relying on the surface.
 3. **Review unchecked** opens the **Inspect** tab of the unified drawer. Select **Next unchecked** to visit the highest severity outstanding items first. Mark what you can see. Closing an issue is a separate named action.

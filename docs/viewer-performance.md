@@ -1,6 +1,27 @@
 # Opening and moving through a 360° inspection
 
-15 December 2026 · Exploratory study of the Site viewer at [6fa1e81](https://github.com/Zephiz/Robot360/tree/6fa1e81b5df5f35c680ab8a43b5e2dfe357f6298). The experiments ran on disposable sessions. The production viewer is unchanged.
+15 December 2026 · Exploratory study of the Site viewer at [6fa1e81](https://github.com/Zephiz/Robot360/tree/6fa1e81b5df5f35c680ab8a43b5e2dfe357f6298). The original study below describes the viewer before the changes. All tests used disposable sessions.
+
+## Implementation check on 15 December
+
+The viewer now starts the Site video request early, projects the selected visit’s prepared preview and waits for the requested video frame before starting a jump transition. Dragging the timeline previews adjacent moments and commits one seek on release. Hidden cameras wait until selected. Notes, measurements and the cloud viewer share one point buffer. Existing visits retain the original turn calculation. New processing saves the turn fit so the viewer can calculate only the smoothed directions it needs.
+
+[Browser checks](https://github.com/Zephiz/Robot360/actions/runs/49429365139) exercised delayed video, shared and date links, scrubbing and rapid reversals. The [4K check](https://github.com/Zephiz/Robot360/actions/runs/49429499733) used this [temporary probe](https://github.com/Zephiz/Robot360/blob/9f7a46da427602fcfb5b9553da264f9f21400547/test/profile-360.test.mjs) on the updated viewer with the long synthetic route. All 64 seeks drew the requested frame. Across initial display, rotation, zoom, enlargement and reset, mean absolute channel differences between cached and direct map renders stayed below 0.05 on a 0–255 scale.
+
+| Median across four runs per track format | Existing track | With saved turn fit |
+|---|---:|---:|
+| First projected preview draw | 409 ms | 325 ms |
+| First 4K draw | 1,119 ms | 586 ms |
+| Stabilization setup | 105 ms | 20 ms |
+| Median HUD update | 0.65 ms | 0.75 ms |
+
+The second column of timings used a supplied turn fit for the synthetic curve. The existing track ran first on both cold browsers. These are WebGL submissions, including the projected preview, so the earlier flat image paint times are a different measurement. The software renderer still managed only 5–7.5 draws per second. These runs do not establish smooth playback on the operator PCs.
+
+The original and indexed search selected the same floor and map frames at 720 points on looping routes. On the 20-minute route, 240 floor queries took about 10 ms after a 4 ms build, compared with 182 ms for the full scan in the same local Node test. The original and lazy stabilization outputs also matched at every frame of those routes.
+
+**Optional lighter playback.** In a [second trial](https://github.com/Zephiz/Robot360/actions/runs/49430021393) with the same 4K source, scaling the projected image to 60% of each dimension during motion increased average draws per second from 8.1 to 9.7 on one runner and from 5.95 to 7.2 on the other. Each runner tested each setting twice, in opposite orders. This is a separate comparison within that trial. Changing the video texture upload method alone had little benefit. The [temporary test](https://github.com/Zephiz/Robot360/blob/cc77453cfc9d761086d9f21b7620a8fd437c5062/test/profile-360.test.mjs) used a device pixel ratio of one. Lighter playback is off by default. It reduces screen detail in motion and keeps the same source, decoding workload, paused rendering and exports.
+
+## Original exploration
 
 **Keep 4K as the default.** Start by showing the destination sooner, keeping the previous picture stable during a jump and caching the static parts of the map and timeline. These changes can help existing visits without requiring operators to reprocess their footage. Test a smaller playback copy separately on machines that still drop frames.
 

@@ -419,6 +419,18 @@ try {
     })
     await opening.waitForFunction(() => window.__viewer.frameReady() && window.__viewer.drawnFrame === 5)
     assert.equal(await opening.evaluate(() => Math.floor(window.__viewer.pv.currentTime * 10)), 5)
+    // Cancelling a captured pointer must not commit the intermediate location.
+    await opening.evaluate(() => {
+      window.__viewer.tl.addEventListener('pointerdown', ev => {
+        window.__viewer.tl.dispatchEvent(new PointerEvent('pointercancel', { pointerId: ev.pointerId }))
+      }, { once: true })
+    })
+    await opening.mouse.move(start.x, start.y)
+    await opening.mouse.down()
+    await opening.mouse.move(end.x, end.y)
+    await opening.mouse.up()
+    assert.equal(await opening.evaluate(() => window.__viewer.drawnFrame), 5)
+    assert.equal(await opening.evaluate(() => window.__viewer.seekId), 4)
     // Capture the drawn frame at the instant the floor transition starts.
     const fade = await opening.evaluate(() => new Promise(resolve => {
       const layer = document.getElementById('panoFade'), V = window.__viewer
@@ -432,6 +444,29 @@ try {
       setTimeout(() => { observer.disconnect(); resolve(null) }, 5000)
     }))
     assert.deepEqual(fade, [18, true, 18])
+    const fullWidth = await opening.evaluate(() => window.__viewer.cv.width)
+    await opening.click('#dispBtn')
+    const light = opening.getByLabel('Lighter playback')
+    assert.equal(await light.isChecked(), false)
+    await light.check()
+    await opening.click('#dispBtn')
+    await opening.evaluate(() => window.__viewer.pv.play())
+    await opening.waitForFunction(w => window.__viewer.cv.width === Math.round(w * 0.6), fullWidth)
+    assert.equal(await opening.evaluate(() => window.__tools.viewCanvas().width), fullWidth)
+    await opening.mouse.move(end.x, end.y)
+    await opening.mouse.down()
+    await opening.mouse.move(start.x, start.y)
+    assert.equal(await opening.evaluate(() => {
+      const V = window.__viewer
+      V.pv.addEventListener('play', () => { window.resumedAt = V.drawnFrame }, { once: true })
+      return V.pv.paused
+    }), true)
+    await opening.mouse.up()
+    await opening.waitForFunction(() => window.resumedAt !== undefined)
+    assert.equal(await opening.evaluate(() => window.resumedAt), 10)
+    await opening.evaluate(() => window.__viewer.pv.pause())
+    await opening.waitForFunction(w => window.__viewer.cv.width === w, fullWidth)
+    assert.equal(await opening.evaluate(() => window.__viewer.pv.videoWidth), 512)
     // Full navigation must start at the requested spot, even with no matching preview.
     for (const [hash, target] of [['at=3,2.7,123.4,-8,82', 20], ['view=4,123.4,-8,82,b', 40]]) {
       await opening.goto('about:blank')
@@ -745,7 +780,9 @@ try {
     assert.ok(Math.abs(mapAfter.width - mapCvAfter.width) <= 4, 'map canvas fills panel width after resize')
     const badge = await bounds('#badge')
     assert.ok(Math.abs(badge.x + badge.width / 2 - page.viewportSize().width / 2) < 1)
+    assert.equal(await page.evaluate(() => window.__viewer.rearV.hasAttribute('src')), false)
     await page.click('[data-cam=both]')
+    await page.waitForFunction(() => window.__viewer.rearV.readyState >= 2)
     assert.ok((await bounds('#rearBox')).width < (await bounds('#ctrlBox')).width)
     const inset = page.locator('#camViews .inset .camSwap')
     assert.equal(await inset.innerText(), '')

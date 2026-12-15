@@ -229,7 +229,7 @@ $('title').textContent = T.title; document.title = T.title + ' - 360 viewer';
 
 // ---------------- state ----------------
 const st = { frame: 0, mode: 'follow', rel: 0, M: 0, pitch: -5, fov: 90, dirty: true, still: null, stillWanted: -1, mapOn: true, camOn: true,
-  steady: true };
+  steady: true, lighterPlayback: false };
 // A repeated pass may be closer in time, but date changes use the nearest position
 // with a preference for a real stop. The minimap and floor clicks have separate rules.
 function resolveSpot(x, y, stops) {
@@ -365,15 +365,18 @@ const firstPicture = new Promise(resolve => { resolveFirst = resolve; });
 const frameReady = () => !pv.error && !pv.seeking && pendingFrame === null && drawnFrame === st.frame && textureFrame === st.frame;
 const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE);
 
-function resize() {
-  const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+function resize(fullDetail) {
+  // Only the projected panorama changes size. The source, overlays, click
+  // coordinates and saved evidence stay at their normal resolution.
+  const scale = st.lighterPlayback && !pv.paused && !fullDetail ? 0.6 : 1;
+  const dpr = Math.min(window.devicePixelRatio || 1, 1.5) * scale;
   const w = Math.round(cv.clientWidth * dpr), h = Math.round(cv.clientHeight * dpr);
   if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; st.dirty = true; }
 }
-function draw() {
+function draw(fullDetail = false) {
   // Leave the last confirmed picture intact while the decoder changes position.
   if (pendingFrame !== null && vidReady) return;
-  resize();
+  resize(fullDetail);
   gl.viewport(0, 0, cv.width, cv.height);
   const useStill = stillTex && stillTexFrame === st.frame && pv.paused && !pv.seeking;
   gl.bindTexture(gl.TEXTURE_2D, useStill ? stillTex : vidTex || previewTex);
@@ -402,7 +405,7 @@ function draw() {
   const b = $('badge');
   if (useStill) { b.textContent = `${kLabel(stillW)} still`; b.title = 'Paused: the full-size still of this frame from the export'; }
   else if (pv.paused && stillAvail && st.stillWanted === st.frame) { b.textContent = `${kLabel(stillW)}…`; b.title = 'Loading the full-size still of this frame'; }
-  else { b.textContent = kLabel(pv.videoWidth); b.title = `${kLabel(pv.videoWidth)} video${pv.paused && stillAvail ? '; the full-size still loads when you stay paused' : ''}`; }
+  else { b.textContent = kLabel(pv.videoWidth) + (st.lighterPlayback && !pv.paused ? ' · Light' : ''); b.title = `${kLabel(pv.videoWidth)} video${pv.paused && stillAvail ? '; the full-size still loads when you stay paused' : ''}`; }
 }
 
 // ---------------- video ----------------
@@ -504,7 +507,7 @@ function watchFrames() {
   });
 }
 function positionVideo() {
-  if (!pv.readyState || pendingFrame === null) return;
+  if (!pv.readyState || pv.error || pendingFrame === null) return;
   const target = (pendingFrame + 0.5) / FPS;
   if (playheadFrame() !== pendingFrame) pv.currentTime = target;
   else if (!pv.seeking) onFrame(pv.currentTime);
@@ -519,6 +522,7 @@ pv.addEventListener('play', () => {
   $('play').textContent = '❚❚'; cancelStill(); syncCtrl(); st.dirty = true;
 });
 pv.addEventListener('pause', () => {
+  if (pv.paused && pendingFrame === null) onFrame(pv.currentTime);
   $('play').textContent = '▶'; syncCtrl(); schedStill(); st.dirty = true;
 });
 pv.addEventListener('ended', () => { $('play').textContent = '▶'; });
