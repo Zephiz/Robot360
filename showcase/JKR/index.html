@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Robot360 | JKR showcase</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#081624;color:#f5faff;font:16px system-ui,sans-serif}main{max-width:1000px;margin:auto;padding:3vh 4vw}header,footer,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header,footer{justify-content:space-between}b{color:#6fc5ff}strong{font-size:25px;letter-spacing:-1px}header span,p{color:#bdd0e1;font-size:14px}video{background:#000;display:block;width:100%;aspect-ratio:16 / 9;max-height:66vh;margin:20px auto;border-radius:12px}button,a{font:600 15px system-ui,sans-serif;cursor:pointer;display:inline-block;color:inherit;background:#152c42;border:1px solid #314b62;padding:12px 16px;border-radius:8px;text-decoration:none}button[aria-pressed=true]{background:#154d79;border-color:#77caff}a{background:#89d2ff;color:#051c30}a:hover{background:#bae4ff}p{margin-top:20px}@media(max-width:650px){main{padding:24px 14px}a{text-align:center;width:100%}}
+</style>
+<main>
+<header><strong>Robot<b>360</b></strong><span>JKR &nbsp; / &nbsp; 3D simulation</span></header>
+<video controls playsinline preload="none" poster="bm.jpg" src="JKR-BM.mp4"></video>
+<footer><nav aria-label="Video language"><button aria-pressed="true">Bahasa Melayu</button><button aria-pressed="false">English</button></nav><a download="JKR-BM.mp4" href="JKR-BM.mp4">↓ &nbsp; Download MP4</a></footer>
+<p>1 minute &nbsp; · &nbsp; 720p &nbsp; · &nbsp; 5.6 MB</p>
+</main>
+<script>
+const v=document.querySelector('video'),a=document.querySelector('a'),buttons=document.querySelectorAll('button');
+const paths=['JKR-BM.mp4','JKR-EN.mp4'],posters=['bm.jpg','en.jpg']
+buttons.forEach((button,i)=>button.onclick=()=>{
+ if(button.getAttribute('aria-pressed')==='true')return;
+ const t=v.currentTime,play=!v.paused;
+ buttons.forEach((b,j)=>b.setAttribute('aria-pressed',i===j?'true':'false'));
+ a.href=paths[i];a.download=i?'JKR-EN.mp4':'JKR-BM.mp4';
+ v.poster=posters[i];v.src=paths[i];if(t>0&&t<59.9)v.currentTime=t;
+ if(play)v.play();
+});
+</script>
+</html>
