@@ -712,10 +712,15 @@ try {
     const splitGeom = await page.evaluate(() => {
       const p = document.getElementById('pano').getBoundingClientRect()
       const c = document.getElementById('cloudCv').getBoundingClientRect()
-      return { pw: Math.round(p.width), cx: Math.round(c.left), cw: Math.round(c.width), iw: innerWidth, lock: document.getElementById('cloudLock')?.textContent, mini: !document.getElementById('cloudMini')?.classList.contains('hidden') }
+      const t360 = document.querySelector('.cloud-tag-360').getBoundingClientRect()
+      const tCl = document.querySelector('.cloud-tag-cloud').getBoundingClientRect()
+      const bdg = document.getElementById('badge').getBoundingClientRect()
+      return { pw: Math.round(p.width), cx: Math.round(c.left), cw: Math.round(c.width), iw: innerWidth, lock: document.getElementById('cloudLock')?.textContent, mini: !document.getElementById('cloudMini')?.classList.contains('hidden'), tagDy: Math.abs(t360.top - tCl.top), tagLeft: tCl.left, bdgRight: bdg.right }
     })
     assert.ok(Math.abs(splitGeom.pw - splitGeom.iw / 2) <= 2, `360 pane takes left half (${splitGeom.pw} of ${splitGeom.iw})`)
     assert.ok(Math.abs(splitGeom.cx - splitGeom.iw / 2) <= 2 && Math.abs(splitGeom.cw - splitGeom.iw / 2) <= 2, `cloud pane takes right half (${splitGeom.cx}+${splitGeom.cw} of ${splitGeom.iw})`)
+    assert.ok(splitGeom.tagDy <= 2 && splitGeom.tagLeft > splitGeom.iw / 2, 'Point cloud label sits bottom-left beside 360 label, clear of top badge')
+    assert.ok(splitGeom.bdgRight <= splitGeom.iw / 2, '4K badge stays inside the left 360 pane in Split view')
     assert.match(splitGeom.lock, /Linked/)
     assert.equal(splitGeom.mini, true, 'cloud mini-controls visible in Split view')
     await page.click('#cloudLock')
