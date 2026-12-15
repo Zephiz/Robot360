@@ -734,9 +734,12 @@ try {
     const dsGeom = await page.evaluate(() => {
       const p = document.getElementById('pano').getBoundingClientRect()
       const r = document.getElementById('dsCv').getBoundingClientRect()
-      return { pw: Math.round(p.width), rx: Math.round(r.left), rw: Math.round(r.width), iw: innerWidth, opts: document.getElementById('dsSel')?.options.length || 0 }
+      const st = document.getElementById('lyStrip').getBoundingClientRect()
+      const tl = document.querySelector('.ds-tag-left').getBoundingClientRect()
+      return { pw: Math.round(p.width), rx: Math.round(r.left), rw: Math.round(r.width), iw: innerWidth, opts: document.getElementById('dsSel')?.options.length || 0, stripRight: st.right, tagRight: tl.right, stripLeft: st.left }
     })
     assert.ok(Math.abs(dsGeom.pw - dsGeom.iw / 2) <= 2 && Math.abs(dsGeom.rx - dsGeom.iw / 2) <= 2 && Math.abs(dsGeom.rw - dsGeom.iw / 2) <= 2, 'inline 360 vs 360 splits 50/50')
+    assert.ok(dsGeom.stripRight <= dsGeom.iw / 2 && dsGeom.tagRight <= dsGeom.stripLeft + 1, 'Note/Measure/Zoom strip lives inside the active left 360 pane clear of date label')
     assert.ok(dsGeom.opts >= 1, 'inline date split lists peer run(s)')
     await page.click('#dsReveal')
     await page.waitForFunction(() => document.body.classList.contains('date-reveal') && window.__dateSplit.mode === 'reveal')
