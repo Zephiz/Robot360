@@ -597,13 +597,10 @@ try {
     // Single top row: no top-left run bar (#rpBar) or pill (#lyPill); unified Notes | Inspect drawer & bottom date picker
     assert.equal(await page.locator('#rpBar').count(), 0)
     assert.equal(await page.locator('#lyPill').count(), 0)
-    assert.equal(await page.locator('#rpStops').isVisible(), false)
-    // Open unified drawer directly on Inspect tab (I) and jump to stop 1
+    // Open unified drawer directly on Inspect tab (I); no stop picker there (Hafiz 15 Dec)
     await page.keyboard.press('i')
     await visible('#notesPanel')
-    await visible('#rpStops')
-    await page.selectOption('#rpStops', '1')
-    await page.waitForFunction((frame) => window.__viewer.st.frame === frame, run.stops[0].frame)
+    assert.equal(await page.locator('#rpStops').count(), 0)
     // Switch to Notes tab inside the same drawer and check site storage message
     await page.click('#npTabNotes')
     await visible('#npShow')
