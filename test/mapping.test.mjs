@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createMapping } from '../workshop/capture/mapping.mjs'
+import { createMapping, loadRobotMap } from '../workshop/capture/mapping.mjs'
 
 const result = (out, code = 0) => ({ code, out })
 const map = (name, bytes = 300) => result('ACTIVE=' + name + '\n21 1\n100 2\n' + bytes + ' 3\n')
@@ -77,4 +77,49 @@ test('no confirmation on timeout or a late start message', async () => {
   output('Building map')
   assert.equal(f.status().phase, 'uncertain')
   f.end.resolve(result(''))
+})
+
+test('loadRobotMap validates confirmation and map completeness, runs drmap apply, and verifies active symlink', async () => {
+  await assert.rejects(loadRobotMap({ name: 'office-l3-2026', confirmed: false, connect: () => () => result('') }), /Confirm/)
+  await assert.rejects(loadRobotMap({ name: '../bad', confirmed: true, connect: () => () => result('') }), /valid map/)
+  await assert.rejects(loadRobotMap({ name: 'active', confirmed: true, connect: () => () => result('') }), /valid map/)
+
+  const calls = []
+  const okRes = await loadRobotMap({
+    name: 'office-l3-2026',
+    confirmed: true,
+    connect: () => async (script, opts) => {
+      calls.push({ script, elevated: !!opts?.elevated })
+      if (script.includes('echo READY')) return result('READY\n')
+      if (script === 'SU drmap apply /var/opt/robot/data/maps/office-l3-2026') return result('Applied map\n')
+      if (script.includes('readlink -f')) return result('/var/opt/robot/data/maps/office-l3-2026\n')
+      return result('', 1)
+    },
+  })
+  assert.equal(okRes.ok, true)
+  assert.equal(okRes.active, 'office-l3-2026')
+  assert.equal(calls.length, 3)
+  assert.equal(calls[1].elevated, true)
+  assert.match(okRes.out, /Active map confirmed: office-l3-2026/)
+
+  await assert.rejects(
+    loadRobotMap({
+      name: 'office-l2-missing',
+      confirmed: true,
+      connect: () => async () => result(''),
+    }),
+    /missing or incomplete/,
+  )
+
+  const mismatch = await loadRobotMap({
+    name: 'office-l2-2026',
+    confirmed: true,
+    connect: () => async (script) => {
+      if (script.includes('echo READY')) return result('READY\n')
+      if (script.startsWith('SU drmap apply')) return result('ok\n')
+      return result('/var/opt/robot/data/maps/office-l3-2026\n')
+    },
+  })
+  assert.equal(mismatch.ok, false)
+  assert.equal(mismatch.active, 'office-l3-2026')
 })

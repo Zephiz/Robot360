@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import { SESSIONS, DATA_ROOT, SITES, MAPS as MAPLIB, DATA_SOURCE, DATA_CANDIDATES, HOME, workDir, partDir, saveLocalSettings, driveOf, onDriveStream } from '../lib/paths.mjs';
 import { spacePlan } from '../lib/space.mjs';
-import { createMapping, MAPS } from './mapping.mjs';
+import { createMapping, loadRobotMap, MAPS } from './mapping.mjs';
 import { saveMap, useMap, listLibrary, acceptAlign, readFloor, floorDir } from '../lib/maplib.mjs';
 import { findStitcher } from '../lib/stitch.mjs';
 import { toolsOf, x5Conf, robotConf, robotConfMissing } from '../lib/setup.mjs';
@@ -703,6 +703,13 @@ export const actions = {
     const r = await ssh(`readlink -f ${MAPS}/active; echo ---; ls -t ${MAPS}`);
     const [act, list] = r.out.split('---\n'), active = (act || '').trim().split('/').pop() || null;
     return { ok: r.code === 0, active, names: (list || '').split('\n').map(x => x.trim()).filter(n => n && n !== 'active' && SAFE_NAME.test(n)), out: r.out };
+  },
+  async loadMap({ name, confirmed }) {
+    if (!device) return unavailable();
+    if (mappingBusy() || CONN.recording || X5S.recording || riskyNow().length)
+      throw new Error('Stop recording, mapping or copying before loading a map on the robot.');
+    await afterHop();
+    return loadRobotMap({ name, confirmed, connect: () => device.mappingConnection() });
   },
   async mapSave({ session }) { const r = saveSessionMap(sessionDir(session)); return { ...r, library: library(true) }; },
   async mapUse({ site, floor, name }) { const r = useMap(MAPLIB, site, floor, name); return { ok: r.ok, out: r.out, library: library(true) }; },

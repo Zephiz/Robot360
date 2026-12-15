@@ -240,6 +240,7 @@ function jobHtml(J) {
 }
 function liveUpdate() {
   drawMapping();
+  drawLoadMap();
   const pb = document.getElementById('procBox'), Pr = ST.processing;
   if (pb && Pr && Pr.only) setBox(pb, Pr.running ? `<div class="live spin">Stitching ${esc(Pr.session)} (Stitch step)… Process can start when it is done.</div>` : '<div class="note">Not processed in this window yet.</div>', '');
   else if (pb) {
@@ -468,6 +469,7 @@ function body(s) {
     case 'staged': return `${noSess}<div class="row"><button class="b" onclick="openF('staged', this)">Open staged_changes.txt</button></div>`;
     case 'run': return `${noSess}<div class="label">1. Check</div><div class="row"><button class="b primary" onclick="doReady(this)">Check robot</button><button class="b primary" onclick="doX5(this,'check','x5ready')">Check X5</button></div>${outBox('ready')}${outBox('x5ready')}
         <div class="note">Check robot reads its position, localisation and map (read-only, about 15 s). Check X5 asks the X5 over Bluetooth whether it records (close the Insta360 phone app first, the X5 takes one Bluetooth client), switches its Wi-Fi on over Bluetooth, then leaves the robot Wi-Fi for about half a minute to read battery, card and free space, and comes back by itself. If Bluetooth can't reach the X5, wake it (power button) and switch its Wi-Fi on by hand (swipe down, Settings, Wi-Fi).</div>
+        <div class="label">Map on robot</div><div id="loadMapBox"></div>${outBox('loadmap')}
         <div class="label">2. Record</div>${tickHtml(s, 0)}
         <div>Press <b>Start all recording</b>: one press starts the robot's path recording, its front and rear cameras and the X5. Then start the saved route on the controller. The robot walks it by itself; keep people out of the X5's view at the stops. When it is back at the start, press <b>Stop all recording</b>.</div>
         <div class="row"><button class="b primary" onclick="doRun(this,'runStart','run')">Start all recording</button><button class="b stop" onclick="doRun(this,'runStop','run')">Stop all recording</button><button class="b" onclick="doRun(this,'runStatus','run')">Is it recording?</button></div>
@@ -720,13 +722,93 @@ async function doNew(b) { await busy(b, 'Creating…', async () => {
   if (r.session) { S.session = r.session; S.rec = null; if (isMap()) S.checks.maprun = {}; } await refresh();
   setOut('session', r.session ? `Session ${r.session}` : (r.error || 'Failed'), r.session ? 'ok' : 'bad', r.out || r.error);
   if (r.session) go(S.step + 1); }); }
+let ROBOT_MAPS = { loaded: false, active: null, names: [], error: null };
+let loadMapBusy = false;
+function chosenRobotMap() {
+  const exp = P().map, names = ROBOT_MAPS.names || [];
+  if (S.loadMapPick && names.includes(S.loadMapPick)) return S.loadMapPick;
+  if (exp && names.includes(exp) && exp !== ROBOT_MAPS.active) return exp;
+  if (ROBOT_MAPS.active && names.includes(ROBOT_MAPS.active)) return ROBOT_MAPS.active;
+  return names[0] || '';
+}
+function drawLoadMap() {
+  const box = document.getElementById('loadMapBox');
+  if (!box) return;
+  const p = P(), exp = p.map, names = ROBOT_MAPS.names || [], active = ROBOT_MAPS.active || S.mapName || null;
+  const pick = chosenRobotMap();
+  const canQuery = ST.devices && !ST.offline && !loadMapBusy;
+  const mapLocked = ['starting', 'building', 'stopping', 'checking', 'uncertain'].includes(ST.mapping?.phase);
+  const canLoad = canQuery && !S.rec && !mapLocked && !!pick && pick !== active;
+  const opts = names.length
+    ? names.map(n => {
+        const tags = [n === active ? 'active' : '', n === exp ? 'floor map' : ''].filter(Boolean);
+        return `<option value="${esc(n)}"${n === pick ? ' selected' : ''}>${esc(n)}${tags.length ? ` (${tags.join(', ')})` : ''}</option>`;
+      }).join('')
+    : `<option value="">${ROBOT_MAPS.loaded ? 'No maps found on the robot' : 'Press Refresh maps or Check robot…'}</option>`;
+  const loadTitle = !ST.devices ? 'Device access is off on this computer'
+    : S.rec ? 'Stop recording before switching maps'
+    : mapLocked ? 'Finish mapping before switching maps'
+    : !pick ? 'Refresh maps from the robot first'
+    : pick === active ? `${pick} is already active on the robot`
+    : `Load ${pick} on the robot (sudo drmap apply)`;
+  const missingExp = ROBOT_MAPS.loaded && exp && !names.includes(exp);
+  const cmdName = pick || exp || '<map-name>';
+  const html = `<div class="row">
+      <button class="b" id="loadMapRefresh" onclick="doListRunMaps(this)" ${canQuery ? '' : 'disabled'}>Refresh maps</button>
+      <select id="loadMapSel" aria-label="Map on robot" onchange="S.loadMapPick=this.value; save(); drawLoadMap();" ${names.length && canQuery ? '' : 'disabled'}>${opts}</select>
+      <button class="b primary" id="loadMapBtn" onclick="doLoadMap(this)" ${canLoad ? '' : 'disabled'} title="${esc(loadTitle)}">Load map</button>
+    </div>
+    ${ROBOT_MAPS.error ? `<div class="warnbox">${esc(ROBOT_MAPS.error)}</div>` : ''}
+    ${missingExp ? `<div class="warnbox">Expected floor map <b>${esc(exp)}</b> was not found on the robot (<code>/var/opt/robot/data/maps</code>).</div>` : ''}
+    <div class="note">${active ? `Active on robot: <b>${esc(active)}</b>.` : 'Check or refresh maps to see what is loaded on the robot.'}${exp ? ` Floor map: <b>${esc(exp)}</b>.` : ''} After loading a different map, restart the robot if localisation does not switch on its own, then press <b>Check robot</b> again.</div>
+    <details><summary>Manual SSH fallback</summary>
+      ${ST.login ? cmdHtml('Connect', ST.login) : ''}${cmdHtml('load map', `sudo drmap apply /var/opt/robot/data/maps/${cmdName}`)}</details>`;
+  if (box.dataset.content !== html) { box.dataset.content = html; box.innerHTML = html; }
+}
+async function doListRunMaps(b) {
+  loadMapBusy = true;
+  try {
+    await busy(b, 'Listing maps on robot…', async () => {
+      const r = await api('robotMaps');
+      if (r.ok) {
+        ROBOT_MAPS = { loaded: true, active: r.active || null, names: r.names || [], error: null };
+        if (r.active) S.mapName = r.active;
+      } else {
+        ROBOT_MAPS = { loaded: false, active: ROBOT_MAPS.active, names: ROBOT_MAPS.names, error: r.error || 'Robot not reachable: join the robot Wi-Fi and try again.' };
+      }
+      save();
+    });
+  } finally { loadMapBusy = false; drawLoadMap(); }
+}
+async function doLoadMap(b) {
+  const name = chosenRobotMap();
+  if (!name) return;
+  if (!confirm(`Load map ${name} on the robot?\n\nRuns: sudo drmap apply /var/opt/robot/data/maps/${name}\n\nAfter it finishes, restart the robot if needed, then press Check robot to confirm localisation before recording.`)) return;
+  loadMapBusy = true;
+  try {
+    await busy(b, `Loading ${name}…`, async () => {
+      const r = await api('loadMap', { name, confirmed: true });
+      if (r.ok) {
+        ROBOT_MAPS.active = r.active || name;
+        S.mapName = ROBOT_MAPS.active;
+        S.loadMapPick = ROBOT_MAPS.active;
+        save();
+        setOut('loadmap', `Map ${ROBOT_MAPS.active} loaded — restart the robot if needed, then press Check robot`, 'ok', r.out || '');
+      } else {
+        setOut('loadmap', r.error || `Could not load ${name}`, 'bad', r.out || r.error || '');
+      }
+    });
+  } finally { loadMapBusy = false; drawLoadMap(); }
+}
 async function doReady(b) { await busy(b, 'Checking… (about 15 s)', async (op) => {
-  const [c, m] = await Promise.all([api('check'), api('activeMap')]); if (m.name) S.mapName = m.name;
+  const [c, m, rm] = await Promise.all([api('check'), api('activeMap'), isMap() ? Promise.resolve(null) : api('robotMaps').catch(() => null)]);
+  if (m.name) S.mapName = m.name;
+  if (rm?.ok) { ROBOT_MAPS = { loaded: true, active: rm.active || m.name || null, names: rm.names || [], error: null }; drawLoadMap(); }
   const exp = isMap() ? null : P().map, match = !exp || m.name === exp;
   const ok = c.result === 'PASS' && m.ok && match;
   setOut('ready', `Robot ${c.result || 'FAIL'}${c.error ? ': ' + c.error : ''} · map ${m.name || '?'}${m.ok && !match ? ` – not the map this floor used before (${exp})` : ''}`,
     ok ? 'ok' : m.ok && (c.result === 'PASS' || c.result === 'WARN') ? 'warn' : 'bad',
-    `${c.out || c.error || ''}\n---\n${m.out || m.error || ''}${m.ok && !match ? `\n---\n${P().lib && P().lib.inUse ? `Route runs on ${P().site} ${P().floor} use ${exp} (map library). Load it on the robot first (sudo drmap apply /var/opt/robot/data/maps/${exp}, then restart the robot), or, if this floor was mapped again on purpose, make the new map the floor's map in use (Map a floor, Save the map).` : `This floor (${P().site} ${P().floor}) was recorded on ${exp} before. If the floor was mapped again, carry on: the new map is remembered when the run starts.`}` : ''}`, op); }, { box: 'ready', readOnly: true }); }
+    `${c.out || c.error || ''}\n---\n${m.out || m.error || ''}${m.ok && !match ? `\n---\n${P().lib && P().lib.inUse ? `Route runs on ${P().site} ${P().floor} use ${exp} (map library). Use Load map below (or sudo drmap apply /var/opt/robot/data/maps/${exp}, then restart the robot), or, if this floor was mapped again on purpose, make the new map the floor's map in use (Map a floor, Save the map).` : `This floor (${P().site} ${P().floor}) was recorded on ${exp} before. If the floor was mapped again, carry on: the new map is remembered when the run starts.`}` : ''}`, op); }, { box: 'ready', readOnly: true }); }
 async function doNotes(b) { if (!S.session) return alert('Pick the session first.'); await busy(b, 'Saving…', async () => {
   const r = await api('saveNotes', { session: S.session, fields: { 'Run': P().label, 'Map': S.mapName, 'Notes': document.getElementById('nNotes').value } });
   setOut('notes', r.ok ? 'Saved' : r.error, r.ok ? 'ok' : 'bad', r.file || r.error); }); }
@@ -961,7 +1043,7 @@ async function doX5(b, op, box = 'x5start') {
   }, { box, readOnly: op === 'check' || op === 'status' });
 }
 // the result boxes each step shows (Clear the results on this page)
-const BOXES = { run: ['ready', 'x5ready', 'run', 'bag', 'cams', 'x5start', 'discard'], maprun: ['ready'], mapsave: ['mapsave', 'align'], stitch: ['export'] };
+const BOXES = { run: ['ready', 'x5ready', 'loadmap', 'run', 'bag', 'cams', 'x5start', 'discard'], maprun: ['ready'], mapsave: ['mapsave', 'align'], stitch: ['export'] };
 function clearResults() { const id = (cur() || {}).id, boxes = BOXES[id] || [id]; dropRunning(boxes); for (const k of boxes) delete S.outputs[k]; save(); render(); }
 const clearNoteHtml = () => CLEAR_NOTE ? `<div class="note">${esc(CLEAR_NOTE)}</div>` : '';
 // Redo the whole run: the operator chooses delete or keep (set aside on the robot) each time; asked twice for delete.

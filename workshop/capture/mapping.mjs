@@ -122,3 +122,44 @@ export function createMapping({ connect, delay = wait, startWait = 45000, attemp
   }
   return { act, status, active }
 }
+
+const VALID_MAP = /^[a-zA-Z0-9_-][.a-zA-Z0-9_-]*$/
+
+export async function loadRobotMap({ name, confirmed, connect }) {
+  if (confirmed !== true) throw new Error('Confirm loading this map first.')
+  if (typeof name !== 'string' || !VALID_MAP.test(name) || name === 'active')
+    throw new Error('Choose a valid map on the robot.')
+  const ssh = connect()
+  const dir = `${MAPS}/${name}`
+  const check = await ssh(
+    `[ -d "${dir}" ] && [ -s "${dir}/occ_grid.yaml" ] && [ -s "${dir}/occ_grid.pgm" ] && [ -s "${dir}/full_cloud.pcd" ] && echo READY`,
+  )
+  if (check.code === 255)
+    throw new Error('Robot not reachable. Check the robot Wi-Fi and SSH settings, then try again.')
+  if (!/^READY$/m.test(check.out))
+    throw new Error(`Map ${name} is missing or incomplete on the robot (${dir}).`)
+  const applied = await ssh(`SU drmap apply ${dir}`, { elevated: true, timeoutMs: 120000 })
+  if (applied.code !== 0)
+    return {
+      ok: false,
+      name,
+      active: null,
+      out: (applied.out || '').trim() || `drmap apply failed (exit ${applied.code}).`,
+    }
+  const verify = await ssh(`readlink -f ${MAPS}/active`)
+  const active = (verify.out.trim().split(/\r?\n/).pop() || '').trim().split('/').pop() || null
+  const ok = verify.code === 0 && active === name
+  return {
+    ok,
+    name,
+    active,
+    out: [
+      (applied.out || '').trim(),
+      ok
+        ? `Active map confirmed: ${active}`
+        : `Expected active map ${name}, robot reports ${active || '?'}.`,
+    ]
+      .filter(Boolean)
+      .join('\n'),
+  }
+}

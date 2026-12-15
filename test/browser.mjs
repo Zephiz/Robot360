@@ -1368,6 +1368,36 @@ try {
     const routeSteps = await page.locator('#nav button').allInnerTexts()
     assert.ok(routeSteps.some((t) => /Stitch the 360 video/.test(t)))
     assert.ok(routeSteps.some((t) => /Process and view/.test(t)))
+    // Route capture → Record the run → Map on robot: list maps, pick another map, confirm and call loadMap
+    await page.route(url + '/api/capture/status', async (route) => {
+      const resp = await route.fetch()
+      const data = await resp.json()
+      await route.fulfill({ response: resp, json: { ...data, devices: true } })
+    })
+    await page.evaluate(() => window.refresh())
+    await page.locator('#nav button', { hasText: 'Record the run' }).click()
+    await visible('#loadMapBox')
+    let loadedReq = null
+    await page.route(url + '/api/capture/robotMaps', (route) =>
+      route.fulfill({ json: { ok: true, active: 'office-l2-2026', names: ['office-l3-2026', 'office-l2-2026'], out: '' } }),
+    )
+    await page.route(url + '/api/capture/loadMap', async (route) => {
+      loadedReq = route.request().postDataJSON()
+      await route.fulfill({ json: { ok: true, name: loadedReq.name, active: loadedReq.name, out: `Active map confirmed: ${loadedReq.name}` } })
+    })
+    await page.click('#loadMapRefresh')
+    await page.waitForFunction(() => document.querySelectorAll('#loadMapSel option').length === 2)
+    await page.selectOption('#loadMapSel', 'office-l3-2026')
+    assert.equal(await page.locator('#loadMapBtn').isDisabled(), false)
+    page.once('dialog', (d) => d.accept())
+    await page.click('#loadMapBtn')
+    await page.waitForFunction(() => /Map office-l3-2026 loaded/.test(document.body.innerText))
+    assert.deepEqual(loadedReq, { name: 'office-l3-2026', confirmed: true })
+    assert.equal(await page.locator('#loadMapBtn').isDisabled(), true, 'Load map disables once selected map is active')
+    await page.unroute(url + '/api/capture/robotMaps')
+    await page.unroute(url + '/api/capture/loadMap')
+    await page.unroute(url + '/api/capture/status')
+    await page.locator('#nav button', { hasText: 'Which run?' }).click()
     // Collect UI: active X5 Bluetooth wake / Wi-Fi download renders live stages & spinner instead of red missing: or 0% of 0.0 GB
     const collectUi = await page.evaluate(() => {
       const box = document.createElement('div')
