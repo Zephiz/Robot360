@@ -47,7 +47,9 @@ body.ly:is(.phone, .touch) #fbBtn .fb-btnbadge { position: absolute; right: 0; t
 body.ly:is(.phone, .touch) #fbBtn.fb-draft::after { position: absolute; left: 5px; top: 4px; }
 body.ly:is(.phone, .touch):has(#fbBtn) .ly-strip { bottom: calc(var(--barH, 60px) + 50px); }
 body.ly.phone-p:has(#fbBtn) :is(#msPanel, #notesPanel, #hud.ly-info-pop) { bottom: calc(var(--barH, 60px) + 50px) !important; }
-body.phone #badge { top: calc(8px + var(--safeT)); font-size: 11px; padding: 2px 7px; z-index: 2; }
+body.phone #badge { left: calc(6px + var(--safeL)); right: auto; top: calc(8px + var(--safeT)); transform: none; font-size: 11px; padding: 2px 7px; z-index: 2; }
+body.phone:has(.rp-datewrap) #badge { top: calc(44px + var(--safeT)); }
+body.phone-l #badge { left: calc(var(--railW) + 12px + var(--safeL)); }
 body.ly.phone #hud.ly-info-pop { left: calc(8px + var(--safeL)); right: calc(8px + var(--safeR)); min-width: 0; max-width: none; }
 body.ly.phone #hud.ly-info-pop .row { white-space: normal; }
 body.phone .rp-datewrap { left: calc(6px + var(--safeL)); top: calc(6px + var(--safeT)); bottom: auto; height: auto; padding: 3px; z-index: 4; }
@@ -90,7 +92,9 @@ body.ly.phone-p.ui-folded .ly-rail { display: none !important; }
 body.phone-p.ui-folded #bar { bottom: calc(6px + var(--safeB)); }
 body.phone-p #mute { display: none; }
 body.phone-p #camPanel.dual:not(.folded) #camTitle { display: none; }
-body.phone-p .camHdrBtns { width: 100%; justify-content: flex-end; }
+body.phone-p #camPanel.dual:not(.folded) .camHdrBtns { width: 100%; justify-content: flex-end; }
+body.phone-p #camPanel.folded #camTitle { flex: none; }
+body.phone #camPanel.dual.folded #camTitle::after { content: ' camera'; }
 body.phone-p #camBtns { margin-right: auto; }
 body.phone-p #camPanel { left: calc(6px + var(--safeL)); bottom: var(--barH, 60px); width: max(158px, 42vw); }
 body.phone-p #notesPanel, body.phone-p #msPanel { left: calc(6px + var(--safeL)) !important; right: calc(6px + var(--safeR)) !important; width: auto; top: auto !important; bottom: var(--barH, 60px) !important; height: min(55dvh, 440px); max-height: none; }

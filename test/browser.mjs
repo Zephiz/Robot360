@@ -971,6 +971,30 @@ try {
       const mDate = await touch.locator('#rpDateWrap').boundingBox()
       assert.ok(mDate && mDate.y <= 12 && mDate.x <= 12, 'mobile date pill sits top-most left')
       assert.ok(mMapPanel && mMapPanel.y <= 12 && Math.abs(mMapPanel.y - mDate.y) <= 2, 'mobile floor plan aligns top-most right with date pill')
+      // Mobile 4K badge sits under date pill on the left and never overlaps #mapPanel
+      const mBadge = await touch.locator('#badge').boundingBox()
+      assert.ok(mBadge && mBadge.x + mBadge.width <= mMapPanel.x + 1 && mBadge.y >= mDate.y + mDate.height - 1, 'mobile 4K badge stays clear of #mapPanel')
+      // Mobile minimized robot's camera keeps its title visible (not collapsed to 0 px by .camHdrBtns)
+      if (await touch.locator('#camPanel').isVisible()) {
+        await touch.click('#camMin')
+        await touch.waitForFunction(() => document.getElementById('camPanel').classList.contains('folded'))
+        const mCamTitle = await touch.locator('#camTitle').boundingBox()
+        assert.ok(mCamTitle && mCamTitle.width >= 24, `mobile minimized camera title is visible (width=${mCamTitle?.width})`)
+        // In mobile portrait Split view, #camPanel moves into top 360 pane so .cloud-mini and #dsBar never cover it
+        await touch.evaluate(() => window.__cloud.setSplit(true))
+        await touch.waitForFunction(() => document.body.classList.contains('cloud-split'))
+        const mCamSplit = await touch.locator('#camPanel').boundingBox()
+        const mCloudMini = await touch.locator('#cloudMini').boundingBox()
+        assert.ok(mCamSplit && mCloudMini && mCamSplit.y + mCamSplit.height <= mCloudMini.y, 'mobile portrait cloud split keeps #camPanel clear of .cloud-mini')
+        await touch.evaluate(() => window.__cloud.setSplit(false))
+        await touch.evaluate(() => window.__dateSplit.open())
+        await touch.waitForFunction(() => document.body.classList.contains('date-split'))
+        const mCamDs = await touch.locator('#camPanel').boundingBox()
+        const mDsBar = await touch.locator('#dsBar').boundingBox()
+        assert.ok(mCamDs && mDsBar && mCamDs.y + mCamDs.height <= mDsBar.y, 'mobile portrait date split keeps #camPanel clear of #dsBar')
+        await touch.evaluate(() => window.__dateSplit.close())
+        await touch.click('#camMin')
+      }
       for (const [width, height] of [
         [390, 844],
         [844, 390],
