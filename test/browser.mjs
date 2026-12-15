@@ -497,6 +497,23 @@ try {
     await shot(page, 'viewer-share')
     await panel.locator('[data-outside]').click()
     await panel.getByLabel('Password (optional)').waitFor()
+    // Verify active "Outside this network" UI matches "Phone or tablet" layout (QR -> link + Copy link -> Stop button)
+    await page.route(url + '/api/outside', (route) =>
+      route.fulfill({ json: { phase: 'on', url: 'https://demo-share.trycloudflare.com', edit: false, password: false } }),
+    )
+    await panel.getByText('Share outside this network', { exact: true }).click()
+    await panel.getByLabel('Outside link').waitFor()
+    const outGeom = await panel.evaluate((el) => {
+      const sec = el.querySelector('.r360o'), qr = sec.querySelector('.r360o-qr svg')?.getBoundingClientRect()
+      const row = sec.querySelector('.phone-link')?.getBoundingClientRect()
+      const stop = [...sec.querySelectorAll('button')].find((b) => b.textContent === 'Stop sharing outside')?.getBoundingClientRect()
+      const copyText = sec.querySelector('.phone-link button')?.textContent
+      return { borderTop: getComputedStyle(sec).borderTopWidth, qr, row, stop, copyText }
+    })
+    assert.equal(outGeom.borderTop, '0px', 'Outside share panel has no extra top divider under tabs')
+    assert.equal(outGeom.copyText, 'Copy link', 'Outside share copy button matches Phone or tablet')
+    assert.ok(outGeom.qr && outGeom.qr.width >= 200 && outGeom.qr.bottom <= outGeom.row.top && outGeom.row.bottom <= outGeom.stop.top, 'Outside share matches Phone layout order: QR -> link row -> Stop button')
+    await page.unroute(url + '/api/outside')
     await panel.locator('[data-phone]').click()
     assert.equal(await panel.getByLabel('Phone link').inputValue(), viewLink)
     await panel.getByText('Stop phone sharing').click()
