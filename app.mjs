@@ -71,6 +71,12 @@ async function run() {
       }
     })
     console.log(result.duplicate ? 'Already staged' : 'Verified copy', result.target)
+    const { hashMs, copyMs, verifyMs, totalMs, reusedBytes, writtenBytes } = result.timing
+    console.log('Stage timing (ms)', {
+      hash: Math.round(hashMs), copy: Math.round(copyMs), verify: Math.round(verifyMs),
+      total: Math.round(totalMs), reusedBytes, writtenBytes,
+      writtenMBps: copyMs > 0 ? +(writtenBytes / copyMs / 1000).toFixed(1) : null,
+    })
     for (const warning of result.warnings) console.warn(warning)
     return
   }
@@ -135,8 +141,11 @@ async function run() {
   try {
     if (action === 'verify' && input) console.log('Verified', (await verify(home, input)).id)
     else if (action === 'sample') console.log((await sample(home, input === 'return')).id)
-    else if (action === 'import' && input) console.log((await ingest(home, input)).id)
-    else if (['archive', 'restore'].includes(action) && input)
+    else if (action === 'import' && input) {
+      const start = performance.now()
+      console.log((await ingest(home, input)).id)
+      console.error('Import time (ms)', Math.round(performance.now() - start))
+    } else if (['archive', 'restore'].includes(action) && input)
       await archive(home, input, action === 'archive')
     else
       throw new Error(

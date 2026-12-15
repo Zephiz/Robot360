@@ -1,24 +1,110 @@
+import { openSync, closeSync, fstatSync, readSync } from 'node:fs';
+
+// Borrow one frame until the next call. Every pass reads in ascending order.
+// Use positioned block reads so a long route never needs a multi-GB Buffer.
+function withFrames(file, size, run) {
+  const fd = openSync(file, 'r');
+  try {
+    const bytes = fstatSync(fd).size;
+    if (!bytes || bytes % size) throw new Error('Incomplete raw frames in ' + file);
+    const count = bytes / size;
+    const block = Math.max(1, Math.floor(8 * 1024 * 1024 / size));
+    const buf = Buffer.allocUnsafe(Math.min(count, block) * size);
+    let start = -1;
+    function frame(index) {
+      if (!Number.isInteger(index) || index < 0 || index >= count) throw new Error('Invalid raw frame ' + index);
+      const first = Math.floor(index / block) * block;
+      if (first !== start) {
+        start = first;
+        const length = Math.min(block, count - first) * size;
+        for (let offset = 0; offset < length;) {
+          const n = readSync(fd, buf, offset, length - offset, first * size + offset);
+          if (!n) throw new Error('Unexpected end of raw frames in ' + file);
+          offset += n;
+        }
+      }
+      return buf.subarray((index - first) * size, (index - first + 1) * size);
+    }
+    return run(frame, count);
+  } finally { closeSync(fd); }
+}
+
+export function motionFromFile(file, w, h) {
+  const size = w * h;
+  return withFrames(file, size, (frame, count) => {
+    const motion = new Array(count).fill(0), prev = Buffer.from(frame(0));
+    for (let i = 1; i < count; i++) {
+      const current = frame(i);
+      let sum = 0;
+      for (let j = 0; j < size; j++) sum += Math.abs(current[j] - prev[j]);
+      motion[i] = sum / size;
+      prev.set(current);
+    }
+    return motion;
+  });
+}
+
+export function trackFile(file, w, h, ref, progress) {
+  return withFrames(file, w * h, (frame, n) => trackFrames(frame, n, w, h, ref, progress));
+}
+
 // Where the robot body sits horizontally in every frame of the stitched export.
 // Input: the bottom quarter of each equirect frame (pitch -45..-90) as gray W x H, all frames back to back.
 // The robot body is the one thing that stays put relative to the robot, so its horizontal (circular) shift
 // against a template gives how the export's yaw moves relative to the robot. Output: degrees per frame
 // relative to the reference frame (+ = body moved right), plus the match quality (NCC) per frame.
 export function bodyShift(buf, W, H, REF, onProgress) {
-  const F = W * H, N = Math.floor(buf.length / F), degPerPx = 360 / W;
+  const size = W * H;
+  return trackFrames(i => buf.subarray(i * size, (i + 1) * size), Math.floor(buf.length / size), W, H, REF, onProgress);
+}
+
+function trackFrames(frame, N, W, H, REF, onProgress) {
+  const F = W * H, degPerPx = 360 / W;
   const R0 = Math.round(H * 22 / 120), R1 = H - 2;
-  const frame = n => buf.subarray(n * F, (n + 1) * F);
-  const indexOf = M => { const rb = [], cc = []; for (let r = R0; r < R1; r++) for (let c = 0; c < W; c++) if (!M || M[r * W + c]) { rb.push(r * W); cc.push(c); } return { rb: Int32Array.from(rb), cc: Int32Array.from(cc) }; };
+  function indexOf(mask) {
+    const positions = [], columns = [];
+    for (let i = R0 * W; i < R1 * W; i++) if (!mask || mask[i]) {
+      positions.push(i); columns.push(i % W);
+    }
+    return { pos: Int32Array.from(positions), col: Int32Array.from(columns), full: positions.length === (R1 - R0) * W };
+  }
   function ncc(T, I, f, s) {
     let s0 = s % W; if (s0 < 0) s0 += W;
-    const { rb, cc } = I, n = rb.length; let st = 0, sf = 0, stt = 0, sff = 0, stf = 0;
-    for (let k = 0; k < n; k++) { let c = cc[k] + s0; if (c >= W) c -= W; const a = T[rb[k] + cc[k]], b = f[rb[k] + c]; st += a; sf += b; stt += a * a; sff += b * b; stf += a * b; }
+    const { pos, col, st, stt } = I, n = pos.length;
+    let sf = 0, sff = 0, stf = 0;
+    if (I.full) {
+      // In an unmasked band horizontal rotation preserves both image sums.
+      sf = I.sum; sff = I.sumSq;
+      for (let r = R0; r < R1; r++) {
+        const end = (r + 1) * W;
+        let i = r * W;
+        for (; i < end - s0; i++) stf += T[i] * f[i + s0];
+        for (; i < end; i++) stf += T[i] * f[i + s0 - W];
+      }
+    } else {
+      for (let k = 0; k < n; k++) {
+        const i = pos[k], b = f[i + s0 - (col[k] + s0 >= W ? W : 0)];
+        sf += b; sff += b * b; stf += T[i] * b;
+      }
+    }
     const cov = stf - st * sf / n, va = stt - st * st / n, vb = sff - sf * sf / n; return cov / Math.sqrt(va * vb + 1e-9);
   }
   // follows the body frame to frame (+/-14 px), with a wider re-search (+/-70 deg) around the last position every 30 frames
   function track(T, I, pass) {
+    // Template sums are identical for every shift in a pass.
+    I.st = I.stt = 0;
+    for (let k = 0; k < I.pos.length; k++) {
+      const a = T[I.pos[k]];
+      I.st += a; I.stt += a * a;
+    }
     const sh = new Float64Array(N), sc = new Float64Array(N), wide = Math.round(70 / degPerPx); let prev = 0;
     for (let n = 0; n < N; n++) {
       const f = frame(n), full = n % 30 === 0, lo = full ? prev - wide : prev - 14, hi = full ? prev + wide : prev + 14, step = full ? 3 : 1;
+      if (I.full) {
+        let sum = 0, squares = 0;
+        for (let i = R0 * W; i < R1 * W; i++) { sum += f[i]; squares += f[i] * f[i]; }
+        I.sum = sum; I.sumSq = squares;
+      }
       let best = -9, bs = prev;
       for (let s = lo; s <= hi; s += step) { const r = ncc(T, I, f, s); if (r > best) { best = r; bs = s; } }
       if (step > 1) for (let s = bs - 3; s <= bs + 3; s++) { const r = ncc(T, I, f, s); if (r > best) { best = r; bs = s; } }
@@ -32,18 +118,32 @@ export function bodyShift(buf, W, H, REF, onProgress) {
   // the same (the robot body), so the floor moving past no longer disturbs the match
   let T = Float32Array.from(frame(REF)), I = indexOf(null), stable = (R1 - R0) * W;
   let { sh, sc } = track(T, I, 1);
+  // Gray values are bytes. A histogram gives the exact upper median without
+  // sorting per pixel. MAD < 10 iff more than half lie within 9 of the median.
+  const count = Math.ceil(N / 7), mid = count >> 1;
+  const Counter = count <= 255 ? Uint8Array : count <= 65535 ? Uint16Array : Uint32Array;
+  const bins = new Counter((R1 - R0) * W * 256);
   for (let pass = 2; pass <= 3; pass++) {
-    const pick = []; for (let n = 0; n < N; n += 7) pick.push(n);
-    const Tm = new Float32Array(F), Mm = new Uint8Array(F), col = new Float32Array(pick.length), dev = new Float32Array(pick.length);
-    const shifts = pick.map(n => Math.round(sh[n]));
-    for (let r = R0; r < R1; r++) for (let c = 0; c < W; c++) {
-      for (let k = 0; k < pick.length; k++) { let cc = (c + shifts[k]) % W; if (cc < 0) cc += W; col[k] = buf[pick[k] * F + r * W + cc]; }
-      const s = col.slice().sort(), med = s[s.length >> 1];
-      for (let k = 0; k < pick.length; k++) dev[k] = Math.abs(col[k] - med);
-      const mad = dev.slice().sort()[dev.length >> 1];
-      Tm[r * W + c] = med; Mm[r * W + c] = mad < 10 ? 1 : 0;
+    bins.fill(0);
+    for (let n = 0; n < N; n += 7) {
+      const f = frame(n), shift = ((Math.round(sh[n]) % W) + W) % W;
+      let base = 0;
+      for (let r = R0; r < R1; r++) {
+        let x = shift;
+        for (let c = 0; c < W; c++, base += 256) {
+          bins[base + f[r * W + x]]++;
+          if (++x === W) x = 0;
+        }
+      }
     }
-    T = Tm; I = indexOf(Mm); stable = I.rb.length;
+    const Tm = new Float32Array(F), Mm = new Uint8Array(F);
+    for (let i = R0 * W, b = 0; i < R1 * W; i++, b += 256) {
+      let med = 0, below = 0, close = 0;
+      while (below + bins[b + med] <= mid) below += bins[b + med++];
+      for (let j = Math.max(0, med - 9); j <= Math.min(255, med + 9); j++) close += bins[b + j];
+      Tm[i] = med; Mm[i] = close > mid ? 1 : 0;
+    }
+    T = Tm; I = indexOf(Mm); stable = I.pos.length;
     ({ sh, sc } = track(T, I, pass));
   }
   if (onProgress) onProgress(1);

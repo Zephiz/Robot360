@@ -79,19 +79,24 @@ export async function plan(source) {
 }
 
 export async function stageRaw(source, sessions, progress = (_done, _total) => {}) {
+  const start = performance.now()
   const root = await realpath(source)
   const report = await plan(root)
+  const timing = { hashMs: 0, copyMs: 0, verifyMs: 0, totalMs: 0, reusedBytes: 0, writtenBytes: 0 }
   const target = join(sessions, report.name)
   check(!inside(root, resolve(target)), 'Keep the workshop outside your source session.')
   await mkdir(sessions, { recursive: true })
   check(!inside(root, await realpath(sessions)), 'Workshop points inside the source.')
   const release = await lock(sessions)
   try {
+    const beforeHash = performance.now()
     const entries = []
     for (const f of report.files)
       entries.push({ key: f.key, hash: await digest(join(root, f.key)) })
     const hash = createHash('sha256').update(JSON.stringify(entries)).digest('hex')
+    timing.hashMs = performance.now() - beforeHash
     if (existsSync(target)) {
+      const beforeVerify = performance.now()
       const receipt = join(target, '.source.json')
       check(
         existsSync(receipt) && JSON.parse(await readFile(receipt, 'utf8')).hash === hash,
@@ -104,7 +109,10 @@ export async function stageRaw(source, sessions, progress = (_done, _total) => {
           'Working inputs changed. Use another session name.',
         )
       }
-      return { ...report, target, duplicate: true }
+      timing.verifyMs = performance.now() - beforeVerify
+      timing.totalMs = performance.now() - start
+      timing.reusedBytes = report.bytes
+      return { ...report, target, duplicate: true, timing }
     }
     const temp = join(sessions, '.incoming-' + hash)
     const disk = await statfs(sessions)
@@ -121,10 +129,16 @@ export async function stageRaw(source, sessions, progress = (_done, _total) => {
     for (const [i, f] of report.files.entries()) {
       const dest = join(temp, f.key)
       await mkdir(dirname(dest), { recursive: true })
-      await resume(join(root, f.key), dest, f.bytes, undefined, (n) =>
+      const beforeCopy = performance.now()
+      const reused = await resume(join(root, f.key), dest, f.bytes, undefined, (n) =>
         progress(done + n, report.bytes),
       )
+      timing.copyMs += performance.now() - beforeCopy
+      timing.reusedBytes += reused
+      timing.writtenBytes += f.bytes - reused
+      const beforeVerify = performance.now()
       check((await digest(dest)) === entries[i].hash, 'Raw recording changed or transfer damaged.')
+      timing.verifyMs += performance.now() - beforeVerify
       done += f.bytes
     }
     check(
@@ -133,7 +147,8 @@ export async function stageRaw(source, sessions, progress = (_done, _total) => {
     )
     await atomic(join(temp, '.source.json'), { version: 1, entries, hash })
     await rename(temp, target)
-    return { ...report, target, duplicate: false }
+    timing.totalMs = performance.now() - start
+    return { ...report, target, duplicate: false, timing }
   } finally {
     release()
   }

@@ -41,6 +41,12 @@ During collection, the timestamped log in Wizard and the terminal shows what is 
 
 **Check the timing before relying on a location.** A playable viewer can still have failed timing checks. Read the [QA guide](docs/field.md#review-the-qa-report) before using a visit for comparison, measurements or reports.
 
+### Find a slow step
+
+Open **QA report → Processing time** for the stage breakdown and reused steps. The terminal names the slowest stage. In the 360 viewer, expand **ⓘ → Playback timing** to check time to first picture, jump latency and dropped frames. No recording or statistics are uploaded by these diagnostics.
+
+The [processing guide](docs/processing-performance.md) explains the local timing files, the synthetic benchmark and how to compare two copies of a processed visit, including saved notes and measurements.
+
 ## Review a visit
 
 If Wizard says the selected session has no viewer, the top links open the other visit named in the banner. Confirm the date and floor before adding evidence.
