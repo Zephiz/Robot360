@@ -371,28 +371,6 @@ function renderControls() {
   updateDateTrigger();
   const titleEl = $('title');
   if (titleEl) titleEl.textContent = [R.label, F ? F.name : R.floor, R.route].filter(Boolean).join(' · ');
-
-  const route = F && F.routes.find(t => t.id === R.route);
-  panel.querySelector('#rpStops')?.remove();
-  if (route?.stops.length) {
-    const pick = mk('select'); pick.id = 'rpStops';
-    pick.setAttribute('aria-label', 'Jump to inspection stop');
-    pick.append(mk('option', '', `Stops ${R.stopsReached}/${route.stops.length}`));
-    for (const stop of route.stops) {
-      const match = R.stops.find(s => s.n === stop.n);
-      const label = stop.name || 'Stop ' + stop.n;
-      const option = mk('option', '', label + (match ? ' · ' + Math.floor(match.t / 60) + ':' + String(Math.floor(match.t % 60)).padStart(2, '0') : ' · missed'));
-      option.value = String(stop.n); option.disabled = !match; pick.append(option);
-    }
-    pick.onchange = () => {
-      const stop = R.stops.find(s => s.n === Number(pick.value)); pick.selectedIndex = 0; pick.blur();
-      if (!stop) return;
-      V.pv.pause(); V.seekFrame(stop.frame); V.setMode('world'); V.st.M = V.wrap180(stop.heading);
-      V.st.pitch = -5; V.st.fov = 90; V.st.dirty = true; V.updateHud();
-      say(`Stop ${stop.n} · ${Math.round(stop.d * 100)} cm from target`, 2400);
-    };
-    panel.querySelector('.rp-subhdr').after(pick);
-  }
 }
 
 function togglePanel(on) {
