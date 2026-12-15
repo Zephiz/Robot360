@@ -294,7 +294,12 @@ function start() {
 function stop() { mode = null; hoverPt = null; paintBar(); redraw(); }
 async function clickAt(x, y, view, ev) {
   if (!mode) return;
-  if (view === '360') await NT.cloudReady;
+  if (view === '360') {
+    if (!V.frameReady()) { toast('Wait for the selected frame to load'); return; }
+    const request = V.seekId, active = mode, frame = st.frame;
+    await NT.cloudReady;
+    if (active !== mode || request !== V.seekId || frame !== st.frame || !V.frameReady()) return;
+  }
   const h = pickPoint(x, y, view, ev, mode.a);
   if (!h) { toast(view === 'cloud' ? 'No point there: click on the cloud itself' : 'No lidar surface there: try a wall, floor or object edge (glass and open air have no points)'); return; }
   if (h.src === 'plane') toast('No lidar points there: that point is on the floor or ceiling height of the map, so it is less certain', 3500);

@@ -126,10 +126,11 @@ function applyHash() {
     pv.pause(); V.setMode(m[5] === 'b' ? 'world' : 'follow'); V.seekFrame(Math.round(t * FPS));
     V.lookAz(az); st.pitch = clamp(pitch, -85, 85); st.fov = clamp(fov, 30, 120); st.dirty = true; V.updateHud();
   };
-  if (pv.readyState >= 1) go(); else pv.addEventListener('loadedmetadata', go, { once: true });
+  go();
   return true;
 }
-applyHash(); addEventListener('hashchange', applyHash);
+// Initial links are resolved by the viewer before starting the video.
+addEventListener('hashchange', applyHash);
 
 // ---------------- 3. pictures ----------------
 function download(blob, name) {
@@ -154,7 +155,7 @@ function placeText() {
     look: `Looking ${bearing(V.viewMapHeading(i))} on the plan (${Math.abs(rel) < 2 ? 'straight ahead' : `${Math.abs(rel).toFixed(0)}° ${rel > 0 ? 'right' : 'left'} of the robot`}) · field of view ${st.fov.toFixed(0)}°`,
   };
 }
-const need360 = () => { if (cloudOn()) { toast('Switch back to the 360 view (P) to save or print it'); return true; } return false; };
+const need360 = () => { if (!V.frameReady()) { toast('Wait for the selected frame to load'); return true; } if (cloudOn()) { toast('Switch back to the 360 view (P) to save or print it'); return true; } return false; };
 async function savePicture() {
   if (need360()) return;
   const v = viewCanvas(), W = v.width, k = Math.max(1, W / 1400), fh0 = Math.round(58 * k), out = mk('canvas');
@@ -422,13 +423,18 @@ const touch = matchMedia('(pointer: coarse)').matches; if (touch) document.body.
 // ---------------- 5. floor path click & smooth OpenSpace-style glide transition ----------------
 const fadeCv = mk('canvas'); fadeCv.id = 'panoFade'; $('pano').after(fadeCv);
 const tov = mk('canvas'); tov.id = 'tlOv'; fadeCv.after(tov);   // under the notes and measurements
-let fadeTimer = 0, fadeSeek = null;
-function startFadeTransition(destX, destY) {
-  if (cloudOn() || !cv.width || !cv.height) return;
+let fadeTimer = 0, fadeRaf = 0, fadeId = -1;
+function cancelJump() {
   clearTimeout(fadeTimer);
-  if (fadeSeek) { pv.removeEventListener('seeked', fadeSeek); fadeSeek = null; }
+  cancelAnimationFrame(fadeRaf);
+  fadeId = -1;
   cv.classList.remove('pano-glide', 'pano-glide-back', 'pano-gliding');
   fadeCv.classList.remove('show', 'fading', 'fade-back');
+  fadeCv.style.transformOrigin = cv.style.transformOrigin = '';
+}
+hooks.cancelJump = cancelJump;
+hooks.startJump = (id, destX, destY) => {
+  if (cloudOn() || !cv.width || !cv.height || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   // Determine screen focus point & forward/backward direction for dolly-zoom crossfade
   let ox = 50, oy = 50, forward = true;
   if (NT && Number.isFinite(destX) && Number.isFinite(destY)) {
@@ -453,29 +459,19 @@ function startFadeTransition(destX, destY) {
   if (!forward) fadeCv.classList.add('fade-back');
   fadeCv.classList.add('show');
   cv.classList.add(forward ? 'pano-glide' : 'pano-glide-back');
-  let started = false;
-  const finish = () => {
-    if (started) return;
-    started = true;
-    clearTimeout(fadeTimer);
-    if (fadeSeek) { pv.removeEventListener('seeked', fadeSeek); fadeSeek = null; }
-    if (!fadeCv.classList.contains('show')) return;
-    V.draw();   // ensure the destination frame is rendered on #pano before crossfading
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      fadeCv.classList.add('fading');
-      cv.classList.add('pano-gliding');
-      fadeTimer = setTimeout(() => {
-        fadeCv.classList.remove('show', 'fading', 'fade-back');
-        cv.classList.remove('pano-glide', 'pano-glide-back', 'pano-gliding');
-        fadeCv.style.transformOrigin = '';
-        cv.style.transformOrigin = '';
-      }, 520);
-    }));
-  };
-  fadeSeek = finish;
-  pv.addEventListener('seeked', finish, { once: true });
-  fadeTimer = setTimeout(finish, 260);
-}
+  fadeId = id;
+};
+// The renderer acknowledges a jump only after uploading and drawing its destination.
+hooks.afterSeekDraw = id => {
+  if (fadeId !== id) return;
+  fadeId = -1;
+  fadeRaf = requestAnimationFrame(() => {
+    if (V.seekId !== id) return;
+    fadeCv.classList.add('fading');
+    cv.classList.add('pano-gliding');
+    fadeTimer = setTimeout(cancelJump, 520);
+  });
+};
 const MAX_JUMP_DIST = 0.85;   // max off-path distance (m) where double-clicking can jump onto the route
 const SNAP_PATH_DIST = 0.36;  // within this distance of the route centreline, snap directly onto the ribbon
 const dirToC = ([lon, lat]) => { const a = lon * D2R, b = lat * D2R; return [Math.cos(b) * Math.sin(a), Math.sin(b), Math.cos(b) * Math.cos(a)]; };
@@ -488,15 +484,21 @@ function floorPoint(x, y, lidar) {   // screen point -> {x, y} on the plan: lida
   const t = (CAM.floorZ - cam.z) / u[2]; if (t > 25) return null;
   return { x: cam.x + u[0] * t, y: cam.y + u[1] * t, z: CAM.floorZ };
 }
-function nearestFrame(x, y, max = MAX_JUMP_DIST) {
-  let d0 = 1e9; const d = new Float32Array(N);
-  for (let i = 0; i < N; i++) { d[i] = Math.hypot(fx(i) - x, fy(i) - y); if (d[i] < d0) d0 = d[i]; }
-  if (d0 > max) return { frame: -1, dist: d0 };
+function nearestFrame(x, y, max = MAX_JUMP_DIST, exactMiss = true) {
+  const { frames, d, min: d0 } = V.nearbyFrames(x, y, max + 0.15);
+  if (d0 > max) {
+    // Only a deliberate out-of-range jump needs the distance for its message.
+    let dist = d0;
+    if (exactMiss && !Number.isFinite(dist)) {
+      for (let i = 0; i < N; i++) dist = Math.min(dist, Math.fround(Math.hypot(fx(i) - x, fy(i) - y)));
+    }
+    return { frame: -1, dist };
+  }
   // Group candidate frames into separate passes (> 2 s apart) and keep the exact geometric closest frame in each pass,
   // so a single straight pass never drifts backward toward st.frame, while repeat loops still prefer the pass closest in time.
   const gap = Math.max(8, Math.round(2 * FPS)), passes = [];
   let cur = null;
-  for (let i = 0; i < N; i++) {
+  for (const i of frames) {
     if (d[i] > d0 + 0.15) continue;
     if (!cur || i - cur.last > gap) { cur = { best: i, dist: d[i], last: i }; passes.push(cur); }
     else { cur.last = i; if (d[i] < cur.dist) { cur.best = i; cur.dist = d[i]; } }
@@ -514,8 +516,8 @@ function goTo(p, first) {
   if (nf.frame < 0) { toast(`Too far from the path (closest ${nf.dist.toFixed(1)} m)`); return false; }
   const tx = fx(nf.frame), ty = fy(nf.frame);
   const az = V.viewMapHeading(first ? first.frame : st.frame), moved = Math.hypot(tx - fx(st.frame), ty - fy(st.frame));
-  if (moved >= 0.3) startFadeTransition(tx, ty);
-  pv.pause(); V.seekFrame(nf.frame); V.lookAz(az, nf.frame); ring = null; drawRing();
+  V.seekFrame(nf.frame, { resume: false, glide: moved >= 0.3 ? { x: tx, y: ty } : null });
+  V.lookAz(az, nf.frame); ring = null; drawRing();
   toast(moved < 0.3 ? 'Already here' : `Moved ${moved.toFixed(1)} m · ${fmt(nf.frame / FPS)}`, 1800);
   return true;
 }
@@ -528,7 +530,7 @@ function pathHitAt(x, y) {
   }
   if (!best) return null;
   // prefer a frame closest in time when the route passes the same spot twice
-  const near = nearestFrame(best.x, best.y, 0.9);
+  const near = nearestFrame(best.x, best.y, 0.9, false);
   const f = near.frame >= 0 ? near.frame : best.i;
   if (Math.hypot(fx(f) - fx(st.frame), fy(f) - fy(st.frame)) < 0.5) return null;
   return { frame: f, x: fx(f), y: fy(f), z: CAM.floorZ };
@@ -541,7 +543,7 @@ hooks.panoClick = ev => {
   if (hit) return goTo(hit);
   const p = floorPoint(ev.clientX, ev.clientY, false);
   if (p && Math.hypot(p.x - fx(st.frame), p.y - fy(st.frame)) > 0.75) {
-    const nf = nearestFrame(p.x, p.y, MAX_JUMP_DIST);
+    const nf = nearestFrame(p.x, p.y, MAX_JUMP_DIST, false);
     if (nf.frame >= 0 && Math.hypot(fx(nf.frame) - fx(st.frame), fy(nf.frame) - fy(st.frame)) >= 0.45) return goTo(p);
   }
   return false;
@@ -774,7 +776,7 @@ function updateRing() {
   }
   const p = floorPoint(mouse.x, mouse.y, false);
   if (p && Math.hypot(p.x - fx(st.frame), p.y - fy(st.frame)) > 0.75) {
-    const nf = nearestFrame(p.x, p.y, MAX_JUMP_DIST);
+    const nf = nearestFrame(p.x, p.y, MAX_JUMP_DIST, false);
     if (nf.frame >= 0 && Math.hypot(fx(nf.frame) - fx(st.frame), fy(nf.frame) - fy(st.frame)) >= 0.45) {
       const tx = fx(nf.frame), ty = fy(nf.frame);
       if (pathOn && nf.dist <= SNAP_PATH_DIST) {
@@ -871,6 +873,7 @@ function loadThumb(k) {
   if (thumbs.size > 40) thumbs.delete(thumbs.keys().next().value);
   return e;
 }
+let lastPreview = null;
 function renderPreview(f) {
   prevFrame = f;
   const k = clamp(Math.round(f / FPS * thumbFps), 0, thumbMax);
@@ -887,9 +890,11 @@ function renderPreview(f) {
     e.img.src = `thumb?s=${k / thumbFps}&decode=1`;
   }
   const W = 240, H = 135;
-  if (!e.data) { pctx.fillStyle = '#15181f'; pctx.fillRect(0, 0, W, H); pctx.fillStyle = '#9aa1ad'; pctx.font = '12px Segoe UI'; pctx.textAlign = 'center'; pctx.fillText(e.retryAt ? 'no preview' : 'loading…', W / 2, H / 2); pctx.textAlign = 'start'; return; }
-  const { width: sw, height: sh, data: src } = e.data, out = pctx.createImageData(W, H), o = out.data;
+  if (!e.data) { lastPreview = null; pctx.fillStyle = '#15181f'; pctx.fillRect(0, 0, W, H); pctx.fillStyle = '#9aa1ad'; pctx.font = '12px Segoe UI'; pctx.textAlign = 'center'; pctx.fillText(e.retryAt ? 'no preview' : 'loading…', W / 2, H / 2); pctx.textAlign = 'start'; return; }
   const y = V.viewLon(f) * D2R, p = clamp(st.pitch, -25, 25) * D2R, tx = Math.tan(45 * D2R), ty = tx * H / W;
+  if (lastPreview?.data === e.data && lastPreview.y === y && lastPreview.p === p) return;
+  lastPreview = { data: e.data, y, p };
+  const { width: sw, height: sh, data: src } = e.data, out = pctx.createImageData(W, H), o = out.data;
   const cy = Math.cos(y), sy = Math.sin(y), cp = Math.cos(p), sp = Math.sin(p);
   for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {   // same projection as the viewer's shader
     const dx = ((i + 0.5) / W * 2 - 1) * tx, dy = (1 - (j + 0.5) / H * 2) * ty, L = Math.hypot(dx, dy, 1);

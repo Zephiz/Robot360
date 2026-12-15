@@ -67,8 +67,9 @@ const eyeRow = mk('div', 'row cloud-row cloud-free-row'); eyeRow.id = 'hEyeRow';
 // ---------------- cloud data ----------------
 function load() {
   if (loading) return loading;
-  loading = fetch(T.cloud).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); }).then(b => {
-    const a = new Int16Array(b), f = new Float32Array(a.length); for (let i = 0; i < a.length; i++) f[i] = a[i] / 100; P = f;
+  loading = window.__notes.cloudReady.then(points => {
+    if (!points) throw new Error('no map data');
+    P = points;
     if (!INFO.points) sub.textContent = `${fmtInt(P.length / 3)} points · ` + sub.textContent;
     infoTxt(); upload(); dirty = true;
   }).catch(e => { sub.textContent = 'The point cloud could not be loaded (' + e.message + ')'; });

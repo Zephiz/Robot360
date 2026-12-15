@@ -84,14 +84,35 @@
   #helpBox td:first-child { color: var(--warm); white-space: nowrap; font-family: Consolas, monospace; }
   #helpBox p { color: var(--dim); margin: 10px 0 0; }
   .hidden { display: none !important; }
-  #msg { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 40px; font-size: 15px; color: var(--dim); pointer-events: none; }
+  #msg { position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%); z-index: 12; display: flex; gap: 10px; align-items: center; padding: 10px 16px; background: #101722ed; color: #e6edf5; border: 1px solid var(--line); border-radius: 12px; pointer-events: none; }
+  #msg::before { content: ''; width: 12px; height: 12px; flex: none; border: 2px solid #395773; border-top-color: var(--acc); border-radius: 50%; animation: loading360 .8s linear infinite; }
+  #msg.failed { pointer-events: auto; }
+  #msg.failed::before { display: none; }
+  #msg.preview { top: 72%; }
+  @keyframes loading360 { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { #msg::before { animation: none; } }
   #pv { position: fixed; left: 0; bottom: 0; width: 2px; height: 1px; opacity: 0; pointer-events: none; }
 </style>
 </head>
 <body>
 <canvas id="pano"></canvas>
 <canvas id="ov"></canvas>
-<video id="pv" playsinline preload="auto"></video>
+<video id="pv" playsinline muted preload="auto"></video>
+<script>
+// No speculative frame-zero read for a link to a specific location, note or time.
+const opening = /* site opening */ null;
+let openingImage = null;
+function requestPreview(src) {
+  if (openingImage?.getAttribute('src') === src) return;
+  openingImage = new Image();
+  openingImage.fetchPriority = 'high';
+  openingImage.src = src;
+}
+if (opening && !location.hash) {
+  if (opening.video) document.getElementById('pv').src = opening.video;
+  if (opening.thumbs) requestPreview('data/thumbs/00000.jpg');
+}
+</script>
 
 <div id="hud" class="panel">
   <div class="title" id="title"></div>
@@ -182,14 +203,20 @@
   <p>The floor plan is the robot's own occupancy map. The blue wedge shows where you are looking. Click anywhere on the path to jump to the moment the robot was there. When paused, the frame is reloaded from the full-size export when it is there.</p>
   <p style="text-align:right;margin-top:12px"><button id="helpClose">Close</button></p>
 </div>
-<div id="msg">Loading…</div>
+<div id="msg" role="status">Opening 360°…</div>
 
 <script src="data/track.js"></script>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
 const msg = $('msg');
-const fail = text => { msg.textContent = text; msg.classList.remove('hidden'); throw new Error(text); };
+function loadError(text) {
+  msg.textContent = text;
+  msg.className = 'failed';
+  const retry = document.createElement('button');
+  retry.textContent = 'Retry'; retry.onclick = () => location.reload(); msg.append(retry);
+}
+const fail = text => { loadError(text); throw new Error(text); };
 if (location.protocol === 'file:') fail('Open this viewer with "Open 360 Viewer.cmd" in this folder - it needs the small local server to stream the video.');
 const T = window.TOUR; if (!T) fail('data/track.js is missing.');
 
@@ -203,6 +230,34 @@ $('title').textContent = T.title; document.title = T.title + ' - 360 viewer';
 // ---------------- state ----------------
 const st = { frame: 0, mode: 'follow', rel: 0, M: 0, pitch: -5, fov: 90, dirty: true, still: null, stillWanted: -1, mapOn: true, camOn: true,
   steady: true };
+// A repeated pass may be closer in time, but date changes use the nearest position
+// with a preference for a real stop. The minimap and floor clicks have separate rules.
+function resolveSpot(x, y, stops) {
+  let frame = -1, distance = Infinity, stop = -1, sd = 0.5;
+  for (let i = 0; i < N; i++) {
+    const d = Math.hypot(fx(i) - x, fy(i) - y);
+    if (d < distance) { distance = d; frame = i; }
+  }
+  for (const [sx, sy, f] of stops) {
+    const d = Math.hypot(sx - x, sy - y);
+    if (d <= sd && Number.isInteger(f) && f >= 0 && f < N) { stop = f; sd = d; }
+  }
+  if (stop >= 0 && sd <= distance + 0.15) return { frame: stop, distance: sd };
+  return { frame: distance <= 3 ? frame : -1, distance };
+}
+const pv = $('pv'), ctrl = $('ctrl');
+const atLink = /^#at=([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+)/.exec(location.hash);
+const viewLink = /view=([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+)(?:,([fb]))?/.exec(location.hash);
+const initialSpot = atLink && resolveSpot(+atLink[1], +atLink[2], opening?.stops || []);
+const initialFrame = initialSpot ? Math.max(0, initialSpot.frame) : viewLink ? clampF(Math.round(+viewLink[1] * FPS) || 0) : 0;
+const fragment = initialFrame ? '#t=' + ((initialFrame + 0.5) / FPS).toFixed(6) : '';
+if (pv.getAttribute('src') !== T.video + fragment) pv.src = T.video + fragment;
+if (T.thumbs?.n && !location.hash.startsWith('#note=')) {
+  const k = Math.min(T.thumbs.n - 1, Math.round(initialFrame / FPS * (T.thumbs.fps || 1)));
+  requestPreview(T.thumbs.dir + '/' + String(k).padStart(5, '0') + '.jpg');
+}
+st.frame = initialFrame;
+
 // Steady view (on by default; Display menu). Turning the view with the robot's nose every frame shook it with
 // every step (indoor run: 0.59 deg sideways at the walking rhythm, 2.3 deg rms on turns), and the track's camera
 // direction (heading + robot-forward) wobbles about 0.7 deg per step where the picture itself moves 0.18 deg. Steady view
@@ -213,21 +268,39 @@ const st = { frame: 0, mode: 'follow', rel: 0, M: 0, pitch: -5, fov: 90, dirty: 
 // is smoothed; otherwise the exact camera direction is kept and only the robot's heading is smoothed.
 // Only where the view points changes: clicks, notes and measuring still go through the exact per-frame camera (camAt).
 const unwrapDeg = f => { const u = new Float64Array(N); let prev = f(0); u[0] = prev; for (let i = 1; i < N; i++) { const v = f(i); u[i] = u[i - 1] + wrap180(v - prev); prev = v; } return u; };
-const gauss = (u, sig) => {
-  const r = Math.ceil(3 * sig), w = []; for (let k = -r; k <= r; k++) w.push(Math.exp(-0.5 * (k / sig) ** 2));
-  const out = new Float64Array(N);
-  for (let i = 0; i < N; i++) { let s = 0, t = 0; for (let k = Math.max(-r, -i); k <= Math.min(r, N - 1 - i); k++) { s += w[k + r] * u[i + k]; t += w[k + r]; } out[i] = s / t; }
-  return out;
-};
+// New tours store the global turn fit. Older tours compute it once on opening.
+// Cache each smoothed sample when requested, preserving the exact Gaussian window.
+function smoothSamples(u, sig) {
+  const r = Math.ceil(3 * sig), w = new Float64Array(2 * r + 1);
+  for (let k = -r; k <= r; k++) w[k + r] = Math.exp(-0.5 * (k / sig) ** 2);
+  const out = new Float64Array(N).fill(NaN);
+  return i => {
+    if (!Number.isNaN(out[i])) return out[i];
+    let s = 0, t = 0;
+    for (let k = Math.max(-r, -i); k <= Math.min(r, N - 1 - i); k++) {
+      s += w[k + r] * u[i + k]; t += w[k + r];
+    }
+    return out[i] = s / t;
+  };
+}
 const steadyTrack = (() => {
-  const hU = unwrapDeg(fh), kU = unwrapDeg(i => fh(i) + ffwd(i)), h2 = gauss(hU, 2 * FPS), k2 = gauss(kU, 2 * FPS);
-  let sxy = 0, sxx = 0; for (let i = 1; i < N; i++) { const dh = h2[i] - h2[i - 1], dk = k2[i] - k2[i - 1]; sxy += dh * dk; sxx += dh * dh; }
-  const turnShare = sxx > 1e-9 ? Math.max(0, Math.min(1, sxy / sxx)) : 0;
-  return { turnShare, K: Float32Array.from(turnShare < 0.5 ? k2 : kU), head: Float32Array.from(gauss(hU, 1.5 * FPS)) };
+  const h = unwrapDeg(fh), k = unwrapDeg(i => fh(i) + ffwd(i)), k2 = smoothSamples(k, 2 * FPS);
+  let turnShare = T.viewTurnShare;
+  if (!Number.isFinite(turnShare) || turnShare < 0 || turnShare > 1) {
+    const h2 = smoothSamples(h, 2 * FPS);
+    let sxy = 0, sxx = 0;
+    for (let i = 1; i < N; i++) {
+      const dh = h2(i) - h2(i - 1), dk = k2(i) - k2(i - 1);
+      sxy += dh * dk; sxx += dh * dh;
+    }
+    turnShare = sxx > 1e-9 ? Math.max(0, Math.min(1, sxy / sxx)) : 0;
+  }
+  const head = smoothSamples(h, 1.5 * FPS);
+  return { turnShare, K: i => Math.fround(turnShare < 0.5 ? k2(i) : k[i]), head: i => Math.fround(head(i)) };
 })();
 const at = i => clampF(Math.round(i));
-const baseF = i => st.steady ? steadyTrack.K[at(i)] - steadyTrack.head[at(i)] : ffwd(i);   // picture longitude of "ahead" (follow robot)
-const baseW = i => st.steady ? steadyTrack.K[at(i)] : fh(i) + ffwd(i);                     // picture longitude of the plan's +x (locked)
+const baseF = i => st.steady ? steadyTrack.K(at(i)) - steadyTrack.head(at(i)) : ffwd(i);   // picture longitude of "ahead" (follow robot)
+const baseW = i => st.steady ? steadyTrack.K(at(i)) : fh(i) + ffwd(i);                     // picture longitude of the plan's +x (locked)
 const viewLon = (i = st.frame) => wrap180(st.mode === 'follow' ? baseF(i) + st.rel : baseW(i) - st.M);
 const viewMapHeading = (i = st.frame) => wrap180(fh(i) + ffwd(i) - viewLon(i));   // CCW from map +x (exact camera of frame i)
 const relToRobot = (i = st.frame) => wrap180(viewLon(i) - ffwd(i));          // + = right of the robot's nose
@@ -285,6 +358,11 @@ function makeTex(w, h) {
   return t;
 }
 let vidTex = null, vidReady = false, stillTex = null, stillTexFrame = -1;
+let previewTex = null, textureFrame = -1, drawnFrame = -1, pendingFrame = initialFrame;
+let seekId = 0, resumeId = -1, seekNotice = 0, hudDirty = true;
+let resolveFirst;
+const firstPicture = new Promise(resolve => { resolveFirst = resolve; });
+const frameReady = () => !pv.seeking && pendingFrame === null && drawnFrame === st.frame && textureFrame === st.frame;
 const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE);
 
 function resize() {
@@ -293,19 +371,33 @@ function resize() {
   if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; st.dirty = true; }
 }
 function draw() {
+  // Leave the last confirmed picture intact while the decoder changes position.
+  if (pendingFrame !== null && vidReady) return;
   resize();
   gl.viewport(0, 0, cv.width, cv.height);
   const useStill = stillTex && stillTexFrame === st.frame && pv.paused && !pv.seeking;
-  gl.bindTexture(gl.TEXTURE_2D, useStill ? stillTex : vidTex);
+  gl.bindTexture(gl.TEXTURE_2D, useStill ? stillTex : vidTex || previewTex);
   gl.uniform2f(uRes, cv.width, cv.height);
   gl.uniform1f(uYaw, viewLon() * D2R);
   gl.uniform1f(uPitch, st.pitch * D2R);
   gl.uniform1f(uTan, Math.tan(st.fov * D2R / 2));
-  gl.uniform1f(uReady, (useStill || vidReady) ? 1 : 0);
+  gl.uniform1f(uReady, (useStill || vidReady || previewTex) ? 1 : 0);
   gl.uniform1f(uGain, look.gain); gl.uniform1f(uGamma, look.gamma);
   gl.uniform1f(uCap, look.cap && look.logo ? look.cap * D2R : 0); gl.uniform1f(uCapRot, ffwd(st.frame) * D2R);
   if (look.logo) { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, look.logo); gl.activeTexture(gl.TEXTURE0); }
   gl.drawArrays(gl.TRIANGLES, 0, 3);
+  if (!vidReady) return;
+  drawnFrame = textureFrame;
+  if (resolveFirst) {
+    resolveFirst(); resolveFirst = null;
+    requestAnimationFrame(syncCtrl);
+  }
+  if (frameReady()) {
+    clearTimeout(seekNotice);
+    if (!msg.classList.contains('hidden')) msg.className = 'hidden';
+    if (hooks.afterSeekDraw) hooks.afterSeekDraw(seekId);
+    if (resumeId === seekId) { resumeId = -1; pv.play().catch(() => {}); }
+  }
   if (hooks.afterDraw) hooks.afterDraw();
   const b = $('badge');
   if (useStill) { b.textContent = `${kLabel(stillW)} still`; b.title = 'Paused: the full-size still of this frame from the export'; }
@@ -314,35 +406,19 @@ function draw() {
 }
 
 // ---------------- video ----------------
-const pv = $('pv'), ctrl = $('ctrl');
-// Skip loading frame 0 when opening a date-jump (#at=x,y,az,pitch,fov) or shared link (#view=t,...):
-// start the media elements directly at the target timestamp so the first byte-range fetch lands on the right spot.
-let _initFrame = -1;
-{
-  const atM = /#at=([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+)/.exec(location.hash);
-  if (atM) {
-    const ax = +atM[1], ay = +atM[2];
-    let nf = -1, nd = Infinity;
-    for (let i = 0; i < N; i++) { const d = Math.hypot(fx(i) - ax, fy(i) - ay); if (d < nd) { nd = d; nf = i; } }
-    if (nf >= 0 && nd <= 3.0) {
-      _initFrame = nf;
-      st.frame = nf; st.mode = 'world';
-      st.M = wrap180(baseW(nf) - (fh(nf) + ffwd(nf) - (+atM[3])));
-      st.pitch = Math.max(-85, Math.min(85, +atM[4]));
-      st.fov = Math.max(30, Math.min(120, +atM[5]));
-      document.querySelectorAll('.seg button').forEach(b => b.classList.toggle('on', b.dataset.mode === 'world'));
-    }
-  } else {
-    const vwM = /view=([-\d.]+),/.exec(location.hash);
-    if (vwM) { const nf = clampF(Math.round(+vwM[1] * FPS)); if (nf > 0) _initFrame = nf; }
-  }
+// The selected view is set before any picture can be displayed.
+const initialView = initialSpot?.frame >= 0 ? atLink : viewLink;
+if (initialView) {
+  st.mode = atLink || initialView[5] === 'b' ? 'world' : 'follow';
+  const lon = fh(st.frame) + ffwd(st.frame) - Number(initialView[atLink ? 3 : 2]);
+  aimAt(lon);
+  st.pitch = Math.max(-85, Math.min(85, Number(initialView[atLink ? 4 : 3])));
+  st.fov = Math.max(30, Math.min(120, Number(initialView[atLink ? 5 : 4])));
+  document.querySelectorAll('.seg button').forEach(b => b.classList.toggle('on', b.dataset.mode === st.mode));
 }
-const _frag = t => t > 0.1 ? `#t=${t.toFixed(3)}` : '';
-pv.src = T.video + (_initFrame > 0 ? _frag((_initFrame + 0.5) / FPS) : ''); pv.muted = true;
-// robot cameras: front (T.controller, front_t = video_t + T.ctrlOffset) and rear (T.rear, rear_t = video_t + T.rearOffset)
 const rearV = $('rearVid'), CAMS = [];
-if (T.controller) { ctrl.src = T.controller + (_initFrame > 0 ? _frag(_initFrame / FPS + T.ctrlOffset) : ''); CAMS.push({ name: 'front', el: ctrl, off: () => T.ctrlOffset, note: $('camNote'), box: $('ctrlBox') }); }
-if (T.rear) { rearV.src = T.rear + (_initFrame > 0 ? _frag(_initFrame / FPS + T.rearOffset) : ''); CAMS.push({ name: 'rear', el: rearV, off: () => T.rearOffset, note: $('rearNote'), box: $('rearBox') }); }
+if (T.controller) CAMS.push({ name:'front', src:T.controller, el:ctrl, off:()=>T.ctrlOffset, note:$('camNote'), box:$('ctrlBox') });
+if (T.rear) CAMS.push({ name:'rear', src:T.rear, el:rearV, off:()=>T.rearOffset, note:$('camNote'), box:$('rearBox') });
 st.camShow = T.controller ? 'front' : 'rear';
 let mainCam = st.camShow;
 function showCams() {
@@ -378,47 +454,126 @@ else {
   for (const b of document.querySelectorAll('#camBtns button')) b.onclick = () => { st.camShow = b.dataset.cam; showCams(); syncCtrl(); };
   showCams();
 }
-let lastVFC = 0, useRAFUpload = false;
-function uploadVideo() {
-  if (pv.readyState < 2) return;
-  if (!vidTex) vidTex = makeTex(pv.videoWidth, pv.videoHeight);
-  gl.bindTexture(gl.TEXTURE_2D, vidTex);
-  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, pv);
-  vidReady = true; msg.classList.add('hidden');
+// Project the selected run's preview through the same lens as the video. Never
+// expose a provisional frame to screenshots, measurements or note anchors.
+function showPreview() {
+  if (vidReady || pv.error || seekId || !openingImage?.naturalWidth || previewTex) return;
+  const img = openingImage;
+  previewTex = makeTex(img.naturalWidth, img.naturalHeight);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, img);
+  msg.textContent = 'Preview · Loading video…'; msg.className = 'preview';
+  st.dirty = true;
 }
-function onFrame(t, isPts) {
-  // isPts: t is the shown frame's own timestamp (requestVideoFrameCallback). Otherwise t is the playhead, which a seek
-  // puts mid-frame ((f + 0.5) / FPS): round() there gave the next frame, a third of a second late at 3 fps
-  const f = clampF(isPts ? Math.round(t * FPS) : Math.floor(t * FPS + 1e-3));
-  if (f !== st.frame) { st.frame = f; }
-  uploadVideo(); st.dirty = true; syncCtrl(); updateHud();
+if (openingImage) {
+  openingImage.onload = showPreview;
+  if (openingImage.complete) showPreview();
 }
-if ('requestVideoFrameCallback' in HTMLVideoElement.prototype) {
-  const cb = (now, meta) => { lastVFC = performance.now(); onFrame(meta.mediaTime, true); pv.requestVideoFrameCallback(cb); };
-  pv.requestVideoFrameCallback(cb);
-} else useRAFUpload = true;
-pv.addEventListener('loadeddata', () => onFrame(pv.currentTime));
-pv.addEventListener('seeked', () => { if (useRAFUpload || performance.now() - lastVFC > 250) onFrame(pv.currentTime); schedStill(); });
-pv.addEventListener('play', () => { $('play').textContent = '❚❚'; st.stillWanted = -1; syncCtrl(); st.dirty = true; });
-pv.addEventListener('pause', () => { $('play').textContent = '▶'; syncCtrl(); schedStill(); st.dirty = true; });
-pv.addEventListener('ended', () => { $('play').textContent = '▶'; });
-pv.addEventListener('error', () => fail('Could not load ' + T.video));
+function releasePreview() {
+  if (previewTex) gl.deleteTexture(previewTex);
+  previewTex = openingImage = null;
+}
 
-function togglePlay() { if (pv.paused) pv.play().catch(() => { }); else pv.pause(); }
-function seekFrame(f) { f = clampF(f); st.frame = f; pv.currentTime = (f + 0.5) / FPS; st.dirty = true; updateHud(); syncCtrl(); }
-function seekTime(t) { seekFrame(Math.round(t * FPS)); }
+let lastVFC = 0, callbackId = null;
+const useRAFUpload = !pv.requestVideoFrameCallback;
+const playheadFrame = () => clampF(Math.floor(pv.currentTime * FPS + 1e-3));
+function onFrame(t, isPts = false) {
+  if (pv.readyState < 2 || pv.seeking || pv.error) return;
+  // A seek uses the middle of a frame. A video callback supplies its start PTS.
+  const f = isPts ? clampF(Math.round(t * FPS)) : playheadFrame();
+  if (pendingFrame !== null && (pendingFrame !== f || f !== playheadFrame())) return;
+  if (pv.paused && isPts && f !== playheadFrame()) return;
+  if (textureFrame !== f) {
+    releasePreview();
+    if (!vidTex) vidTex = makeTex(pv.videoWidth, pv.videoHeight);
+    gl.bindTexture(gl.TEXTURE_2D, vidTex);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, pv);
+    textureFrame = f; vidReady = true;
+  } else if (pendingFrame === null) return;
+  pendingFrame = null; st.frame = f;
+  st.dirty = hudDirty = true;
+  if (!resolveFirst) syncCtrl();
+}
+function watchFrames() {
+  if (useRAFUpload) return;
+  if (callbackId !== null) pv.cancelVideoFrameCallback(callbackId);
+  const id = seekId;
+  callbackId = pv.requestVideoFrameCallback((now, meta) => {
+    if (id !== seekId) return;
+    lastVFC = performance.now(); callbackId = null;
+    onFrame(meta.mediaTime, true); watchFrames();
+  });
+}
+function positionVideo() {
+  if (!pv.readyState || pendingFrame === null) return;
+  const target = (pendingFrame + 0.5) / FPS;
+  if (playheadFrame() !== pendingFrame) pv.currentTime = target;
+  else if (!pv.seeking) onFrame(pv.currentTime);
+}
+watchFrames();
+pv.addEventListener('loadedmetadata', positionVideo);
+pv.addEventListener('loadeddata', positionVideo);
+pv.addEventListener('seeked', () => {
+  if (!pv.seeking) { onFrame(pv.currentTime); schedStill(); }
+});
+pv.addEventListener('play', () => {
+  $('play').textContent = '❚❚'; cancelStill(); syncCtrl(); st.dirty = true;
+});
+pv.addEventListener('pause', () => {
+  $('play').textContent = '▶'; syncCtrl(); schedStill(); st.dirty = true;
+});
+pv.addEventListener('ended', () => { $('play').textContent = '▶'; });
+function videoError() {
+  clearTimeout(seekNotice); hooks.cancelJump?.();
+  loadError('Could not load video for ' + T.title);
+}
+pv.addEventListener('error', videoError);
+// Early media requests can complete before track.js and this script.
+if (pv.error) videoError(); else if (pv.readyState) queueMicrotask(positionVideo);
+function togglePlay() {
+  if (!pv.paused) { pv.pause(); return; }
+  if (!frameReady()) { resumeId = resumeId === seekId ? -1 : seekId; return; }
+  pv.play().catch(() => {});
+}
+function seekFrame(f, { resume = !pv.paused, glide = null } = {}) {
+  if (!Number.isFinite(f)) return;
+  f = clampF(Math.round(f));
+  pv.pause(); cancelStill(); stopCoast();
+  hooks.cancelJump?.();
+  const id = ++seekId;
+  if (glide && frameReady()) hooks.startJump?.(id, glide.x, glide.y);
+  resumeId = resume ? id : -1;
+  clearTimeout(seekNotice);
+  if (!pv.error) msg.className = 'hidden';
+  seekNotice = setTimeout(() => {
+    if (seekId !== id || frameReady() || pv.error) return;
+    msg.className = ''; msg.textContent = 'Loading ' + fmt(f / FPS) + '…';
+  }, 350);
+  releasePreview();
+  pendingFrame = st.frame = f;
+  watchFrames(); positionVideo();
+  hudDirty = st.dirty = true;
+  schedStill();
+}
+function seekTime(t, options) { seekFrame(Math.round(t * FPS), options); }
 
 // front camera
 function syncCtrl() {
-  if (!st.camOn) return;
+  if (resolveFirst || !st.camOn || pendingFrame !== null) return;
   for (const c of CAMS) if (st.camShow === 'both' || st.camShow === c.name) syncCam(c);
 }
-function syncCam({ name, el, off, note }) {
+function syncCam({ name, el, off, note, src }) {
+  if (!el.hasAttribute('src')) {
+    const start = st.frame / FPS + off();
+    el.addEventListener('loadedmetadata', syncCtrl, { once: true });
+    el.src = src + (start > 0.1 ? '#t=' + start.toFixed(4) : '');
+    return;
+  }
+  if (!el.readyState) return;
   const ct = st.frame / FPS + off(), dur = el.duration || 1e9, ok = ct >= 0 && ct <= dur;
   note.textContent = ok ? '' : `no ${name}-camera footage at this moment`;
   el.style.visibility = ok ? 'visible' : 'hidden';
   if (!ok) { if (!el.paused) el.pause(); return; }
-  el.playbackRate = pv.playbackRate;
+  if (el.playbackRate !== pv.playbackRate) el.playbackRate = pv.playbackRate;
   if (!pv.paused) {
     if (el.paused) el.play().catch(() => { });
     if (Math.abs(el.currentTime - ct) > 0.15) el.currentTime = ct;
@@ -429,33 +584,39 @@ function syncCam({ name, el, off, note }) {
 }
 
 // full-size stills while paused (8K on our runs)
-let stillAvail = false, stillTimer = 0, stillAbort = null, stillW = 7680;
+let stillAvail = false, stillTimer = 0, stillAbort = null, stillW = 7680, stillH = 3840;
 const kLabel = w => w ? `${Math.round(w / 960)}K` : '360';   // 7680 -> 8K, 3840 -> 4K, 2880 -> 3K
-fetch('still/info').then(r => r.json()).then(j => { stillW = j.width; stillAvail = j.available && maxTex >= j.width; if (stillAvail) stillTex = makeTex(j.width, j.height); schedStill(); }).catch(() => { });
+firstPicture.then(() => fetch('still/info')).then(r => r.json()).then(j => { stillW = j.width; stillAvail = j.available && maxTex >= j.width; stillH = j.height; schedStill(); }).catch(() => { });
+function cancelStill() {
+  clearTimeout(stillTimer);
+  stillAbort?.abort(); stillAbort = null; st.stillWanted = -1;
+}
 function schedStill() {
   clearTimeout(stillTimer);
   if (!stillAvail || !pv.paused) return;
   stillTimer = setTimeout(loadStill, 450);
 }
 async function loadStill() {
-  if (!pv.paused || pv.seeking) return;
-  const f = st.frame; if (stillTexFrame === f) { st.dirty = true; return; }
+  if (!pv.paused || !frameReady()) return;
+  const id = seekId, f = st.frame; if (stillTexFrame === f) { st.dirty = true; return; }
   st.stillWanted = f; st.dirty = true;
-  if (stillAbort) stillAbort.abort(); stillAbort = new AbortController();
+  stillAbort?.abort(); const request = stillAbort = new AbortController();
   try {
     const r = await fetch('still?f=' + f, { signal: stillAbort.signal }); if (!r.ok) throw new Error(r.status);
     const bmp = await createImageBitmap(await r.blob(), { imageOrientation: 'none', premultiplyAlpha: 'none' });
-    if (st.frame !== f || !pv.paused) { bmp.close(); return; }
+    if (id !== seekId || request.signal.aborted || st.frame !== f || !pv.paused || !frameReady()) { bmp.close(); return; }
+    if (!stillTex) stillTex = makeTex(stillW, stillH);
     gl.bindTexture(gl.TEXTURE_2D, stillTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, bmp); bmp.close();
     stillTexFrame = f; st.dirty = true;
   } catch (e) { if (e.name !== 'AbortError') console.warn('still failed', e); }
-  finally { if (st.stillWanted === f) st.stillWanted = -1; st.dirty = true; }
+  finally { if (stillAbort === request) { stillAbort = null; st.stillWanted = -1; } st.dirty = true; }
 }
 
 // ---------------- HUD ----------------
 const kfs = T.keyframes;
 function nearestKf(t) { let b = 0; for (let k = 0; k < kfs.length; k++) if (Math.abs(kfs[k].t - t) < Math.abs(kfs[b].t - t)) b = k; return b; }
 function updateHud() {
+  if (pendingFrame !== null && vidReady) return;
   const i = st.frame, t = i / FPS, mt = t + T.robotOffset;
   $('hT').textContent = fmt(t); $('hF').textContent = i;
   if (T.kind) $('hMk').textContent = T.kind;
@@ -663,6 +824,26 @@ function keepRobotInView() {
   }
 }
 let mapHover = -1;
+// Keep the three static layers separate so dynamic overlays retain their order.
+// The cached bitmap includes the current transform (rotation and device scale).
+const routeLayer = {}, dotsLayer = {}, ticksLayer = {};
+function staticLayer(ctx, layer, key, paint) {
+  const { width, height } = ctx.canvas;
+  if (N < 900 || !width || !height || width * height > 4000000) {
+    layer.canvas = null; paint(ctx); return;
+  }
+  const matrix = ctx.getTransform();
+  const signature = [width, height, matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f, ...key].join(',');
+  if (!layer.canvas || layer.key !== signature) {
+    const c = layer.canvas ||= document.createElement('canvas');
+    if (c.width !== width || c.height !== height) { c.width = width; c.height = height; }
+    const off = c.getContext('2d');
+    off.resetTransform(); off.clearRect(0, 0, width, height);
+    off.setTransform(matrix); paint(off);
+    layer.key = signature;
+  }
+  ctx.save(); ctx.resetTransform(); ctx.drawImage(layer.canvas, 0, 0); ctx.restore();
+}
 function drawMap() {
   if (!mapImg || !st.mapOn) return;
   const W = mapCv.width, H = mapCv.height;
@@ -674,11 +855,21 @@ function drawMap() {
   const S = mScale * mv.z; mctx.drawImage(mapImg, mv.ox - viewX0 * S, mv.oy - viewY0 * S, MP.w * S, MP.h * S);
   if (hooks.beforePath) hooks.beforePath(mctx);
   const cur = st.frame;
-  const path = (a, b, color, w) => { mctx.beginPath(); for (let i = a; i <= b; i += 3) { const X = msx(fx(i)), Y = msy(fy(i)); i === a ? mctx.moveTo(X, Y) : mctx.lineTo(X, Y); } mctx.strokeStyle = color; mctx.lineWidth = w; mctx.lineJoin = 'round'; mctx.stroke(); };
-  path(0, N - 1, 'rgba(255,179,71,.35)', 2);
-  path(0, cur, 'rgba(255,179,71,.95)', 2.5);
-  mctx.fillStyle = 'rgba(255,255,255,.55)';
-  for (const k of kfs) { mctx.beginPath(); mctx.arc(msx(k.x), msy(k.y), 1.6, 0, 7); mctx.fill(); }
+  const key = [S, viewX0, viewY0, mv.ox, mv.oy];
+  function path(ctx, end, color, width) {
+    ctx.beginPath();
+    for (let i = 0; i <= end; i += 3) {
+      const x = msx(fx(i)), y = msy(fy(i));
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = color; ctx.lineWidth = width; ctx.lineJoin = 'round'; ctx.stroke();
+  }
+  staticLayer(mctx, routeLayer, key, ctx => path(ctx, N - 1, 'rgba(255,179,71,.35)', 2));
+  path(mctx, cur, 'rgba(255,179,71,.95)', 2.5);
+  staticLayer(mctx, dotsLayer, key, ctx => {
+    ctx.fillStyle = 'rgba(255,255,255,.55)';
+    for (const k of kfs) { ctx.beginPath(); ctx.arc(msx(k.x), msy(k.y), 1.6, 0, 7); ctx.fill(); }
+  });
   // view cone
   const X = msx(fx(cur)), Y = msy(fy(cur)), vh = viewMapHeading(cur) * D2R, half = st.fov * D2R / 2, Lc = Math.max(28, Math.min(90, 2.6 / MP.res * mScale * mv.z));
   const g = mctx.createRadialGradient(X, Y, 0, X, Y, Lc); g.addColorStop(0, 'rgba(79,179,255,.55)'); g.addColorStop(1, 'rgba(79,179,255,0)');
@@ -703,13 +894,43 @@ function drawMap() {
   mctx.fillStyle = '#fff'; mctx.font = '11px Segoe UI'; mctx.fillText(sm + ' m', sx + sb + 5, sy);
   mctx.restore();
 }
+// One-metre cells limit pointer work to the local route. Reuse distances and
+// sort by time so pass grouping and equal-distance ties match a linear scan.
+const cells = new Map(), distances = new Float32Array(N);
+function nearbyFrames(x, y, radius) {
+  if (!cells.size) {
+    for (let i = 0; i < N; i++) {
+      const key = Math.floor(fx(i)) + ',' + Math.floor(fy(i));
+      if (!cells.has(key)) cells.set(key, []);
+      cells.get(key).push(i);
+    }
+  }
+  const frames = [];
+  const add = i => {
+    const d = Math.fround(Math.hypot(fx(i) - x, fy(i) - y));
+    if (d <= radius) { frames.push(i); distances[i] = d; }
+  };
+  if (radius > 5) {
+    for (let i = 0; i < N; i++) add(i);
+  } else {
+    const reach = Math.ceil(radius + 1e-6);
+    for (let dx = -reach; dx <= reach; dx++) for (let dy = -reach; dy <= reach; dy++) {
+      const list = cells.get((Math.floor(x) + dx) + ',' + (Math.floor(y) + dy));
+      if (list) for (const i of list) add(i);
+    }
+    frames.sort((a, b) => a - b);
+  }
+  let min = Infinity;
+  for (const i of frames) min = Math.min(min, distances[i]);
+  return { frames, d: distances, min };
+}
 function pickPath(ev) {
   const r = mapCv.getBoundingClientRect(), { x: mx, y: my } = mapToWorld(ev.clientX - r.left, ev.clientY - r.top);
-  let d0 = 1e9; const d = new Float32Array(N);
-  for (let i = 0; i < N; i++) { d[i] = Math.hypot(fx(i) - mx, fy(i) - my); if (d[i] < d0) d0 = d[i]; }
-  if (d0 > Math.min(1.2, Math.max(0.4, 24 / (mScale * mv.z) * MP.res))) return -1;   // within 24 px of the path (0.4 to 1.2 m)
+  const max = Math.min(1.2, Math.max(0.4, 24 / (mScale * mv.z) * MP.res));
+  const { frames, d, min: d0 } = nearbyFrames(mx, my, max + 0.25);
+  if (d0 > max) return -1;
   let best = -1, bt = 1e9;   // the path passes some places twice: prefer the pass closest in time to now
-  for (let i = 0; i < N; i++) if (d[i] <= d0 + 0.25) { const dt = Math.abs(i - st.frame); if (dt < bt) { bt = dt; best = i; } }
+  for (const i of frames) if (d[i] <= d0 + 0.25) { const dt = Math.abs(i - st.frame); if (dt < bt) { bt = dt; best = i; } }
   return best;
 }
 // hover: a note pin's tip (with its picture) or the moment on the path (with a preview picture, tools.js)
@@ -795,14 +1016,22 @@ function drawTimeline() {
   tctx.fillStyle = 'rgba(255,255,255,.12)'; tctx.fillRect(6, y - 3, w - 12, 6);
   tctx.fillStyle = 'rgba(255,179,71,.18)'; tctx.fillRect(tlX(kfs[0].t), y - 3, tlX(kfs[kfs.length - 1].t) - tlX(kfs[0].t), 6);
   tctx.fillStyle = '#4fb3ff'; tctx.fillRect(6, y - 3, tlX(st.frame / FPS) - 6, 6);
-  tctx.fillStyle = 'rgba(255,255,255,.45)'; for (const k of kfs) tctx.fillRect(Math.round(tlX(k.t)), y + 5, 1, 4);
+  staticLayer(tctx, ticksLayer, [w, h], ctx => {
+    ctx.fillStyle = 'rgba(255,255,255,.45)';
+    for (const k of kfs) ctx.fillRect(Math.round(6 + (w - 12) * k.t / T.duration), y + 5, 1, 4);
+  });
   tctx.fillStyle = '#ffb347';
   for (const e of T.events) { const X = tlX(e.t); tctx.beginPath(); tctx.moveTo(X - 4, y - 11); tctx.lineTo(X + 4, y - 11); tctx.lineTo(X, y - 5); tctx.closePath(); tctx.fill(); }
   if (hooks.afterTimeline) hooks.afterTimeline(tctx, y);
   const X = tlX(st.frame / FPS); tctx.fillStyle = '#fff'; tctx.beginPath(); tctx.arc(X, y, 6, 0, 7); tctx.fill();
 }
-let tlDrag = false, wasPlaying = false;
-tl.addEventListener('pointerdown', ev => { if (hooks.timelineDown && hooks.timelineDown(ev)) return; mv.follow = true; tlDrag = true; wasPlaying = !pv.paused; pv.pause(); tl.setPointerCapture(ev.pointerId); seekTime(tlT(ev.offsetX)); });
+let tlDrag = null;
+tl.addEventListener('pointerdown', ev => {
+  if (tlDrag || hooks.timelineDown?.(ev)) return;
+  tlDrag = { id: ev.pointerId, resume: !pv.paused || resumeId === seekId };
+  resumeId = -1; pv.pause(); tl.setPointerCapture(ev.pointerId);
+  timelinePreview(ev);
+});
 // hover: a preview picture of that moment above the cursor (like a video site's seek preview), with the time, the
 // event or note there; the floor plan marks where the robot was then
 const tlTip = $('tlTip');
@@ -815,21 +1044,30 @@ function showTlTip(x, tip) {
   if (tip.sub) { const u = document.createElement('div'); u.className = 'sub'; u.textContent = tip.sub; tlTip.append(u); }
   const w = tlTip.offsetWidth; tlTip.style.left = Math.max(6, Math.min(innerWidth - w - 6, x - w / 2)) + 'px';
 }
-tl.addEventListener('pointermove', ev => {
+function timelinePreview(ev) {
+  if (tlDrag && tlDrag.id !== ev.pointerId) return;
   const t = tlT(ev.offsetX), r = tl.getBoundingClientRect();
   const ev2 = T.events.find(e => Math.abs(tlX(e.t) - ev.offsetX) < 6);
   const noteTip = hooks.timelineTip ? hooks.timelineTip(ev) : null;
   tl.style.cursor = noteTip ? 'pointer' : '';
-  if (tlDrag && !pv.seeking) seekTime(t); else if (tlDrag) pendingSeek = t;
   if (ev.pointerType !== 'mouse' && !tlDrag) return;
   const f = clampF(Math.round(t * FPS));
   if (noteTip) showTlTip(r.left + ev.offsetX, typeof noteTip === 'string' ? { time: noteTip } : noteTip);
   else showTlTip(r.left + ev.offsetX, { time: fmt(t), sub: [ev2 ? ev2.label : '', hooks.roomAt ? hooks.roomAt(fx(f), fy(f), '') : ''].filter(Boolean).join(' · '), canvas: hooks.pathPreview ? hooks.pathPreview(f) : null });
   if (mapHover !== f) { mapHover = f; drawMap(); }
-});
-let pendingSeek = null;
-pv.addEventListener('seeked', () => { if (pendingSeek !== null) { const t = pendingSeek; pendingSeek = null; seekTime(t); } });
-tl.addEventListener('pointerup', ev => { tlDrag = false; if (wasPlaying) pv.play(); if (ev.pointerType !== 'mouse') { showTlTip(0, null); mapHover = -1; drawMap(); } });
+}
+tl.addEventListener('pointermove', timelinePreview);
+function endScrub(ev) {
+  if (tlDrag?.id !== ev.pointerId) return;
+  const { resume } = tlDrag;
+  tlDrag = null;
+  showTlTip(0, null); mapHover = -1; drawMap();
+  if (ev.type === 'pointerup') {
+    mv.follow = true;
+    seekTime(tlT(ev.offsetX), { resume });
+  } else if (resume && pv.paused) togglePlay();
+}
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) tl.addEventListener(type, endScrub);
 tl.addEventListener('pointerleave', () => { if (tlDrag) return; showTlTip(0, null); if (mapHover >= 0) { mapHover = -1; drawMap(); } });
 
 // ---------------- look around ----------------
@@ -858,7 +1096,7 @@ cv.addEventListener('pointermove', ev => {
   if (drag.pinch) {
     if (panoPtrs.size < 2) return;
     const [a, b] = [...panoPtrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y);
-    st.fov = Math.max(30, Math.min(120, drag.fov * drag.pinch / Math.max(10, d))); st.dirty = true; updateHud(); return;
+    st.fov = Math.max(30, Math.min(120, drag.fov * drag.pinch / Math.max(10, d))); st.dirty = hudDirty = true; return;
   }
   drag.moved += Math.abs(dx) + Math.abs(dy);
   const k = st.fov / cv.clientWidth, dYaw = -dx * k, dPitch = dy * k;
@@ -867,7 +1105,7 @@ cv.addEventListener('pointermove', ev => {
   vel.yaw = vel.yaw * 0.45 + (dYaw / dt) * 0.55;
   vel.pitch = vel.pitch * 0.45 + (dPitch / dt) * 0.55;
   turn(dYaw); st.pitch = Math.max(-85, Math.min(85, st.pitch + dPitch));
-  st.dirty = true; updateHud();
+  st.dirty = hudDirty = true;
 });
 const panoUp = ev => {
   if (panoGrab && ev.pointerId === panoGrab.id) { const g = panoGrab; panoGrab = null; g.end(ev, ev.type === 'pointerup'); return; }
@@ -892,7 +1130,7 @@ const panoUp = ev => {
 cv.addEventListener('pointerup', panoUp); cv.addEventListener('pointercancel', panoUp);
 cv.addEventListener('wheel', ev => { ev.preventDefault(); zoom(ev.deltaY > 0 ? 1.08 : 1 / 1.08); }, { passive: false });
 function turn(dv) { if (st.mode === 'follow') st.rel = wrap180(st.rel + dv); else st.M = wrap180(st.M - dv); }
-function zoom(k) { st.fov = Math.max(30, Math.min(120, st.fov * k)); st.dirty = true; updateHud(); }
+function zoom(k) { st.fov = Math.max(30, Math.min(120, st.fov * k)); st.dirty = hudDirty = true; }
 function aimAt(lon, i = st.frame) { if (st.mode === 'follow') st.rel = wrap180(lon - baseF(i)); else st.M = wrap180(baseW(i) - lon); }
 function setMode(m) {
   if (m === st.mode) return;
@@ -990,9 +1228,10 @@ function loop(now = performance.now()) {
     vel.yaw *= decay; vel.pitch *= decay;
     if (Math.abs(vel.yaw) <= 0.0008) vel.yaw = 0;
     if (Math.abs(vel.pitch) <= 0.0008) vel.pitch = 0;
-    st.dirty = true; updateHud();
+    st.dirty = hudDirty = true;
   }
   if (!pv.paused && (useRAFUpload || performance.now() - lastVFC > 300)) onFrame(pv.currentTime); // fallback if frame callbacks do not fire
+  if (hudDirty && pendingFrame === null) { hudDirty = false; updateHud(); }
   if (st.dirty) { st.dirty = false; draw(); }
   requestAnimationFrame(loop);
 }
@@ -1000,7 +1239,7 @@ sizeTl(); updateHud(); requestAnimationFrame(loop);
 // hooks for tests and scripted demos: page coordinates of a moment on the floor plan / timeline
 const mapXY = t => { const i = clampF(Math.round(t * FPS)), r = mapCv.getBoundingClientRect(), [sx, sy] = mapPxToScreen(msx(fx(i)), msy(fy(i))); return { x: r.left + sx, y: r.top + sy }; };
 const timelineXY = t => { const r = tl.getBoundingClientRect(); return { x: r.left + tlX(t), y: r.top + tl.clientHeight / 2 + 4 }; };
-window.__viewer = { st, pv, ctrl, rearV, seekTime, setMode, setSteady, steadyTrack, setSpeed, mapXY, timelineXY, get stillAvail() { return stillAvail; }, get stillTexFrame() { return stillTexFrame; }, viewLon, viewMapHeading,
+window.__viewer = { firstPicture, frameReady, get drawnFrame() { return drawnFrame; }, get seekId() { return seekId; }, resolveSpot, nearbyFrames, st, pv, ctrl, rearV, seekTime, setMode, setSteady, steadyTrack, setSpeed, mapXY, timelineXY, get stillAvail() { return stillAvail; }, get stillTexFrame() { return stillTexFrame; }, viewLon, viewMapHeading,
   // used by notes.js
   T, N, FPS, D2R, fx, fy, fh, ffwd, fmt, wrap180, clampF, hooks, cv, mapCv, tl, msx, msy, tlX, kfs, nearestKf,
   get mScale() { return mScale; }, get occRaw() { return occRaw; }, get crop() { return crop; },

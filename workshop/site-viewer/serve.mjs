@@ -320,7 +320,15 @@ const RUN_PANEL = '<link rel="stylesheet" href="/site.css"><script src="/run-pan
 async function runRoute(req, res, url, id, rest) {
   const r = runs.get(id); if (!r) { res.writeHead(404); return res.end('unknown run'); }
   if (rest === '' || rest === 'index.html') {
+    // Resolve date links against this run's actual stops before the first media request.
+    // Only emit numbers and known local paths in the inline script.
+    const opening = {
+      video: r.T.video === 'media/pano_4k.mp4' ? r.T.video : null,
+      thumbs: r.T.thumbs?.dir === 'data/thumbs',
+      stops: r.R.stops.map(q => [Number(q.x), Number(q.y), Number(q.frame)]),
+    };
     const page = readFileSync(join(TEMPLATE, 'index.html'), 'utf8')
+      .replace('/* site opening */ null', () => JSON.stringify(opening))
       .replace(/<script src="([a-z0-9_-]+\.js)"><\/script>/g, '<script src="/_tpl/$1"></script>')
       .replace(/<link rel="stylesheet" href="([a-z0-9_-]+\.css)">/g, '<link rel="stylesheet" href="/_tpl/$1">')
       .replace('</body>', RUN_PANEL + '\n</body>');

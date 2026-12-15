@@ -309,15 +309,13 @@ function compareHere() {
 function arrive() {
   const m = /#at=([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+)/.exec(location.hash); if (!m) return;
   const [x, y, az, pitch, fov] = m.slice(1).map(Number);
-  let nf = -1, nd = Infinity;
-  for (let i = 0; i < V.N; i++) { const d = Math.hypot(V.fx(i) - x, V.fy(i) - y); if (d < nd) { nd = d; nf = i; } }
-  let f = nf >= 0 && nd <= APPROX_SPOT ? nf : -1, best = f >= 0 ? nd : Infinity;
-  let sf = -1, sd = SAME_SPOT;
-  for (const q of R.stops) { const d = Math.hypot(q.x - x, q.y - y); if (d <= sd) { sd = d; sf = q.frame; } }
-  if (sf >= 0 && sd <= nd + 0.15) { f = sf; best = sd; }
+  const { frame: f, distance: best } = V.resolveSpot(x, y, R.stops.map(q => [q.x, q.y, q.frame]));
   history.replaceState(null, '', location.pathname);
   if (f < 0) {
-    say(`${R.label} did not pass near that spot (closest ${Number.isFinite(nd) ? nd.toFixed(1) + ' m' : 'far'}) — opened at the start.`, 6000);
+    V.pv.pause();
+    if (V.st.frame !== 0 || !V.frameReady()) V.seekFrame(0);
+    V.setMode('follow'); V.lookAhead();
+    say(`${R.label} did not pass near that spot (closest ${Number.isFinite(best) ? best.toFixed(1) + ' m' : 'far'}) — opened at the start.`, 6000);
     return;
   }
   V.pv.pause();
@@ -503,7 +501,7 @@ async function start() {
   }
   renderControls();
   V.drawMap();
-  const onArrive = () => { if (V.pv.readyState >= 1) arrive(); else V.pv.addEventListener('loadedmetadata', arrive, { once: true }); };
+  const onArrive = () => arrive();
   onArrive();
   addEventListener('hashchange', onArrive);
   await loadIssues();

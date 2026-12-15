@@ -53,9 +53,26 @@ const catOf = name => doc.categories.find(c => c.name === name) || { name, color
 
 // ---------------- lidar cloud (Int16 centimetres x, y, z in the map frame) ----------------
 let cloud = null;
-const cloudReady = (T.cloud ? fetch(T.cloud).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
-  .then(b => { const a = new Int16Array(b), f = new Float32Array(a.length); for (let i = 0; i < a.length; i++) f[i] = a[i] / 100; cloud = f; })
-  : Promise.reject(new Error('no cloud in track.js'))).catch(e => console.warn('lidar cloud not loaded - notes will be pinned to their moment only', e));
+// Decode once for notes, measurements and the Cloud tab. Let the first panorama
+// paint first unless the operator explicitly requests the geometry sooner.
+let cloudTask;
+function loadCloud() {
+  if (!T.cloud) return Promise.resolve(null);
+  if (!cloudTask) cloudTask = (async () => {
+    const response = await fetch(T.cloud);
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    const data = new Int16Array(await response.arrayBuffer()), points = new Float32Array(data.length);
+    for (let i = 0; i < data.length; i++) {
+      points[i] = data[i] / 100;
+      if ((i & 524287) === 524287 && i + 1 < data.length) await new Promise(done => setTimeout(done, 0));
+    }
+    cloud = points;
+    st.dirty = true;
+    return points;
+  })().catch(e => { console.warn('Could not load the point cloud', e); return null; });
+  return cloudTask;
+}
+V.firstPicture.then(() => requestAnimationFrame(() => loadCloud()));
 
 // ---------------- geometry ----------------
 // 360 camera at frame i: position in the map frame and K, where image longitude = K - world azimuth
@@ -174,7 +191,7 @@ function surfaceNormal(pts, cam) {   // plane fit of the lidar points around the
 }
 // pin the clicked directions to the building: lidar hit for each point of the outline
 async function anchor(frame, dirs) {
-  await cloudReady;
+  await loadCloud();
   if (!cloud) return { anchor: 'moment' };
   const cam = camAt(frame), us = dirs.map(d => c2w(cam, dirToC(d))), hits = us.map(u => raycast(cam, u)), good = hits.filter(Boolean);
   if (!good.length) return { anchor: 'moment' };
@@ -419,6 +436,7 @@ function bannerText() {
     : `${k} point${k > 1 ? 's' : ''} · keep clicking around it · double-click, Enter or click the first point to finish · Backspace undoes · Esc cancels`;
 }
 function startDrawing() {
+  if (!V.frameReady()) { toast('Wait for the selected frame to load'); return; }
   if (drawing) return;
   if (storage === 'loading') { toast('Notes are still loading. Try again in a moment.'); return; }
   if (card) commitCard();
@@ -1164,6 +1182,7 @@ listBtn.onclick = () => { listBtn.blur(); toggleList(); };
 
 // ---------------- thumbnail of the view ----------------
 async function takeSnapshot(n) {
+  if (!V.frameReady()) return;
   try {
     highlightId = n.id; V.draw();   // fresh frame with the note highlighted; copy it before the browser presents it
     const s = shown.find(q => q.n.id === n.id), W = cv.clientWidth, H = cv.clientHeight, A = 16 / 9;
@@ -1302,7 +1321,7 @@ addEventListener('hashchange', openFromHash);
 
 window.__notes = { get doc() { return doc; }, get wallGrid() { return wallGrid; }, occluded, get storage() { return storage; }, get shown() { return shown; }, get card() { return card; }, get drawing() { return drawing; },
   refresh: refreshAll, refreshCard, listedItems, printReport, get filter() { return filter; }, roomName,
-  cloudReady, camAt, raycast, anchor,
+  get cloudReady() { return loadCloud(); }, camAt, raycast, anchor,
   // the lidar cloud (Float32Array x, y, z in metres, map frame) once loaded, for measure.js
   get cloud() { return cloud; },
   // lidar points within r of p (measure.js: is there really a surface there?)

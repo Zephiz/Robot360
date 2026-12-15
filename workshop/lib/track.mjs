@@ -100,6 +100,9 @@ export function tourData({ id, title, fps, rows, heading, fwd, keyframes, events
     rear: rearOffset !== null ? 'media/rear.mp4' : null,   // robot rear camera (recorded on the robot), rear_t = video_t + rearOffset
     ctrlOffset, rearOffset, robotOffset, mountYaw: camera.mountYaw,
     map: { png: 'data/occ_grid.png', res: map.res, origin: map.origin, w: map.W, h: map.H },
+    // Use the same quantized angles as the viewer. This is a display-only fit.
+    viewTurnShare: turnShare(rows.map((_, i) => packed[4*i+2] / 10),
+      rows.map((_, i) => packed[4*i+2] / 10 + packed[4*i+3] / 10), fps),
     rows: packed, keyframes: keyframes.map(k => ({ k: k.k, t: +k.t.toFixed(3), x: +k.x.toFixed(3), y: +k.y.toFixed(3), yaw: +k.yaw.toFixed(2) })), events,
     camera: { cz: camera.cz, dfwd: camera.dfwd, dleft: camera.dleft, dyaw: 0, floorZ: camera.floorZ, ceilZ: camera.ceilZ },
     cloud: 'data/cloud.bin',
