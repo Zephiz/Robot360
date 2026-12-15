@@ -379,6 +379,106 @@ try {
     assert.equal((await fetch(url + '/api/notes')).status, 200)
   })
   await advanced('app.mjs', ['--site', 'training'], async (url, terminal) => {
+    // Keep video blocked until we see the selected visit's prepared thumbnail.
+    const opening = await browser.newPage()
+    opening.setDefaultTimeout(10000)
+    opening.on('pageerror', e => errors.push(e.message))
+    let releaseVideo
+    const gate = new Promise(resolve => { releaseVideo = resolve })
+    const mediaPattern = '**/media/pano_4k.mp4'
+    await opening.route(mediaPattern, async route => {
+      await gate
+      await route.continue()
+    })
+    try {
+      await opening.goto(url + '/run/First/', { waitUntil: 'domcontentloaded' })
+      await opening.locator('#msg.preview').waitFor()
+      assert.equal(await opening.evaluate(() => window.__viewer.frameReady()), false)
+      await opening.evaluate(() => document.querySelector('#addNote').click())
+      assert.equal(await opening.evaluate(() => !!window.__notes.drawing), false)
+    } finally {
+      releaseVideo()
+    }
+    await opening.waitForFunction(() => window.__viewer.frameReady())
+    assert.equal(await opening.isVisible('#msg'), false)
+    await opening.unroute(mediaPattern)
+    // The timeline previews during a drag and submits just one final seek.
+    const [start, end] = await opening.evaluate(() => [1, 6].map(t => window.__viewer.timelineXY(t)))
+    await opening.mouse.move(start.x, start.y)
+    await opening.mouse.down()
+    await opening.mouse.move(end.x, end.y, { steps: 5 })
+    assert.equal(await opening.evaluate(() => window.__viewer.seekId), 0)
+    await opening.mouse.up()
+    await opening.waitForFunction(() => window.__viewer.frameReady() && window.__viewer.drawnFrame === 60)
+    assert.equal(await opening.evaluate(() => window.__viewer.seekId), 1)
+    await opening.evaluate(() => {
+      const V = window.__viewer
+      V.seekFrame(13)
+      V.seekFrame(72)
+      V.seekFrame(5)
+    })
+    await opening.waitForFunction(() => window.__viewer.frameReady() && window.__viewer.drawnFrame === 5)
+    assert.equal(await opening.evaluate(() => Math.floor(window.__viewer.pv.currentTime * 10)), 5)
+    // Cancelling a captured pointer must not commit the intermediate location.
+    await opening.evaluate(() => {
+      window.__viewer.tl.addEventListener('pointerdown', ev => {
+        window.__viewer.tl.dispatchEvent(new PointerEvent('pointercancel', { pointerId: ev.pointerId }))
+      }, { once: true })
+    })
+    await opening.mouse.move(start.x, start.y)
+    await opening.mouse.down()
+    await opening.mouse.move(end.x, end.y)
+    await opening.mouse.up()
+    assert.equal(await opening.evaluate(() => window.__viewer.drawnFrame), 5)
+    assert.equal(await opening.evaluate(() => window.__viewer.seekId), 4)
+    // Capture the drawn frame at the instant the floor transition starts.
+    const fade = await opening.evaluate(() => new Promise(resolve => {
+      const layer = document.getElementById('panoFade'), V = window.__viewer
+      const observer = new MutationObserver(() => {
+        if (!layer.classList.contains('fading')) return
+        observer.disconnect()
+        resolve([V.drawnFrame, V.frameReady(), Math.floor(V.pv.currentTime * V.FPS)])
+      })
+      observer.observe(layer, { attributes: true, attributeFilter: ['class'] })
+      window.__tools.goTo({ x: 2.8, y: 1.5 })
+      setTimeout(() => { observer.disconnect(); resolve(null) }, 5000)
+    }))
+    assert.deepEqual(fade, [18, true, 18])
+    const fullWidth = await opening.evaluate(() => window.__viewer.cv.width)
+    await opening.click('#dispBtn')
+    const light = opening.getByLabel('Lighter playback')
+    assert.equal(await light.isChecked(), false)
+    await light.check()
+    await opening.click('#dispBtn')
+    await opening.evaluate(() => window.__viewer.pv.play())
+    await opening.waitForFunction(w => window.__viewer.cv.width === Math.round(w * 0.6), fullWidth)
+    assert.equal(await opening.evaluate(() => window.__tools.viewCanvas().width), fullWidth)
+    await opening.mouse.move(end.x, end.y)
+    await opening.mouse.down()
+    await opening.mouse.move(start.x, start.y)
+    assert.equal(await opening.evaluate(() => {
+      const V = window.__viewer
+      V.pv.addEventListener('play', () => { window.resumedAt = V.drawnFrame }, { once: true })
+      return V.pv.paused
+    }), true)
+    await opening.mouse.up()
+    await opening.waitForFunction(() => window.resumedAt !== undefined)
+    assert.equal(await opening.evaluate(() => window.resumedAt), 10)
+    await opening.evaluate(() => window.__viewer.pv.pause())
+    await opening.waitForFunction(w => window.__viewer.cv.width === w, fullWidth)
+    assert.equal(await opening.evaluate(() => window.__viewer.pv.videoWidth), 512)
+    // Full navigation must start at the requested spot, even with no matching preview.
+    for (const [hash, target] of [['at=3,2.7,123.4,-8,82', 20], ['view=4,123.4,-8,82,b', 40]]) {
+      await opening.goto('about:blank')
+      await opening.goto(url + '/run/First/#' + hash)
+      await opening.waitForFunction(() => window.__viewer?.frameReady() && window.__runPanel?.run)
+      const state = await opening.evaluate(() => {
+        const V = window.__viewer
+        return [V.drawnFrame, Math.floor(V.pv.currentTime * V.FPS), Math.round(V.viewMapHeading() * 10)]
+      })
+      assert.deepEqual(state, [target, target, 1234])
+    }
+    await opening.close()
     await page.goto(url + '/run/First/')
     await checkHover()
     await page.click('#shareBtn')
@@ -525,23 +625,25 @@ try {
       location.hash = `#at=${x.toFixed(3)},${y.toFixed(3)},${az},-8.0,82`
       return { mid, x, y, az }
     })
-    await page.waitForFunction(() => window.__viewer.st.frame > 0)
-    const afterApprox = await page.evaluate((az) => {
+    await page.waitForFunction(() => window.__viewer.frameReady() && window.__viewer.drawnFrame > 0 &&
+      /nearest spot/i.test(document.getElementById('rpMsg')?.textContent || ''))
+    const afterApprox = await page.evaluate(({ az, x, y }) => {
       const V = window.__viewer, f = V.st.frame
-      const d = Math.hypot(V.fx(f) - V.fx(f), 0)
+      const d = Math.hypot(V.fx(f) - x, V.fy(f) - y)
       const err = Math.abs(V.wrap180(V.viewMapHeading(f) - az))
       return { f, err, pitch: V.st.pitch, fov: V.st.fov, msg: document.getElementById('rpMsg')?.textContent || '', d }
-    }, approxTest.az)
+    }, approxTest)
+    assert.ok(Math.abs(afterApprox.d - 1.2) < 0.01)
     assert.ok(afterApprox.f > 0, `expected approximate date-jump to seek near mid-run, got frame ${afterApprox.f}`)
     assert.ok(afterApprox.err < 1.5, `expected building heading match within 1.5 deg, got ${afterApprox.err.toFixed(2)} deg`)
     assert.equal(afterApprox.pitch, -8)
     assert.equal(afterApprox.fov, 82)
     assert.match(afterApprox.msg, /nearest spot/i)
     await page.evaluate(() => {
-      window.__viewer.seekFrame(0)
       location.hash = '#at=999.000,999.000,45.0,-5.0,90'
     })
-    await page.waitForFunction(() => /opened at the start/i.test(document.getElementById('rpMsg')?.textContent || ''))
+    await page.waitForFunction(() => window.__viewer.frameReady() && window.__viewer.drawnFrame === 0 && /opened at the start/i.test(document.getElementById('rpMsg')?.textContent || ''))
+    assert.equal(await page.evaluate(() => Math.floor(window.__viewer.pv.currentTime * window.__viewer.FPS)), 0)
     assert.equal(await page.evaluate(() => window.__viewer.st.frame), 0, 'full location mismatch keeps view at start of run')
     // Local HTTP caching: shared /_tpl/ viewer assets and per-run data/track.js emit strong ETags and honor 304 Not Modified
     const cacheCheck = await page.evaluate(async (runId) => {
@@ -624,7 +726,7 @@ try {
         assert.ok(Math.abs(offRing.tx - offPt.wx) < 0.25, 'off-path target lands perpendicularly on nearest ribbon point (no backward drift)')
         // Single-clicking an off-path floor target jumps straight there without toggling Play
         await page.mouse.click(offPt.x, offPt.y)
-        await page.waitForFunction(() => window.__viewer.st.frame >= 5 && window.__viewer.pv.paused)
+        await page.waitForFunction(() => window.__viewer.frameReady() && window.__viewer.drawnFrame >= 5 && window.__viewer.pv.paused)
         await page.evaluate(() => { window.__viewer.pv.pause(); window.__viewer.seekFrame(0); window.__viewer.lookAhead(); window.__viewer.draw(); })
       }
       const farPt = await page.evaluate(({ wx, wy }) => {
@@ -643,7 +745,7 @@ try {
       const snapped = await page.evaluate(() => !!window.__tools.ring?.onPath)
       assert.equal(snapped, true, 'hovering over floor ribbon snaps target ring to path')
       await page.mouse.click(pathPt.x, pathPt.y)
-      await page.waitForFunction(() => window.__viewer.st.frame >= 5 && window.__viewer.pv.paused)
+      await page.waitForFunction(() => window.__viewer.frameReady() && window.__viewer.drawnFrame >= 5 && window.__viewer.pv.paused)
     }
     // Minimap header: Rotate replaces + / -, close × hides floor plan, persists rotation + zoom + custom size across reload
     assert.equal(await page.locator('#mapIn').count(), 0, '+ button removed from minimap')
@@ -678,7 +780,9 @@ try {
     assert.ok(Math.abs(mapAfter.width - mapCvAfter.width) <= 4, 'map canvas fills panel width after resize')
     const badge = await bounds('#badge')
     assert.ok(Math.abs(badge.x + badge.width / 2 - page.viewportSize().width / 2) < 1)
+    assert.equal(await page.evaluate(() => window.__viewer.rearV.hasAttribute('src')), false)
     await page.click('[data-cam=both]')
+    await page.waitForFunction(() => window.__viewer.rearV.readyState >= 2)
     assert.ok((await bounds('#rearBox')).width < (await bounds('#ctrlBox')).width)
     const inset = page.locator('#camViews .inset .camSwap')
     assert.equal(await inset.innerText(), '')

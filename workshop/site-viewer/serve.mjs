@@ -168,7 +168,8 @@ function evidence({src,T,vj,viewer,R}) {
   }));
   const alignment = alignmentOf({R,T});
   return {alignment, still: src.master ? (vj.width ? Math.round(vj.width/960)+'K export' : 'export') : src.video ? 'video' : null,
-    masterWidth:src.master ? vj.width || null : null, hasMaster:!!src.master, lengths, mapSource:T.cloudInfo?.map, mapped:T.cloudInfo?.mapped,
+    masterWidth:src.master ? vj.width || null : null, hasMaster:!!src.master,
+    previews: T.thumbs?.dir === 'data/thumbs' ? { fps: T.thumbs.fps || 1, n: T.thumbs.n } : null, lengths, mapSource:T.cloudInfo?.map, mapped:T.cloudInfo?.mapped,
     hasCloud: !!T.cloud && existsSync(join(viewer,'data/cloud.bin')), las:existsSync(join(viewer,'data/cloud_full.las')),
     cut: T.cut, front:!!T.controller && existsSync(join(viewer,T.controller)), rear:!!T.rear && existsSync(join(viewer,T.rear)) };
 }
@@ -320,7 +321,15 @@ const RUN_PANEL = '<link rel="stylesheet" href="/site.css"><script src="/run-pan
 async function runRoute(req, res, url, id, rest) {
   const r = runs.get(id); if (!r) { res.writeHead(404); return res.end('unknown run'); }
   if (rest === '' || rest === 'index.html') {
+    // Resolve date links against this run's actual stops before the first media request.
+    // Only emit numbers and known local paths in the inline script.
+    const opening = {
+      video: r.T.video === 'media/pano_4k.mp4' ? r.T.video : null,
+      thumbs: r.T.thumbs?.dir === 'data/thumbs',
+      stops: r.R.stops.map(q => [Number(q.x), Number(q.y), Number(q.frame)]),
+    };
     const page = readFileSync(join(TEMPLATE, 'index.html'), 'utf8')
+      .replace('/* site opening */ null', () => JSON.stringify(opening))
       .replace(/<script src="([a-z0-9_-]+\.js)"><\/script>/g, '<script src="/_tpl/$1"></script>')
       .replace(/<link rel="stylesheet" href="([a-z0-9_-]+\.css)">/g, '<link rel="stylesheet" href="/_tpl/$1">')
       .replace('</body>', RUN_PANEL + '\n</body>');

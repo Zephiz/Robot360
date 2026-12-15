@@ -21,7 +21,7 @@ const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const CAL_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg>';
 let S = null, R = null, floorRuns = [], alignedRuns = [], sameRouteRuns = [], issues = [];
 const farMap = new Map();
-const preloadedTracks = new Set(), preloadedStills = new Set();
+const preloadedTracks = new Set(), preloadedPreviews = new Set();
 let preloadTimer = 0, preloadAbort = null;
 function cancelPreload() { clearTimeout(preloadTimer); }
 function schedulePreload(r) {
@@ -34,12 +34,13 @@ function schedulePreload(r) {
       fetch(`/run/${id}/data/track.js`, { priority: 'low' }).catch(() => { preloadedTracks.delete(r.id); });
     }
     const f = farMap.has(r.id) ? farMap.get(r.id) : -1;
-    const sk = `${r.id}:${f}`;
-    if (f >= 0 && r.hasMaster && !preloadedStills.has(sk) && preloadedStills.size < 8) {
-      preloadedStills.add(sk);
+    const k = r.previews && Math.min(r.previews.n - 1, Math.round(f / r.fps * r.previews.fps));
+    const sk = `${r.id}:${k}`;
+    if (f >= 0 && r.previews && k >= 0 && !preloadedPreviews.has(sk) && preloadedPreviews.size < 8) {
+      preloadedPreviews.add(sk);
       if (preloadAbort) preloadAbort.abort();
       preloadAbort = new AbortController();
-      fetch(`/run/${id}/still?f=${f}`, { priority: 'low', signal: preloadAbort.signal }).catch(() => { preloadedStills.delete(sk); });
+      fetch(`/run/${id}/data/thumbs/${String(k).padStart(5, '0')}.jpg`, { priority: 'low', signal: preloadAbort.signal }).catch(() => { preloadedPreviews.delete(sk); });
     }
   }, 140);
 }
@@ -274,6 +275,8 @@ document.addEventListener('pointerdown', ev => {
 
 function here() { const i = V.st.frame; return { x: V.fx(i), y: V.fy(i), az: V.viewMapHeading(i), pitch: V.st.pitch, fov: V.st.fov }; }
 function goRun(r) {
+  V.pv.pause();
+  say('Opening ' + r.label + '…', 6000);
   if (R && r.alignment !== R.alignment) { location.href = `/run/${encodeURIComponent(r.id)}/`; return; }
   const h = here();
   location.href = `/run/${encodeURIComponent(r.id)}/#at=${h.x.toFixed(3)},${h.y.toFixed(3)},${h.az.toFixed(1)},${h.pitch.toFixed(1)},${h.fov.toFixed(0)}`;
@@ -309,20 +312,17 @@ function compareHere() {
 function arrive() {
   const m = /#at=([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+)/.exec(location.hash); if (!m) return;
   const [x, y, az, pitch, fov] = m.slice(1).map(Number);
-  let nf = -1, nd = Infinity;
-  for (let i = 0; i < V.N; i++) { const d = Math.hypot(V.fx(i) - x, V.fy(i) - y); if (d < nd) { nd = d; nf = i; } }
-  let f = nf >= 0 && nd <= APPROX_SPOT ? nf : -1, best = f >= 0 ? nd : Infinity;
-  let sf = -1, sd = SAME_SPOT;
-  for (const q of R.stops) { const d = Math.hypot(q.x - x, q.y - y); if (d <= sd) { sd = d; sf = q.frame; } }
-  if (sf >= 0 && sd <= nd + 0.15) { f = sf; best = sd; }
+  const { frame: f, distance: best } = V.resolveSpot(x, y, R.stops.map(q => [q.x, q.y, q.frame]));
   history.replaceState(null, '', location.pathname);
   if (f < 0) {
-    say(`${R.label} did not pass near that spot (closest ${Number.isFinite(nd) ? nd.toFixed(1) + ' m' : 'far'}) — opened at the start.`, 6000);
+    V.pv.pause();
+    if (V.st.frame !== 0) V.seekFrame(0);
+    V.setMode('follow'); V.lookAhead();
+    say(`${R.label} did not pass near that spot (closest ${Number.isFinite(best) ? best.toFixed(1) + ' m' : 'far'}) — opened at the start.`, 6000);
     return;
   }
   V.pv.pause();
-  const targetT = (f + 0.5) / V.FPS;
-  if (V.st.frame !== f || Math.abs(V.pv.currentTime - targetT) > 0.08) V.seekFrame(f);
+  if (V.st.frame !== f) V.seekFrame(f);
   V.setMode('world');
   if (V.lookAz) V.lookAz(az, f); else V.st.M = V.wrap180(az);
   V.st.pitch = Math.max(-85, Math.min(85, pitch));
@@ -503,7 +503,7 @@ async function start() {
   }
   renderControls();
   V.drawMap();
-  const onArrive = () => { if (V.pv.readyState >= 1) arrive(); else V.pv.addEventListener('loadedmetadata', arrive, { once: true }); };
+  const onArrive = () => arrive();
   onArrive();
   addEventListener('hashchange', onArrive);
   await loadIssues();
