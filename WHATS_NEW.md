@@ -2,6 +2,7 @@
 
 ## 15 Dec 2026
 
+- **Consistent pan & scroll physics across 360, Point cloud, Split & Compare:** Fixed inverted horizontal dragging on the inline **Another date** right pane, added matching smooth inertial pan coasting (`145 ms` decay), 2-finger pinch zoom, pixel-1 drag response (removing the `4 px` dead-zone), and consistent `1.08×` wheel zoom (`30°–120°` FOV) across Point cloud, inline Date split, and Compare (Point cloud Free view keeps wheel-to-walk).
 - **Unified Split menu with inline 360 vs 360 & Reveal curtain:** Turned **Split** on the left rail into a popover menu matching the rail's menu style (**Point cloud**, **Another date**, **BIM model**, and **Close split**). Choosing **Another date** opens a second date's 360 view inline on the same page, synced by position and compass heading with **🔒 Linked / 🔓 Free** and a **Reveal** wipe-curtain slider (`◀ ▶`) plus date stepper (`‹ date ›`, `Open ↗`).
 - **No stop list in the Inspect tab:** The **Stops** drop-down under **Next unchecked** is gone. Stops still show as numbered dots on the floor plan, and Compare still opens at the nearest stop.
 - **Minimize Floor Plan & Robot's Camera into slim bars:** Replaced header `×` buttons on the floor plan and robot's camera with **`−`** minimize buttons that fold each panel into a compact corner bar (showing **`▾`** / **`▴`** to unfold in one click, pausing hidden robot camera videos while folded, and remembering folded state across runs; **Display** or `M`/`C` still hides them completely).

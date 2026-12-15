@@ -159,6 +159,7 @@ function setFollow(v) {
   if (view !== 'orbit') setView('orbit'); else dirty = true;
 }
 function setView(v) {
+  stopCoast();
   if (v === view) { dirty = true; return paintState(); }
   const was = view; view = v; follow = v === 'robot';
   bFollow.classList.toggle('on', follow); hint.textContent = HINTS[follow ? 'follow' : 'orbit'];
@@ -182,13 +183,14 @@ function paintState() {
   if (C.onChange) C.onChange();
 }
 // free view: stand at (x, y) on the floor plan, eye at camera height, keep looking the same way
-function standAt(x, y) { if (view !== 'free') setView('free'); cam.tx = x; cam.ty = y; cam.tz = Math.max(cam.tz, CAM.floorZ + 0.3); dirty = true; paintState(); V.drawMap(); }
+function standAt(x, y) { stopCoast(); if (view !== 'free') setView('free'); cam.tx = x; cam.ty = y; cam.tz = Math.max(cam.tz, CAM.floorZ + 0.3); dirty = true; paintState(); V.drawMap(); }
 function walk(fwd, side, up) {   // metres along the floor (forward / right) and up
   const y = (cam.yaw + 180) * D2R, f = [Math.cos(y), Math.sin(y)], r = [Math.sin(y), -Math.cos(y)];
   cam.tx += f[0] * fwd + r[0] * side; cam.ty += f[1] * fwd + r[1] * side; cam.tz = clamp(cam.tz + up, CAM.floorZ + 0.2, CAM.ceilZ + 3);
   dirty = true; paintState(); V.drawMap();
 }
 function goRobot(keepAngle) {
+  stopCoast();
   setFollow(false);
   const p = camPos(st.frame); cam.tx = p[0]; cam.ty = p[1]; cam.tz = CAM.floorZ + 1;
   if (!keepAngle) { cam.yaw = V.viewMapHeading() + 180; cam.pitch = 50; cam.dist = 14; }
@@ -196,6 +198,7 @@ function goRobot(keepAngle) {
 }
 // the whole route, oriented like the floor plan (map +x right, +y up: the eye south of the route); pitch 89.5 = straight down
 function overview(pitch = 62) {
+  stopCoast();
   setFollow(false);
   let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (let k = 0; k < pathArr.length; k += 3) { x0 = Math.min(x0, pathArr[k]); x1 = Math.max(x1, pathArr[k]); y0 = Math.min(y0, pathArr[k + 1]); y1 = Math.max(y1, pathArr[k + 1]); }
   const a = (cv.clientWidth || innerWidth) / (cv.clientHeight || innerHeight), span = Math.max((y1 - y0) + 8, ((x1 - x0) + 8) / a);
@@ -320,9 +323,34 @@ function draw() {
 }
 // free view: the eye's cone on the floor plan turns in the same frame as the cloud (it lagged while
 // dragging, because only moving, not looking around, redrew the plan)
-let planEye = '', planFromCloud = false;
+let planEye = '', planFromCloud = false, lastLoopT = performance.now();
+const vel = { yaw: 0, pitch: 0, mode: '' };   // smooth inertial pan velocity (deg/ms, matches 360 viewer)
+const stopCoast = () => { vel.yaw = 0; vel.pitch = 0; vel.mode = ''; };
 const eyeKey = () => view === 'free' ? [cam.tx.toFixed(3), cam.ty.toFixed(3), cam.yaw.toFixed(1), cam.fov.toFixed(1)].join() : '';
-function loop() {
+function loop(now = performance.now()) {
+  const dt = Math.max(1, Math.min(40, now - lastLoopT));
+  lastLoopT = now;
+  if (on && !drag && (Math.abs(vel.yaw) > 0.0008 || Math.abs(vel.pitch) > 0.0008)) {
+    if (vel.mode === 'robot' && follow) {
+      V.lookAz(V.viewMapHeading() + vel.yaw * dt);
+      st.pitch = clamp(st.pitch + vel.pitch * dt, -85, 85);
+      V.updateHud(); dirty = true;
+    } else if (vel.mode === 'free' && view === 'free') {
+      cam.yaw += vel.yaw * dt;
+      cam.pitch = clamp(cam.pitch + vel.pitch * dt, -80, 80);
+      dirty = true;
+    } else if (vel.mode === 'orbit' && view === 'orbit') {
+      cam.yaw += vel.yaw * dt;
+      cam.pitch = clamp(cam.pitch + vel.pitch * dt, -10, 89.5);
+      dirty = true;
+    } else {
+      stopCoast();
+    }
+    const decay = Math.exp(-dt / 145);
+    vel.yaw *= decay; vel.pitch *= decay;
+    if (Math.abs(vel.yaw) <= 0.0008) vel.yaw = 0;
+    if (Math.abs(vel.pitch) <= 0.0008) vel.pitch = 0;
+  }
   if (on && dirty) { dirty = false; draw(); if (eyeKey() !== planEye) { planFromCloud = true; try { V.drawMap(); } finally { planFromCloud = false; } } }
   requestAnimationFrame(loop);
 }
@@ -331,37 +359,84 @@ requestAnimationFrame(loop);
 // ---------------- interaction ----------------
 // C.grab(ev) (measure.js) can take a press instead: it returns { move(ev), end(ev, done) } to drag a measurement's end
 let drag = null, lastClick = { t: 0, x: 0, y: 0 }, grab = null;
+const cloudPtrs = new Map();
+V.cv.addEventListener('pointerdown', stopCoast);
 cv.addEventListener('contextmenu', ev => ev.preventDefault());
 cv.addEventListener('pointerdown', ev => {
   if (grab) return;
-  if (!drag && ev.button === 0 && C.grab) { const g = C.grab(ev); if (g) { grab = { id: ev.pointerId, ...g }; try { cv.setPointerCapture(ev.pointerId); } catch { } return; } }
-  drag = { x: ev.clientX, y: ev.clientY, moved: 0, pan: ev.button === 2 || ev.shiftKey, btn: ev.button, touch: ev.pointerType !== 'mouse' }; cv.setPointerCapture(ev.pointerId);
+  stopCoast();
+  if (!cloudPtrs.size && ev.button === 0 && C.grab) { const g = C.grab(ev); if (g) { grab = { id: ev.pointerId, ...g }; try { cv.setPointerCapture(ev.pointerId); } catch { } return; } }
+  cloudPtrs.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+  try { cv.setPointerCapture(ev.pointerId); } catch { }
+  if (cloudPtrs.size === 1) {
+    drag = { x: ev.clientX, y: ev.clientY, moved: 0, t: performance.now(), pan: ev.button === 2 || ev.shiftKey, btn: ev.button, touch: ev.pointerType !== 'mouse' };
+  } else {
+    const [a, b] = [...cloudPtrs.values()];
+    drag = { pinch: Math.hypot(a.x - b.x, a.y - b.y), fov: follow ? st.fov : cam.fov, dist: cam.dist, moved: 99, touch: true };
+  }
 });
 const grabEnd = ev => { if (grab && ev.pointerId === grab.id) { const g = grab; grab = null; g.end(ev, ev.type === 'pointerup'); return true; } return false; };
-cv.addEventListener('pointercancel', ev => { if (grabEnd(ev)) return; drag = null; });
 cv.addEventListener('pointermove', ev => {
   if (grab) { if (ev.pointerId === grab.id) grab.move(ev); return; }
-  if (!drag) { if (C.hover) C.hover(ev); return; }
-  const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y; drag.x = ev.clientX; drag.y = ev.clientY; drag.moved += Math.abs(dx) + Math.abs(dy);
-  if (drag.moved < 4) return;
-  if (follow && !drag.pan) {   // robot view: turn the 360 view itself (same feel as dragging the 360 view)
-    const k = st.fov / (cv.clientWidth || 1);
-    V.lookAz(V.viewMapHeading() + dx * k); st.pitch = clamp(st.pitch + dy * k, -85, 85); V.updateHud(); dirty = true; return;
+  const p = cloudPtrs.get(ev.pointerId);
+  if (!p || !drag) { if (!drag && C.hover) C.hover(ev); return; }
+  const dx = ev.clientX - p.x, dy = ev.clientY - p.y; p.x = ev.clientX; p.y = ev.clientY;
+  if (drag.pinch) {
+    if (cloudPtrs.size < 2) return;
+    const [a, b] = [...cloudPtrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y);
+    const ratio = drag.pinch / Math.max(10, d);
+    if (follow) { st.fov = clamp(drag.fov * ratio, 30, 120); st.dirty = true; V.updateHud(); }
+    else if (view === 'free') cam.fov = clamp(drag.fov * ratio, 25, 100);
+    else cam.dist = clamp(drag.dist * ratio, 0.5, 250);
+    dirty = true; return;
   }
-  if (view === 'free') {   // free: drag looks around (like the 360 view), right-drag slides sideways and up / down
-    if (drag.pan) { const k = 0.01; walk(0, -dx * k, dy * k); return; }
-    const k = cam.fov / (cv.clientHeight || 1); cam.yaw += dx * k; cam.pitch = clamp(cam.pitch - dy * k, -80, 80); dirty = true; return;
+  drag.moved += Math.abs(dx) + Math.abs(dy);
+  const now = performance.now(), dt = Math.max(4, Math.min(40, now - (drag.t || now)));
+  drag.t = now;
+  if (follow && !drag.pan) {   // robot view: turn the 360 view itself (same feel & inertia as dragging the 360 view)
+    const k = st.fov / (cv.clientWidth || 1), dYaw = dx * k, dPitch = dy * k;
+    vel.mode = 'robot';
+    vel.yaw = vel.yaw * 0.45 + (dYaw / dt) * 0.55;
+    vel.pitch = vel.pitch * 0.45 + (dPitch / dt) * 0.55;
+    V.lookAz(V.viewMapHeading() + dYaw); st.pitch = clamp(st.pitch + dPitch, -85, 85); V.updateHud(); dirty = true; return;
+  }
+  if (view === 'free') {   // free: drag looks around (same inertia as 360 view), right-drag slides sideways and up / down
+    if (drag.pan) { stopCoast(); const k = 0.01; walk(0, -dx * k, dy * k); return; }
+    const k = cam.fov / (cv.clientHeight || 1), dYaw = dx * k, dPitch = -dy * k;
+    vel.mode = 'free';
+    vel.yaw = vel.yaw * 0.45 + (dYaw / dt) * 0.55;
+    vel.pitch = vel.pitch * 0.45 + (dPitch / dt) * 0.55;
+    cam.yaw += dYaw; cam.pitch = clamp(cam.pitch + dPitch, -80, 80); dirty = true; return;
   }
   if (drag.pan) {
+    stopCoast();
     setFollow(false);
     const { right, up } = matrices(), k = 2 * cam.dist * Math.tan(cam.fov * D2R / 2) / cv.clientHeight;
     cam.tx -= (right[0] * dx - up[0] * dy) * k; cam.ty -= (right[1] * dx - up[1] * dy) * k; cam.tz -= (right[2] * dx - up[2] * dy) * k;
-  } else { cam.yaw -= dx * 0.3; cam.pitch = clamp(cam.pitch + dy * 0.3, -10, 89.5); }
+  } else {
+    const dYaw = -dx * 0.3, dPitch = dy * 0.3;
+    vel.mode = 'orbit';
+    vel.yaw = vel.yaw * 0.45 + (dYaw / dt) * 0.55;
+    vel.pitch = vel.pitch * 0.45 + (dPitch / dt) * 0.55;
+    cam.yaw += dYaw; cam.pitch = clamp(cam.pitch + dPitch, -10, 89.5);
+  }
   dirty = true;
 });
-cv.addEventListener('pointerup', ev => {
+const cloudUp = ev => {
   if (grabEnd(ev)) return;
-  const d = drag; drag = null; if (!d || d.moved >= (d.touch ? 10 : 4) || d.btn !== 0) return;   // a finger wobbles more than a mouse
+  if (!cloudPtrs.delete(ev.pointerId)) return;
+  const d = drag;
+  if (cloudPtrs.size) { if (d && d.pinch) drag = { pinch: 0, moved: 99, touch: true }; stopCoast(); return; }
+  drag = null;
+  if (ev.type !== 'pointerup' || !d) { stopCoast(); return; }
+  const minMove = d.touch ? 10 : 4;
+  if (d.moved >= minMove) {
+    if (d.pinch || d.pan || performance.now() - (d.t || 0) > 75) stopCoast();
+    else { vel.yaw = clamp(vel.yaw, -0.35, 0.35); vel.pitch = clamp(vel.pitch, -0.25, 0.25); }
+    return;
+  }
+  stopCoast();
+  if (d.btn !== 0) return;
   // double-click (same spot, quickly) centres the view there; not while measuring, where two quick clicks are two points
   const now = performance.now(), dbl = !(C.busy && C.busy()) && now - lastClick.t < 320 && Math.hypot(ev.clientX - lastClick.x, ev.clientY - lastClick.y) < 6;
   lastClick = { t: dbl ? 0 : now, x: ev.clientX, y: ev.clientY };
@@ -371,10 +446,11 @@ cv.addEventListener('pointerup', ev => {
   if (n && window.__notes) { if (!split) show(false); window.__notes.jumpTo(n, true); return; }
   const f = pickPath(ev.clientX, ev.clientY);
   if (f >= 0) { pv.pause(); V.seekFrame(f); dirty = true; }
-});
-cv.addEventListener('wheel', ev => { ev.preventDefault(); if (follow) { V.zoom(ev.deltaY > 0 ? 1.08 : 1 / 1.08); dirty = true; return; }
+};
+cv.addEventListener('pointerup', cloudUp); cv.addEventListener('pointercancel', cloudUp);
+cv.addEventListener('wheel', ev => { ev.preventDefault(); stopCoast(); if (follow) { V.zoom(ev.deltaY > 0 ? 1.08 : 1 / 1.08); dirty = true; return; }
   if (view === 'free') { walk((ev.deltaY > 0 ? -1 : 1) * (ev.shiftKey ? 1.5 : 0.5), 0, 0); return; }
-  cam.dist = clamp(cam.dist * (ev.deltaY > 0 ? 1.12 : 1 / 1.12), 0.5, 250); dirty = true; }, { passive: false });
+  cam.dist = clamp(cam.dist * (ev.deltaY > 0 ? 1.08 : 1 / 1.08), 0.5, 250); dirty = true; }, { passive: false });
 function zoom(k) {   // the zoom buttons: robot view zooms the 360 view, free narrows the field of view, orbit moves closer
   if (follow) V.zoom(k); else if (view === 'free') cam.fov = clamp(cam.fov * k, 25, 100); else cam.dist = clamp(cam.dist * k, 0.5, 250);
   dirty = true;
@@ -397,6 +473,7 @@ function syncDom() {
   document.body.classList.toggle('cloud-split', on && split);
 }
 function show(v) {
+  stopCoast();
   v = v === undefined ? !(on && !split) : !!v;
   if (v === (on && !split) && (!split || !v)) {
     if (!v && !on) return;
@@ -422,6 +499,7 @@ function show(v) {
   if (wasSplit) { V.draw(); if (hooks.resize) hooks.resize(); }
 }
 function setSplit(v) {
+  stopCoast();
   v = v === undefined ? !split : !!v;
   if (v === split && (v ? on : !on)) return;
   if (v && window.__dateSplit && window.__dateSplit.on) window.__dateSplit.close();

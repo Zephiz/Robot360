@@ -683,7 +683,23 @@ function draw() {
   });
   if (view.mode === 'reveal') $('revealBar').style.left = (cv.clientWidth * view.reveal) + 'px';
 }
-function loop(now) {
+let lastLoopT = performance.now();
+const vel = { az: 0, pitch: 0, pane: 0 };   // smooth inertial pan velocity (deg/ms, matches 360 viewer)
+const stopCoast = () => { vel.az = 0; vel.pitch = 0; };
+function loop(now = performance.now()) {
+  const dt = Math.max(1, Math.min(40, now - lastLoopT));
+  lastLoopT = now;
+  if (!drag && (Math.abs(vel.az) > 0.0008 || Math.abs(vel.pitch) > 0.0008)) {
+    const L = lookTarget(vel.pane);
+    L.az = wrap180(L.az + vel.az * dt);
+    L.pitch = clamp(L.pitch + vel.pitch * dt, -85, 85);
+    const decay = Math.exp(-dt / 145);
+    vel.az *= decay; vel.pitch *= decay;
+    if (Math.abs(vel.az) <= 0.0008) vel.az = 0;
+    if (Math.abs(vel.pitch) <= 0.0008) vel.pitch = 0;
+    view.dirty = true;
+    if (!vel.az && !vel.pitch) { updateUrl(); labels(); }
+  }
   tick(now);
   for (const p of panes) if (!p.rvfc && playing(p)) p.onFrame(p.video.currentTime);   // browsers without frame callbacks
   if (view.dirty) { view.dirty = false; draw(); }
@@ -696,34 +712,55 @@ addEventListener('resize', () => { view.dirty = true; labels(); });
 let drag = null; const touches = new Map();
 const paneAt = ev => { if (view.mode !== 'split') return 0; const b = cv.getBoundingClientRect(); return view.stack ? (ev.clientY - b.top > b.height / 2 ? 1 : 0) : (ev.clientX - b.left > b.width / 2 ? 1 : 0); };
 cv.addEventListener('pointerdown', ev => {
+  stopCoast();
   touches.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
-  if (touches.size === 2) { const [a, b] = [...touches.values()], pane = drag ? drag.pane : paneAt(ev); drag = { pane, pinch: Math.hypot(a.x - b.x, a.y - b.y), fov: lookTarget(pane).fov }; }
-  else drag = { x: ev.clientX, y: ev.clientY, pane: paneAt(ev) };
+  if (touches.size === 2) { const [a, b] = [...touches.values()], pane = drag ? drag.pane : paneAt(ev); drag = { pane, pinch: Math.hypot(a.x - b.x, a.y - b.y), fov: lookTarget(pane).fov, moved: 99 }; }
+  else drag = { x: ev.clientX, y: ev.clientY, moved: 0, t: performance.now(), pane: paneAt(ev) };
   cv.setPointerCapture(ev.pointerId); cv.classList.add('drag');
 });
 cv.addEventListener('pointermove', ev => {
   if (!drag) return;
   if (touches.has(ev.pointerId)) touches.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
-  if (drag.pinch) { const [a, b] = [...touches.values()]; if (a && b) { lookTarget(drag.pane).fov = clamp(drag.fov * drag.pinch / Math.max(10, Math.hypot(a.x - b.x, a.y - b.y)), 25, 120); view.dirty = true; } return; }
+  if (drag.pinch) { const [a, b] = [...touches.values()]; if (a && b) { lookTarget(drag.pane).fov = clamp(drag.fov * drag.pinch / Math.max(10, Math.hypot(a.x - b.x, a.y - b.y)), 30, 120); view.dirty = true; } return; }
   const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y; drag.x = ev.clientX; drag.y = ev.clientY;
+  drag.moved += Math.abs(dx) + Math.abs(dy);
   const R = rects()[drag.pane], L = lookTarget(drag.pane), k = L.fov / R.w;   // Unlinked: only the side dragged turns
-  L.az = wrap180(L.az + dx * k);   // drag right = turn left = azimuth grows (CCW)
-  L.pitch = clamp(L.pitch + dy * k, -85, 85); view.dirty = true;
+  const dAz = dx * k, dPitch = dy * k;
+  const now = performance.now(), dt = Math.max(4, Math.min(40, now - (drag.t || now)));
+  drag.t = now;
+  vel.pane = drag.pane;
+  vel.az = vel.az * 0.45 + (dAz / dt) * 0.55;
+  vel.pitch = vel.pitch * 0.45 + (dPitch / dt) * 0.55;
+  L.az = wrap180(L.az + dAz);   // drag right = turn left = azimuth grows (CCW)
+  L.pitch = clamp(L.pitch + dPitch, -85, 85); view.dirty = true;
 });
-const pointerEnd = ev => { touches.delete(ev.pointerId); if (touches.size === 0) { drag = null; cv.classList.remove('drag'); updateUrl(); labels(); } else if (drag && drag.pinch) drag = null; };
+const pointerEnd = ev => {
+  touches.delete(ev.pointerId);
+  if (touches.size === 0) {
+    const d = drag;
+    drag = null; cv.classList.remove('drag');
+    const minMove = ev.pointerType === 'mouse' ? 4 : 10;
+    if (ev.type === 'pointerup' && d && !d.pinch && d.moved >= minMove && performance.now() - (d.t || 0) <= 75) {
+      vel.az = clamp(vel.az, -0.35, 0.35); vel.pitch = clamp(vel.pitch, -0.25, 0.25);
+    } else stopCoast();
+    updateUrl(); labels();
+  } else if (drag && drag.pinch) { drag = null; stopCoast(); }
+};
 cv.addEventListener('pointerup', pointerEnd); cv.addEventListener('pointercancel', pointerEnd);
-cv.addEventListener('wheel', ev => { ev.preventDefault(); const L = lookTarget(paneAt(ev)); L.fov = clamp(L.fov * (ev.deltaY > 0 ? 1.08 : 1 / 1.08), 25, 120); view.dirty = true; }, { passive: false });
+cv.addEventListener('wheel', ev => { ev.preventDefault(); stopCoast(); const L = lookTarget(paneAt(ev)); L.fov = clamp(L.fov * (ev.deltaY > 0 ? 1.08 : 1 / 1.08), 30, 120); view.dirty = true; }, { passive: false });
 let rdrag = false;
 $('revealBar').addEventListener('pointerdown', ev => { rdrag = true; $('revealBar').setPointerCapture(ev.pointerId); });
 $('revealBar').addEventListener('pointermove', ev => { if (!rdrag) return; const r = cv.getBoundingClientRect(); view.reveal = clamp((ev.clientX - r.left) / r.width, 0.02, 0.98); view.dirty = true; labels(); });
 $('revealBar').addEventListener('pointerup', () => { rdrag = false; });
 function setMode(m) {
+  stopCoast();
   view.mode = m; $('mSplit').classList.toggle('on', m === 'split'); $('mReveal').classList.toggle('on', m === 'reveal');
   $('revealBar').hidden = m !== 'reveal'; document.body.classList.toggle('cp-reveal', m === 'reveal');
   if (m === 'reveal' && !view.locked) setLock(true);   // one view: both runs must be at the same place, looking the same way
   view.dirty = true; labels(); transport(); updateUrl();
 }
 function setLock(on) {
+  stopCoast();
   view.locked = on; view.dazB = 0;
   chooseStopLeader();
   if (!on) for (const p of panes) if (!p.preview) { p.notice = ''; p.away = null; }
@@ -738,6 +775,7 @@ $('lockBtn').onclick = () => setLock(!view.locked);
 $('playAll').onclick = togglePlay;
 $('speed').onchange = () => { view.speed = +$('speed').value || 1; const L = panes[view.leader]; for (const p of view.locked ? [L] : panes) p.video.playbackRate = view.speed; updateUrl(); };
 const lookAhead = () => {
+  stopCoast();
   const L = panes[view.where === 'route' && view.locked ? view.leader : 1], t = trk(L);
   if (view.where === 'route' && t && L.frame >= 0) view.az = headOf(t, L.frame);
   else { const at = runById(panes[1].run)._at || runById(panes[0].run)._at; if (!at) return; view.az = at.heading; }
@@ -747,6 +785,7 @@ const lookAhead = () => {
 };
 $('ahead').onclick = lookAhead;
 async function goStop(v) {
+  stopCoast();
   if (v === 'spot' || v === 'route') return; spot = null; stop = +v; $('stopSel').value = stop;
   panes.forEach(pausePane); view.where = 'stop';
   runsHere = S.runs.filter(r => r.alignment === alignment && r.floor === floor && r.route === route);
@@ -773,7 +812,7 @@ addEventListener('keydown', ev => {
   else if (k === 's' || k === 'S') setMode('split'); else if (k === 'v' || k === 'V') setMode('reveal');
   else if (k === 'l' || k === 'L') setLock(!view.locked); else if (k === 'r' || k === 'R') lookAhead();
   else if (k === 'h' || k === 'H' || k === '?') help($('help').hidden); else if (k === 'Escape') help(false);
-  else if (k === '+' || k === '=' || k === '-') { for (const L of view.b && !view.locked ? [view, view.b] : [view]) L.fov = clamp(k === '-' ? L.fov * 1.15 : L.fov / 1.15, 25, 120); view.dirty = true; }
+  else if (k === '+' || k === '=' || k === '-') { stopCoast(); for (const L of view.b && !view.locked ? [view, view.b] : [view]) L.fov = clamp(k === '-' ? L.fov * 1.15 : L.fov / 1.15, 30, 120); view.dirty = true; }
 });
 window.__compare = { view, panes, draw, shown, get runsHere() { return runsHere; }, setMode, setLock, goStop, assign, pick, playPane, pausePane, togglePlay, seekPane,
   state: () => ({ where: view.where, leader: view.leader, locked: view.locked, az: view.az, stop, looks: [0, 1].map(i => { const l = lookOf(i); return { az: l.az, pitch: l.pitch, fov: l.fov }; }), panes: panes.map(p => { const t = trk(p); return { run: p.run, frame: p.frame, vFrame: p.vFrame, playing: playing(p), rate: p.video.playbackRate, miss: p.miss, notice: p.notice, pos: t && p.frame >= 0 ? posAt(t, p.frame) : null, heading: t && p.frame >= 0 ? headOf(t, p.frame) : null, still: p.ready && p.stillRun === p.run && p.stillFrame === p.frame }; }) }) };

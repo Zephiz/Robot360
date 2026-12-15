@@ -643,8 +643,28 @@ void main(){
     gl.uniform1f(uGamma, V.look ? V.look.gamma : 1);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
-  function loop() {
+  let lastLoopT = performance.now();
+  const vel = { az: 0, pitch: 0 };   // smooth inertial pan velocity (deg/ms, matches 360 viewer)
+  const stopCoast = () => { vel.az = 0; vel.pitch = 0; };
+  function loop(now = performance.now()) {
+    const dt = Math.max(1, Math.min(40, now - lastLoopT));
+    lastLoopT = now;
     if (on) {
+      if (!drag && (Math.abs(vel.az) > 0.0008 || Math.abs(vel.pitch) > 0.0008)) {
+        if (locked) {
+          V.lookAz(V.viewMapHeading() + vel.az * dt);
+          V.st.pitch = clamp(V.st.pitch + vel.pitch * dt, -85, 85);
+          V.updateHud();
+        } else {
+          daz = V.wrap180(daz + vel.az * dt);
+          dpitch = clamp(dpitch + vel.pitch * dt, -85 - V.st.pitch, 85 - V.st.pitch);
+        }
+        const decay = Math.exp(-dt / 145);
+        vel.az *= decay; vel.pitch *= decay;
+        if (Math.abs(vel.az) <= 0.0008) vel.az = 0;
+        if (Math.abs(vel.pitch) <= 0.0008) vel.pitch = 0;
+        dirty = true;
+      }
       if (!vid.paused && (useRaf || performance.now() - lastVfc > 250)) uploadVid();
       if (dirty) { dirty = false; draw(); }
     }
@@ -657,6 +677,7 @@ void main(){
     document.documentElement.style.setProperty('--dsReveal', revealPos.toFixed(2) + '%');
   }
   function setMode(m) {
+    stopCoast();
     mode = m === 'reveal' ? 'reveal' : 'split';
     if (mode === 'reveal') { locked = true; daz = dpitch = dfov = 0; setRevealPos(revealPos); }
     document.body.classList.toggle('date-split', on && mode === 'split');
@@ -713,7 +734,7 @@ void main(){
     if (!initGl()) { say('WebGL2 unavailable for split view.'); return; }
     if (window.__cloud && window.__cloud.on) window.__cloud.show(false);
     if (window.__bim && window.__bim.view && window.__bim.view.on) window.__bim.setOn(false);
-    on = true; mode = 'split'; revealPos = 50; locked = true; daz = dpitch = dfov = 0; lastLeftF = -1;
+    on = true; mode = 'split'; revealPos = 50; locked = true; daz = dpitch = dfov = 0; lastLeftF = -1; stopCoast();
     setRevealPos(50);
     document.body.classList.add('date-split');
     document.body.classList.remove('date-reveal');
@@ -729,6 +750,7 @@ void main(){
   }
   function close() {
     if (!on) return;
+    stopCoast();
     on = false; mode = 'split'; cancelStill(); vid.pause();
     document.body.classList.remove('date-split', 'date-reveal');
     for (const e of [cv, div, bClose, tagL, notice, bar]) e.classList.add('hidden');
@@ -736,30 +758,76 @@ void main(){
     if (window.__layout && window.__layout.syncSplit) window.__layout.syncSplit();
   }
 
-  // Right-pane pointer & wheel interaction
+  // Right-pane pointer & wheel interaction (same direction, inertia, pinch & 1.08× zoom as main 360)
   let drag = null;
-  cv.addEventListener('pointerdown', ev => { drag = { x: ev.clientX, y: ev.clientY, moved: 0, btn: ev.button }; cv.setPointerCapture(ev.pointerId); });
+  const dsPtrs = new Map();
+  V.cv.addEventListener('pointerdown', stopCoast);
+  cv.addEventListener('pointerdown', ev => {
+    stopCoast();
+    dsPtrs.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    try { cv.setPointerCapture(ev.pointerId); } catch { }
+    if (dsPtrs.size === 1) {
+      drag = { x: ev.clientX, y: ev.clientY, moved: 0, t: performance.now(), btn: ev.button };
+    } else {
+      const [a, b] = [...dsPtrs.values()];
+      drag = { pinch: Math.hypot(a.x - b.x, a.y - b.y), fov: locked ? V.st.fov : clamp(V.st.fov + dfov, 30, 120), moved: 99 };
+    }
+  });
   cv.addEventListener('pointermove', ev => {
-    if (!drag) return;
-    const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y; drag.x = ev.clientX; drag.y = ev.clientY; drag.moved += Math.abs(dx) + Math.abs(dy);
-    if (drag.moved < 4) return;
+    const p = dsPtrs.get(ev.pointerId);
+    if (!p || !drag) return;
+    const dx = ev.clientX - p.x, dy = ev.clientY - p.y; p.x = ev.clientX; p.y = ev.clientY;
+    if (drag.pinch) {
+      if (dsPtrs.size < 2) return;
+      const [a, b] = [...dsPtrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y);
+      const next = clamp(drag.fov * drag.pinch / Math.max(10, d), 30, 120);
+      if (locked) { V.st.fov = next; V.st.dirty = true; V.updateHud(); }
+      else dfov = next - V.st.fov;
+      dirty = true; return;
+    }
+    drag.moved += Math.abs(dx) + Math.abs(dy);
     const k = (locked ? V.st.fov : clamp(V.st.fov + dfov, 30, 120)) / (cv.clientWidth || 1);
+    const dAz = dx * k, dPitch = dy * k;
+    const now = performance.now(), dt = Math.max(4, Math.min(40, now - (drag.t || now)));
+    drag.t = now;
+    vel.az = vel.az * 0.45 + (dAz / dt) * 0.55;
+    vel.pitch = vel.pitch * 0.45 + (dPitch / dt) * 0.55;
     if (locked) {
-      V.lookAz(V.viewMapHeading() - dx * k);
-      V.st.pitch = clamp(V.st.pitch + dy * k, -85, 85);
+      V.lookAz(V.viewMapHeading() + dAz);
+      V.st.pitch = clamp(V.st.pitch + dPitch, -85, 85);
       V.updateHud();
     } else {
-      daz = V.wrap180(daz - dx * k);
-      dpitch = clamp(dpitch + dy * k, -85, 85);
+      daz = V.wrap180(daz + dAz);
+      dpitch = clamp(dpitch + dPitch, -85 - V.st.pitch, 85 - V.st.pitch);
     }
     dirty = true;
   });
-  const endDrag = ev => { const d = drag; drag = null; if (ev.type === 'pointerup' && d && d.moved < 5 && d.btn === 0) V.togglePlay(); };
+  const endDrag = ev => {
+    if (!dsPtrs.delete(ev.pointerId)) return;
+    const d = drag;
+    if (dsPtrs.size) { if (d && d.pinch) drag = { pinch: 0, moved: 99 }; stopCoast(); return; }
+    drag = null;
+    if (ev.type !== 'pointerup' || !d) { stopCoast(); return; }
+    const minMove = ev.pointerType === 'mouse' ? 4 : 10;
+    if (d.moved >= minMove) {
+      if (d.pinch || performance.now() - (d.t || 0) > 75) stopCoast();
+      else { vel.az = clamp(vel.az, -0.35, 0.35); vel.pitch = clamp(vel.pitch, -0.25, 0.25); }
+      return;
+    }
+    stopCoast();
+    if (d.btn === 0) V.togglePlay();
+  };
   cv.addEventListener('pointerup', endDrag); cv.addEventListener('pointercancel', endDrag);
   cv.addEventListener('wheel', ev => {
     ev.preventDefault();
-    if (locked) V.zoom(ev.deltaY > 0 ? 1.08 : 1 / 1.08);
-    else { dfov = clamp(dfov + (ev.deltaY > 0 ? 6 : -6), 30 - V.st.fov, 120 - V.st.fov); dirty = true; }
+    stopCoast();
+    const factor = ev.deltaY > 0 ? 1.08 : 1 / 1.08;
+    if (locked) V.zoom(factor);
+    else {
+      const cur = clamp(V.st.fov + dfov, 30, 120);
+      dfov = clamp(cur * factor, 30, 120) - V.st.fov;
+      dirty = true;
+    }
   }, { passive: false });
 
   let wipeDrag = false;
@@ -769,7 +837,7 @@ void main(){
   handle.addEventListener('pointerup', endWipe); handle.addEventListener('pointercancel', endWipe);
 
   bReveal.onclick = () => { setMode(mode === 'reveal' ? 'split' : 'reveal'); bReveal.blur(); };
-  lockBtn.onclick = () => { locked = !locked; if (locked) { daz = dpitch = dfov = 0; } paintBar(); dirty = true; lockBtn.blur(); };
+  lockBtn.onclick = () => { stopCoast(); locked = !locked; if (locked) { daz = dpitch = dfov = 0; } paintBar(); dirty = true; lockBtn.blur(); };
   sel.onchange = () => { const r = peers().find(q => q.id === sel.value); if (r) loadRight(r); sel.blur(); };
   bPrev.onclick = () => { const list = peers(), i = list.findIndex(r => r.id === rightRun?.id); if (i > 0) loadRight(list[i - 1]); bPrev.blur(); };
   bNext.onclick = () => { const list = peers(), i = list.findIndex(r => r.id === rightRun?.id); if (i >= 0 && i < list.length - 1) loadRight(list[i + 1]); bNext.blur(); };

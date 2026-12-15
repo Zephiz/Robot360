@@ -724,6 +724,17 @@ try {
     assert.equal(splitGeom.mini, true, 'cloud mini-controls visible in Split view')
     const cloudX = await bounds('#cloudSplitClose')
     assert.ok(cloudX && cloudX.x > splitGeom.iw / 2 && cloudX.y <= 20, 'Point cloud split close × sits top-left of right pane')
+    // Verify Point cloud split drag direction matches main 360 (drag right => viewMapHeading grows)
+    const cloudDrag = await page.evaluate(async () => {
+      const V = window.__viewer, cv = document.getElementById('cloudCv'), r = cv.getBoundingClientRect()
+      const h0 = V.viewMapHeading(), x0 = r.left + r.width * 0.4, y0 = r.top + r.height * 0.5
+      cv.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 21, button: 0, pointerType: 'mouse', clientX: x0, clientY: y0 }))
+      cv.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 21, button: 0, pointerType: 'mouse', clientX: x0 + 60, clientY: y0 }))
+      const h1 = V.viewMapHeading()
+      cv.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 21, button: 0, pointerType: 'mouse', clientX: x0 + 60, clientY: y0 }))
+      return { dh: V.wrap180(h1 - h0) }
+    })
+    assert.ok(cloudDrag.dh > 3, `Point cloud drag right turns same direction as 360 (dh=${cloudDrag.dh.toFixed(1)}°)`)
     await page.click('#cloudLock')
     assert.match(await page.locator('#cloudLock').innerText(), /Free/)
     await page.click('#cloudLock')
@@ -747,6 +758,17 @@ try {
     assert.ok(dsGeom.opts >= 1, 'inline date split lists peer run(s)')
     const dsX = await bounds('#dsClose')
     assert.ok(dsX && dsX.x > dsGeom.iw / 2 && dsX.y <= 20, 'Date split close × sits top-left of right pane')
+    // Verify inline Date split right-pane drag matches main 360 (drag right => viewMapHeading grows, not inverted)
+    const dsDrag = await page.evaluate(() => {
+      const V = window.__viewer, cv = document.getElementById('dsCv'), r = cv.getBoundingClientRect()
+      const h0 = V.viewMapHeading(), x0 = r.left + r.width * 0.4, y0 = r.top + r.height * 0.5
+      cv.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 22, button: 0, pointerType: 'mouse', clientX: x0, clientY: y0 }))
+      cv.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 22, button: 0, pointerType: 'mouse', clientX: x0 + 60, clientY: y0 }))
+      const h1 = V.viewMapHeading()
+      cv.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 22, button: 0, pointerType: 'mouse', clientX: x0 + 60, clientY: y0 }))
+      return { dh: V.wrap180(h1 - h0) }
+    })
+    assert.ok(dsDrag.dh > 3, `Date split right-pane drag right turns same direction as 360 (dh=${dsDrag.dh.toFixed(1)}°)`)
     await page.click('#dsReveal')
     await page.waitForFunction(() => document.body.classList.contains('date-reveal') && window.__dateSplit.mode === 'reveal')
     const revGeom = await page.evaluate(() => {
