@@ -134,7 +134,7 @@ if (TL && TL.menuButton) {
     C.setSplit(true);
   }, '360 view on the left, lidar point cloud on the right');
   spCloud.id = 'lySpCloud';
-  const spDate = TL.menuItem(sp.menu, 'Another date', '360|360', () => {
+  const spDate = TL.menuItem(sp.menu, 'Another date', 'Shift+D', () => {
     const D = window.__dateSplit; if (!D || !D.available) return;
     if (D.on) { D.close(); return; }
     if (C && C.on) C.show(false);

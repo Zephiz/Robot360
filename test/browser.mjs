@@ -736,10 +736,10 @@ try {
       const r = document.getElementById('dsCv').getBoundingClientRect()
       const st = document.getElementById('lyStrip').getBoundingClientRect()
       const tl = document.querySelector('.ds-tag-left').getBoundingClientRect()
-      return { pw: Math.round(p.width), rx: Math.round(r.left), rw: Math.round(r.width), iw: innerWidth, opts: document.getElementById('dsSel')?.options.length || 0, stripRight: st.right, tagRight: tl.right, stripLeft: st.left }
+      return { pw: Math.round(p.width), rx: Math.round(r.left), rw: Math.round(r.width), iw: innerWidth, opts: document.getElementById('dsSel')?.options.length || 0, stripRight: st.right, stripBottom: st.bottom, tagTop: tl.top, tagRight: tl.right }
     })
     assert.ok(Math.abs(dsGeom.pw - dsGeom.iw / 2) <= 2 && Math.abs(dsGeom.rx - dsGeom.iw / 2) <= 2 && Math.abs(dsGeom.rw - dsGeom.iw / 2) <= 2, 'inline 360 vs 360 splits 50/50')
-    assert.ok(dsGeom.stripRight <= dsGeom.iw / 2 && dsGeom.tagRight <= dsGeom.stripLeft + 1, 'Note/Measure/Zoom strip lives inside the active left 360 pane clear of date label')
+    assert.ok(dsGeom.stripRight <= dsGeom.iw / 2 && dsGeom.stripBottom <= dsGeom.tagTop + 1 && dsGeom.tagRight <= dsGeom.iw / 2, 'Note/Measure/Zoom strip sits above the left date label inside the 360 pane so both labels sit side by side across the divider')
     assert.ok(dsGeom.opts >= 1, 'inline date split lists peer run(s)')
     await page.click('#dsReveal')
     await page.waitForFunction(() => document.body.classList.contains('date-reveal') && window.__dateSplit.mode === 'reveal')

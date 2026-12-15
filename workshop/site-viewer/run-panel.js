@@ -804,6 +804,10 @@ V.hooks.keydown = ev => {
     ev.preventDefault(); const i = floorRuns.findIndex(r => r.id === R.id), n = floorRuns[i + (ev.key === 'PageUp' ? -1 : 1)];
     if (n) goRun(n); else say(ev.key === 'PageUp' ? 'This is the first run on this floor' : 'This is the latest run on this floor'); return true;
   }
+  if (ev.shiftKey && (ev.key === 'D' || ev.key === 'd') && !ev.ctrlKey && !ev.metaKey && !(window.__notes && window.__notes.drawing)) {
+    if (ds.on) ds.close(); else if (ds.available) ds.open();
+    return true;
+  }
   if ((ev.key === 'i' || ev.key === 'I') && !ev.ctrlKey) { togglePanel(); return true; }
   return prevKey ? prevKey(ev) : false;
 };
