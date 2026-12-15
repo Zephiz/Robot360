@@ -79,7 +79,7 @@ export function fingerprints(t) {
     timing: hash([t.frames, t.fps, t.duration, t.cut?.c0 ?? 0, t.cut?.c1 ?? t.frames, t.robotOffset, t.ctrlOffset, t.rearOffset]),
     pathAndHeading: hash(t.rows), camera: hash([t.camera, t.mountYaw, t.viewTurnShare]),
     landmarks: hash([t.keyframes, t.events]), map: hash([t.map, t.cloudInfo]),
-    media: hash([t.video, t.controller, t.rear, t.thumbs]),
+    media: hash([t.video, t.controller, t.rear, t.thumbs, t.cloud, t.edges]),
   };
 }
 

@@ -22,6 +22,8 @@ Use **Feedback → Team feedback** for private examples. Include the revision, s
 
 ## Existing evidence
 
+On 15 December, [processing tests](test/performance.test.mjs) checked the original tracking results, raw frame boundaries, verified transfers, matching preview bytes, failed export checks and differences in inspection files. The [benchmark](docs/processing-performance.md) uses generated video and gray frames. Field verification remains open for long visits, the licensed stitcher and the shared drive on both PCs.
+
 On 15 December, [browser checks](https://github.com/Zephiz/Robot360/actions/runs/49429365139) on Node 22 and 24 covered a delayed panorama, a single seek on timeline release, rapid reversals, shared links and a date mismatch returning to the start. The [4K experiment](docs/viewer-performance.md) checked 64 requested frames and map alignment on synthetic data. Software rendering still dropped frames. Both operator PCs need the same field checks before playback is signed off.
 
 On 14 December, browser tests with a disposable session checked that the collection log identified an absent X5 companion file in Wizard and terminal output, then recognized completion when the file appeared. They also checked release note formatting and password requirements without opening an outside link. Verify long searches on the field laptop during the next approved collection.

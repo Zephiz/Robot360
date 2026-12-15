@@ -145,8 +145,7 @@ async function run() {
       const start = performance.now()
       console.log((await ingest(home, input)).id)
       console.error('Import time (ms)', Math.round(performance.now() - start))
-    }
-    else if (['archive', 'restore'].includes(action) && input)
+    } else if (['archive', 'restore'].includes(action) && input)
       await archive(home, input, action === 'archive')
     else
       throw new Error(
