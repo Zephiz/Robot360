@@ -379,6 +379,58 @@ try {
     assert.equal((await fetch(url + '/api/notes')).status, 200)
   })
   await advanced('app.mjs', ['--site', 'training'], async (url, terminal) => {
+    // Keep video blocked until we see the selected visit's prepared thumbnail.
+    const opening = await browser.newPage()
+    opening.setDefaultTimeout(10000)
+    opening.on('pageerror', e => errors.push(e.message))
+    let releaseVideo
+    const gate = new Promise(resolve => { releaseVideo = resolve })
+    const mediaPattern = '**/media/pano_4k.mp4'
+    await opening.route(mediaPattern, async route => {
+      await gate
+      await route.continue()
+    })
+    try {
+      await opening.goto(url + '/run/First/', { waitUntil: 'domcontentloaded' })
+      await opening.locator('#msg.preview').waitFor()
+      assert.equal(await opening.evaluate(() => window.__viewer.frameReady()), false)
+      await opening.evaluate(() => document.querySelector('#addNote').click())
+      assert.equal(await opening.evaluate(() => !!window.__notes.drawing), false)
+    } finally {
+      releaseVideo()
+    }
+    await opening.waitForFunction(() => window.__viewer.frameReady())
+    assert.equal(await opening.isVisible('#msg'), false)
+    await opening.unroute(mediaPattern)
+    // The timeline previews during a drag and submits just one final seek.
+    const [start, end] = await opening.evaluate(() => [1, 6].map(t => window.__viewer.timelineXY(t)))
+    await opening.mouse.move(start.x, start.y)
+    await opening.mouse.down()
+    await opening.mouse.move(end.x, end.y, { steps: 5 })
+    assert.equal(await opening.evaluate(() => window.__viewer.seekId), 0)
+    await opening.mouse.up()
+    await opening.waitForFunction(() => window.__viewer.frameReady() && window.__viewer.drawnFrame === 60)
+    assert.equal(await opening.evaluate(() => window.__viewer.seekId), 1)
+    await opening.evaluate(() => {
+      const V = window.__viewer
+      V.seekFrame(13)
+      V.seekFrame(72)
+      V.seekFrame(5)
+    })
+    await opening.waitForFunction(() => window.__viewer.frameReady() && window.__viewer.drawnFrame === 5)
+    assert.equal(await opening.evaluate(() => Math.floor(window.__viewer.pv.currentTime * 10)), 5)
+    // Full navigation must start at the requested spot, even with no matching preview.
+    for (const [hash, target] of [['at=3,2.7,123.4,-8,82', 20], ['view=4,123.4,-8,82,b', 40]]) {
+      await opening.goto('about:blank')
+      await opening.goto(url + '/run/First/#' + hash)
+      await opening.waitForFunction(() => window.__viewer?.frameReady() && window.__runPanel?.run)
+      const state = await opening.evaluate(() => {
+        const V = window.__viewer
+        return [V.drawnFrame, Math.floor(V.pv.currentTime * V.FPS), Math.round(V.viewMapHeading() * 10)]
+      })
+      assert.deepEqual(state, [target, target, 1234])
+    }
+    await opening.close()
     await page.goto(url + '/run/First/')
     await checkHover()
     await page.click('#shareBtn')
@@ -525,23 +577,25 @@ try {
       location.hash = `#at=${x.toFixed(3)},${y.toFixed(3)},${az},-8.0,82`
       return { mid, x, y, az }
     })
-    await page.waitForFunction(() => window.__viewer.st.frame > 0)
-    const afterApprox = await page.evaluate((az) => {
+    await page.waitForFunction(() => window.__viewer.frameReady() && window.__viewer.drawnFrame > 0 &&
+      /nearest spot/i.test(document.getElementById('rpMsg')?.textContent || ''))
+    const afterApprox = await page.evaluate(({ az, x, y }) => {
       const V = window.__viewer, f = V.st.frame
-      const d = Math.hypot(V.fx(f) - V.fx(f), 0)
+      const d = Math.hypot(V.fx(f) - x, V.fy(f) - y)
       const err = Math.abs(V.wrap180(V.viewMapHeading(f) - az))
       return { f, err, pitch: V.st.pitch, fov: V.st.fov, msg: document.getElementById('rpMsg')?.textContent || '', d }
-    }, approxTest.az)
+    }, approxTest)
+    assert.ok(Math.abs(afterApprox.d - 1.2) < 0.01)
     assert.ok(afterApprox.f > 0, `expected approximate date-jump to seek near mid-run, got frame ${afterApprox.f}`)
     assert.ok(afterApprox.err < 1.5, `expected building heading match within 1.5 deg, got ${afterApprox.err.toFixed(2)} deg`)
     assert.equal(afterApprox.pitch, -8)
     assert.equal(afterApprox.fov, 82)
     assert.match(afterApprox.msg, /nearest spot/i)
     await page.evaluate(() => {
-      window.__viewer.seekFrame(0)
       location.hash = '#at=999.000,999.000,45.0,-5.0,90'
     })
-    await page.waitForFunction(() => /opened at the start/i.test(document.getElementById('rpMsg')?.textContent || ''))
+    await page.waitForFunction(() => window.__viewer.frameReady() && window.__viewer.drawnFrame === 0 && /opened at the start/i.test(document.getElementById('rpMsg')?.textContent || ''))
+    assert.equal(await page.evaluate(() => Math.floor(window.__viewer.pv.currentTime * window.__viewer.FPS)), 0)
     assert.equal(await page.evaluate(() => window.__viewer.st.frame), 0, 'full location mismatch keeps view at start of run')
     // Local HTTP caching: shared /_tpl/ viewer assets and per-run data/track.js emit strong ETags and honor 304 Not Modified
     const cacheCheck = await page.evaluate(async (runId) => {

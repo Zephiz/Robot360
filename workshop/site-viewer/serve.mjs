@@ -168,7 +168,8 @@ function evidence({src,T,vj,viewer,R}) {
   }));
   const alignment = alignmentOf({R,T});
   return {alignment, still: src.master ? (vj.width ? Math.round(vj.width/960)+'K export' : 'export') : src.video ? 'video' : null,
-    masterWidth:src.master ? vj.width || null : null, hasMaster:!!src.master, lengths, mapSource:T.cloudInfo?.map, mapped:T.cloudInfo?.mapped,
+    masterWidth:src.master ? vj.width || null : null, hasMaster:!!src.master,
+    previews: T.thumbs?.dir === 'data/thumbs' ? { fps: T.thumbs.fps || 1, n: T.thumbs.n } : null, lengths, mapSource:T.cloudInfo?.map, mapped:T.cloudInfo?.mapped,
     hasCloud: !!T.cloud && existsSync(join(viewer,'data/cloud.bin')), las:existsSync(join(viewer,'data/cloud_full.las')),
     cut: T.cut, front:!!T.controller && existsSync(join(viewer,T.controller)), rear:!!T.rear && existsSync(join(viewer,T.rear)) };
 }
