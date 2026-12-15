@@ -103,9 +103,12 @@ export function ffmpeg(args, { total = 0, label = '', stdout = null } = {}) {
 // controller.mp4 had two moov boxes after ffmpeg's +faststart rewrite inside the Google Drive folder), so every
 // encode is checked before it is used. The null muxer's "non monotonically increasing dts" lines come from some
 // cameras' timestamps, not from damage, so they don't count.
-export function decodeCheck(file) {
+export function decodeCheck(file, { previews = null } = {}) {
+  // Keep the full-rate null output. A second output can sample that same
+  // decode for previews without decoding the whole 4K movie a second time.
+  const extra = previews ? thumbnailOutput(previews) : [];
   return new Promise((resolve, reject) => {
-    const p = spawn(FFMPEG, ['-hide_banner', '-nostats', '-v', 'error', '-i', file, '-map', '0:v:0', '-f', 'null', '-'], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+    const p = spawn(FFMPEG, ['-hide_banner', '-nostats', '-v', 'error', '-i', file, '-map', '0:v:0', '-f', 'null', '-', ...extra], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
     let err = ''; p.stderr.on('data', d => { err += d; });
     p.on('error', reject);
     p.on('close', code => {
@@ -165,11 +168,19 @@ export function ffSync(args) {
   return r;
 }
 
-// Floor-plan hover previews: one small 360 frame per second of the video (outDir/00000.jpg = 0 s, 00001.jpg = 1 s ...).
-// Every file is read back (a JPEG that does not end in FFD9 or has no size is cut off) -> { fps, w, h, n, dir }.
-export async function writeThumbs(video, outDir, { duration = 0, w = 768, fps = 1, label = 'hover previews' } = {}) {
+function thumbnailOutput({ outDir, fps = 1, w = 768 }) {
   rmSync(outDir, { recursive: true, force: true }); mkdirSync(outDir, { recursive: true });
-  await ffmpeg(['-y', '-i', video, '-map', '0:v:0', '-vf', `fps=${fps}:round=near,scale=${w}:${w / 2}:flags=area`, '-q:v', '5', '-start_number', '0', join(outDir, '%05d.jpg')], { total: duration, label });
+  return ['-map', '0:v:0', '-vf', 'fps=' + fps + ':round=near,scale=' + w + ':' + w / 2 + ':flags=area',
+    '-q:v', '5', '-start_number', '0', join(outDir, '%05d.jpg')];
+}
+
+// Standalone regeneration still works for cached videos and --redo thumbs.
+export async function writeThumbs(video, outDir, { duration = 0, w = 768, fps = 1, label = 'hover previews' } = {}) {
+  await ffmpeg(['-y', '-i', video, ...thumbnailOutput({ outDir, w, fps })], { total: duration, label });
+  return verifyThumbs({ outDir, duration, w, fps });
+}
+
+export async function verifyThumbs({ outDir, duration = 0, w = 768, fps = 1 }) {
   const files = readdirSync(outDir).filter(n => /^\d{5}\.jpg$/.test(n)).sort();
   for (const [k, n] of files.entries()) {
     if (n !== `${String(k).padStart(5, '0')}.jpg`) throw new Error(`hover previews: ${n} out of order`);
@@ -177,5 +188,7 @@ export async function writeThumbs(video, outDir, { duration = 0, w = 768, fps = 
     if (b.length < 1000 || b[0] !== 0xff || b[1] !== 0xd8 || b[b.length - 2] !== 0xff || b[b.length - 1] !== 0xd9) throw new Error(`hover previews: ${n} is damaged`);
   }
   if (!files.length || (duration && files.length < Math.floor(duration * fps))) throw new Error(`hover previews: ${files.length} pictures for ${duration.toFixed(1)} s`);
+  const decoded = await decodeCheck(join(outDir, '%05d.jpg'));
+  if (!decoded.ok) throw new Error('Hover previews failed JPEG decoding: ' + decoded.first);
   return { fps, w, h: w / 2, n: files.length };
 }

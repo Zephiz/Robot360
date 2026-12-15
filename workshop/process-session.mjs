@@ -5,20 +5,20 @@
 //   Without a folder it lists the sessions in the data folder (see lib/paths.mjs) and asks which one.
 //   Slow steps are remembered in work\steps.json and skipped next time unless their inputs changed (or --redo).
 import {lock} from '../core/store.mjs'
-import { realpathSync, existsSync, readdirSync, statSync, mkdirSync, copyFileSync, writeFileSync, readFileSync, renameSync, rmSync, statfsSync } from 'node:fs';
+import { realpathSync, existsSync, readdirSync, statSync, mkdirSync, copyFileSync, writeFileSync, rmSync, statfsSync } from 'node:fs';
 import { join, dirname, basename, isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline/promises';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import os from 'node:os';
-import { FFMPEG, FFPROBE, IS_WIN, log, warn, setLog, readJson, writeJson, fileSig, Steps, probe, ffmpeg, decodeCheck, ffBuffer, ffSync, motionSignal, grayFrames, audioClip, saveImage, progress, wrap180, writeThumbs } from './lib/util.mjs';
+import { FFMPEG, FFPROBE, IS_WIN, log, warn, setLog, readJson, writeJson, fileSig, Steps, probe, ffmpeg, decodeCheck, ffBuffer, ffSync, motionSignal, grayFrames, audioClip, saveImage, progress, wrap180, writeThumbs, verifyThumbs } from './lib/util.mjs';
 import { findMapDir, readMap, pathOnMap, drawPath } from './lib/map.mjs';
 import { findPoseLogs, readPoseLogs, poseLogStats, keyframesFromLog, navEvents, videoWindow } from './lib/poselog.mjs';
 import { findBags, readBagPoses, sqliteSupport } from './lib/bag.mjs';
 import { readImu, activity, gyroBias, yawRate } from './lib/insv.mjs';
 import { fitRobot, xcorrMotion, audioLag } from './lib/sync.mjs';
-import { bodyShift, smoothShift } from './lib/bodyshift.mjs';
+import { motionFromFile, trackFile, smoothShift } from './lib/bodyshift.mjs';
 import { buildTrack, gyroLag, findEvents, tourData, steadyCameraDirection } from './lib/track.mjs';
 import { readPcd, floorCeil, voxel, packForViewer, calibrate, yawOffsets, smoothYaw } from './lib/calib.mjs';
 import { writeReport } from './lib/qa.mjs';
@@ -193,9 +193,10 @@ async function main() {
   const head = s => log(`\n[${++stepNo}/${STEPS}] ${s}`);
   // A video step: encode into the temp folder, decode-check every frame, then move into place. A cached video made
   // before this check existed is checked once, and made again if it is damaged. outs[0] is the video.
-  const videoStep = async (name, key, outs, encode) => {
+  const videoStep = async (name, key, outs, encode, verify = decodeCheck) => {
     const vid = outs[0];
-    if (done(name, key, outs)) {
+    const sizes = steps.info(name).sizes;
+    if (done(name, key, outs) && (!sizes || outs.every((o, i) => statSync(o).size === sizes[i]))) {
       if (steps.info(name).decoded) { log('  already done'); return; }
       const c = await decodeCheck(vid);
       if (c.ok) { steps.mark(name, key, { decoded: true }); log(`  already done (${basename(vid)} decodes cleanly)`); return; }
@@ -204,10 +205,12 @@ async function main() {
     mkdirSync(PART_DIR, { recursive: true }); clearOldParts();
     try { await encode(); } catch (e) { dropParts(...outs); const [h, ...r] = e.message.split('\n'); e.message = [h + ' (the unfinished file was deleted; nothing was saved)', ...r].join('\n'); throw e; }
     log(`  checking every frame of ${basename(vid)} decodes…`);
-    const c = await decodeCheck(part(vid));
+    let c;
+    try { c = await verify(part(vid)); }
+    catch (e) { dropParts(...outs); throw e; }
     if (!c.ok) { dropParts(...outs); throw new Error(`The new ${basename(vid)} does not decode cleanly (${c.errors} errors, first: ${c.first}); it was deleted, nothing was saved.`); }
     log(`  decode check: ${basename(vid)} decodes cleanly`);
-    commit(...outs); steps.mark(name, key, { decoded: true });
+    commit(...outs); steps.mark(name, key, { decoded: true, sizes: outs.map(f => statSync(f).size) });
   };
   // Step 4, the stitched export: the Insta360 MediaSDK stitches one into export\ when there is none (lib/stitch.mjs).
   // Also run on its own with --only stitch (the wizard's Stitch step). Returns who stitched it; sets inp.export.
@@ -403,15 +406,27 @@ async function main() {
   const pano = join(viewer, 'media', 'pano_4k.mp4'), motRaw = join(work, 'motion_192x96.gray'), bandRaw = join(work, 'band_960x120.gray');
   const tcKey = `${VERSION}|${fileSig(inp.export)}${cut ? `|cut-v3 ${cut.c0}-${cut.c1}` : ''}`;
   const checkCutCounts = (pFile, mFile, bFile) => {
-    const bN = Math.floor(statSync(bFile).size / (960 * 120));
+    const bN = statSync(bFile).size / (960 * 120);
     const mSize = statSync(mFile).size;
     const vN = probe(pFile).video?.frames;
-    if (cut && (bN !== cut.c1 - cut.c0 || vN !== bN || mSize !== bN * 192 * 96)) {
-      throw new Error(`The route cut produced inconsistent frame counts (expected ${cut.c1 - cut.c0}, got video=${vN}, band=${bN}, motion=${(mSize / (192 * 96)).toFixed(1)}). Check export timing and retry with --redo transcode.`);
+    if (!Number.isInteger(bN) || !bN || (cut && bN !== cut.c1 - cut.c0) || vN !== bN || mSize !== bN * 192 * 96) {
+      throw new Error('Inconsistent frame counts (expected ' + (cut ? cut.c1 - cut.c0 : 'matching streams') +
+        ', video=' + vN + ', band=' + bN + ', motion=' + mSize / (192 * 96) + '). Retry with --redo transcode.');
     }
     return bN;
   };
-  await videoStep('transcode', tcKey, [pano, motRaw, bandRaw], async () => {
+  const thumbsDir = join(viewer, 'data', 'thumbs'), thumbsMeta = join(thumbsDir, 'thumbs.json');
+  const thumbsKey = () => VERSION + '|' + fileSig(pano);
+  const tmpDir = part(thumbsDir);
+  let thumbs, encodedFrames;
+  function publishThumbs(meta) {
+    thumbs = { dir: 'data/thumbs', ...meta };
+    writeJson(join(tmpDir, 'thumbs.json'), thumbs);
+    replaceDir(tmpDir, thumbsDir, { onRetry: m => log('  ' + m) });
+    steps.mark('thumbs', thumbsKey());
+    log('  hover previews: ' + thumbs.n + ' pictures, all checked');
+  }
+  const encodePano = async () => {
     const range = pe.video.range === 'tv' ? 'tv' : 'full';
     // -fps_mode passthrough on rawvideo prevents FFmpeg 7/8 from resampling filtered 24 fps streams to default 25 fps CFR
     await ffmpeg(['-y', '-threads', String(os.cpus().length), ...(cut ? cutInputArgs(cut, fps) : []), '-i', inp.export, '-filter_complex',
@@ -420,16 +435,26 @@ async function main() {
       '-c:a', 'copy', '-movflags', '+faststart', '-color_range', 'tv', part(pano),
       '-map', '[m]', '-fps_mode', 'passthrough', '-f', 'rawvideo', part(motRaw),
       '-map', '[band]', '-fps_mode', 'passthrough', '-f', 'rawvideo', part(bandRaw)], { total: cut ? cut.to - cut.from : pe.duration, label: 'making the 4K copy' });
-    checkCutCounts(part(pano), part(motRaw), part(bandRaw));
-  });
+    encodedFrames = checkCutCounts(part(pano), part(motRaw), part(bandRaw));
+  };
+  // Only publish after the full decode and all JPEGs pass. On a retry with
+  // cached video, the normal preview step below still handles missing previews.
+  let prepared;
+  try {
+    await videoStep('transcode', tcKey, [pano, motRaw, bandRaw], encodePano, async file => {
+      const previews = { outDir: tmpDir, duration: encodedFrames / fps };
+      const result = await decodeCheck(file, { previews });
+      if (result.ok) prepared = await verifyThumbs(previews);
+      return result;
+    });
+    if (prepared) publishThumbs(prepared);
+  } finally { rmSync(tmpDir, { recursive: true, force: true }); }
   const N = checkCutCounts(pano, motRaw, bandRaw);
   log(`  ${N} frames (${(N / fps).toFixed(2)} s); 4K copy ${mb(statSync(pano).size)}`);
 
   // ---------------------------------------------------------------- 6. export timing (was the start trimmed?)
   head('Checking the export starts at the first recorded frame');
-  const motFrom = (raw, w, h) => { const b = readFileSync(raw), F = w * h, n = Math.floor(b.length / F), m = new Array(n).fill(0);
-    for (let i = 1; i < n; i++) { let s = 0; const o = i * F, p = o - F; for (let k = 0; k < F; k++) s += Math.abs(b[o + k] - b[p + k]); m[i] = s / F; } return m; };
-  const expMotion = motFrom(motRaw, 192, 96);
+  const expMotion = motionFromFile(motRaw, 192, 96);
   const cachedMotion = async (name, file, w, h) => {
     const out = join(work, `motion_${name}.json`), key = `${VERSION}|${fileSig(file)}|${fpsStr}`;
     if (done('motion_' + name, key, [out])) return readJson(out);
@@ -473,7 +498,7 @@ async function main() {
   let body;
   if (done('body', bodyKey, [bodyFile])) { body = readJson(bodyFile); log('  already done'); }
   else {
-    const t0 = Date.now(); body = bodyShift(readFileSync(bandRaw), 960, 120, refF, f => progress('tracking the robot body', f));
+    const t0 = Date.now(); body = trackFile(bandRaw, 960, 120, refF, f => progress('tracking the robot body', f));
     writeJson(bodyFile, body); steps.mark('body', bodyKey); log(`  took ${((Date.now() - t0) / 60000).toFixed(1)} min`);
   }
   log(`  match ${body.nccMean.toFixed(3)} on average; ${(body.lowShare * 100).toFixed(1)}% of frames poor; ${body.stablePixels} robot pixels used`);
@@ -734,16 +759,16 @@ async function main() {
   const cloudInfo = { grid: 0.03, points: statSync(cloudOut).size / 6, full: pcd.n, las: 'data/cloud_full.las', lasBytes: statSync(lasOut).size,
     map: mapName, mapped: mapTime(mapName), from: KIND === 'Mapping' ? 'this mapping run' : 'the mapping run' };
 
-  // floor-plan hover previews: one 768 x 384 frame per second of the 4K copy (made in the temp folder, then moved in)
-  const thumbsDir = join(viewer, 'data', 'thumbs'), thumbsMeta = join(thumbsDir, 'thumbs.json'), thumbsKey = `${VERSION}|${fileSig(pano)}`;
-  let thumbs;
-  if (done('thumbs', thumbsKey, [thumbsMeta])) { thumbs = readJson(thumbsMeta); log(`  hover previews already made (${thumbs.n})`); }
-  else {
-    const tmpDir = join(PART_DIR, `thumbs_${createHash('sha1').update(thumbsDir).digest('hex').slice(0, 10)}`);
-    thumbs = { dir: 'data/thumbs', ...await writeThumbs(pano, tmpDir, { duration: N / fps, label: 'floor-plan hover previews' }) };
-    writeJson(join(tmpDir, 'thumbs.json'), thumbs);
-    replaceDir(tmpDir, thumbsDir, { onRetry: m => log(`  ${m}`) });
-    steps.mark('thumbs', thumbsKey); log(`  hover previews: ${thumbs.n} pictures (1 per second), all read back OK`);
+  // A cached panorama can need a separate preview rebuild.
+  if (!thumbs) {
+    if (done('thumbs', thumbsKey(), [thumbsMeta])) {
+      thumbs = readJson(thumbsMeta);
+      log('  hover previews already made (' + thumbs.n + ')');
+    } else {
+      try {
+        publishThumbs(await writeThumbs(pano, tmpDir, { duration: N / fps, label: 'floor-plan hover previews' }));
+      } finally { rmSync(tmpDir, { recursive: true, force: true }); }
+    }
   }
 
   // ---------------------------------------------------------------- 11. viewer + QA
