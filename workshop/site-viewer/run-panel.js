@@ -459,10 +459,10 @@ const ds = (() => {
   const sel = mk('select'); sel.id = 'dsSel'; sel.setAttribute('aria-label', 'Compare with date');
   const bNext = mk('button', 'ds-step', '›'); bNext.type = 'button'; bNext.title = 'Later date';
   const bOpen = mk('button', 'ds-act', 'Open ↗'); bOpen.type = 'button'; bOpen.title = 'Open this date as the main view at this spot';
-  const bClose = mk('button', 'ds-act', '×'); bClose.type = 'button'; bClose.title = 'Close date split';
-  bar.append(bReveal, bPrev, sel, bNext, bOpen, bClose);
+  const bClose = mk('button', 'panel split-close hidden', '×'); bClose.type = 'button'; bClose.id = 'dsClose'; bClose.title = 'Close date split'; bClose.setAttribute('aria-label', 'Close split view');
+  bar.append(bReveal, bPrev, sel, bNext, bOpen);
   const anchor = $('ov'); if (anchor) anchor.after(cv); else document.body.append(cv);
-  document.body.append(vid, div, tagL, notice, bar);
+  document.body.append(vid, div, bClose, tagL, notice, bar);
 
   let on = false, mode = 'split', revealPos = 50, locked = true, daz = 0, dpitch = 0, dfov = 0;
   let rightRun = null, trk = null, rf = 0, rDist = 0, lastLeftF = -1, dirty = true;
@@ -719,7 +719,7 @@ void main(){
     document.body.classList.remove('date-reveal');
     lockBtn.classList.remove('hidden');
     handle.classList.add('hidden');
-    for (const e of [cv, div, tagL, bar]) e.classList.remove('hidden');
+    for (const e of [cv, div, bClose, tagL, bar]) e.classList.remove('hidden');
     const curIdx = alignedRuns.findIndex(r => r.id === R.id);
     const pick = (targetId && list.find(r => r.id === targetId)) || (rightRun && list.find(r => r.id === rightRun.id))
       || (curIdx > 0 && list.find(r => r.id === alignedRuns[curIdx - 1].id)) || list[list.length - 1];
@@ -731,7 +731,7 @@ void main(){
     if (!on) return;
     on = false; mode = 'split'; cancelStill(); vid.pause();
     document.body.classList.remove('date-split', 'date-reveal');
-    for (const e of [cv, div, tagL, notice, bar]) e.classList.add('hidden');
+    for (const e of [cv, div, bClose, tagL, notice, bar]) e.classList.add('hidden');
     V.draw(); V.drawMap(); if (V.hooks.resize) V.hooks.resize();
     if (window.__layout && window.__layout.syncSplit) window.__layout.syncSplit();
   }
