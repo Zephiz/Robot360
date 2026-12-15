@@ -422,6 +422,7 @@ function show(v) {
 function setSplit(v) {
   v = v === undefined ? !split : !!v;
   if (v === split && (v ? on : !on)) return;
+  if (v && window.__dateSplit && window.__dateSplit.on) window.__dateSplit.close();
   const wasOn = on;
   on = v; split = v;
   syncDom();

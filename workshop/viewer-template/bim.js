@@ -327,6 +327,7 @@ function showInfo(k) {
 // ---------------- open / close, layout ----------------
 function setOn(on) {
   view.on = on && !!M;
+  if (view.on && view.mode === 'split' && window.__dateSplit && window.__dateSplit.on) window.__dateSplit.close();
   btn.classList.toggle('on', view.on);
   document.body.classList.toggle('bim-on', view.on);
   document.body.classList.toggle('bim-split', view.on && view.mode === 'split');
@@ -334,10 +335,11 @@ function setOn(on) {
   for (const e of [cv, ov, bar, paneLbl]) e.classList.toggle('hidden', !view.on);
   divider.classList.toggle('hidden', !(view.on && view.mode === 'split'));
   opacWrap.classList.toggle('hidden', view.mode !== 'overlay');
-  if (!view.on) { stopMeasure(); info.classList.remove('hidden'); info.classList.add('hidden'); }
+  if (!view.on) { stopMeasure(); info.classList.add('hidden'); }
   else if (selected !== null) info.classList.remove('hidden');
   if (C && C.on) { cc.classList.toggle('hidden', !(view.on && view.inCloud)); C.redraw(); }
   label(); st.dirty = true; V.draw(); V.drawMap(); if (hooks.resize) hooks.resize();
+  if (window.__layout && window.__layout.syncSplit) window.__layout.syncSplit();
 }
 function setMode(m) { view.mode = m; segSplit.classList.toggle('on', m === 'split'); segOver.classList.toggle('on', m === 'overlay'); setOn(true); }
 function setLock(on) { view.locked = on; if (on) { view.daz = 0; view.dpitch = 0; } lockBtn.classList.toggle('on', on); lockBtn.textContent = on ? '🔒' : '🔓'; lockBtn.title = on ? 'Locked: the model turns with the 360 view (click to turn them separately)' : 'Unlocked: drag the model on its own (click to lock it to the 360 view again)'; V.draw(); }
@@ -635,15 +637,17 @@ window.__bim = { get model() { return M; }, get align() { return A; }, get view(
   A = a || guessAlign();
   uploadModel(); rebuildVisible(); await loadMeas();
   btn.classList.remove('hidden'); helpRows(); label();
-  // the left icon rail (layout.js), when there is one: the BIM button goes there, after the 360 | Cloud switch
+  // If the unified Split menu is on the rail, BIM lives inside it (no extra rail clutter); else keep standalone rail button
   const rail = $('lyRail');
-  if (rail) {
+  if (rail && !$('lySplit')) {
     btn.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg><span class="ly-lab">BIM</span>';
     btn.classList.add('ly-btn'); const g = mk('div', 'ly-grp'); g.append(btn);
-    // right under the 360 | Cloud switch: another way of looking at the run (UI_SYSTEM.md: the rail says how you look)
     const sw = $('lyModeSw'), first = sw ? sw.closest('.ly-grp') : rail.querySelector('.ly-grp:not(.ly-phoneonly)'); if (first) first.after(g); else rail.append(g);
+  } else if (rail) {
+    btn.classList.add('hidden');
   }
   const q = new URLSearchParams(location.hash.slice(1)); if (q.get('bim')) setMode(q.get('bim') === 'overlay' ? 'overlay' : 'split');
   window.__bim.ready = true;
+  if (window.__layout && window.__layout.syncSplit) window.__layout.syncSplit();
 })().catch(e => console.warn('BIM model not loaded', e));
 })();

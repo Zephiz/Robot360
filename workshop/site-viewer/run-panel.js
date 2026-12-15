@@ -442,6 +442,360 @@ async function act(it, what, extra) {
   } catch (e) { say('Could not save: ' + e.message); }
 }
 
+// ---------------- inline 360 vs 360 date split (Split menu -> Another date) ----------------
+const ds = (() => {
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const cv = mk('canvas', 'hidden'); cv.id = 'dsCv';
+  const vid = mk('video'); vid.id = 'dsVid'; vid.playsInline = true; vid.muted = true; vid.preload = 'auto';
+  const div = mk('div', 'ds-div hidden');
+  const lockBtn = mk('button', 'cloud-lock on', '🔒 Linked'); lockBtn.type = 'button'; lockBtn.id = 'dsLock';
+  const handle = mk('button', 'ds-handle hidden', '◀ ▶'); handle.type = 'button'; handle.id = 'dsHandle'; handle.title = 'Drag to wipe between the two dates';
+  div.append(lockBtn, handle);
+  const tagL = mk('div', 'cloud-tag cloud-tag-360 ds-tag-left hidden');
+  const notice = mk('div', 'ds-notice hidden');
+  const bar = mk('div', 'panel ds-bar hidden'); bar.id = 'dsBar';
+  const bReveal = mk('button', 'ds-act', 'Reveal'); bReveal.type = 'button'; bReveal.id = 'dsReveal'; bReveal.title = 'Wipe curtain between both dates at the same view';
+  const bPrev = mk('button', 'ds-step', '‹'); bPrev.type = 'button'; bPrev.title = 'Earlier date';
+  const sel = mk('select'); sel.id = 'dsSel'; sel.setAttribute('aria-label', 'Compare with date');
+  const bNext = mk('button', 'ds-step', '›'); bNext.type = 'button'; bNext.title = 'Later date';
+  const bOpen = mk('button', 'ds-act', 'Open ↗'); bOpen.type = 'button'; bOpen.title = 'Open this date as the main view at this spot';
+  const bClose = mk('button', 'ds-act', '×'); bClose.type = 'button'; bClose.title = 'Close date split';
+  bar.append(bReveal, bPrev, sel, bNext, bOpen, bClose);
+  const anchor = $('ov'); if (anchor) anchor.after(cv); else document.body.append(cv);
+  document.body.append(vid, div, tagL, notice, bar);
+
+  let on = false, mode = 'split', revealPos = 50, locked = true, daz = 0, dpitch = 0, dfov = 0;
+  let rightRun = null, trk = null, rf = 0, rDist = 0, lastLeftF = -1, dirty = true;
+  let gl = null, uRes = null, uYaw = null, uPitch = null, uTan = null, uReady = null, uGain = null, uGamma = null;
+  let vidTex = null, vidReady = false, stillTex = null, stillFrame = -1, stillTimer = 0, stillAbort = null, maxTex = 4096;
+  let lastVfc = 0, useRaf = false;
+  const trackCache = new Map();
+
+  const peers = () => {
+    const same = sameRouteRuns.filter(r => r.id !== R?.id);
+    return same.length ? same : alignedRuns.filter(r => r.id !== R?.id);
+  };
+  function initGl() {
+    if (gl) return true;
+    gl = cv.getContext('webgl2', { antialias: false, preserveDrawingBuffer: false });
+    if (!gl) return false;
+    const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
+    const prog = gl.createProgram();
+    gl.attachShader(prog, sh(gl.VERTEX_SHADER, `#version 300 es
+in vec2 p; void main(){ gl_Position = vec4(p, 0., 1.); }`));
+    gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, `#version 300 es
+precision highp float;
+uniform sampler2D u_tex; uniform vec2 u_res; uniform float u_yaw, u_pitch, u_tanx, u_ready, u_gain, u_gamma;
+out vec4 o;
+void main(){
+  vec2 p = (gl_FragCoord.xy / u_res) * 2.0 - 1.0;
+  vec3 d = normalize(vec3(p.x * u_tanx, p.y * u_tanx * u_res.y / u_res.x, 1.0));
+  float cp = cos(u_pitch), sp = sin(u_pitch);
+  d = vec3(d.x, d.y * cp + d.z * sp, -d.y * sp + d.z * cp);
+  float cy = cos(u_yaw), sy = sin(u_yaw);
+  d = vec3(d.x * cy + d.z * sy, d.y, -d.x * sy + d.z * cy);
+  float lon = atan(d.x, d.z), lat = asin(clamp(d.y, -1.0, 1.0));
+  vec2 uv = vec2(lon / 6.28318531 + 0.5, 0.5 - lat / 3.14159265);
+  o = u_ready > 0.5 ? texture(u_tex, uv) : vec4(0.05, 0.06, 0.08, 1.0);
+  o.rgb = clamp(pow(o.rgb, vec3(u_gamma)) * u_gain, 0.0, 1.0);
+}`));
+    gl.linkProgram(prog); gl.useProgram(prog);
+    const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(prog, 'p'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    const U = n => gl.getUniformLocation(prog, n);
+    uRes = U('u_res'); uYaw = U('u_yaw'); uPitch = U('u_pitch'); uTan = U('u_tanx'); uReady = U('u_ready'); uGain = U('u_gain'); uGamma = U('u_gamma');
+    gl.uniform1i(U('u_tex'), 0);
+    maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) || 4096;
+    return true;
+  }
+  function makeTex(w, h) {
+    const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    return t;
+  }
+  function uploadVid() {
+    if (!gl || vid.readyState < 2 || !vid.videoWidth) return;
+    if (!vidTex) vidTex = makeTex(vid.videoWidth, vid.videoHeight);
+    gl.bindTexture(gl.TEXTURE_2D, vidTex);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, vid);
+    vidReady = true; dirty = true;
+  }
+  function cancelStill() { clearTimeout(stillTimer); if (stillAbort) { stillAbort.abort(); stillAbort = null; } }
+  function schedStill() {
+    cancelStill();
+    if (!on || !rightRun || !rightRun.hasMaster || !trk || !V.pv.paused) return;
+    const targetF = rf, runId = rightRun.id;
+    stillTimer = setTimeout(async () => {
+      if (!on || !rightRun || rightRun.id !== runId || rf !== targetF || !V.pv.paused || vid.seeking) return;
+      if (stillFrame === targetF && stillTex) { dirty = true; return; }
+      stillAbort = new AbortController();
+      try {
+        const w = Math.min(maxTex, rightRun.masterWidth || 4096, 4096);
+        const r = await fetch(`/run/${encodeURIComponent(runId)}/still?f=${targetF}&w=${w}`, { signal: stillAbort.signal });
+        if (!r.ok) return;
+        const bmp = await createImageBitmap(await r.blob(), { imageOrientation: 'none', premultiplyAlpha: 'none' });
+        if (!on || !rightRun || rightRun.id !== runId || rf !== targetF || !V.pv.paused) { bmp.close(); return; }
+        if (!stillTex || stillTex._w !== bmp.width || stillTex._h !== bmp.height) {
+          if (stillTex) gl.deleteTexture(stillTex);
+          stillTex = makeTex(bmp.width, bmp.height); stillTex._w = bmp.width; stillTex._h = bmp.height;
+        }
+        gl.bindTexture(gl.TEXTURE_2D, stillTex);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, bmp);
+        bmp.close();
+        stillFrame = targetF; dirty = true;
+      } catch { }
+    }, 350);
+  }
+  if ('requestVideoFrameCallback' in HTMLVideoElement.prototype) {
+    const cb = () => { lastVfc = performance.now(); if (on) uploadVid(); vid.requestVideoFrameCallback(cb); };
+    vid.requestVideoFrameCallback(cb);
+  } else useRaf = true;
+  vid.addEventListener('loadeddata', () => { if (on) { uploadVid(); schedStill(); } });
+  vid.addEventListener('seeked', () => { if (on) { uploadVid(); schedStill(); } });
+
+  function matchFrame(t, x, y, prev) {
+    const rows = t.rows, n = t.frames;
+    let d0 = Infinity, best = 0;
+    for (let i = 0; i < n; i++) {
+      const d = Math.hypot(rows[4 * i] / 100 - x, rows[4 * i + 1] / 100 - y);
+      if (d < d0) { d0 = d; best = i; }
+    }
+    if (prev >= 0 && d0 <= APPROX_SPOT) {
+      let bd = Infinity, bf = best;
+      const lim = d0 + 0.25;
+      for (let i = 0; i < n; i++) {
+        const d = Math.hypot(rows[4 * i] / 100 - x, rows[4 * i + 1] / 100 - y);
+        if (d > lim) continue;
+        const dt = Math.abs(i - prev);
+        if (dt < bd) { bd = dt; bf = i; }
+      }
+      best = bf;
+      d0 = Math.hypot(rows[4 * best] / 100 - x, rows[4 * best + 1] / 100 - y);
+    }
+    return { frame: best, dist: d0 };
+  }
+  function syncFrame(force = false) {
+    if (!on || !trk) return;
+    const lf = V.st.frame;
+    if (!force && lf === lastLeftF) return;
+    lastLeftF = lf;
+    const m = matchFrame(trk, V.fx(lf), V.fy(lf), force ? -1 : rf);
+    const prevRf = rf;
+    rf = m.frame; rDist = m.dist;
+    const targetT = (rf + 0.5) / trk.fps;
+    if (rDist > APPROX_SPOT) {
+      notice.textContent = `${rightRun.label}: not at this spot (closest ${rDist.toFixed(1)} m)`;
+      notice.classList.remove('hidden');
+    } else if (rDist > SAME_SPOT) {
+      notice.textContent = `Nearest spot · ${rDist.toFixed(1)} m away`;
+      notice.classList.remove('hidden');
+    } else {
+      notice.classList.add('hidden');
+    }
+    if (!V.pv.paused && rDist <= APPROX_SPOT) {
+      cancelStill();
+      if (vid.playbackRate !== V.pv.playbackRate) vid.playbackRate = V.pv.playbackRate;
+      const forward = rf >= prevRf && (rf - prevRf) <= trk.fps * 2;
+      if (vid.readyState >= 1) {
+        if (!forward || Math.abs(vid.currentTime - targetT) > 0.35) vid.currentTime = targetT;
+        if (vid.paused) vid.play().catch(() => { });
+      }
+    } else {
+      if (!vid.paused) vid.pause();
+      if (vid.readyState >= 1 && (force || Math.abs(vid.currentTime - targetT) > 0.04)) {
+        stillFrame = -1;
+        vid.currentTime = targetT;
+      }
+      schedStill();
+    }
+    dirty = true;
+  }
+  function draw() {
+    if (!on || !gl) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const w = Math.round(cv.clientWidth * dpr), h = Math.round(cv.clientHeight * dpr);
+    if (!w || !h) return;
+    if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+    gl.viewport(0, 0, w, h);
+    const useStill = stillTex && stillFrame === rf && V.pv.paused && !vid.seeking;
+    const tex = useStill ? stillTex : vidTex;
+    if (tex) gl.bindTexture(gl.TEXTURE_2D, tex);
+    let yaw = 0;
+    if (trk && trk.rows && rf >= 0 && rf < trk.frames) {
+      const f = !V.pv.paused && vid.readyState >= 2 ? clamp(Math.round(vid.currentTime * trk.fps), 0, trk.frames - 1) : rf;
+      const K = trk.rows[4 * f + 2] / 10 + trk.rows[4 * f + 3] / 10 + (trk.dyaw || 0);
+      const az = locked ? V.viewMapHeading() : V.wrap180(V.viewMapHeading() + daz);
+      yaw = V.wrap180(K - az) * V.D2R;
+    }
+    const pitch = (locked ? V.st.pitch : clamp(V.st.pitch + dpitch, -85, 85)) * V.D2R;
+    const fov = locked ? V.st.fov : clamp(V.st.fov + dfov, 30, 120);
+    gl.uniform2f(uRes, w, h);
+    gl.uniform1f(uYaw, yaw);
+    gl.uniform1f(uPitch, pitch);
+    gl.uniform1f(uTan, Math.tan(fov * V.D2R / 2));
+    gl.uniform1f(uReady, (useStill || vidReady) ? 1 : 0);
+    gl.uniform1f(uGain, V.look ? V.look.gain : 1);
+    gl.uniform1f(uGamma, V.look ? V.look.gamma : 1);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+  function loop() {
+    if (on) {
+      if (!vid.paused && (useRaf || performance.now() - lastVfc > 250)) uploadVid();
+      if (dirty) { dirty = false; draw(); }
+    }
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+
+  function setRevealPos(pct) {
+    revealPos = clamp(pct, 5, 95);
+    document.documentElement.style.setProperty('--dsReveal', revealPos.toFixed(2) + '%');
+  }
+  function setMode(m) {
+    mode = m === 'reveal' ? 'reveal' : 'split';
+    if (mode === 'reveal') { locked = true; daz = dpitch = dfov = 0; setRevealPos(revealPos); }
+    document.body.classList.toggle('date-split', on && mode === 'split');
+    document.body.classList.toggle('date-reveal', on && mode === 'reveal');
+    lockBtn.classList.toggle('hidden', mode === 'reveal');
+    handle.classList.toggle('hidden', mode !== 'reveal');
+    bReveal.classList.toggle('on', mode === 'reveal');
+    bReveal.title = mode === 'reveal' ? 'Back to side-by-side Split view' : 'Wipe curtain between both dates at the same view';
+    paintBar();
+    dirty = true;
+    V.draw(); if (V.hooks.resize) V.hooks.resize();
+  }
+  function paintBar() {
+    const list = peers();
+    sel.innerHTML = '';
+    for (const r of list) { const o = mk('option', '', r.label + (r.route && r.route !== R.route ? ` · ${r.route}` : '')); o.value = r.id; sel.append(o); }
+    if (rightRun) sel.value = rightRun.id;
+    const idx = list.findIndex(r => r.id === rightRun?.id);
+    bPrev.disabled = idx <= 0;
+    bNext.disabled = idx < 0 || idx >= list.length - 1;
+    bReveal.classList.toggle('on', mode === 'reveal');
+    lockBtn.classList.toggle('on', locked);
+    lockBtn.textContent = locked ? '🔒 Linked' : '🔓 Free';
+    lockBtn.title = locked ? 'Locked: both dates turn and zoom together (click to look independently)' : 'Unlocked: look independently on the right date (click to re-link)';
+    if (R) {
+      const info = parseRunDate(R);
+      tagL.textContent = info.time ? `${info.shortDate} · ${info.time}` : R.label;
+    }
+  }
+  async function loadRight(r) {
+    if (!r) return;
+    rightRun = r; paintBar();
+    cancelStill(); stillFrame = -1; vidReady = false;
+    if (vidTex && gl) { gl.deleteTexture(vidTex); vidTex = null; }
+    notice.textContent = `Loading ${r.label}…`; notice.classList.remove('hidden');
+    let t = trackCache.get(r.id);
+    if (!t) {
+      t = await fetch(`/api/track?run=${encodeURIComponent(r.id)}`).then(x => x.json());
+      trackCache.set(r.id, t);
+    }
+    if (!on || rightRun?.id !== r.id) return;
+    trk = t;
+    const lf = V.st.frame;
+    const m = matchFrame(trk, V.fx(lf), V.fy(lf), -1);
+    rf = m.frame; rDist = m.dist; lastLeftF = lf;
+    const startT = (rf + 0.5) / trk.fps;
+    vid.pause();
+    vid.src = '/' + trk.video + (startT > 0.1 ? `#t=${startT.toFixed(3)}` : '');
+    syncFrame(true);
+  }
+  async function open(targetId) {
+    const list = peers();
+    if (!list.length) { say('Needs at least 2 aligned runs on this floor to compare dates.'); return; }
+    if (!initGl()) { say('WebGL2 unavailable for split view.'); return; }
+    if (window.__cloud && window.__cloud.on) window.__cloud.show(false);
+    if (window.__bim && window.__bim.view && window.__bim.view.on) window.__bim.setOn(false);
+    on = true; mode = 'split'; revealPos = 50; locked = true; daz = dpitch = dfov = 0; lastLeftF = -1;
+    setRevealPos(50);
+    document.body.classList.add('date-split');
+    document.body.classList.remove('date-reveal');
+    lockBtn.classList.remove('hidden');
+    handle.classList.add('hidden');
+    for (const e of [cv, div, tagL, bar]) e.classList.remove('hidden');
+    const curIdx = alignedRuns.findIndex(r => r.id === R.id);
+    const pick = (targetId && list.find(r => r.id === targetId)) || (rightRun && list.find(r => r.id === rightRun.id))
+      || (curIdx > 0 && list.find(r => r.id === alignedRuns[curIdx - 1].id)) || list[list.length - 1];
+    V.draw(); V.drawMap(); if (V.hooks.resize) V.hooks.resize();
+    if (window.__layout && window.__layout.syncSplit) window.__layout.syncSplit();
+    await loadRight(pick);
+  }
+  function close() {
+    if (!on) return;
+    on = false; mode = 'split'; cancelStill(); vid.pause();
+    document.body.classList.remove('date-split', 'date-reveal');
+    for (const e of [cv, div, tagL, notice, bar]) e.classList.add('hidden');
+    V.draw(); V.drawMap(); if (V.hooks.resize) V.hooks.resize();
+    if (window.__layout && window.__layout.syncSplit) window.__layout.syncSplit();
+  }
+
+  // Right-pane pointer & wheel interaction
+  let drag = null;
+  cv.addEventListener('pointerdown', ev => { drag = { x: ev.clientX, y: ev.clientY, moved: 0, btn: ev.button }; cv.setPointerCapture(ev.pointerId); });
+  cv.addEventListener('pointermove', ev => {
+    if (!drag) return;
+    const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y; drag.x = ev.clientX; drag.y = ev.clientY; drag.moved += Math.abs(dx) + Math.abs(dy);
+    if (drag.moved < 4) return;
+    const k = (locked ? V.st.fov : clamp(V.st.fov + dfov, 30, 120)) / (cv.clientWidth || 1);
+    if (locked) {
+      V.lookAz(V.viewMapHeading() - dx * k);
+      V.st.pitch = clamp(V.st.pitch + dy * k, -85, 85);
+      V.updateHud();
+    } else {
+      daz = V.wrap180(daz - dx * k);
+      dpitch = clamp(dpitch + dy * k, -85, 85);
+    }
+    dirty = true;
+  });
+  const endDrag = ev => { const d = drag; drag = null; if (ev.type === 'pointerup' && d && d.moved < 5 && d.btn === 0) V.togglePlay(); };
+  cv.addEventListener('pointerup', endDrag); cv.addEventListener('pointercancel', endDrag);
+  cv.addEventListener('wheel', ev => {
+    ev.preventDefault();
+    if (locked) V.zoom(ev.deltaY > 0 ? 1.08 : 1 / 1.08);
+    else { dfov = clamp(dfov + (ev.deltaY > 0 ? 6 : -6), 30 - V.st.fov, 120 - V.st.fov); dirty = true; }
+  }, { passive: false });
+
+  let wipeDrag = false;
+  handle.addEventListener('pointerdown', ev => { ev.stopPropagation(); wipeDrag = true; handle.setPointerCapture(ev.pointerId); });
+  handle.addEventListener('pointermove', ev => { if (!wipeDrag) return; setRevealPos(ev.clientX / (innerWidth || 1) * 100); });
+  const endWipe = () => { wipeDrag = false; };
+  handle.addEventListener('pointerup', endWipe); handle.addEventListener('pointercancel', endWipe);
+
+  bReveal.onclick = () => { setMode(mode === 'reveal' ? 'split' : 'reveal'); bReveal.blur(); };
+  lockBtn.onclick = () => { locked = !locked; if (locked) { daz = dpitch = dfov = 0; } paintBar(); dirty = true; lockBtn.blur(); };
+  sel.onchange = () => { const r = peers().find(q => q.id === sel.value); if (r) loadRight(r); sel.blur(); };
+  bPrev.onclick = () => { const list = peers(), i = list.findIndex(r => r.id === rightRun?.id); if (i > 0) loadRight(list[i - 1]); bPrev.blur(); };
+  bNext.onclick = () => { const list = peers(), i = list.findIndex(r => r.id === rightRun?.id); if (i >= 0 && i < list.length - 1) loadRight(list[i + 1]); bNext.blur(); };
+  bOpen.onclick = () => { if (rightRun) goRun(rightRun); };
+  bClose.onclick = close;
+
+  const prevAfterDraw = V.hooks.afterDraw;
+  V.hooks.afterDraw = () => { if (prevAfterDraw) prevAfterDraw(); if (on) { syncFrame(false); dirty = true; } };
+  V.pv.addEventListener('play', () => { if (on) syncFrame(true); });
+  V.pv.addEventListener('pause', () => { if (on) syncFrame(true); });
+  V.pv.addEventListener('ratechange', () => { if (on && !vid.paused) vid.playbackRate = V.pv.playbackRate; });
+  window.addEventListener('resize', () => { if (on) dirty = true; });
+
+  return {
+    open, close, setMode, setRevealPos,
+    get on() { return on; },
+    get mode() { return mode; },
+    get reveal() { return revealPos; },
+    get available() { return peers().length > 0; },
+    get run() { return rightRun; },
+    get locked() { return locked; },
+    get frame() { return rf; },
+  };
+})();
+window.__dateSplit = ds;
+
 // ---------------- keys, start ----------------
 const prevKey = V.hooks.keydown;
 V.hooks.keydown = ev => {
@@ -480,6 +834,7 @@ async function start() {
     document.body.append(panel);
   }
   renderControls();
+  if (window.__layout && window.__layout.syncSplit) window.__layout.syncSplit();
   V.drawMap();
   const onArrive = () => arrive();
   onArrive();

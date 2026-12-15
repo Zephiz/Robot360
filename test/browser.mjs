@@ -702,9 +702,11 @@ try {
     assert.equal(await page.locator('#lyRail #updateBtn').count(), 0, 'Update button is off the left navigation rail')
     assert.equal(await page.locator('#barTop #updateBtn').count(), 1, 'Update button lives in the bottom player bar')
     assert.ok(updBox.x > helpBoxBtn.x && Math.abs(updBox.y - helpBoxBtn.y) < 4, 'Update button sits right next to ?')
-    // Option B Split view: 360 on the left, Point cloud on the right, synced with center lock & cloud mini-controls
+    // Unified Split menu: Point cloud, Another date (inline 360 vs 360 + Reveal curtain), and BIM model
     await visible('#lySplit')
     await page.click('#lySplit')
+    await visible('#lySpCloud')
+    await page.click('#lySpCloud')
     await page.waitForFunction(() => document.body.classList.contains('cloud-split') && window.__cloud.split)
     const splitGeom = await page.evaluate(() => {
       const p = document.getElementById('pano').getBoundingClientRect()
@@ -724,8 +726,32 @@ try {
     assert.match(await page.locator('#cloudLock').innerText(), /Free/)
     await page.click('#cloudLock')
     assert.match(await page.locator('#cloudLock').innerText(), /Linked/)
+    // Switch via Split menu to inline 360 vs 360 (Another date) and test Reveal curtain mode
     await page.click('#lySplit')
-    await page.waitForFunction(() => !document.body.classList.contains('cloud-split') && !window.__cloud.on)
+    await visible('#lySpDate')
+    await page.click('#lySpDate')
+    await page.waitForFunction(() => document.body.classList.contains('date-split') && window.__dateSplit?.on && !window.__cloud.on)
+    const dsGeom = await page.evaluate(() => {
+      const p = document.getElementById('pano').getBoundingClientRect()
+      const r = document.getElementById('dsCv').getBoundingClientRect()
+      return { pw: Math.round(p.width), rx: Math.round(r.left), rw: Math.round(r.width), iw: innerWidth, opts: document.getElementById('dsSel')?.options.length || 0 }
+    })
+    assert.ok(Math.abs(dsGeom.pw - dsGeom.iw / 2) <= 2 && Math.abs(dsGeom.rx - dsGeom.iw / 2) <= 2 && Math.abs(dsGeom.rw - dsGeom.iw / 2) <= 2, 'inline 360 vs 360 splits 50/50')
+    assert.ok(dsGeom.opts >= 1, 'inline date split lists peer run(s)')
+    await page.click('#dsReveal')
+    await page.waitForFunction(() => document.body.classList.contains('date-reveal') && window.__dateSplit.mode === 'reveal')
+    const revGeom = await page.evaluate(() => {
+      window.__dateSplit.setRevealPos(68)
+      const r = document.getElementById('dsCv').getBoundingClientRect()
+      return { rw: Math.round(r.width), iw: innerWidth, reveal: window.__dateSplit.reveal, handleVis: !document.getElementById('dsHandle').classList.contains('hidden') }
+    })
+    assert.ok(Math.abs(revGeom.rw - revGeom.iw) <= 2, 'Reveal mode expands right 360 canvas full-width under clip-path curtain')
+    assert.equal(revGeom.handleVis, true, 'Reveal drag handle is visible')
+    assert.equal(revGeom.reveal, 68, 'Reveal curtain updates cleanly')
+    await page.click('#lySplit')
+    await visible('#lySpClose')
+    await page.click('#lySpClose')
+    await page.waitForFunction(() => !document.body.classList.contains('date-split') && !document.body.classList.contains('date-reveal') && !window.__dateSplit.on)
     assert.equal(await page.evaluate(() => window.__viewer.st.steady), true, 'Steady view is on by default')
     assert.equal(await page.evaluate(() => window.__viewer.look.cap), 0, 'Robot cover is off')
     // #42 & #47: Floor path hover snap + off-path target arrow + single-click jump + fade canvas stays behind UI panels

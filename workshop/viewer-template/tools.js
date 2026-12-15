@@ -63,7 +63,7 @@ function placeMenu(menu) {
   if (over > 0) menu.style.marginTop = `${-Math.min(over, r.top - 8)}px`;
 }
 const menus = [];
-function closeMenus() { for (const m of menus) { m.menu.classList.add('hidden'); m.b.classList.remove('on'); placeMenu(m.menu); } }
+function closeMenus() { for (const m of menus) { m.menu.classList.add('hidden'); m.b.classList.remove('on'); placeMenu(m.menu); if (m.onclose) m.onclose(); } }
 document.addEventListener('pointerdown', ev => { if (!menus.some(m => m.wrap.contains(ev.target))) closeMenus(); });
 const item = (menu, text, key, fn, title) => {
   const b = mk('button', 'tl-item'); b.type = 'button'; b.append(mk('span', '', text)); if (key) b.append(mk('kbd', '', key)); if (title) b.title = title;

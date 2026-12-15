@@ -77,7 +77,7 @@ gView.append(modeBtn, aheadBtn);
 // so Split works cleanly now for 360 + Cloud and stays ready for BIM in the future.
 const cloudBtns = {};
 const TL = window.__tools;
-let splitBtn = null;
+let syncSplit = () => { };
 if (C && TL && TL.menuButton) {
   const menuBtn = (key, icon, label, tip) => {   // a rail button with its menu beside it (tools.js menus: one open at a time)
     const m = TL.menuButton('lyC_' + key, '', tip); dress(m.b, icon, label); TL.addMenu(m); m.wrap.classList.add('ly-cloudonly'); gView.append(m.wrap); return m;
@@ -91,12 +91,6 @@ if (C && TL && TL.menuButton) {
   const setCut = label => { for (let k = 0; k < 6 && C.cutLabel !== label; k++) C.nextCut(); };
   const cutItems = Object.values(C.cuts || {}).map(label => { const b = TL.menuItem(sm.menu, label, '', () => { setCut(label); paintCloud(); }); b.dataset.cut = label; return b; });
   cloudBtns.view = vm.b; cloudBtns.cut = sm.b;
-  if (C.setSplit) {
-    splitBtn = dress(mk('button'), 'split', 'Split', 'Side-by-side 360 view and point cloud (Shift+P)');
-    splitBtn.type = 'button'; splitBtn.id = 'lySplit';
-    splitBtn.onclick = () => { C.setSplit(!C.split); splitBtn.blur(); };
-    gView.append(splitBtn);
-  }
   if (C.las && $('shareBtn')) {   // the full cloud as LAS: with the other ways of taking things out, in Share
     const menu = $('shareBtn').parentElement.querySelector('.tl-menu');
     const a = mk('a', 'tl-item ly-cloudonly'); a.id = 'lyC_las'; a.download = ''; a.append(mk('span', '', 'Download the point cloud (LAS)'), mk('kbd', '', 'LAS'));
@@ -115,12 +109,76 @@ if (C && TL && TL.menuButton) {
     vm.b.title = `${now ? lab + ' view' : 'Orbiting'}: click for robot, free or top view (V, F, T)`;
     const L = sm.b.querySelector('.ly-lab'); L.textContent = C.cutLabel; sm.b.classList.toggle('wrap', C.cutLabel.length > 10);
     for (const b of cutItems) b.classList.toggle('on', b.dataset.cut === C.cutLabel);
-    $('lySw360').classList.toggle('on', !C.on); $('lySwCloud').classList.toggle('on', C.on && !C.split);
-    if (splitBtn) splitBtn.classList.toggle('on', !!C.split);
+    syncSplit();
   };
   C.onChange = paintCloud;
   const prevToggle = C.onToggle; C.onToggle = v => { if (prevToggle) prevToggle(v); paintCloud(); if (V.hooks.resize) V.hooks.resize(); };
   paintCloud();
+}
+// Unified Split menu (same popover style as Robot / Share / Display): choose Point cloud, Another date (inline 360|360), or BIM model
+if (TL && TL.menuButton) {
+  const sp = TL.menuButton('lySplit', '', 'Split view: compare beside Point cloud, another date, or BIM');
+  dress(sp.b, 'split', 'Split');
+  sp.menu.classList.add('ly-splitmenu');
+  TL.addMenu(sp);
+  gView.append(sp.wrap);
+  const closeAllSplits = () => {
+    if (C && C.split) C.setSplit(false);
+    if (window.__dateSplit && window.__dateSplit.on) window.__dateSplit.close();
+    if (window.__bim && window.__bim.view && window.__bim.view.on) window.__bim.setOn(false);
+  };
+  const spCloud = TL.menuItem(sp.menu, 'Point cloud', 'Shift+P', () => {
+    if (!C || !C.setSplit) return;
+    if (C.split) { C.setSplit(false); return; }
+    if (window.__dateSplit && window.__dateSplit.on) window.__dateSplit.close();
+    C.setSplit(true);
+  }, '360 view on the left, lidar point cloud on the right');
+  spCloud.id = 'lySpCloud';
+  const spDate = TL.menuItem(sp.menu, 'Another date', '360|360', () => {
+    const D = window.__dateSplit; if (!D || !D.available) return;
+    if (D.on) { D.close(); return; }
+    if (C && C.on) C.show(false);
+    if (window.__bim && window.__bim.view && window.__bim.view.on) window.__bim.setOn(false);
+    D.open();
+  }, 'Compare two dates side by side inline on this page');
+  spDate.id = 'lySpDate';
+  const spBim = TL.menuItem(sp.menu, 'BIM model', 'J', () => {
+    const B = window.__bim; if (!B || !B.ready) return;
+    if (B.view.on && B.view.mode === 'split') { B.setOn(false); return; }
+    if (C && C.on) C.show(false);
+    if (window.__dateSplit && window.__dateSplit.on) window.__dateSplit.close();
+    B.setMode('split');
+  }, '360 view on the left, IFC design model on the right');
+  spBim.id = 'lySpBim';
+  const spSep = mk('div', 'tl-sep hidden');
+  const spClose = TL.menuItem(sp.menu, 'Close split', '', () => closeAllSplits(), 'Return to single-pane view');
+  spClose.id = 'lySpClose'; spClose.classList.add('hidden');
+  sp.menu.append(spSep, spClose);
+  syncSplit = () => {
+    const cloudSplit = !!(C && C.split);
+    const dateSplit = !!(window.__dateSplit && window.__dateSplit.on);
+    const bimSplit = !!(window.__bim && window.__bim.view && window.__bim.view.on && window.__bim.view.mode === 'split');
+    const anySplit = cloudSplit || dateSplit || bimSplit;
+    const menuOpen = !sp.menu.classList.contains('hidden');
+    if ($('lySw360')) $('lySw360').classList.toggle('on', (!C || !C.on) && !anySplit);
+    if ($('lySwCloud')) $('lySwCloud').classList.toggle('on', !!(C && C.on && !C.split));
+    sp.b.classList.toggle('on', anySplit || menuOpen);
+    spCloud.disabled = !(C && C.setSplit);
+    spCloud.classList.toggle('on', cloudSplit);
+    const dateAvail = !!(window.__dateSplit && window.__dateSplit.available);
+    spDate.disabled = !dateAvail;
+    spDate.classList.toggle('on', dateSplit);
+    spDate.title = dateAvail ? 'Compare two dates side by side inline on this page' : 'Needs at least 2 aligned runs on this floor';
+    const bimAvail = !!(window.__bim && window.__bim.ready);
+    spBim.disabled = !bimAvail;
+    spBim.classList.toggle('on', bimSplit);
+    spBim.title = bimAvail ? '360 view on the left, IFC design model on the right (J)' : 'No BIM model loaded on this floor';
+    spSep.classList.toggle('hidden', !anySplit);
+    spClose.classList.toggle('hidden', !anySplit);
+  };
+  sp.menu.onopen = syncSplit;
+  sp.onclose = syncSplit;
+  syncSplit();
 }
 const gNotes = group();
 const noteP = proxy($('addNote'), 'note', 'Note', 'Add a note: click around the object on the view (N)', o => /Finish/.test(o.textContent) ? { label: 'Finish' } : { label: 'Note' });
@@ -276,5 +334,5 @@ $('mapHint').textContent = '';
 document.body.classList.add('ly');
 V.sizeMap(); V.drawMap(); if (V.hooks.resize) V.hooks.resize();
 dispatchEvent(new Event('resize'));
-window.__layout = { rail, strip, infoBtn, toggleHud, step, nav: NAV, placeRail };
+window.__layout = { rail, strip, infoBtn, toggleHud, step, nav: NAV, placeRail, syncSplit: () => syncSplit() };
 })();

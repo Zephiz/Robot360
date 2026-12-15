@@ -95,7 +95,9 @@ body:not(.phone) .ly-phoneonly + .ly-grp { border-top: none; padding-top: 0; mar
 .ly-rail .tl-menu .tl-item.on { color: var(--acc); font-weight: 600; }
 .ly-rail .tl-menu .tl-item.on::after { content: '✓'; margin-left: auto; padding-left: 8px; }
 .ly-rail .tl-menu .tl-item.on kbd { order: 2; }
-.ly-rail .tl-wrap.ly-cloudonly .tl-menu { min-width: 210px; }
+.ly-rail .tl-menu .tl-item:disabled { opacity: .42; cursor: default; }
+.ly-rail .tl-menu .tl-item:disabled:hover { background: transparent; }
+.ly-rail .tl-wrap.ly-cloudonly .tl-menu, .ly-rail .tl-menu.ly-splitmenu { min-width: 220px; }
 a.tl-item { color: var(--fg); text-decoration: none; box-sizing: border-box; }
 a.tl-item.ly-hidden { display: none; }
 
