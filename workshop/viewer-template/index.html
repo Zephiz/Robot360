@@ -86,6 +86,9 @@
   .hidden { display: none !important; }
   #msg { position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%); z-index: 12; display: flex; gap: 10px; align-items: center; padding: 10px 16px; background: #101722ed; color: #e6edf5; border: 1px solid var(--line); border-radius: 12px; pointer-events: none; }
   #msg::before { content: ''; width: 12px; height: 12px; flex: none; border: 2px solid #395773; border-top-color: var(--acc); border-radius: 50%; animation: loading360 .8s linear infinite; }
+  #playbackStats { margin-top: 6px; font-variant-numeric: tabular-nums; }
+  #playbackStats summary { cursor: pointer; color: var(--acc); }
+  #playbackStats output { display: block; white-space: pre-line; }
   #msg.failed { pointer-events: auto; }
   #msg.failed::before { display: none; }
   #msg.preview { top: 72%; }
@@ -120,6 +123,7 @@ if (opening && !location.hash) {
   <div class="row"><span id="hMk">Mapping</span> <b id="hM"></b> &nbsp;·&nbsp; keyframe <b id="hK"></b></div>
   <div class="row">Robot <b id="hP"></b> &nbsp;·&nbsp; heading <b id="hH"></b></div>
   <div class="row">View <b id="hV"></b> &nbsp;·&nbsp; FOV <b id="hFov"></b></div>
+  <details id="playbackStats"><summary>Playback timing</summary><output id="playbackValues"></output></details>
 </div>
 
 <div id="mapPanel" class="panel">
@@ -365,6 +369,35 @@ const firstPicture = new Promise(resolve => { resolveFirst = resolve; });
 const frameReady = () => !pv.error && !pv.seeking && pendingFrame === null && drawnFrame === st.frame && textureFrame === st.frame;
 const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE);
 
+// Page-local diagnostics. Time WebGL submissions, not monitor presentation.
+// Only sort a bounded sample when the operator requests the figures.
+const gaps = [], seeks = [];
+let firstPreviewMs = null, firstVideoMs = null, seekStart = null, lastDraw = null;
+function sampleTime(list, ms) {
+  if (list.length >= 300) list.shift();
+  list.push(Math.round(ms));
+}
+function playbackStats() {
+  const quality = pv.getVideoPlaybackQuality?.();
+  const p95 = list => list.length ? [...list].sort((a, b) => a - b)[Math.ceil(list.length * 0.95) - 1] : null;
+  return { firstPreviewMs, firstVideoMs, lastSeekMs: seeks.at(-1) ?? null, seekP95Ms: p95(seeks),
+    drawGapP95Ms: p95(gaps), dropped: quality?.droppedVideoFrames ?? null, frames: quality?.totalVideoFrames ?? null };
+}
+function refreshStats() {
+  if (!$('playbackStats').open || document.hidden) return;
+  const s = playbackStats(), ms = v => v === null ? '—' : v + ' ms';
+  $('playbackValues').textContent = [
+    'Preview ' + ms(s.firstPreviewMs) + ' · Video ' + ms(s.firstVideoMs),
+    'Last jump ' + ms(s.lastSeekMs) + ' · p95 ' + ms(s.seekP95Ms),
+    'Draw gap p95 ' + ms(s.drawGapP95Ms),
+    'Dropped frames ' + (s.frames === null ? '—' : s.dropped + ' / ' + s.frames),
+  ].join('\n');
+}
+$('playbackStats').addEventListener('toggle', refreshStats);
+setInterval(refreshStats, 1000);
+for (const event of ['play', 'pause', 'seeking', 'ratechange']) pv.addEventListener(event, () => { lastDraw = null; });
+document.addEventListener('visibilitychange', () => { lastDraw = null; });
+
 function resize(fullDetail) {
   // Only the projected panorama changes size. The source, overlays, click
   // coordinates and saved evidence stay at their normal resolution.
@@ -389,13 +422,21 @@ function draw(fullDetail = false) {
   gl.uniform1f(uCap, look.cap && look.logo ? look.cap * D2R : 0); gl.uniform1f(uCapRot, ffwd(st.frame) * D2R);
   if (look.logo) { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, look.logo); gl.activeTexture(gl.TEXTURE0); }
   gl.drawArrays(gl.TRIANGLES, 0, 3);
+  if (previewTex && firstPreviewMs === null) firstPreviewMs = Math.round(performance.now());
   if (!vidReady || pv.error) return;
+  const now = performance.now();
+  firstVideoMs ??= Math.round(now);
+  if (!pv.paused && !document.hidden && drawnFrame !== textureFrame) {
+    if (lastDraw !== null) sampleTime(gaps, now - lastDraw);
+    lastDraw = now;
+  }
   drawnFrame = textureFrame;
   if (resolveFirst) {
     resolveFirst(); resolveFirst = null;
     requestAnimationFrame(syncCtrl);
   }
   if (frameReady()) {
+    if (seekStart !== null) { sampleTime(seeks, now - seekStart); seekStart = null; }
     clearTimeout(seekNotice);
     if (!msg.classList.contains('hidden')) msg.className = 'hidden';
     if (hooks.afterSeekDraw) hooks.afterSeekDraw(seekId);
@@ -554,6 +595,7 @@ function seekFrame(f, { resume = !pv.paused, glide = null } = {}) {
     msg.className = ''; msg.textContent = 'Loading ' + fmt(f / FPS) + '…';
   }, 350);
   releasePreview();
+  seekStart = performance.now();
   pendingFrame = st.frame = f;
   watchFrames(); positionVideo();
   hudDirty = st.dirty = true;
@@ -1259,7 +1301,7 @@ sizeTl(); updateHud(); requestAnimationFrame(loop);
 // hooks for tests and scripted demos: page coordinates of a moment on the floor plan / timeline
 const mapXY = t => { const i = clampF(Math.round(t * FPS)), r = mapCv.getBoundingClientRect(), [sx, sy] = mapPxToScreen(msx(fx(i)), msy(fy(i))); return { x: r.left + sx, y: r.top + sy }; };
 const timelineXY = t => { const r = tl.getBoundingClientRect(); return { x: r.left + tlX(t), y: r.top + tl.clientHeight / 2 + 4 }; };
-window.__viewer = { firstPicture, frameReady, get drawnFrame() { return drawnFrame; }, get seekId() { return seekId; }, resolveSpot, nearbyFrames, st, pv, ctrl, rearV, seekTime, setMode, setSteady, steadyTrack, setSpeed, mapXY, timelineXY, get stillAvail() { return stillAvail; }, get stillTexFrame() { return stillTexFrame; }, viewLon, viewMapHeading,
+window.__viewer = { playbackStats, firstPicture, frameReady, get drawnFrame() { return drawnFrame; }, get seekId() { return seekId; }, resolveSpot, nearbyFrames, st, pv, ctrl, rearV, seekTime, setMode, setSteady, steadyTrack, setSpeed, mapXY, timelineXY, get stillAvail() { return stillAvail; }, get stillTexFrame() { return stillTexFrame; }, viewLon, viewMapHeading,
   // used by notes.js
   T, N, FPS, D2R, fx, fy, fh, ffwd, fmt, wrap180, clampF, hooks, cv, mapCv, tl, msx, msy, tlX, kfs, nearestKf,
   get mScale() { return mScale; }, get occRaw() { return occRaw; }, get crop() { return crop; },

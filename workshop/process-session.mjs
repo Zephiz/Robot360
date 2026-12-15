@@ -4,6 +4,7 @@
 //   With no export in export\, the Insta360 MediaSDK stitches one (4K unless --stitch 8k; --stitch studio waits for Studio).
 //   Without a folder it lists the sessions in the data folder (see lib/paths.mjs) and asks which one.
 //   Slow steps are remembered in work\steps.json and skipped next time unless their inputs changed (or --redo).
+import { ProcessingAudit, compareTrack, publishText } from './lib/performance.mjs';
 import {lock} from '../core/store.mjs'
 import { realpathSync, existsSync, readdirSync, statSync, mkdirSync, copyFileSync, writeFileSync, rmSync, statfsSync } from 'node:fs';
 import { join, dirname, basename, isAbsolute, relative, resolve } from 'node:path';
@@ -164,6 +165,17 @@ function studioInstructions(sess, insv, lrv) {
   ].join('\n');
 }
 
+let audit;
+function finishAudit(status) {
+  if (!audit) return;
+  try {
+    const report = audit.finish(status);
+    const slowest = audit.data.stages.reduce((a, b) => a && a.wallMs >= b.wallMs ? a : b, null);
+    if (slowest) log('  Timing: work/' + report + ' | longest stage: ' + slowest.name + ' (' + (slowest.wallMs / 1000).toFixed(1) + ' s)');
+  } catch (e) { warn('Could not save performance report: ' + e.message); }
+  audit = null;
+}
+
 async function main() {
   if ((await sqliteSupport()) === 'flag' && !process.execArgv.includes('--experimental-sqlite')) {
     const r = spawnSync(
@@ -184,33 +196,36 @@ async function main() {
   const work = join(sess, 'work'), viewer = join(sess, 'viewer'), qa = join(sess, 'qa');
   for (const d of [work, join(viewer, 'data'), join(viewer, 'media'), qa]) mkdirSync(d, { recursive: true });
   setLog(join(work, 'log.txt'));
+  audit = new ProcessingAudit(work, opt('--only') === 'stitch' ? 'stitch' : 'process');
   const steps = new Steps(join(work, 'steps.json')), redo = new Set((opt('--redo') || '').split(',').filter(Boolean));
   // --redo front matches the steps front_video and motion_front (a redo word matches any part of a step name).
   const done = (name, key, outs = []) => !redo.has('all') && !name.split('_').some(p => redo.has(p)) && !redo.has(name) && steps.ok(name, key, outs);
   const checks = [], check = (name, status, value, note) => { checks.push({ name, status, value, note }); if (status === 'warn' || status === 'fail') warn(`${name}: ${value}${note ? ' - ' + note : ''}`); };
   const sections = [], images = [];
   const t00 = Date.now(), STEPS = 11; let stepNo = 0;
-  const head = s => log(`\n[${++stepNo}/${STEPS}] ${s}`);
+  const head = s => { audit.stage(s); log('\n[' + (++stepNo) + '/' + STEPS + '] ' + s); };
   // A video step: encode into the temp folder, decode-check every frame, then move into place. A cached video made
   // before this check existed is checked once, and made again if it is damaged. outs[0] is the video.
   const videoStep = async (name, key, outs, encode, verify = decodeCheck) => {
     const vid = outs[0];
     const sizes = steps.info(name).sizes;
     if (done(name, key, outs) && (!sizes || outs.every((o, i) => statSync(o).size === sizes[i]))) {
-      if (steps.info(name).decoded) { log('  already done'); return; }
-      const c = await decodeCheck(vid);
-      if (c.ok) { steps.mark(name, key, { decoded: true }); log(`  already done (${basename(vid)} decodes cleanly)`); return; }
+      if (steps.info(name).decoded) { audit.reuse(name); log('  already done'); return; }
+      const c = await audit.time(name + ' cached decode', () => decodeCheck(vid));
+      if (c.ok) { audit.reuse(name); steps.mark(name, key, { decoded: true }); log(`  already done (${basename(vid)} decodes cleanly)`); return; }
       warn(`${basename(vid)} is damaged (${c.errors} decode errors, first: ${c.first}) - making it again`);
     }
     mkdirSync(PART_DIR, { recursive: true }); clearOldParts();
-    try { await encode(); } catch (e) { dropParts(...outs); const [h, ...r] = e.message.split('\n'); e.message = [h + ' (the unfinished file was deleted; nothing was saved)', ...r].join('\n'); throw e; }
+    try { await audit.time(name + ' encode', encode); } catch (e) { dropParts(...outs); const [h, ...r] = e.message.split('\n'); e.message = [h + ' (the unfinished file was deleted; nothing was saved)', ...r].join('\n'); throw e; }
     log(`  checking every frame of ${basename(vid)} decodes…`);
-    let c;
-    try { c = await verify(part(vid)); }
-    catch (e) { dropParts(...outs); throw e; }
-    if (!c.ok) { dropParts(...outs); throw new Error(`The new ${basename(vid)} does not decode cleanly (${c.errors} errors, first: ${c.first}); it was deleted, nothing was saved.`); }
+    try {
+      await audit.time(name === 'transcode' ? '4K decode and preview generation' : name + ' decode', async () => {
+        const result = await verify(part(vid));
+        if (!result.ok) throw new Error(basename(vid) + ' failed decoding: ' + result.first);
+      });
+    } catch (e) { dropParts(...outs); throw e; }
     log(`  decode check: ${basename(vid)} decodes cleanly`);
-    commit(...outs); steps.mark(name, key, { decoded: true, sizes: outs.map(f => statSync(f).size) });
+    await audit.time(name + ' publish', () => commit(...outs)); steps.mark(name, key, { decoded: true, sizes: outs.map(f => statSync(f).size) });
   };
   // Step 4, the stitched export: the Insta360 MediaSDK stitches one into export\ when there is none (lib/stitch.mjs).
   // Also run on its own with --only stitch (the wizard's Stitch step). Returns who stitched it; sets inp.export.
@@ -257,7 +272,7 @@ async function main() {
     if (!inp.export) throw new Error(`The Insta360 SDK (${EXE}) was not found on this computer, so it cannot stitch here. Looked in:\n${sdkSearched().map(l => '  - ' + l).join('\n')}`);
     if (!(sdkExportSize(inp.export) && steps.info('stitch').decoded)) {
       log(`  checking every frame of ${basename(inp.export)} decodes…`);
-      const c = await decodeCheck(inp.export);
+      const c = await audit.time('Existing export decode', () => decodeCheck(inp.export));
       if (!c.ok) throw new Error(`${basename(inp.export)} does not decode cleanly (${c.errors} errors, first: ${c.first}).`);
     }
     const pe = probe(inp.export), size = statSync(inp.export).size, mins = s => `${(s / 60).toFixed(1)} min`;
@@ -269,7 +284,7 @@ async function main() {
   // ---------------------------------------------------------------- 1. inputs
   head('Finding the recordings');
   let inp = findInputs(sess, cfg);
-  if (opt('--only') === 'stitch') return stitchOnly(inp);
+  if (opt('--only') === 'stitch') { audit.stage('Stitch and verify'); return stitchOnly(inp); }
   if (!inp.map) throw new Error(`No robot map found. Put the map folder from the robot (map-YYYYMMDD-HHMMSS) into ${join(sess, 'robot')}`);
   if (!inp.insv) throw new Error(`No X5 video found. Put the VID_..._00_....insv file (and its LRV_ file) into ${join(sess, 'x5')}`);
   const pi = probe(inp.insv);
@@ -450,6 +465,8 @@ async function main() {
     if (prepared) publishThumbs(prepared);
   } finally { rmSync(tmpDir, { recursive: true, force: true }); }
   const N = checkCutCounts(pano, motRaw, bandRaw);
+  Object.assign(audit.data.counts, { frames: N, fps, panoBytes: statSync(pano).size,
+    motionBytes: statSync(motRaw).size, bandBytes: statSync(bandRaw).size });
   log(`  ${N} frames (${(N / fps).toFixed(2)} s); 4K copy ${mb(statSync(pano).size)}`);
 
   // ---------------------------------------------------------------- 6. export timing (was the start trimmed?)
@@ -457,7 +474,7 @@ async function main() {
   const expMotion = motionFromFile(motRaw, 192, 96);
   const cachedMotion = async (name, file, w, h) => {
     const out = join(work, `motion_${name}.json`), key = `${VERSION}|${fileSig(file)}|${fpsStr}`;
-    if (done('motion_' + name, key, [out])) return readJson(out);
+    if (done('motion_' + name, key, [out])) { audit.reuse('motion_' + name); return readJson(out); }
     const m = await motionSignal(file, w, h, { fps: fpsStr, total: probe(file).duration, label: `motion of ${basename(file)}` });
     writeJson(out, m); steps.mark('motion_' + name, key); return m;
   };
@@ -496,7 +513,7 @@ async function main() {
   const refF = Math.max(0, Math.min(N - 1, Math.round(((gb_.still[0] + gb_.still[1]) / 2 - E) * fps)));
   const bodyFile = join(work, 'bodyshift.json'), bodyKey = `${VERSION}|${tcKey}|${refF}`;
   let body;
-  if (done('body', bodyKey, [bodyFile])) { body = readJson(bodyFile); log('  already done'); }
+  if (done('body', bodyKey, [bodyFile])) { audit.reuse('body'); body = readJson(bodyFile); log('  already done'); }
   else {
     const t0 = Date.now(); body = trackFile(bandRaw, 960, 120, refF, f => progress('tracking the robot body', f));
     writeJson(bodyFile, body); steps.mark('body', bodyKey); log(`  took ${((Date.now() - t0) / 60000).toFixed(1)} min`);
@@ -527,6 +544,7 @@ async function main() {
     if (!(okS && okE) && glOk && !cut.measuredClock && !flag('--recut')) {
       log('  an end is off by more than a frame: cutting again with the measured clocks (the 4K copy is made once more)');
       const args = [sess, ...argv.filter((a, i) => !positional.includes(a) && a !== '--redo' && argv[i - 1] !== '--redo')];
+      finishAudit('recut');
       unlock();
       const r = spawnSync(process.execPath, [...process.execArgv, process.argv[1], ...args, '--recut'], { stdio: 'inherit', windowsHide: true });
       process.exitCode = r.status ?? 1; return;
@@ -634,7 +652,7 @@ async function main() {
   const prior = existsSync(MOUNT_FILE) ? readJson(MOUNT_FILE) : existsSync(MOUNT_SEED) ? readJson(MOUNT_SEED) : DEFAULT_MOUNT;
   const calFile = join(work, 'calib.json'), calKey = `${VERSION}|${tcKey}|${fileSig(map.cloud)}|${fit.D.toFixed(3)}|${Ef}|${G}|${bodyKey}|${JSON.stringify([prior.cz, prior.dfwd, prior.dleft])}`;
   let cal;
-  if (done('calib', calKey, [calFile])) { cal = readJson(calFile); log('  already done'); }
+  if (done('calib', calKey, [calFile])) { audit.reuse('calib'); cal = readJson(calFile); log('  already done'); }
   else {
     const t0 = Date.now(), rate = i => Math.abs(heading[Math.min(N - 1, i + 15)] - heading[Math.max(0, i - 15)]) * fps / 30;
     const kt0 = track.keyframes[0].t + 2, kt1 = track.keyframes.at(-1).t - 1, picks = [];
@@ -663,9 +681,10 @@ async function main() {
   // heading check against the map every 0.5 s: the mount fit is one number for the whole run, but the X5's direction
   // lock and the robot heading wander a few degrees (2-5 deg near the fire-exit wall), which moves a click
   // 20-40 cm sideways at 6 m and makes measurements slip onto nearer surfaces
+  audit.stage('Checking camera heading');
   const yawFile = join(work, 'yawfix.json'), yawKey = `${VERSION}|${calKey}|${cal.cz}|${cal.dfwd}|${cal.dleft}|${cal.dyaw}`;
   let yawS;
-  if (done('yawfix', yawKey, [yawFile])) { yawS = readJson(yawFile); log('  heading check already done'); }
+  if (done('yawfix', yawKey, [yawFile])) { audit.reuse('yawfix'); yawS = readJson(yawFile); log('  heading check already done'); }
   else {
     const t0 = Date.now(), STEP = 15, FS = 1024 * 512;
     const buf = ffBuffer(['-i', pano, '-vf', `select='not(mod(n\\,${STEP}))',scale=1024:512:flags=area,format=gray`, '-fps_mode', 'passthrough', '-f', 'rawvideo']);
@@ -688,8 +707,9 @@ async function main() {
     : `  camera direction kept frame by frame (the picture turns with the robot: ${sd.share.toFixed(2)})`);
   images.push(...(cal.overlays || []).map((f, j) => ({ src: `align_${j + 1}.jpg`, wide: true, caption: `Frame at ${fmtT(f / fps)}: red = edges of the lidar map drawn from where the camera is calculated to be. They should sit on walls, doors and floor edges.` })));
 
+  audit.stage('Packing the viewer point cloud');
   const cloudOut = join(viewer, 'data', 'cloud.bin'), cloudKey = `${VERSION}|${fileSig(map.cloud)}|${fit.D.toFixed(2)}|${N}`;
-  if (done('cloud', cloudKey, [cloudOut])) log('  viewer cloud already packed');
+  if (done('cloud', cloudKey, [cloudOut])) { audit.reuse('cloud'); log('  viewer cloud already packed'); }
   else {
     const path = []; for (let f = 0; f < N; f += 15) path.push([track.rows[f][0], track.rows[f][1]]);
     const pk = packForViewer(pcd.xyz, path, 45, 0.03); writeFileSync(cloudOut, Buffer.from(pk.data.buffer));
@@ -697,8 +717,9 @@ async function main() {
     steps.mark('cloud', cloudKey);
   }
   // every point of the map cloud as LAS, for measuring at full detail in CloudCompare (the viewer's cloud is on a 3 cm grid)
+  audit.stage('Writing full resolution LAS');
   const lasOut = join(viewer, 'data', 'cloud_full.las'), lasKey = `${VERSION}|${fileSig(map.cloud)}`;
-  if (done('cloud_las', lasKey, [lasOut])) log('  LAS export already written');
+  if (done('cloud_las', lasKey, [lasOut])) { audit.reuse('cloud_las'); log('  LAS export already written'); }
   else {
     mkdirSync(PART_DIR, { recursive: true });
     writeLas(part(lasOut), pcd); const c = checkLas(part(lasOut));
@@ -708,8 +729,9 @@ async function main() {
   }
   // the edges the ruler snaps to (corners, door and opening frames, wall-floor / ceiling lines, top edges), from the web
   // cloud with the viewer's own code (viewer-template/edges-core.js); older runs work them out in the browser
+  audit.stage('Finding measurement edges');
   const edgesOut = join(viewer, 'data', 'edges.json'), edgesKey = `${cloudKey}|edges2|${fc.floorZ}|${fc.ceilZ}`;
-  if (done('edges', edgesKey, [edgesOut])) log('  edges for the ruler already found');
+  if (done('edges', edgesKey, [edgesOut])) { audit.reuse('edges'); log('  edges for the ruler already found'); }
   else {
     try {
       const fz = { floorZ: fc.floorZ, ceilZ: fc.ceilZ }, res = findEdges(readCloudBin(cloudOut), fz);
@@ -721,13 +743,14 @@ async function main() {
   // fine heading alignment to the building edges (lib/edgealign.mjs): corners, door frames and wall-floor lines from
   // edges.json drawn into this run's own frames at 2048 px every 0.5 s and slid sideways to where they sit on the picture's
   // edges. Measured per frame on every run, never a fixed number; added on top of the heading check above.
+  audit.stage('Checking alignment against video');
   const alignFile = join(work, 'edgealign.json');
   if (existsSync(edgesOut)) {
     const alignKey = `${VERSION}|${yawKey}|${fileSig(edgesOut)}|${N}|steady${sd.smoothed ? 1 : 0}`, STEP = 15, AW = 2048, AH = 1024;
     const camOf = f => { const h = heading[f], c = Math.cos(h * Math.PI / 180), s = Math.sin(h * Math.PI / 180);
       return { x: track.rows[f][0] + cal.dfwd * c - cal.dleft * s, y: track.rows[f][1] + cal.dfwd * s + cal.dleft * c, z: cal.cz, F: fwd[f] + h }; };
     let ea;
-    if (done('edgealign', alignKey, [alignFile])) { ea = readJson(alignFile); log('  edge alignment already done'); }
+    if (done('edgealign', alignKey, [alignFile])) { audit.reuse('edgealign'); ea = readJson(alignFile); log('  edge alignment already done'); }
     else {
       const t0 = Date.now(), lines = readJson(edgesOut).lines, ci = readCloudBin(cloudOut), cloudM = new Float32Array(ci.length), samples = [];
       for (let i = 0; i < ci.length; i++) cloudM[i] = ci[i] / 100;
@@ -759,10 +782,11 @@ async function main() {
   const cloudInfo = { grid: 0.03, points: statSync(cloudOut).size / 6, full: pcd.n, las: 'data/cloud_full.las', lasBytes: statSync(lasOut).size,
     map: mapName, mapped: mapTime(mapName), from: KIND === 'Mapping' ? 'this mapping run' : 'the mapping run' };
 
+  audit.stage('Checking or rebuilding hover previews');
   // A cached panorama can need a separate preview rebuild.
   if (!thumbs) {
     if (done('thumbs', thumbsKey(), [thumbsMeta])) {
-      thumbs = readJson(thumbsMeta);
+      audit.reuse('thumbs'); thumbs = readJson(thumbsMeta);
       log('  hover previews already made (' + thumbs.n + ')');
     } else {
       try {
@@ -778,10 +802,19 @@ async function main() {
   const tour = tourData({ id, title, fps, rows: track.rows, heading, fwd, keyframes: track.keyframes, events, map, camera, ctrlOffset, robotOffset, hasFront, rearOffset, kind: KIND, cloudInfo, thumbs, cut,
     sync: `x5_t = robot_t ${-DV >= 0 ? '+' : '-'} ${Math.abs(DV).toFixed(3)} s; X5 gyro clock ${G} s ahead of the frames; export frame n = X5 frame n${Ef ? (Ef > 0 ? ' + ' : ' - ') + Math.abs(Ef) : ''}${hasFront ? `; front_t = export_t ${ctrlOffset >= 0 ? '+' : '-'} ${Math.abs(ctrlOffset).toFixed(3)} s` : ''}` });
   if (existsSync(edgesOut)) tour.edges = 'data/edges.json';
-  writeFileSync(join(viewer, 'data', 'track.js'), '// generated by Robot360 process-session.mjs\nwindow.TOUR = ' + JSON.stringify(tour) + ';\n');
+  const trackFilePath = join(viewer, 'data', 'track.js');
+  if (tour.frames !== N || body.frames !== N || !Number.isInteger(cloudInfo.points) || cloudInfo.points <= 0)
+    throw new Error('Viewer track, body or point cloud is incomplete');
+  audit.data.verification = compareTrack(trackFilePath, tour);
+  Object.assign(audit.data.counts, { points: cloudInfo.points, fullPoints: pcd.n, previews: thumbs.n });
+  const { previous, changed } = audit.data.verification;
+  check('Viewer data', 'ok', N + ' aligned frames', 'Video, motion, body and track counts agree.');
+  if (previous !== 'absent') check('Previous viewer', 'info', previous, changed.length ?
+    'Review changes before relying on existing findings: ' + changed.join(', ') : 'Compared track geometry, timing, camera, landmarks and map metadata.');
+  publishText(trackFilePath, '// generated by Robot360 process-session.mjs\nwindow.TOUR = ' + JSON.stringify(tour) + ';\n');
   const insideSess = !relative(sess, inp.export).startsWith('..') && !isAbsolute(relative(sess, inp.export));
-  writeJson(join(viewer, 'data', 'viewer.json'), { id, title, master: insideSess ? relative(viewer, inp.export).replace(/\\/g, '/') : inp.export, masterName: basename(inp.export),
-    width: pe.video.width, height: pe.video.height, fps, masterFrame0: c0(), pipeline: HERE });
+  publishText(join(viewer, 'data', 'viewer.json'), JSON.stringify({ id, title, master: insideSess ? relative(viewer, inp.export).replace(/\\/g, '/') : inp.export, masterName: basename(inp.export),
+    width: pe.video.width, height: pe.video.height, fps, masterFrame0: c0(), pipeline: HERE }, null, 1));
   writeFileSync(join(viewer, 'README.txt'), viewerReadme({ title, inp, fit, Ef, fps, ctrlOffset, hasFront, cal, camHeight, fc, map, pe, plog, DV, G, glOk }));
 
   // pictures for the QA: front camera side by side with the 360 view straight ahead, and a contact sheet
@@ -823,6 +856,10 @@ async function main() {
     [`${KIND} in the video`, `${fmtT(track.keyframes[0].t)} - ${fmtT(track.keyframes.at(-1).t)}`],
     ['Robot path from', plog ? `${plog.label}, ${plog.files.length} file(s)${plog.skipped.length ? `; not used (not during this video): ${plog.skipped.map(f => basename(f)).join(', ')}` : ''}` : 'the map\'s mapping path (poses.txt)'],
   ] });
+  audit.stage('Writing QA and session results');
+  const timings = audit.section();
+  timings.text = 'Elapsed time includes external tools. CPU time covers Node only. Reused steps: ' + (audit.data.reused.join(', ') || 'none') + '.';
+  sections.push(timings);
   const verdict = writeReport(join(qa, 'report.html'), { title, when: new Date().toLocaleString('en-GB'), checks, inputs, sections, images });
 
   cfg.processed = { at: new Date().toISOString(), pipeline: VERSION, verdict, viewer: 'viewer', report: 'qa/report.html', path_source: plog ? (plog.onboard ? 'onboard_bag' : 'pose_log') : 'mapping', stitched_by: stitchedBy,
@@ -838,6 +875,7 @@ async function main() {
   writeFileSync(join(work, 'last_result.txt'), `${verdict}\n${join(qa, 'report.html')}\n${join(viewer, 'Open 360 Viewer.cmd')}\n`);
   if (flag('--open')) spawn('cmd', ['/c', 'start', '', join(qa, 'report.html')], { windowsHide: true, detached: true, stdio: 'ignore' }).unref();
   if (cfg.site) {   // the run belongs to a site (repeat inspections): rebuild the site so it shows up there
+    audit.stage('Rebuilding Site reports');
     try { const { buildSite, loadIssues, writeReports } = await import('./lib/site.mjs'); const { SITES } = await import('./lib/paths.mjs');
       const site = buildSite(cfg.site, { sessionsDir: dirname(sess), sitesDir: SITES, log }); writeReports(join(SITES, cfg.site), site, loadIssues(join(SITES, cfg.site)));
       log(`  Site:       robot360 view --site ${cfg.site}`); }
@@ -887,4 +925,4 @@ Keep this folder private. Open locally on a trusted workstation.
 `;
 }
 
-main().catch(e => { log(`\nERROR: ${e.message}`); if (process.env.R360_DEBUG) console.error(e); process.exitCode = 1; });
+main().then(() => finishAudit('complete')).catch(e => { finishAudit('failed'); log(`\nERROR: ${e.message}`); if (process.env.R360_DEBUG) console.error(e); process.exitCode = 1; });

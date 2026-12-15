@@ -393,6 +393,8 @@ try {
     try {
       await opening.goto(url + '/run/First/', { waitUntil: 'domcontentloaded' })
       await opening.locator('#msg.preview').waitFor()
+      await opening.waitForFunction(() => window.__viewer.playbackStats().firstPreviewMs !== null)
+      assert.equal(await opening.evaluate(() => window.__viewer.playbackStats().firstVideoMs), null)
       assert.equal(await opening.evaluate(() => window.__viewer.frameReady()), false)
       await opening.evaluate(() => document.querySelector('#addNote').click())
       assert.equal(await opening.evaluate(() => !!window.__notes.drawing), false)
@@ -419,6 +421,9 @@ try {
     })
     await opening.waitForFunction(() => window.__viewer.frameReady() && window.__viewer.drawnFrame === 5)
     assert.equal(await opening.evaluate(() => Math.floor(window.__viewer.pv.currentTime * 10)), 5)
+    const stats = await opening.evaluate(() => window.__viewer.playbackStats())
+    assert.ok(stats.firstVideoMs >= stats.firstPreviewMs)
+    assert.ok(Number.isFinite(stats.lastSeekMs) && Number.isFinite(stats.seekP95Ms))
     // Cancelling a captured pointer must not commit the intermediate location.
     await opening.evaluate(() => {
       window.__viewer.tl.addEventListener('pointerdown', ev => {
@@ -669,6 +674,9 @@ try {
     const timeline = await bounds('#timeline')
     await page.click('#infoBtn')
     await visible('#hud')
+    await page.click('#playbackStats summary')
+    await page.waitForFunction(() => document.querySelector('#playbackValues').textContent.includes('Dropped frames'))
+    await page.click('#playbackStats summary')
     assert.equal(await page.locator('#hud .hud-vtime').isVisible(), false)
     // #45: floating #hud keeps the exact translucent panel background (--bg) and hugs content tightly
     const hudBg = await page.locator('#hud').evaluate((e) => getComputedStyle(e).backgroundColor)
