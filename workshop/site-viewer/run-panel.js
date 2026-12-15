@@ -275,6 +275,8 @@ document.addEventListener('pointerdown', ev => {
 
 function here() { const i = V.st.frame; return { x: V.fx(i), y: V.fy(i), az: V.viewMapHeading(i), pitch: V.st.pitch, fov: V.st.fov }; }
 function goRun(r) {
+  V.pv.pause();
+  say('Opening ' + r.label + '…', 6000);
   if (R && r.alignment !== R.alignment) { location.href = `/run/${encodeURIComponent(r.id)}/`; return; }
   const h = here();
   location.href = `/run/${encodeURIComponent(r.id)}/#at=${h.x.toFixed(3)},${h.y.toFixed(3)},${h.az.toFixed(1)},${h.pitch.toFixed(1)},${h.fov.toFixed(0)}`;

@@ -85,18 +85,20 @@ try {
    const pageHTML=await (await fetch(base)).text()
    assert.ok(pageHTML.includes('const steadyTrack'))
    console.log('R360PROBE browser',browser.version())
-   const modes=['existing','new']
+   const modes=['full','motion','upload','combined']
    for(let round=0;round<2;round++) for(const mode of (round?[...modes].reverse():modes)){
      const p=await browser.newPage({viewport:{width:1280,height:800}})
      p.on('pageerror',e=>console.log('R360PROBE error',e.message))
      const track={...long}
-     if(mode==='new')track.viewTurnShare=0.025
+     track.viewTurnShare=0.025
      await p.route(base+'data/thumbs/00000.jpg',r=>r.fulfill({path:still,contentType:'image/jpeg'}))
      let h=pageHTML.replace('const steadyTrack =','const probe=window.probe={gaps:[],hud:[],frames:[],start:performance.now()}; const steadyTrack =')
        .replace('const at = i =>','probe.steady=performance.now()-probe.start; const at = i =>')
        .replace('gl.drawArrays(gl.TRIANGLES, 0, 3);','gl.drawArrays(gl.TRIANGLES, 0, 3); if(!vidReady && previewTex)probe.preview ??=performance.now(); if(vidReady){ probe.first ??= performance.now(); if(probe.live)probe.frames.push(performance.now()); }')
        .replace('function updateHud() {','function updateHud() {const mark=performance.now();')
        .replace('drawMap(); drawTimeline();','drawMap(); drawTimeline(); if(probe.live)probe.hud.push(performance.now()-mark);')
+     if(mode==='motion'||mode==='combined')h=h.replace('const w = Math.round(cv.clientWidth * dpr), h = Math.round(cv.clientHeight * dpr);','const scale = pv.paused ? dpr : 0.6; const w = Math.round(cv.clientWidth * scale), h = Math.round(cv.clientHeight * scale);')
+     if(mode==='upload'||mode==='combined')h=h.replace('function makeTex(w, h) {','function makeTex(w, h, video=false) {').replace('gl.texStorage2D','if(!video)gl.texStorage2D').replace('makeTex(pv.videoWidth, pv.videoHeight)','makeTex(pv.videoWidth, pv.videoHeight,true)').replace('gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, pv);','gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,pv);')
      await p.route(base,r=>r.fulfill({body:h,contentType:'text/html'}))
      await p.route(base+'data/track.js',r=>r.fulfill({body:'window.TOUR = '+JSON.stringify(track)+';',contentType:'text/javascript'}))
      await p.goto(base)
@@ -108,7 +110,7 @@ try {
        const sample=async fn=>{const a=[];for(let i=0;i<10;i++){await frame();const start=performance.now();fn();a.push(performance.now()-start)}return quant(a,.5)}
        const map=await sample(V.drawMap),timeline=await sample(V.drawTimeline)
        const seeks=[]
-       for(const f of [126,38,177,75,16,142,20,0]){
+       for(const f of [126,38,177,0]){
           const t0=performance.now()
           await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error('seek timed out')),5000);v.addEventListener('seeked',()=>{clearTimeout(timer);resolve()},{once:true});V.seekFrame(f)})
           seeks.push(performance.now()-t0)

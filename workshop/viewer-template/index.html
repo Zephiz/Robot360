@@ -187,7 +187,7 @@ if (opening && !location.hash) {
     <tr><td>[ / ]</td><td>previous / next map keyframe</td></tr>
     <tr><td>F / B</td><td>follow the robot / lock view to the building</td></tr>
     <tr><td>R</td><td>look straight ahead of the robot</td></tr>
-    <tr><td>Tab</td><td>fold the control bar to the timeline (or ▾); hover the timeline to preview a moment</td></tr>
+    <tr><td>Tab</td><td>fold the control bar to the timeline (or ▾); drag the timeline to preview, release to jump</td></tr>
     <tr><td>M / C</td><td>show / hide floor plan, robot's camera (also in the Display menu)</td></tr>
     <tr><td>N</td><td>new note: click around the object, double-click or Enter to finish (one click + Enter = pin); Ctrl+Enter saves the card</td></tr>
     <tr><td>Note card</td><td>drag its header to move it; ✥ Edit points, then drag the white points on the view (Done saves, Cancel puts them back, Esc stops)</td></tr>
@@ -362,7 +362,7 @@ let previewTex = null, textureFrame = -1, drawnFrame = -1, pendingFrame = initia
 let seekId = 0, resumeId = -1, seekNotice = 0, hudDirty = true;
 let resolveFirst;
 const firstPicture = new Promise(resolve => { resolveFirst = resolve; });
-const frameReady = () => !pv.seeking && pendingFrame === null && drawnFrame === st.frame && textureFrame === st.frame;
+const frameReady = () => !pv.error && !pv.seeking && pendingFrame === null && drawnFrame === st.frame && textureFrame === st.frame;
 const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE);
 
 function resize() {
@@ -386,7 +386,7 @@ function draw() {
   gl.uniform1f(uCap, look.cap && look.logo ? look.cap * D2R : 0); gl.uniform1f(uCapRot, ffwd(st.frame) * D2R);
   if (look.logo) { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, look.logo); gl.activeTexture(gl.TEXTURE0); }
   gl.drawArrays(gl.TRIANGLES, 0, 3);
-  if (!vidReady) return;
+  if (!vidReady || pv.error) return;
   drawnFrame = textureFrame;
   if (resolveFirst) {
     resolveFirst(); resolveFirst = null;
@@ -461,7 +461,7 @@ function showPreview() {
   const img = openingImage;
   previewTex = makeTex(img.naturalWidth, img.naturalHeight);
   gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, img);
-  msg.textContent = 'Preview · Loading video…'; msg.className = 'preview';
+  msg.textContent = 'Preview · ' + T.title + ' · Loading video…'; msg.className = 'preview';
   st.dirty = true;
 }
 if (openingImage) {
@@ -543,7 +543,8 @@ function seekFrame(f, { resume = !pv.paused, glide = null } = {}) {
   if (glide && frameReady()) hooks.startJump?.(id, glide.x, glide.y);
   resumeId = resume ? id : -1;
   clearTimeout(seekNotice);
-  if (!pv.error) msg.className = 'hidden';
+  if (!pv.error && vidReady) msg.className = 'hidden';
+  else if (!pv.error) { msg.className = ''; msg.textContent = 'Opening 360°…'; }
   seekNotice = setTimeout(() => {
     if (seekId !== id || frameReady() || pv.error) return;
     msg.className = ''; msg.textContent = 'Loading ' + fmt(f / FPS) + '…';
@@ -593,7 +594,7 @@ function cancelStill() {
 }
 function schedStill() {
   clearTimeout(stillTimer);
-  if (!stillAvail || !pv.paused) return;
+  if (!stillAvail || !pv.paused || tlDrag) return;
   stillTimer = setTimeout(loadStill, 450);
 }
 async function loadStill() {
@@ -614,7 +615,21 @@ async function loadStill() {
 
 // ---------------- HUD ----------------
 const kfs = T.keyframes;
-function nearestKf(t) { let b = 0; for (let k = 0; k < kfs.length; k++) if (Math.abs(kfs[k].t - t) < Math.abs(kfs[b].t - t)) b = k; return b; }
+// Keep the first keyframe at each timestamp, including ties on either side.
+const keyTimes = kfs.map((_, i) => i).sort((a, b) => kfs[a].t - kfs[b].t)
+  .filter((i, j, order) => !j || kfs[i].t !== kfs[order[j - 1]].t);
+function nearestKf(t) {
+  let lo = 0, hi = keyTimes.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (kfs[keyTimes[mid]].t < t) lo = mid + 1; else hi = mid;
+  }
+  if (!lo) return keyTimes[0];
+  const a = keyTimes[lo - 1], b = keyTimes[lo];
+  if (b === undefined) return a;
+  const da = t - kfs[a].t, db = kfs[b].t - t;
+  return da === db ? Math.min(a, b) : da < db ? a : b;
+}
 function updateHud() {
   if (pendingFrame !== null && vidReady) return;
   const i = st.frame, t = i / FPS, mt = t + T.robotOffset;
@@ -1029,7 +1044,7 @@ let tlDrag = null;
 tl.addEventListener('pointerdown', ev => {
   if (tlDrag || hooks.timelineDown?.(ev)) return;
   tlDrag = { id: ev.pointerId, resume: !pv.paused || resumeId === seekId };
-  resumeId = -1; pv.pause(); tl.setPointerCapture(ev.pointerId);
+  resumeId = -1; pv.pause(); cancelStill(); tl.setPointerCapture(ev.pointerId);
   timelinePreview(ev);
 });
 // hover: a preview picture of that moment above the cursor (like a video site's seek preview), with the time, the
@@ -1066,6 +1081,7 @@ function endScrub(ev) {
     mv.follow = true;
     seekTime(tlT(ev.offsetX), { resume });
   } else if (resume && pv.paused) togglePlay();
+  else schedStill();
 }
 for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) tl.addEventListener(type, endScrub);
 tl.addEventListener('pointerleave', () => { if (tlDrag) return; showTlTip(0, null); if (mapHover >= 0) { mapHover = -1; drawMap(); } });
@@ -1191,7 +1207,7 @@ document.addEventListener('keydown', ev => {
   if (hooks.keydown && hooks.keydown(ev)) return;
   const k = ev.key;
   if (k === ' ') { ev.preventDefault(); togglePlay(); }
-  else if (k === 'ArrowLeft' || k === 'ArrowRight') { ev.preventDefault(); const s = (ev.shiftKey ? 5 : 1) * (k === 'ArrowLeft' ? -1 : 1); seekFrame(st.frame + Math.round(s * FPS)); }
+  else if (k === 'ArrowLeft' || k === 'ArrowRight') { ev.preventDefault(); const s = (ev.shiftKey ? 5 : 1) * (k === 'ArrowLeft' ? -1 : 1); seekFrame(st.frame + Math.round(s * FPS), { resume: !pv.paused || resumeId === seekId }); }
   else if (k === ',' || k === '.') { pv.pause(); seekFrame(st.frame + (k === ',' ? -1 : 1)); }
   else if (k === '[' || k === ']') { const t = st.frame / FPS; const list = kfs.map(q => q.t); const next = k === ']' ? list.find(x => x > t + 0.05) : [...list].reverse().find(x => x < t - 0.05); if (next !== undefined) { pv.pause(); seekTime(next); } }
   else if (k === 'f' || k === 'F') setMode('follow');

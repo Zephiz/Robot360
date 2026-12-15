@@ -172,13 +172,16 @@ async function savePicture() {
   download(blob, `${stampName()}_${tStamp(st.frame / FPS)}_view.jpg`); toast('Picture saved to your Downloads folder');
 }
 async function save360() {
-  const f = st.frame, name = `${stampName()}_${tStamp(f / FPS)}_frame${f}_360.jpg`;
+  if (!V.frameReady()) { toast('Wait for the selected frame to load'); return; }
+  const id = V.seekId, f = st.frame, name = `${stampName()}_${tStamp(f / FPS)}_frame${f}_360.jpg`;
   if (V.stillAvail) {
     toast('Getting the full-size 360 frame…', 8000);
     try { const r = await fetch('still?f=' + f); if (!r.ok) throw new Error(r.status); download(await r.blob(), name); toast('Full-size 360 frame (from the export) saved to Downloads'); return; }
     catch (e) { console.warn('still failed', e); }
   }
-  if (pv.readyState < 2) { toast('The video is still loading'); return; }
+  if (id !== V.seekId || f !== st.frame || !V.frameReady() || pv.readyState < 2) {
+    toast('The video position changed. Pause on the frame to save it.'); return;
+  }
   const out = mk('canvas'); out.width = pv.videoWidth; out.height = pv.videoHeight; out.getContext('2d').drawImage(pv, 0, 0);
   download(await new Promise(r => out.toBlob(r, 'image/jpeg', 0.92)), name);
   toast(`360 frame saved (${pv.videoWidth} × ${pv.videoHeight} from the video; no full-size export found)`);
@@ -856,7 +859,7 @@ const thumbFps = TH?.fps || 1;
 const thumbMax = TH ? TH.n - 1 : Math.floor((T.frames - 1) / FPS);
 const prevCv = mk('canvas'); prevCv.width = 240; prevCv.height = 135; const pctx = prevCv.getContext('2d');
 const thumbs = new Map();
-let prevFrame = -1, activeThumb = -1;
+let prevFrame = -1, activeThumb = -1, decodeTimer = 0;
 function loadThumb(k) {
   const cached = thumbs.get(k);
   if (cached && (!cached.retryAt || performance.now() < cached.retryAt)) return cached;
@@ -864,6 +867,7 @@ function loadThumb(k) {
   thumbs.set(k, e);
   const refresh = () => { if (k === activeThumb && thumbs.get(k) === e) renderPreview(prevFrame); };
   e.img.onload = () => {
+    if (thumbs.get(k) !== e) return;
     const c = mk('canvas'); c.width = e.img.naturalWidth; c.height = e.img.naturalHeight; const x = c.getContext('2d', { willReadFrequently: true });
     x.drawImage(e.img, 0, 0); e.data = x.getImageData(0, 0, c.width, c.height); refresh();
   };
@@ -877,17 +881,24 @@ let lastPreview = null;
 function renderPreview(f) {
   prevFrame = f;
   const k = clamp(Math.round(f / FPS * thumbFps), 0, thumbMax);
+  if (k !== activeThumb) clearTimeout(decodeTimer);
   activeThumb = k;
   const e = loadThumb(k);
   // Prefetch JPEGs only. A missing neighbour must never start a video decode.
   if (TH) for (const j of [k - 1, k + 1]) if (j >= 0 && j <= thumbMax) loadThumb(j);
-  if (e.missing) {
-    e.missing = false;
-    e.img.onerror = () => {
-      e.retryAt = performance.now() + 5000;
-      if (activeThumb === k && thumbs.get(k) === e) renderPreview(prevFrame);
-    };
-    e.img.src = `thumb?s=${k / thumbFps}&decode=1`;
+  // Missing thumbnails require a server-side video decode. Wait for the
+  // pointer to settle, and never start that work after the preview closes.
+  if (e.missing && !e.decoding) {
+    clearTimeout(decodeTimer);
+    decodeTimer = setTimeout(() => {
+      if (activeThumb !== k || thumbs.get(k) !== e || !prevCv.isConnected || !prevCv.offsetWidth) return;
+      e.missing = false; e.decoding = true;
+      e.img.onerror = () => {
+        e.decoding = false; e.retryAt = performance.now() + 5000;
+        if (activeThumb === k && thumbs.get(k) === e) renderPreview(prevFrame);
+      };
+      e.img.src = 'thumb?s=' + k / thumbFps + '&decode=1';
+    }, 120);
   }
   const W = 240, H = 135;
   if (!e.data) { lastPreview = null; pctx.fillStyle = '#15181f'; pctx.fillRect(0, 0, W, H); pctx.fillStyle = '#9aa1ad'; pctx.font = '12px Segoe UI'; pctx.textAlign = 'center'; pctx.fillText(e.retryAt ? 'no preview' : 'loading…', W / 2, H / 2); pctx.textAlign = 'start'; return; }

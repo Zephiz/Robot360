@@ -419,6 +419,19 @@ try {
     })
     await opening.waitForFunction(() => window.__viewer.frameReady() && window.__viewer.drawnFrame === 5)
     assert.equal(await opening.evaluate(() => Math.floor(window.__viewer.pv.currentTime * 10)), 5)
+    // Capture the drawn frame at the instant the floor transition starts.
+    const fade = await opening.evaluate(() => new Promise(resolve => {
+      const layer = document.getElementById('panoFade'), V = window.__viewer
+      const observer = new MutationObserver(() => {
+        if (!layer.classList.contains('fading')) return
+        observer.disconnect()
+        resolve([V.drawnFrame, V.frameReady(), Math.floor(V.pv.currentTime * V.FPS)])
+      })
+      observer.observe(layer, { attributes: true, attributeFilter: ['class'] })
+      window.__tools.goTo({ x: 2.8, y: 1.5 })
+      setTimeout(() => { observer.disconnect(); resolve(null) }, 5000)
+    }))
+    assert.deepEqual(fade, [18, true, 18])
     // Full navigation must start at the requested spot, even with no matching preview.
     for (const [hash, target] of [['at=3,2.7,123.4,-8,82', 20], ['view=4,123.4,-8,82,b', 40]]) {
       await opening.goto('about:blank')
@@ -678,7 +691,7 @@ try {
         assert.ok(Math.abs(offRing.tx - offPt.wx) < 0.25, 'off-path target lands perpendicularly on nearest ribbon point (no backward drift)')
         // Single-clicking an off-path floor target jumps straight there without toggling Play
         await page.mouse.click(offPt.x, offPt.y)
-        await page.waitForFunction(() => window.__viewer.st.frame >= 5 && window.__viewer.pv.paused)
+        await page.waitForFunction(() => window.__viewer.frameReady() && window.__viewer.drawnFrame >= 5 && window.__viewer.pv.paused)
         await page.evaluate(() => { window.__viewer.pv.pause(); window.__viewer.seekFrame(0); window.__viewer.lookAhead(); window.__viewer.draw(); })
       }
       const farPt = await page.evaluate(({ wx, wy }) => {
@@ -697,7 +710,7 @@ try {
       const snapped = await page.evaluate(() => !!window.__tools.ring?.onPath)
       assert.equal(snapped, true, 'hovering over floor ribbon snaps target ring to path')
       await page.mouse.click(pathPt.x, pathPt.y)
-      await page.waitForFunction(() => window.__viewer.st.frame >= 5 && window.__viewer.pv.paused)
+      await page.waitForFunction(() => window.__viewer.frameReady() && window.__viewer.drawnFrame >= 5 && window.__viewer.pv.paused)
     }
     // Minimap header: Rotate replaces + / -, close × hides floor plan, persists rotation + zoom + custom size across reload
     assert.equal(await page.locator('#mapIn').count(), 0, '+ button removed from minimap')
