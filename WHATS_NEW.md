@@ -2,6 +2,7 @@
 
 ## 15 Dec 2026
 
+- **Minimize Floor Plan & Robot's Camera into slim bars:** Replaced header `×` buttons on the floor plan and robot's camera with **`−`** minimize buttons that fold each panel into a compact corner bar (showing **`▾`** / **`▴`** to unfold in one click, pausing hidden robot camera videos while folded, and remembering folded state across runs; **Display** or `M`/`C` still hides them completely).
 - **Side-by-side 360 + Point Cloud Split view & cleaner navigation rail:** Added a **Split** button (`Shift+P`) under **Ahead** in the left rail (keeping the **360 | Cloud** switch clean and BIM-ready) that opens the 360 view on the left and the lidar point cloud on the right (top/bottom on portrait phones) with a center **🔒 Linked / 🔓 Free** camera lock and right-pane cloud controls (`Robot / Free / Top` and cut layers); moved the **Update** button off the left rail to sit right next to **?** on the bottom bar.
 - **Faster processing and timing checks.** New 4K copies generate hover previews during the decode check. Long visits use bounded frame reads. See stage times in the QA report and playback timing under ⓘ.
 - **Smoother 360 navigation.** See a labelled preview while 4K loads, drag the timeline to browse and release to jump. Floor jumps hold the last picture until the new one is ready. Try **Display → Lighter playback** on slower PCs. Paused views and saved pictures keep full detail.

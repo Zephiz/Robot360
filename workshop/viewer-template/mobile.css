@@ -89,7 +89,7 @@ body.ly.phone-p .ly-rail .tl-menu { left: 8px !important; right: 8px !important;
 body.ly.phone-p.ui-folded .ly-rail { display: none !important; }
 body.phone-p.ui-folded #bar { bottom: calc(6px + var(--safeB)); }
 body.phone-p #mute { display: none; }
-body.phone-p #camPanel.dual #camTitle { display: none; }
+body.phone-p #camPanel.dual:not(.folded) #camTitle { display: none; }
 body.phone-p .camHdrBtns { width: 100%; justify-content: flex-end; }
 body.phone-p #camBtns { margin-right: auto; }
 body.phone-p #camPanel { left: calc(6px + var(--safeL)); bottom: var(--barH, 60px); width: max(158px, 42vw); }

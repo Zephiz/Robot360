@@ -22,6 +22,10 @@
   #hud .row b { color: var(--fg); font-weight: 500; font-variant-numeric: tabular-nums; }
   #mapPanel { top: 12px; right: 12px; overflow: hidden; }
   #mapPanel .hdr { align-items: center; padding: 6px 8px; gap: 6px; }
+  #mapPanel.folded { width: auto !important; border-color: rgba(79,179,255,.45); }
+  #mapPanel.folded .hdr { padding: 5px 7px 5px 9px; cursor: pointer; }
+  #mapPanel.folded #map, #mapPanel.folded #mapResize, #mapPanel.folded #mapRot, #mapPanel.folded #mapReset, #mapPanel.folded #mapBig, #mapPanel.folded #mapRooms { display: none !important; }
+  #mapPanel.folded .mapTitle:has(> #mapHint:only-child:empty)::before { content: 'Floor plan'; font-weight: 600; font-size: 12px; }
   #map { display: block; cursor: crosshair; }
   #map { touch-action: none; }
   #mapTip { position: fixed; z-index: 8; pointer-events: none; background: #000d; padding: 3px 7px; border-radius: 6px; font-size: 12px; display: none; white-space: nowrap; }
@@ -31,6 +35,9 @@
   .mapBtns button.on { background: var(--acc); color: #001522; }
   .mapBtns button:disabled { opacity: .35; cursor: default; }
   #camPanel { left: 12px; bottom: var(--barH, 76px); width: 300px; overflow: hidden; }
+  #camPanel.folded { width: auto !important; border-color: rgba(79,179,255,.45); }
+  #camPanel.folded .hdr { padding: 4px 7px 4px 10px; cursor: pointer; }
+  #camPanel.folded #camViews, #camPanel.folded #camBtns { display: none !important; }
   #camViews, .camView { position: relative; }
   .camView.inset { position: absolute; top: 6px; right: 6px; width: 35%; border-radius: 6px; overflow: hidden; z-index: 1; box-shadow: 0 0 0 1px #fffb, 0 2px 8px #0009; background: #000; }
   .camView .camSwap { display: none; }
@@ -128,7 +135,7 @@ if (opening && !location.hash) {
 
 <div id="mapPanel" class="panel">
   <div class="hdr"><span class="mapTitle"><span class="hint" id="mapHint"></span></span>
-    <span class="mapBtns" id="mapBtns"><button id="mapRot" title="Rotate floor plan 90° clockwise">↻</button><button id="mapReset" title="Reset floor plan view">⟲</button><button id="mapBig" title="Enlarge the plan">⤢</button><button id="mapClose" title="Hide floor plan (M)">×</button></span></div>
+    <span class="mapBtns" id="mapBtns"><button id="mapRot" title="Rotate floor plan 90° clockwise">↻</button><button id="mapReset" title="Reset floor plan view">⟲</button><button id="mapBig" title="Enlarge the plan">⤢</button><button id="mapMin" title="Minimize floor plan to bar" aria-expanded="true">−</button></span></div>
   <canvas id="map"></canvas>
   <div id="mapResize" role="separator" aria-label="Resize floor plan" title="Drag to resize the floor plan (double-click to reset)"></div>
 </div>
@@ -136,7 +143,7 @@ if (opening && !location.hash) {
 
 <div id="camPanel" class="panel">
   <div class="hdr" title="Robot cameras, in step with the 360 video · C hides them"><span id="camTitle">Robot front camera</span>
-    <span class="mapBtns camHdrBtns"><span class="mapBtns" id="camBtns" style="display:none"><button data-cam="front" title="Front camera">Front</button><button data-cam="rear" title="Rear camera">Rear</button><button data-cam="both" title="Both cameras. Click the inset to swap.">Both</button></span><button id="camClose" title="Hide robot's camera (C)">×</button></span></div>
+    <span class="mapBtns camHdrBtns"><span class="mapBtns" id="camBtns" style="display:none"><button data-cam="front" title="Front camera">Front</button><button data-cam="rear" title="Rear camera">Rear</button><button data-cam="both" title="Both cameras. Click the inset to swap.">Both</button></span><button id="camMin" title="Minimize robot's camera to bar" aria-expanded="true">−</button></span></div>
   <div id="camViews">
     <div id="ctrlBox" class="camView"><video id="ctrl" muted playsinline preload="auto"></video><div id="camNote" class="camNote"></div></div>
     <div id="rearBox" class="camView" style="display:none"><video id="rearVid" class="camVid" muted playsinline preload="auto"></video><div id="rearNote" class="camNote"></div></div>
@@ -232,7 +239,7 @@ const wrap180 = a => ((a % 360) + 540) % 360 - 180;
 $('title').textContent = T.title; document.title = T.title + ' - 360 viewer';
 
 // ---------------- state ----------------
-const st = { frame: 0, mode: 'follow', rel: 0, M: 0, pitch: -5, fov: 90, dirty: true, still: null, stillWanted: -1, mapOn: true, camOn: true,
+const st = { frame: 0, mode: 'follow', rel: 0, M: 0, pitch: -5, fov: 90, dirty: true, still: null, stillWanted: -1, mapOn: true, camOn: true, mapFold: false, camFold: false,
   steady: true, lighterPlayback: false };
 // A repeated pass may be closer in time, but date changes use the nearest position
 // with a preference for a real stop. The minimap and floor clicks have separate rules.
@@ -605,7 +612,7 @@ function seekTime(t, options) { seekFrame(Math.round(t * FPS), options); }
 
 // front camera
 function syncCtrl() {
-  if (resolveFirst || !st.camOn || pendingFrame !== null) return;
+  if (resolveFirst || !st.camOn || st.camFold || pendingFrame !== null) return;
   for (const c of CAMS) if (st.camShow === 'both' || st.camShow === c.name) syncCam(c);
 }
 function syncCam({ name, el, off, note, src }) {
@@ -906,7 +913,7 @@ function staticLayer(ctx, layer, key, paint) {
   ctx.save(); ctx.resetTransform(); ctx.drawImage(layer.canvas, 0, 0); ctx.restore();
 }
 function drawMap() {
-  if (!mapImg || !st.mapOn) return;
+  if (!mapImg || !st.mapOn || st.mapFold) return;
   const W = mapCv.width, H = mapCv.height;
   mctx.save(); mctx.setTransform(1, 0, 0, 1, 0, 0); mctx.fillStyle = '#12151b'; mctx.fillRect(0, 0, W, H); mctx.restore();
   mctx.imageSmoothingEnabled = false;
@@ -1064,7 +1071,35 @@ mapCv.addEventListener('pointerup', mapUp); mapCv.addEventListener('pointercance
 mapCv.addEventListener('pointerleave', ev => { if (ev.pointerType === 'mouse' && !mapPtrs.size && !mapDrag) { mapHover = -1; showMapTip(ev, null); drawMap(); } });
 mapCv.addEventListener('wheel', ev => { ev.preventDefault(); const r = mapCv.getBoundingClientRect(); zoomMap(ev.deltaY > 0 ? 1 / 1.2 : 1.2, ev.clientX - r.left, ev.clientY - r.top); }, { passive: false });
 mapCv.addEventListener('dblclick', ev => { if (hooks.mapDblClick && hooks.mapDblClick(ev)) return; });
-$('mapRot').onclick = () => rotateMap(90); $('mapReset').onclick = resetMap; $('mapBig').onclick = () => enlargeMap(); $('mapClose').onclick = () => toggleMap(); $('camClose').onclick = () => toggleCam();
+const LS_PANEL_FOLD = 'robot360.panelFold';
+function savePanelFold() { try { localStorage.setItem(LS_PANEL_FOLD, JSON.stringify({ map: st.mapFold, cam: st.camFold })); } catch { } }
+function foldMap(on = !st.mapFold, persist = true) {
+  st.mapFold = !!on;
+  $('mapPanel').classList.toggle('folded', st.mapFold);
+  const b = $('mapMin');
+  if (b) { b.textContent = st.mapFold ? '▾' : '−'; b.title = st.mapFold ? 'Expand floor plan' : 'Minimize floor plan to bar'; b.setAttribute('aria-expanded', String(!st.mapFold)); }
+  if (persist) savePanelFold();
+  if (!st.mapFold && crop) { sizeMap(); drawMap(); }
+  if (hooks.resize) hooks.resize();
+}
+function foldCam(on = !st.camFold, persist = true) {
+  st.camFold = !!on;
+  $('camPanel').classList.toggle('folded', st.camFold);
+  const b = $('camMin');
+  if (b) { b.textContent = st.camFold ? '▴' : '−'; b.title = st.camFold ? "Expand robot's camera" : "Minimize robot's camera to bar"; b.setAttribute('aria-expanded', String(!st.camFold)); }
+  if (persist) savePanelFold();
+  if (st.camFold) CAMS.forEach(c => c.el.pause()); else syncCtrl();
+  if (hooks.resize) hooks.resize();
+}
+$('mapRot').onclick = () => rotateMap(90); $('mapReset').onclick = resetMap; $('mapBig').onclick = () => enlargeMap();
+$('mapMin').onclick = ev => { ev.stopPropagation(); foldMap(); $('mapMin').blur(); };
+$('camMin').onclick = ev => { ev.stopPropagation(); foldCam(); $('camMin').blur(); };
+$('mapPanel').querySelector('.hdr').addEventListener('click', ev => { if (st.mapFold && !ev.target.closest('select, option, button')) foldMap(false); });
+$('camPanel').querySelector('.hdr').addEventListener('click', ev => { if (st.camFold && !ev.target.closest('button')) foldCam(false); });
+try {
+  const pf = JSON.parse(localStorage.getItem(LS_PANEL_FOLD) || 'null');
+  if (pf && typeof pf === 'object') { if (pf.map) foldMap(true, false); if (pf.cam) foldCam(true, false); }
+} catch { }
 updateMapBtns();
 
 // ---------------- timeline ----------------
@@ -1307,7 +1342,7 @@ window.__viewer = { playbackStats, firstPicture, frameReady, get drawnFrame() { 
   get mScale() { return mScale; }, get occRaw() { return occRaw; }, get crop() { return crop; },
   seekFrame, setView, togglePlay, updateHud, draw, drawMap, drawTimeline, toggleCam, help,
   // used by tools.js and rooms.js
-  look, setLogo, barH, foldBar, lookAz, relToRobot, mv, zoomMap, rotateMap, resetMap, enlargeMap, saveMapView, updateMapBtns, mapMinW, mapToWorld, unrotToWorld, screenToMapPx, mapPxToScreen, pickPath, sizeMap, gx, gy, get mapImg() { return mapImg; }, toggleMap, lookAhead, zoom };
+  look, setLogo, barH, foldBar, foldMap, foldCam, lookAz, relToRobot, mv, zoomMap, rotateMap, resetMap, enlargeMap, saveMapView, updateMapBtns, mapMinW, mapToWorld, unrotToWorld, screenToMapPx, mapPxToScreen, pickPath, sizeMap, gx, gy, get mapImg() { return mapImg; }, toggleMap, lookAhead, zoom };
 </script>
 <link rel="stylesheet" href="notes.css">
 <link rel="stylesheet" href="measure.css">
