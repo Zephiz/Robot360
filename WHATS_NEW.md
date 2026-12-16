@@ -2,6 +2,8 @@
 
 ## 16 Dec 2026
 
+- Open **field.robot360.dev** once online to save the robot connection page for use on Wi-Fi. Live mapping requires Field on the M20.
+
 - **Field** now shows the floor plan after a verified walk. Tap to enlarge it, zoom and pan. Practice uses an example map. Live robot testing is pending.
 
 - Try **Field preview.cmd** for a practice mapping walk with the new phone and controller layout. The preview runs locally without a robot.

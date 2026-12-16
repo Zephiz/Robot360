@@ -4,6 +4,14 @@ Field is a separate, local browser interface for one operator. The design puts t
 
 **Hardware verification is pending.** A successful practice walk verifies the interface and session logic only. The robot controls movement through its existing controller. Field does not drive the robot, record cameras, collect a map into the desktop library or schedule patrols.
 
+## Open Field on your phone or G20
+
+1. While online, open [field.robot360.dev](https://field.robot360.dev/) in your usual browser. Wait for **Connection page available offline** before switching Wi-Fi. If the browser clears saved site data, open the link online again.
+2. Once the M20 is configured, join the robot’s Wi-Fi. Enter the private IPv4 address displayed by Field and choose **Open robot**. The address stays in this browser. **Forget address** removes it.
+3. The browser opens the robot directly over HTTPS on port 8388. Pair only on that private page. Bookmark it for direct access on robot Wi-Fi.
+
+Cloudflare serves the connection page only. Pairing, mapping and map review run on the M20. The public site cannot reach the robot over the internet. The offline test below is separate from the website.
+
 ## Try it safely on this PC
 
 With Node.js 22 or newer, double-click **Field preview.cmd** in the top folder, or run `node field/run.mjs --practice` and open the printed loopback address on that computer. No npm install or robot connection is needed. The amber **Simulation** label stays visible. Close the terminal to end practice.
@@ -21,7 +29,7 @@ Start with `sh field/inspect.sh` in the extracted folder. It reads platform and 
 Before any live operation, verify all of the following on the specific robot.
 
 - Vendor approval for an onboard service, adequate resources, a supported Node.js 22+ runtime and a non-root service account.
-- A private network address reachable from the G20 and phone without disrupting the manufacturer's controller. Allow access only on the trusted local network. No public tunnel, forwarding or Cloudflare deployment.
+- A private network address reachable from the G20 and phone without disrupting the manufacturer's controller. Allow access only on the trusted local network. Keep the onboard service off public tunnels, forwarding and cloud deployments.
 - Read access to the maps directory, the active map link and the grid and cloud files. Verify the absolute, root-owned drmap executable and the manufacturer's preferred noninteractive launch environment. Check whether start streams the expected confirmation without a terminal. Confirm that stop can run independently while start remains open.
 - Field uses `sudo -n` with fixed argument lists for the two mapping actions only. Check authorization for **both** before starting. A password prompt, a terminal requirement or missing authorization is a blocker. Do not run the web server as root, grant broad sudo access or place a robot password in the browser or package.
 - Confirm no other operator, desktop session, recorder or mapping process is active. Field serializes its own requests only. The vendor stop operation is global and cannot distinguish another operator's walk.
@@ -43,6 +51,10 @@ Before any live operation, verify all of the following on the specific robot.
 - The preview only reads `occ_grid.pgm` (8-bit binary P5, up to 4,194,304 pixels and 8,192 per side). If it fails, **Retry preview** only reloads the image. Do not repeat Stop. Check access and file format if it still fails. The map stays on the M20. No Cloudflare account, internet connection or transfer to the desktop is needed to view it.
 - After a service restart, an unfinished journal requires **Reconnect to session** and **Check result**. No command is replayed. Do not assume the mapping process survived a host restart. Only retry Stop if the operator has confirmed that this same walk is still running. **Leave session** abandons verification without stopping anything. Use it only after independently verifying that mapping has stopped.
 - If a command fails or confirmation is lost, follow the manufacturer's manual mapping procedure with the operator present. Retain the journal in the private configuration directory until the result is understood. Do not run another capture workflow in parallel.
+
+## Publishing the connection page
+
+Run `node field/web/build.mjs` from the root. Inspect the files in `field/web/dist` before using `wrangler deploy --config field/web/wrangler.jsonc`. Only publish the static connection page to the dedicated Field Worker. Keep the M20 bundle, certificates, pairing codes and maps outside that directory. The public viewer demo is a separate deployment.
 
 ## Development checks
 

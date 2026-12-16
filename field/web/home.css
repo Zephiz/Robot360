@@ -1,0 +1,40 @@
+#connection:before {
+  display: none;
+}
+#connection {
+  color: #c0dbea;
+}
+#robot button span {
+  margin-left: 4px;
+}
+.hint,
+details {
+  font-size: 14px;
+}
+.hint {
+  margin-top: 6px;
+}
+details {
+  margin-top: 18px;
+  border-top: 1px solid #dbe4ea;
+}
+summary {
+  padding: 14px 0 6px;
+  cursor: pointer;
+  color: #245a8a;
+  font-weight: 600;
+}
+footer {
+  flex-wrap: wrap;
+}
+#forget {
+  padding: 0;
+}
+@media (max-height: 560px) and (orientation: landscape) {
+  details {
+    margin-top: 10px;
+  }
+  summary {
+    padding: 8px 0 0;
+  }
+}

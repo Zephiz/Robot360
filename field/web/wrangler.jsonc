@@ -1,0 +1,8 @@
+{
+  "name": "robot360-field",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "field.robot360.dev", "custom_domain": true }],
+  "assets": { "directory": "dist" },
+}
