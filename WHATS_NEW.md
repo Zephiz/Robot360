@@ -2,10 +2,10 @@
 
 ## 16 Dec 2026
 
-- **Display** now explains how **Data saver** reduces downloads and **Performance mode** (formerly Lighter playback) reduces graphics work. Your settings stay the same.
+- **Display** now explains how **Lower resolution** reduces downloads and **Performance mode** (formerly Lighter playback) reduces graphics work. Your settings stay the same.
 
 - **Reveal** now responds to a finger anywhere along the divider in Compare and Another date. Swipe beside the divider to look around.
-- **Data saver** opens smaller videos on phones when the host has prepared them. Turn it off in **360 → Display** for full detail. Both dates keep their place when you switch.
+- The resolution badge shows exact pixel dimensions. **Lower resolution** opens smaller videos on phones when the host has prepared them. Turn it off in **360 → Display** for full detail. Both dates keep their place when you switch.
 
 ## 15 Dec 2026
 

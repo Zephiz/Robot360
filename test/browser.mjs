@@ -1007,7 +1007,7 @@ try {
       const initial = await touch.evaluate(() => window.__viewer.st.frame)
       for (const file of ['pano_4k.mp4', 'pano_mobile.mp4']) {
         await touch.tap('#dispBtn')
-        await touch.locator('#dataSaverHint').waitFor()
+        await touch.getByRole('checkbox', { name: 'Lower resolution' }).waitFor()
         assert.ok(await touch.locator('#performanceModeHint').isVisible())
         await shot(touch, 'display-phone')
         await touch.tap('#dataSaverHint')
@@ -1017,6 +1017,7 @@ try {
           return video.currentSrc.includes(file) && video.readyState >= 2 && !video.seeking
         }), file)
         assert.equal(await touch.evaluate(() => window.__viewer.st.frame), initial)
+        assert.equal(await touch.locator('#badge').textContent(), '512 × 256')
       }
       await touch.evaluate(() => window.__dateSplit.close())
       // Mobile portrait layout: no Back/brand logo in bottom rail, page menu button matches rail button height, minimap canvas fills panel width

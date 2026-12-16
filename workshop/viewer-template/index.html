@@ -455,10 +455,17 @@ function draw(fullDetail = false) {
   }
   if (hooks.afterDraw) hooks.afterDraw();
   const b = $('badge');
-  if (useStill) { b.textContent = `${kLabel(stillW)} still`; b.title = 'Paused: the full-size still of this frame from the export'; }
-  else if (savingData()) { b.textContent = 'Data saver'; b.title = 'Smaller video · switch to full quality in Display'; }
-  else if (pv.paused && stillAvail && st.stillWanted === st.frame) { b.textContent = `${kLabel(stillW)}…`; b.title = 'Loading the full-size still of this frame'; }
-  else { b.textContent = kLabel(pv.videoWidth) + (st.lighterPlayback && !pv.paused ? ' · Performance' : ''); b.title = `${kLabel(pv.videoWidth)} video${pv.paused && stillAvail ? '; the full-size still loads when you stay paused' : ''}`; }
+  const videoSize = resolution(pv.videoWidth, pv.videoHeight);
+  if (useStill) {
+    b.textContent = resolution(stillW, stillH) + ' still';
+    b.title = 'Paused on the full-size still from the export';
+  } else if (!savingData() && pv.paused && stillAvail && st.stillWanted === st.frame) {
+    b.textContent = videoSize + '…';
+    b.title = 'Loading the full-size still of this frame';
+  } else {
+    b.textContent = videoSize + (st.lighterPlayback && !pv.paused ? ' · Performance' : '');
+    b.title = savingData() ? 'Lower resolution · switch to full quality in Display' : videoSize + ' video';
+  }
 }
 
 // ---------------- video ----------------
@@ -669,7 +676,7 @@ function syncCam({ name, el, off, note, src }) {
 
 // full-size stills while paused (8K on our runs)
 let stillAvail = false, stillTimer = 0, stillAbort = null, stillW = 7680, stillH = 3840;
-const kLabel = w => w ? `${Math.round(w / 960)}K` : '360';   // 7680 -> 8K, 3840 -> 4K, 2880 -> 3K
+function resolution(w, h) { return w && h ? w + ' × ' + h : '360'; }
 firstPicture.then(() => fetch('still/info')).then(r => r.json()).then(j => { stillW = j.width; stillAvail = j.available && maxTex >= j.width; stillH = j.height; schedStill(); }).catch(() => { });
 function cancelStill() {
   clearTimeout(stillTimer);
