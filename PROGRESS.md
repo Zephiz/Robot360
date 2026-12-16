@@ -22,6 +22,8 @@ Use **Feedback → Team feedback** for private examples. Include the revision, s
 
 ## Existing evidence
 
+**16 December 2026 · Robot360 Field.** The separate practice page passed simulated start, cancellation, network interruption, reconnect, reload, stop and verification on four Edge touch layouts. Tests covered operator pairing over HTTPS, stale requests, service restart and an unconfirmed stop. No robot was connected. Next, check the navigation computer and controller network without running mapping commands. Confirm the supported host runtime, permissions, recovery plan and real start and stop behavior before field use.
+
 **16 December 2026 · Mobile viewing.** Edge touch emulation covered dragging off the visible line, cancelling and re-grabbing it, and holding the panorama steady in both Reveal views. Browser tests checked switching both videos between Data saver and full detail without losing the selected frame. Five usable visits passed full decode and frame timestamp checks. Physical phone checks on iOS and Android over a variable cellular link remain open.
 
 On 15 December, [processing tests](test/performance.test.mjs) checked the original tracking results, raw frame boundaries, verified transfers, matching preview bytes, failed export checks and differences in inspection files. The [benchmark](docs/processing-performance.md) uses generated video and gray frames. Field verification remains open for long visits, the licensed stitcher and the shared drive on both PCs.

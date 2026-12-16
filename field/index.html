@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="theme-color" content="#101d2b" />
+    <title>Robot360 Field</title>
+    <link rel="stylesheet" href="/field.css" />
+    <script src="/field.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <svg
+          viewBox="0 0 36 36"
+          width="34"
+          height="34"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2.6"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="m18 3 15 8-15 8L3 11Z" fill="currentColor" />
+          <path d="m3 18 15 8 15-8M3 25l15 8 15-8" />
+        </svg>
+        Robot360 <span>Field</span>
+      </div>
+      <span id="connection" role="status">Connecting…</span>
+    </header>
+    <main>
+      <section class="panel" aria-labelledby="title">
+        <div class="visual">
+          <svg class="art" viewBox="0 0 400 300" aria-hidden="true" fill="none">
+            <defs>
+              <pattern id="grid" width="48" height="24" patternUnits="userSpaceOnUse">
+                <path d="M0 0 48 24M48 0 0 24" stroke="#83dbff" stroke-opacity=".13" />
+              </pattern>
+              <linearGradient id="blue" x2="0" y2="1">
+                <stop stop-color="#51daff" stop-opacity=".4" />
+                <stop offset="1" stop-color="#31b4f1" stop-opacity=".1" />
+              </linearGradient>
+              <g id="deck">
+                <path
+                  d="m200 55 162 81-162 81L38 136Z"
+                  stroke="#7edcff"
+                  fill="url(#blue)"
+                  stroke-width="1.5"
+                />
+                <path
+                  d="m65 136 135-67 135 67-135 68Z M120 108l47 23m15 8 54 27m17 8 12 6m-94 9 48-24m16-8 62-31m-89-49-56 28m37 44-61 30m113-86-48 24 39 19 49-24"
+                  stroke="#c8f3ff"
+                  stroke-width="3"
+                  stroke-linejoin="round"
+                />
+              </g>
+            </defs>
+            <path d="M0 0H400V300H0z" fill="url(#grid)" />
+            <use href="#deck" y="40" opacity=".22" />
+            <use href="#deck" y="20" opacity=".36" />
+            <use href="#deck" />
+            <path
+              d="M200 55v202M38 136v40M362 136v40"
+              stroke="#87e0ff"
+              stroke-dasharray="3 5"
+              opacity=".65"
+            />
+            <ellipse cx="200" cy="132" rx="22" ry="11" fill="#13e1b6" opacity=".36" />
+            <ellipse cx="200" cy="132" rx="10" ry="5" fill="#6effdc" />
+            <path d="M200 130c-4-7-22-24-22-40a22 22 0 0 1 44 0c0 16-18 33-22 40" fill="#61f1d4" />
+            <circle cx="200" cy="90" r="8" fill="#102435" />
+          </svg>
+          <div class="kicker" id="mode">MAPPING</div>
+          <h1 id="title">Map a floor</h1>
+          <div class="timer" id="timer" hidden>
+            <span>Elapsed</span><strong id="time">00:00</strong>
+          </div>
+        </div>
+        <div class="content">
+          <div id="offline" role="alert" hidden>
+            Connection lost. Mapping may still be running. Check the robot before continuing.
+          </div>
+          <form id="pair" hidden>
+            <h2>Pair this device</h2>
+            <p>
+              Enter the private code from Field on the robot. Pairing replaces the previous
+              operator.
+            </p>
+            <label for="code">Pairing code</label>
+            <input id="code" type="password" autocomplete="off" required maxlength="48" />
+            <button>Pair device</button>
+          </form>
+          <div id="controls" hidden>
+            <h2 id="phase" role="status"></h2>
+            <p id="detail"></p>
+            <form id="setup">
+              <div class="fields">
+                <div>
+                  <label for="site">Site</label
+                  ><input
+                    id="site"
+                    placeholder="Office"
+                    required
+                    maxlength="24"
+                    autocomplete="off"
+                  />
+                </div>
+                <div>
+                  <label for="floor">Floor</label
+                  ><input id="floor" placeholder="L3" required maxlength="24" autocomplete="off" />
+                </div>
+              </div>
+              <button>Check connection</button>
+            </form>
+            <div id="mapName" hidden><span id="mapLabel">Map prefix</span><b id="prefix"></b></div>
+            <div id="actions"></div>
+          </div>
+          <p role="alert" id="error" hidden></p>
+          <button class="secondary" id="retry" hidden>Reconnect</button>
+        </div>
+      </section>
+      <footer>
+        <span id="foot">Checking Field…</span
+        ><button class="link" id="unpair" hidden>Unpair</button>
+      </footer>
+    </main>
+    <dialog id="ask" aria-labelledby="question" aria-describedby="warning">
+      <h2 id="question"></h2>
+      <p id="warning"></p>
+      <div class="choices">
+        <button id="cancel" class="secondary" autofocus>Cancel</button
+        ><button id="confirm">Confirm</button>
+      </div>
+    </dialog>
+  </body>
+</html>

@@ -11,7 +11,7 @@ export default [
     languageOptions: { globals: globals.node },
     rules: { 'no-unused-vars': ['error', { argsIgnorePattern: '^_' }] },
   },
-  { files: ['web/*.js', 'test/browser.mjs'], languageOptions: { globals: globals.browser } },
+  { files: ['web/*.js', 'field/*.js', 'test/field-browser.mjs', 'test/browser.mjs'], languageOptions: { globals: globals.browser } },
   {
     files: ['workshop/**/*.mjs'],
     languageOptions: { globals: globals.node },

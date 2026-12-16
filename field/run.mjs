@@ -1,0 +1,137 @@
+import { randomBytes } from 'node:crypto'
+import { spawn } from 'node:child_process'
+import {
+  accessSync,
+  constants,
+  mkdirSync,
+  writeFileSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+} from 'node:fs'
+import { join, isAbsolute } from 'node:path'
+import { homedir, networkInterfaces } from 'node:os'
+import { MAPS } from '../workshop/capture/mapping.mjs'
+import { createField, journal } from './session.mjs'
+import { practiceDriver, localDriver } from './driver.mjs'
+import { serveField } from './server.mjs'
+
+const args = process.argv.slice(2)
+const mode = args[0] || '--practice'
+const practice = mode === '--practice'
+if (!['--practice', '--inspect', '--init', '--live'].includes(mode))
+  throw new Error('Use --practice, --inspect, --init or --live. See field/README.md.')
+const config = join(homedir(), '.robot360-field')
+const pairing = join(config, 'pairing')
+if (mode === '--init') {
+  if (process.platform !== 'linux' || process.getuid() === 0)
+    throw new Error('Use the non-root Field account.')
+  mkdirSync(config, { mode: 0o700, recursive: true })
+  const directory = statSync(config)
+  if (directory.uid !== process.getuid() || directory.mode & 0o077)
+    throw new Error('Private Field directory required.')
+  const secret = randomBytes(12).toString('base64url')
+  writeFileSync(pairing, secret, { flag: 'wx', mode: 0o600 })
+  console.log('Save this private pairing code in your password manager:', secret)
+  process.exit(0)
+}
+const binary = process.env.FIELD_DRMAP
+const host = practice ? '127.0.0.1' : process.env.FIELD_ADDRESS
+const port = practice ? 0 : 8388
+const key = join(config, 'key.pem'),
+  cert = join(config, 'cert.pem')
+const interfaces = Object.values(networkInterfaces())
+  .flat()
+  .filter((n) => n.family === 'IPv4' && !n.internal)
+  .map((n) => n.address)
+function check(name, fn) {
+  try {
+    if (fn()) return true
+  } catch {
+    // A missing path is a failed prerequisite, not a reason to skip later checks.
+  }
+  console.error('Check required:', name)
+  return false
+}
+if (!practice) {
+  const checks = [
+    check(
+      'Dedicated, non-root Linux account',
+      () => process.platform === 'linux' && process.getuid() !== 0,
+    ),
+    check('Node.js 22 or newer', () => Number(process.versions.node.split('.')[0]) >= 22),
+    check(
+      'FIELD_ADDRESS on a private robot network',
+      () => interfaces.includes(host) && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host),
+    ),
+    check('Local authorization utility', () => {
+      accessSync('/usr/bin/sudo', constants.X_OK)
+      return true
+    }),
+    check('Map directory readable', () => {
+      accessSync(MAPS, constants.R_OK | constants.X_OK)
+      return true
+    }),
+    check('FIELD_DRMAP points to a root-owned executable', () => {
+      if (!binary || !isAbsolute(binary) || binary !== realpathSync(binary)) return false
+      const info = statSync(binary)
+      accessSync(binary, constants.X_OK)
+      return info.isFile() && info.uid === 0 && !(info.mode & 0o022)
+    }),
+    check('Private configuration directory', () => {
+      const s = statSync(config)
+      return s.isDirectory() && s.uid === process.getuid() && !(s.mode & 0o077)
+    }),
+    check(
+      'Private pairing code',
+      () =>
+        !(statSync(pairing).mode & 0o077) &&
+        /^[A-Za-z0-9_-]{16}$/.test(readFileSync(pairing, 'utf8')),
+    ),
+    check('TLS key and certificate', () => {
+      accessSync(cert, constants.R_OK)
+      return !(statSync(key).mode & 0o077)
+    }),
+  ]
+  if (mode === '--inspect') {
+    console.log('Runtime', process.version, process.platform, process.arch)
+    console.log(
+      'No commands issued. Review device authorization, map access and certificate trust separately.',
+    )
+    process.exit(checks.every(Boolean) ? 0 : 1)
+  }
+  if (!checks.every(Boolean)) throw new Error('Live mode blocked. Review the preflight checks.')
+}
+const tls = practice ? null : { key: readFileSync(key), cert: readFileSync(cert) }
+const code = practice ? null : readFileSync(pairing, 'utf8')
+const store = practice
+  ? { read: () => null, write: () => {} }
+  : journal(join(config, 'session.json'))
+const field = createField({
+  practice,
+  store,
+  connect: practice ? practiceDriver : () => localDriver(binary),
+})
+const server = serveField({ field, host, port, tls, code })
+server.on('listening', () => {
+  const url = (practice ? 'http' : 'https') + '://' + host + ':' + server.address().port + '/'
+  console.log('Robot360 Field', practice ? 'PRACTICE ONLY' : 'LIVE', url)
+  if (practice && args.includes('--open') && process.platform === 'win32') {
+    spawn('rundll32.exe', ['url.dll,FileProtocolHandler', url], { windowsHide: true }).on(
+      'error',
+      () => console.log('Open', url),
+    )
+  }
+})
+process.on('SIGINT', () => {
+  if (
+    !practice &&
+    ['starting', 'building', 'checking', 'stopping', 'uncertain', 'restore'].includes(
+      field.state().phase,
+    )
+  ) {
+    console.error('Resolve mapping before closing Field.')
+    return
+  }
+  process.exit(0)
+})

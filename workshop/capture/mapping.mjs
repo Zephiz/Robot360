@@ -1,8 +1,8 @@
 import { setTimeout as wait } from 'node:timers/promises'
 
 export const MAPS = '/var/opt/robot/data/maps'
-const inventory = `cd ${MAPS} && ls -1`
-const proof = `cd ${MAPS} || exit 1
+export const inventory = `cd ${MAPS} && ls -1`
+export const proof = `cd ${MAPS} || exit 1
 dir=$(readlink -f active) || exit 1
 [ -d "$dir" ] || exit 1
 cd "$dir" || exit 1
