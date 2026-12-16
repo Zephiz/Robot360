@@ -102,6 +102,121 @@ main {
   z-index: -1;
   mask-image: linear-gradient(transparent, #000 24%);
 }
+.reviewing .art {
+  display: none;
+}
+.reviewing .visual {
+  min-width: 0;
+  padding: 20px;
+  justify-content: center;
+}
+.reviewing h1 {
+  max-width: 100%;
+  margin-top: 6px;
+  font-size: 24px;
+}
+.reviewing .timer {
+  background: none;
+  padding: 0;
+  margin-top: 4px;
+}
+.reviewing .timer strong {
+  font-size: 16px;
+}
+#review {
+  width: 100%;
+  margin-top: 14px;
+  min-width: 0;
+}
+#expand {
+  margin: 0;
+  background: #0d2030;
+  border: 1px solid #476076;
+  overflow: hidden;
+  padding: 0;
+}
+#plan {
+  display: block;
+  image-rendering: pixelated;
+}
+#expand canvas {
+  width: 100%;
+  height: clamp(150px, 29vh, 300px);
+  object-fit: contain;
+}
+#expandLabel {
+  display: block;
+  font-size: 14px;
+  line-height: 44px;
+  color: #89f5e1;
+}
+#planStatus {
+  color: #ffdb94;
+}
+#viewer {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  color: white;
+  background: #0b1928;
+  border-radius: 0;
+}
+#viewer[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+}
+.toolbar,
+.zoom {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px max(16px, env(safe-area-inset-right)) 10px max(16px, env(safe-area-inset-left));
+}
+.toolbar {
+  justify-content: space-between;
+  padding-top: max(10px, env(safe-area-inset-top));
+  overflow-wrap: anywhere;
+}
+.zoom {
+  justify-content: center;
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+}
+#viewer button {
+  width: auto;
+  min-width: 50px;
+  min-height: 46px;
+  margin: 0;
+  padding: 0 16px;
+  background: #213a51;
+}
+#viewer #closePlan {
+  background: #75e6d3;
+  color: #102437;
+}
+#viewport {
+  display: flex;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: #101f2f;
+}
+#viewport canvas {
+  margin: auto;
+  flex: none;
+}
+@media (max-height: 560px) and (orientation: landscape) {
+  .reviewing .visual {
+    padding: 12px;
+  }
+  #expand canvas {
+    height: 31vh;
+  }
+  #review {
+    margin-top: 6px;
+  }
+}
 .kicker {
   font-weight: 700;
   font-size: 11px;
@@ -266,6 +381,15 @@ dialog::backdrop {
   gap: 12px;
 }
 @media (max-width: 680px) and (orientation: portrait) {
+  .reviewing main {
+    margin-top: 16px;
+  }
+  .reviewing .visual {
+    padding: 16px 18px;
+  }
+  .reviewing #expand canvas {
+    height: clamp(130px, 24vh, 230px);
+  }
   header {
     padding-inline: 4%;
   }

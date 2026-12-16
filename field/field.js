@@ -64,7 +64,97 @@ function connection(text, warn) {
   $('connection').textContent = text
   $('connection').classList.toggle('warn', warn)
 }
+let planRequest,
+  zoom = 1
+function sizePlan(scale = 1) {
+  const frame = $('viewport'),
+    canvas = $('plan')
+  const center = (pos, length, total) => (pos + length / 2) / total
+  const cx = center(frame.scrollLeft, frame.clientWidth, frame.scrollWidth)
+  const cy = center(frame.scrollTop, frame.clientHeight, frame.scrollHeight)
+  zoom = scale
+  const ratio =
+    Math.min(frame.clientWidth / canvas.width, frame.clientHeight / canvas.height) * zoom
+  canvas.style.width = Math.floor(canvas.width * ratio) + 'px'
+  canvas.style.height = Math.floor(canvas.height * ratio) + 'px'
+  frame.scrollLeft = cx * frame.scrollWidth - frame.clientWidth / 2
+  frame.scrollTop = cy * frame.scrollHeight - frame.clientHeight / 2
+  $('out').disabled = zoom === 1
+  $('in').disabled = zoom === 8
+}
+$('expand').onclick = () => {
+  $('viewport').append($('plan'))
+  $('viewer').showModal()
+  sizePlan()
+}
+$('in').onclick = () => sizePlan(zoom * 2)
+$('out').onclick = () => sizePlan(zoom / 2)
+$('fit').onclick = () => sizePlan()
+$('closePlan').onclick = () => $('viewer').close()
+$('viewer').onclose = () => {
+  $('plan').removeAttribute('style')
+  $('expand').prepend($('plan'))
+}
+window.addEventListener('resize', () => {
+  if ($('viewer').open) sizePlan()
+})
+function clearPlan() {
+  planRequest?.abort()
+  planRequest = null
+  $('viewer').close()
+  $('review').hidden = $('expand').hidden = $('retryPlan').hidden = true
+  document.body.classList.remove('reviewing')
+  $('plan').width = 0
+  $('planTitle').textContent = ''
+}
+async function showPlan(s) {
+  clearPlan()
+  document.body.classList.add('reviewing')
+  $('review').hidden = false
+  $('planStatus').textContent = 'Loading floor plan…'
+  const abort = new AbortController()
+  planRequest = abort
+  const timeout = setTimeout(() => abort.abort(), 10000)
+  try {
+    const response = await fetch('/plan', {
+      headers: { 'X-Field-Version': s.version },
+      cache: 'no-store',
+      signal: abort.signal,
+    })
+    if (response.status === 401 && planRequest === abort && last === s.version) return pairing()
+    if (!response.ok) throw new Error()
+    const pixels = new Uint8Array(await response.arrayBuffer())
+    if (abort.signal.aborted) throw new Error()
+    if (last !== s.version) return
+    const canvas = $('plan')
+    canvas.width = Number(response.headers.get('X-Grid-Width'))
+    canvas.height = Number(response.headers.get('X-Grid-Height'))
+    if (pixels.length !== canvas.width * canvas.height) throw new Error()
+    const ctx = canvas.getContext('2d')
+    const grid = ctx.createImageData(canvas.width, canvas.height)
+    for (let i = 0; i < pixels.length; i++) {
+      const j = i * 4
+      grid.data[j] = grid.data[j + 1] = grid.data[j + 2] = pixels[i]
+      grid.data[j + 3] = 255
+    }
+    ctx.putImageData(grid, 0, 0)
+    $('planStatus').textContent = ''
+    $('expandLabel').textContent = s.practice ? 'Example map · Tap to expand' : 'Tap to expand map'
+    $('planTitle').textContent = s.practice ? 'Example map' : s.result
+    $('expand').hidden = false
+  } catch {
+    if (planRequest !== abort || last !== s.version) return
+    $('planStatus').textContent = s.practice
+      ? 'Example unavailable.'
+      : 'Map saved. Could not display the grid. Check file access and format.'
+    $('retryPlan').hidden = false
+  } finally {
+    clearTimeout(timeout)
+  }
+}
+$('retryPlan').onclick = () => showPlan(current)
 function failed() {
+  clearPlan()
   online = false
   last = ''
   $('ask').close()
@@ -76,10 +166,12 @@ function failed() {
   $('foot').textContent = 'Reconnecting to Field…'
 }
 function pairing() {
+  clearPlan()
   current = null
   last = ''
   $('ask').close()
   $('title').textContent = 'Map a floor'
+  $('prefix').textContent = $('site').value = $('floor').value = ''
   showError('')
   $('mode').textContent = 'PRIVATE ACCESS'
   $('controls').hidden =
@@ -113,6 +205,8 @@ function render(s) {
   if (last === s.version) return
   $('ask').close()
   last = s.version
+  if (s.phase === 'finished' && s.result) showPlan(s)
+  else clearPlan()
   const [title, detail, buttons] = screens[s.phase]
   $('phase').textContent = title
   $('detail').textContent =

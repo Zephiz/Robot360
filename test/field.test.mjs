@@ -4,11 +4,12 @@ import { once } from 'node:events'
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs'
+import { mkdirSync, writeFileSync, mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs'
 import { request } from 'node:https'
 import { createField, journal } from '../field/session.mjs'
 import { serveField } from '../field/server.mjs'
 import { inventory, proof } from '../workshop/capture/mapping.mjs'
+import { parseGrid, readPlan } from '../field/plan.mjs'
 import { localDriver } from '../field/driver.mjs'
 
 function scratch(t) {
@@ -86,6 +87,20 @@ test('unknown operations cannot reach a process and practice cannot bind to a ne
     /local only/,
   )
 })
+const raster = Buffer.from([10, 35, 0, 128, 255, 13])
+const file = Buffer.concat([Buffer.from('P5\n# test map\n3 2\n255\n'), raster])
+test('binary grid keeps all pixels, bounds dimensions and rejects malformed maps', async (t) => {
+  assert.deepEqual(parseGrid(file), { width: 3, height: 2, pixels: raster })
+  for (const bad of [
+    file.subarray(0, -1),
+    Buffer.concat([file, raster]),
+    Buffer.alloc(4096, 32),
+    Buffer.from('P5\n9000 3\n255\n'),
+    Buffer.from('P2\n1 1\n255\n0'),
+  ])
+    assert.throws(() => parseGrid(bad))
+  await assert.rejects(readPlan('../other', scratch(t)))
+})
 test('HTTPS requires pairing, one current operator and same-origin actions', async (t) => {
   const dir = scratch(t)
   const openssl =
@@ -118,14 +133,15 @@ test('HTTPS requires pairing, one current operator and same-origin actions', asy
   )
   const tls = { key: readFileSync(join(dir, 'key.pem')), cert: readFileSync(join(dir, 'cert.pem')) }
   const host = '127.0.0.1'
-  const field = fixture(t).open()
+  const fixtureState = fixture(t)
+  const field = fixtureState.open()
   const code = 'test-only'
-  const server = serveField({ host, port: 0, field, tls, code })
+  const server = serveField({ host, port: 0, field, tls, code, mapRoot: dir })
   t.after(() => server.close())
   await once(server, 'listening')
   const port = server.address().port
   const origin = 'https://' + host + ':' + port
-  function send(path, body, cookie = '', from = origin) {
+  function send(path, body, cookie = '', from = origin, version = field.state().version) {
     return new Promise((resolve, reject) => {
       const r = request(
         {
@@ -139,20 +155,24 @@ test('HTTPS requires pairing, one current operator and same-origin actions', asy
             cookie,
             'content-type': 'application/json',
             'x-field': 'mapping',
+            'x-field-version': version,
           },
         },
         (res) => {
-          res.resume()
+          const chunks = []
+          res.on('data', (chunk) => chunks.push(chunk))
           res.on('end', () =>
             resolve({
               status: res.statusCode,
+              content: Buffer.concat(chunks),
+              headers: res.headers,
               cookie: res.headers['set-cookie']?.[0].split(';')[0],
             }),
           )
         },
       )
       r.on('error', reject)
-      r.end(JSON.stringify(body))
+      r.end(body ? JSON.stringify(body) : undefined)
     })
   }
   assert.equal((await send('/status')).status, 401)
@@ -165,6 +185,31 @@ test('HTTPS requires pairing, one current operator and same-origin actions', asy
   const body = { op: 'connect', version: field.state().version, ...walk }
   assert.equal((await send('/action', body, second.cookie, 'https://other.invalid')).status, 403)
   assert.equal((await send('/action', body, second.cookie)).status, 200)
+  await field.settled()
+  const plan = () => send('/plan', null, second.cookie)
+  assert.equal((await plan()).status, 409)
+  action(field, 'start', { confirmed: true })
+  await field.settled()
+  assert.equal((await plan()).status, 409)
+  action(field, 'stop', { confirmed: true })
+  await field.settled()
+  fixtureState.finish()
+  action(field, 'check')
+  await field.settled()
+  assert.equal((await plan()).status, 422)
+  mkdirSync(join(dir, 'office-l3-new'))
+  writeFileSync(join(dir, 'office-l3-new', 'occ_grid.pgm'), file)
+  assert.equal((await send('/plan')).status, 401)
+  assert.equal((await send('/plan', null, first.cookie)).status, 401)
+  assert.equal((await send('/plan', null, second.cookie, origin, 'old')).status, 409)
+  const grid = await plan()
+  assert.equal(grid.status, 200)
+  assert.deepEqual(grid.content, raster)
+  assert.equal(grid.headers['x-grid-width'], '3')
+  assert.equal(grid.headers['x-grid-height'], '2')
+  assert.equal(grid.headers['cache-control'], 'no-store')
+  action(field, 'new')
+  assert.equal((await plan()).status, 409)
   assert.equal((await send('/unpair', {}, second.cookie)).status, 200)
   assert.equal((await send('/status', null, second.cookie)).status, 401)
 })

@@ -2,6 +2,8 @@
 
 ## 16 Dec 2026
 
+- **Field** now shows the floor plan after a verified walk. Tap to enlarge it, zoom and pan. Practice uses an example map. Live robot testing is pending.
+
 - Try **Field preview.cmd** for a practice mapping walk with the new phone and controller layout. The preview runs locally without a robot.
 
 - **Display** now explains how **Lower resolution** reduces downloads and **Performance mode** (formerly Lighter playback) reduces graphics work. Your settings stay the same.

@@ -75,6 +75,14 @@
           <div class="timer" id="timer" hidden>
             <span>Elapsed</span><strong id="time">00:00</strong>
           </div>
+          <div id="review" hidden>
+            <button id="expand" hidden>
+              <canvas id="plan" role="img" aria-label="Floor plan"></canvas>
+              <span id="expandLabel">Expand map</span>
+            </button>
+            <div id="planStatus" role="status"></div>
+            <button id="retryPlan" class="secondary" hidden>Retry preview</button>
+          </div>
         </div>
         <div class="content">
           <div id="offline" role="alert" hidden>
@@ -124,6 +132,18 @@
         ><button class="link" id="unpair" hidden>Unpair</button>
       </footer>
     </main>
+    <dialog id="viewer" aria-labelledby="planTitle">
+      <div class="toolbar">
+        <strong id="planTitle"></strong>
+        <button id="closePlan" autofocus>Done</button>
+      </div>
+      <div id="viewport" tabindex="0"></div>
+      <div class="zoom">
+        <button id="out" aria-label="Zoom out">−</button>
+        <button id="fit">Fit map</button>
+        <button id="in" aria-label="Zoom in">+</button>
+      </div>
+    </dialog>
     <dialog id="ask" aria-labelledby="question" aria-describedby="warning">
       <h2 id="question"></h2>
       <p id="warning"></p>

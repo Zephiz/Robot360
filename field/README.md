@@ -10,7 +10,7 @@ With Node.js 22 or newer, double-click **Field preview.cmd** in the top folder, 
 
 1. Enter a site and floor, for example **Office** and **L3**. Use the same identifiers as in the desktop Wizard. Choose **Check connection** and review the resulting prefix.
 2. Choose **Start mapping** and confirm. Wait for **Building map**. Reload to see the same session.
-3. Choose **Stop mapping** and confirm. Wait for **Map verified**, then choose **New walk**.
+3. Choose **Stop mapping** and confirm. Wait for **Map verified**. Tap the example floor plan to expand it. Use **+** and **−** to zoom, drag to pan and choose **Fit map** to reset. Select **Done**, then **New walk**.
 
 ## First connection with the M20
 
@@ -39,6 +39,8 @@ Before any live operation, verify all of the following on the specific robot.
 
 - Keep the robot stationary until **Building map** appears. Use the existing controller for movement. If the page goes offline, stop moving and check the robot. A browser disconnect does not issue Stop. Reopening the same page reads the host session. Never infer the robot's actual state from a stale display.
 - **Stop mapping** finishes the walk and can change the robot's active map. Allow time for final processing. Field checks that the map is new for the chosen prefix and the grid metadata, grid image and point cloud are nonempty and stable across two reads. Confirm the active map on the controller before collecting it separately. No desktop session is created.
+- After verification, the paired browser automatically shows the new floor plan. It reads the saved grid from that exact walk, even after reloading. There is no live drawing during the walk. **New walk** clears the preview without deleting any map. Keep the page open until you have reviewed it.
+- The preview only reads `occ_grid.pgm` (8-bit binary P5, up to 4,194,304 pixels and 8,192 per side). If it fails, **Retry preview** only reloads the image. Do not repeat Stop. Check access and file format if it still fails. The map stays on the M20. No Cloudflare account, internet connection or transfer to the desktop is needed to view it.
 - After a service restart, an unfinished journal requires **Reconnect to session** and **Check result**. No command is replayed. Do not assume the mapping process survived a host restart. Only retry Stop if the operator has confirmed that this same walk is still running. **Leave session** abandons verification without stopping anything. Use it only after independently verifying that mapping has stopped.
 - If a command fails or confirmation is lost, follow the manufacturer's manual mapping procedure with the operator present. Retain the journal in the private configuration directory until the result is understood. Do not run another capture workflow in parallel.
 

@@ -64,11 +64,35 @@ try {
     await page.tap('#confirm')
     await page.getByText('Map verified').waitFor()
     assert.equal(await page.textContent('#prefix'), 'office-l3-practice')
+    await page.locator('#expand').waitFor()
     await snap('finished')
+    await page.tap('#expand')
+    await tap('Zoom in')
+    assert.ok(
+      await page
+        .locator('#viewport')
+        .evaluate((e) => e.scrollWidth > e.clientWidth || e.scrollHeight > e.clientHeight),
+    )
+    await snap('zoom')
+    await tap('Fit map')
+    await tap('Done')
+    await page.locator('#expand canvas').waitFor()
+    if (width === 390) {
+      await page.route('**/plan', (route) => route.fulfill({ status: 422 }), { times: 1 })
+      await page.reload()
+      await tap('Retry preview')
+      await page.locator('#expand').waitFor()
+      assert.equal(await page.locator('#plan').evaluate((c) => c.width), 168)
+    }
     await tap('New walk')
     await page.getByText('Set up a walk').waitFor()
+    assert.equal(await page.locator('#review').isVisible(), false)
     await page.close()
-    console.log(width, height, 'practice start, cancel, reload, stop, verified and reset passed')
+    console.log(
+      width,
+      height,
+      'practice start, cancel, reload, stop, verified, map, zoom and reset passed',
+    )
   }
   assert.deepEqual(errors, [])
 } finally {

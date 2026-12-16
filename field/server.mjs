@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { examplePlan, readPlan } from './plan.mjs'
 import http from 'node:http'
 import https from 'node:https'
 
@@ -17,7 +18,7 @@ function same(a, b) {
   return bytes.length === Buffer.byteLength(b) && timingSafeEqual(bytes, Buffer.from(b))
 }
 
-export function serveField({ field, host, port, tls, code }) {
+export function serveField({ field, host, port, tls, code, mapRoot }) {
   const practice = field.state().practice
   if (!practice && (!tls?.cert || !tls?.key || !code))
     throw new Error('Live mode requires TLS and pairing.')
@@ -33,7 +34,7 @@ export function serveField({ field, host, port, tls, code }) {
     const origin = (tls ? 'https://' : 'http://') + authority
     const send = (status, body, type = 'application/json') => {
       res.writeHead(status, {
-        'Content-Type': type + '; charset=utf-8',
+        'Content-Type': type === 'application/octet-stream' ? type : type + '; charset=utf-8',
         'Cache-Control': 'no-store',
         'Referrer-Policy': 'no-referrer',
         'X-Content-Type-Options': 'nosniff',
@@ -52,6 +53,21 @@ export function serveField({ field, host, port, tls, code }) {
       const paired = () => practice || (Date.now() < expires && same(cookie, token))
       if (req.url === '/status' && req.method === 'GET') {
         return paired() ? send(200, field.state()) : fail(401, 'Pair this device to continue.')
+      }
+      if (req.url === '/plan' && req.method === 'GET') {
+        if (!paired()) return fail(401, 'Pair this device to continue.')
+        const s = field.state()
+        if (s.phase !== 'finished' || !s.result || req.headers['x-field-version'] !== s.version)
+          return fail(409, 'Review the latest session.')
+        try {
+          const grid = practice ? examplePlan() : await readPlan(s.result, mapRoot)
+          if (!paired() || field.state().version !== s.version) return fail(409, 'Session changed.')
+          res.setHeader('X-Grid-Width', grid.width)
+          res.setHeader('X-Grid-Height', grid.height)
+          return send(200, grid.pixels, 'application/octet-stream')
+        } catch {
+          return fail(422, 'The saved grid could not be displayed.')
+        }
       }
       if (req.method !== 'POST' || !['/pair', '/action', '/unpair'].includes(req.url))
         return fail(404, 'Unknown route.')

@@ -28,7 +28,7 @@ To assign a follow-up, use the number and any suffix beside the status in **Team
 
 ## Capture and mapping
 
-**[Robot360 Field](field/README.md)** is a separate phone and G20 mapping interface under development. Double-click **Field preview.cmd** to practice a walk locally without hardware. Live use requires a supported onboard Linux host, private HTTPS and operator pairing. The M20 compatibility check and supervised hardware trial are pending. Continue using the desktop Wizard for real visits until verified.
+**[Robot360 Field](field/README.md)** is a separate phone and G20 mapping interface under development. On a configured robot, start and stop a walk in the browser, then inspect the saved floor plan over local Wi-Fi. Tap the map to zoom and pan. Double-click **Field preview.cmd** to practice locally with a synthetic map. Live use requires a supported onboard Linux host, private HTTPS and operator pairing. The M20 compatibility check and supervised hardware trial are pending. Continue using the desktop Wizard for real visits until verified.
 
 Choose **Route capture** or **Map a floor** first. **Continue** lists all sessions for that tab and **Recent sessions** shows the latest four. Each tab remembers its own selection. Check the session, site and floor before you start.
 
