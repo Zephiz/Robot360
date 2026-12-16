@@ -22,6 +22,8 @@ Use **Feedback → Team feedback** for private examples. Include the revision, s
 
 ## Existing evidence
 
+**16 December 2026 · Mobile viewing.** Edge touch emulation covered dragging off the visible line, cancelling and re-grabbing it, and holding the panorama steady in both Reveal views. Browser tests checked switching both videos between Data saver and full detail without losing the selected frame. Five usable visits passed full decode and frame timestamp checks. Physical phone checks on iOS and Android over a variable cellular link remain open.
+
 On 15 December, [processing tests](test/performance.test.mjs) checked the original tracking results, raw frame boundaries, verified transfers, matching preview bytes, failed export checks and differences in inspection files. The [benchmark](docs/processing-performance.md) uses generated video and gray frames. Field verification remains open for long visits, the licensed stitcher and the shared drive on both PCs.
 
 On 15 December, [browser checks](https://github.com/Zephiz/Robot360/actions/runs/49429365139) on Node 22 and 24 covered a delayed panorama, a single seek on timeline release, rapid reversals, shared links and a date mismatch returning to the start. The [4K experiment](docs/viewer-performance.md) checked 64 requested frames and map alignment on synthetic data. Software rendering still dropped frames. Both operator PCs need the same field checks before playback is signed off.

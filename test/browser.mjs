@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import assert from 'node:assert/strict'
 import { serve } from '../server.mjs'
 import { lock, library, ingest } from '../core/store.mjs'
+import { mobilePath } from '../workshop/lib/mobile-video.mjs'
 import { fixture } from './fixtures.mjs'
 import { writeReport, LAYOUT_CSS } from '../workshop/lib/qa.mjs'
 
@@ -64,6 +65,38 @@ async function firstSpot(p) {
     }
   })
 }
+async function checkRevealDrag(p, selector) {
+  const grip = p.locator(selector)
+  await grip.waitFor({ state: 'visible' })
+  const line = selector === '#dsHandle' ? p.locator('.ds-div') : grip
+  const box = await line.boundingBox()
+  const x = box.x + box.width / 2 + 19
+  const y = box.y + box.height * 0.62
+  const heading = () => p.evaluate(() => window.__compare?.view.az ?? window.__viewer.viewMapHeading())
+  const before = await heading()
+  const client = await p.context().newCDPSession(p)
+  const touch = (type, dx) => client.send('Input.dispatchTouchEvent', {
+    type,
+    touchPoints: dx === undefined ? [] : [{ x: x + dx, y, id: 1 }],
+  })
+  try {
+    await touch('touchStart', 0)
+    await touch('touchMove', 45)
+    await touch('touchMove', 78)
+    await touch('touchCancel')
+    await p.waitForFunction(sel => Number(document.querySelector(sel).getAttribute('aria-valuenow')) === 70, selector, {timeout: 3500})
+    assert.equal(await heading(), before, 'wiping keeps the panorama still')
+    await touch('touchStart', 78)
+    await touch('touchMove', 0)
+    await touch('touchEnd')
+    await p.waitForFunction(sel => Number(document.querySelector(sel).getAttribute('aria-valuenow')) === 50, selector, {timeout: 3500})
+    await grip.press('ArrowLeft')
+    assert.equal(await grip.getAttribute('aria-valuenow'), '49')
+  } finally {
+    await client.detach()
+  }
+}
+
 async function feedbackOverMenu(p, opener, menu, name) {
   await p.locator(opener).first().click()
   const shown = () => p.locator(menu).first().isVisible()
@@ -952,10 +985,35 @@ try {
       id,
     )
     await page.waitForFunction(visibleShape, id)
+    const mobileCache = join(home, 'cache', 'mobile')
+    await mkdir(mobileCache, { recursive: true })
+    for (const name of ['First', 'Second']) {
+      const source = join(inbox, name, 'viewer', 'media', 'pano_4k.mp4')
+      await copyFile(source, mobilePath(home, source))
+    }
     const touch = await browser.newPage({ hasTouch: true, viewport: { width: 390, height: 844 } })
     try {
+      const panos = []
+      touch.on('request', r => { if (r.url().includes('/media/pano_')) panos.push(r.url()) })
       await touch.goto(page.url())
-      await touch.waitForFunction(() => window.__viewer?.mapImg)
+      await touch.waitForFunction(() => window.__viewer?.mapImg && window.__dateSplit?.available)
+      await touch.evaluate(async () => {
+        await window.__dateSplit.open()
+        window.__dateSplit.setMode('reveal')
+      })
+      await touch.waitForFunction(() => window.__viewer.frameReady() && document.querySelector('#dsVid').readyState >= 2)
+      assert.ok(panos.length >= 2 && panos.every(url => url.includes('pano_mobile.mp4')), 'both dates open small, without starting a 4K download')
+      await checkRevealDrag(touch, '#dsHandle')
+      const initial = await touch.evaluate(() => window.__viewer.st.frame)
+      for (const file of ['pano_4k.mp4', 'pano_mobile.mp4']) {
+        await touch.evaluate(() => document.getElementById('dataSaver').click())
+        await touch.waitForFunction(file => window.__viewer.frameReady() && ['pv', 'dsVid'].every(id => {
+          const video = document.getElementById(id)
+          return video.currentSrc.includes(file) && video.readyState >= 2 && !video.seeking
+        }), file)
+        assert.equal(await touch.evaluate(() => window.__viewer.st.frame), initial)
+      }
+      await touch.evaluate(() => window.__dateSplit.close())
       // Mobile portrait layout: no Back/brand logo in bottom rail, page menu button matches rail button height, minimap canvas fills panel width
       assert.equal(await touch.locator('#lyRail .r360-first').isVisible(), false, 'mobile rail omits Back and Robot360 brand')
       const mMenuBox = await touch.locator('#lyRail .r360-menu').boundingBox()
@@ -1027,6 +1085,11 @@ try {
       await touch.keyboard.press('Escape')
       await touch.waitForSelector('.fb-ov', { state: 'hidden' })
       assert.ok(await feedbackOverMenu(touch, '#dispBtn', '.tl-disp'))
+      await touch.setViewportSize({ width: 390, height: 844 })
+      await touch.goto(url + '/compare.html?run=Second&stop=1&mode=reveal')
+      await touch.waitForFunction(() => window.__compare?.panes.every(p => p.ready))
+      await checkRevealDrag(touch, '#revealBar')
+      assert.ok(await touch.evaluate(() => window.__compare.panes.every(p => p.video.currentSrc.includes('pano_mobile.mp4'))))
     } finally {
       await touch.close()
     }

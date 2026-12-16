@@ -25,7 +25,7 @@ const preloadedTracks = new Set(), preloadedPreviews = new Set();
 let preloadTimer = 0, preloadAbort = null;
 function cancelPreload() { clearTimeout(preloadTimer); }
 function schedulePreload(r) {
-  if (!r || !R || r.id === R.id) return;
+  if (!r || !R || r.id === R.id || V.savingData()) return;
   clearTimeout(preloadTimer);
   preloadTimer = setTimeout(() => {
     const id = encodeURIComponent(r.id);
@@ -528,7 +528,7 @@ void main(){
   function cancelStill() { clearTimeout(stillTimer); if (stillAbort) { stillAbort.abort(); stillAbort = null; } }
   function schedStill() {
     cancelStill();
-    if (!on || !rightRun || !rightRun.hasMaster || !trk || !V.pv.paused) return;
+    if ((trk?.mobile && window.R360Video.saver) || !on || !rightRun || !rightRun.hasMaster || !trk || !V.pv.paused) return;
     const targetF = rf, runId = rightRun.id;
     stillTimer = setTimeout(async () => {
       if (!on || !rightRun || rightRun.id !== runId || rf !== targetF || !V.pv.paused || vid.seeking) return;
@@ -674,6 +674,7 @@ void main(){
 
   function setRevealPos(pct) {
     revealPos = clamp(pct, 5, 95);
+    handle.setAttribute('aria-valuenow', Math.round(revealPos));
     document.documentElement.style.setProperty('--dsReveal', revealPos.toFixed(2) + '%');
   }
   function setMode(m) {
@@ -725,9 +726,18 @@ void main(){
     rf = m.frame; rDist = m.dist; lastLeftF = lf;
     const startT = (rf + 0.5) / trk.fps;
     vid.pause();
-    vid.src = '/' + trk.video + (startT > 0.1 ? `#t=${startT.toFixed(3)}` : '');
+    vid.src = '/' + window.R360Video.choose(trk) + (startT > 0.1 ? `#t=${startT.toFixed(3)}` : '');
     syncFrame(true);
   }
+  V.hooks.qualityChanged = () => {
+    if (on && rightRun) loadRight(rightRun);
+  };
+  vid.addEventListener('error', () => {
+    if (on && trk?.mobile && window.R360Video.saver) {
+      trk.mobile = null;
+      loadRight(rightRun);
+    }
+  });
   async function open(targetId) {
     const list = peers();
     if (!list.length) { say('Needs at least 2 aligned runs on this floor to compare dates.'); return; }
@@ -752,6 +762,7 @@ void main(){
     if (!on) return;
     stopCoast();
     on = false; mode = 'split'; cancelStill(); vid.pause();
+    if (window.R360Video.saver) { vid.removeAttribute('src'); vid.load(); }
     document.body.classList.remove('date-split', 'date-reveal');
     for (const e of [cv, div, bClose, tagL, notice, bar]) e.classList.add('hidden');
     V.draw(); V.drawMap(); if (V.hooks.resize) V.hooks.resize();
@@ -830,11 +841,9 @@ void main(){
     }
   }, { passive: false });
 
-  let wipeDrag = false;
-  handle.addEventListener('pointerdown', ev => { ev.stopPropagation(); wipeDrag = true; handle.setPointerCapture(ev.pointerId); });
-  handle.addEventListener('pointermove', ev => { if (!wipeDrag) return; setRevealPos(ev.clientX / (innerWidth || 1) * 100); });
-  const endWipe = () => { wipeDrag = false; };
-  handle.addEventListener('pointerup', endWipe); handle.addEventListener('pointercancel', endWipe);
+  window.bindReveal(div, handle, {
+    min: 5, max: 95, width: () => innerWidth, value: () => revealPos, set: setRevealPos, stop: stopCoast,
+  });
 
   bReveal.onclick = () => { setMode(mode === 'reveal' ? 'split' : 'reveal'); bReveal.blur(); };
   lockBtn.onclick = () => { stopCoast(); locked = !locked; if (locked) { daz = dpitch = dfov = 0; } paintBar(); dirty = true; lockBtn.blur(); };

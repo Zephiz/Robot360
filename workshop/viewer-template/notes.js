@@ -72,7 +72,8 @@ function loadCloud() {
   })().catch(e => { console.warn('Could not load the point cloud', e); return null; });
   return cloudTask;
 }
-V.firstPicture.then(() => requestAnimationFrame(() => loadCloud()));
+// On a slow link, leave the connection free for video until a tool needs geometry.
+if (!V.savingData()) V.firstPicture.then(() => requestAnimationFrame(() => loadCloud()));
 
 // ---------------- geometry ----------------
 // 360 camera at frame i: position in the map frame and K, where image longitude = K - world azimuth

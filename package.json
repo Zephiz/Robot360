@@ -8,6 +8,7 @@
   },
   "scripts": {
     "start": "node app.mjs",
+    "prepare:mobile": "node tools/prepare-mobile.mjs",
     "test": "node --test test/*.test.mjs",
     "build": "node tools/build.mjs",
     "lint": "eslint .",

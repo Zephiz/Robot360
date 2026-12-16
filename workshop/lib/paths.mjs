@@ -223,6 +223,7 @@ export const VIEWER_FILES = [
   'serve.mjs',
   'tapecheck.js',
   'tools.css',
+  'quality.js',
   'tools.js',
   'qr.js',
   'outside-ui.js',

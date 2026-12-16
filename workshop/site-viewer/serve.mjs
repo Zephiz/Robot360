@@ -8,7 +8,8 @@
 //   /api/site, /api/track?run=, /api/issues, /api/issues/<id>/observe|close|reopen, /api/stop-name, /api/floor-name, /api/build
 //   /api/feedback           the Feedback button on every page (viewer-template/feedback.js): <data folder>/feedback
 
-// Videos and stills are read from each run's own session folder: nothing large is copied.
+// Originals stay in each session. Optional small videos live in the host PC's cache.
+import { mobilePath } from '../lib/mobile-video.mjs';
 import { command } from '../../core/media.mjs';
 import { saveStops } from './stops.mjs';
 import { controller } from '../capture/controller.mjs';
@@ -306,7 +307,7 @@ async function api(req, res, url, visitor) {
   if (p === '/api/track' && M === 'GET') {
     const r = runs.get(url.searchParams.get('run')); if (!r || !r.T) return json(res, 404, { error: 'unknown run' });
     const T = r.T, cam = T.camera || {};
-    return json(res, 200, { run: r.R.id, fps: T.fps, frames: T.frames, rows: T.rows, dyaw: cam.dyaw || 0, video: T.video ? `run/${r.R.id}/${T.video}` : null });
+    return json(res, 200, { run: r.R.id, fps: T.fps, frames: T.frames, rows: T.rows, dyaw: cam.dyaw || 0, mobile: mobileVideo(r) ? `run/${r.R.id}/media/pano_mobile.mp4` : null, video: T.video ? `run/${r.R.id}/${T.video}` : null });
   }
   // same spot in other runs: nearest frame within 0.5 m of a map position (or a stop's frame)
   if (p === '/api/spot' && M === 'GET') {
@@ -317,13 +318,19 @@ async function api(req, res, url, visitor) {
 }
 
 // ---------------------------------------------------------------- a run's 360 viewer
-const RUN_PANEL = '<link rel="stylesheet" href="/site.css"><script src="/run-panel.js"></script>';
+function mobileVideo(r) {
+  if (r.T.video !== 'media/pano_4k.mp4') return null;
+  const file = mobilePath(appHome(), join(r.viewer, r.T.video));
+  return file && existsSync(file) ? file : null;
+}
+const RUN_PANEL = '<link rel="stylesheet" href="/site.css"><script src="/_tpl/reveal.js"></script><script src="/run-panel.js"></script>';
 async function runRoute(req, res, url, id, rest) {
   const r = runs.get(id); if (!r) { res.writeHead(404); return res.end('unknown run'); }
   if (rest === '' || rest === 'index.html') {
     // Resolve date links against this run's actual stops before the first media request.
     // Only emit numbers and known local paths in the inline script.
     const opening = {
+      mobile: mobileVideo(r) ? 'media/pano_mobile.mp4' : null,
       video: r.T.video === 'media/pano_4k.mp4' ? r.T.video : null,
       thumbs: r.T.thumbs?.dir === 'data/thumbs',
       stops: r.R.stops.map(q => [Number(q.x), Number(q.y), Number(q.frame)]),
@@ -334,6 +341,11 @@ async function runRoute(req, res, url, id, rest) {
       .replace(/<link rel="stylesheet" href="([a-z0-9_-]+\.css)">/g, '<link rel="stylesheet" href="/_tpl/$1">')
       .replace('</body>', RUN_PANEL + '\n</body>');
     return html(res, 200, page);
+  }
+  if (rest === 'media/pano_mobile.mp4') {
+    const file = mobileVideo(r);
+    if (!file) return json(res, 404, { error: 'Mobile copy unavailable' });
+    return sendFile(req, res, file, 'video/mp4', 'private, max-age=300, must-revalidate');
   }
   if (rest === 'api/stops' && req.method === 'POST') {
     if (!r.savingStops) r.savingStops = saveStops(site,r,extract).finally(()=>{r.savingStops=null;});

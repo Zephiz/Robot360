@@ -107,10 +107,13 @@
 <body>
 <canvas id="pano"></canvas>
 <canvas id="ov"></canvas>
+<script src="quality.js"></script>
 <video id="pv" playsinline muted preload="auto"></video>
 <script>
 // No speculative frame-zero read for a link to a specific location, note or time.
 const opening = /* site opening */ null;
+const quality = window.R360Video;
+const savingData = () => !!opening?.mobile && quality.saver;
 let openingImage = null;
 function requestPreview(src) {
   if (openingImage?.getAttribute('src') === src) return;
@@ -119,7 +122,7 @@ function requestPreview(src) {
   openingImage.src = src;
 }
 if (opening && !location.hash) {
-  if (opening.video) document.getElementById('pv').src = opening.video;
+  if (opening.video) document.getElementById('pv').src = quality.choose(opening);
   if (opening.thumbs) requestPreview('data/thumbs/00000.jpg');
 }
 </script>
@@ -262,7 +265,8 @@ const viewLink = /view=([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+)(?:,([fb]))?/.exec
 const initialSpot = atLink && resolveSpot(+atLink[1], +atLink[2], opening?.stops || []);
 const initialFrame = initialSpot ? Math.max(0, initialSpot.frame) : viewLink ? clampF(Math.round(+viewLink[1] * FPS) || 0) : 0;
 const fragment = initialFrame ? '#t=' + ((initialFrame + 0.5) / FPS).toFixed(6) : '';
-if (pv.getAttribute('src') !== T.video + fragment) pv.src = T.video + fragment;
+const initialVideo = (savingData() ? opening.mobile : T.video) + fragment;
+if (pv.getAttribute('src') !== initialVideo) pv.src = initialVideo;
 if (T.thumbs?.n && !location.hash.startsWith('#note=')) {
   const k = Math.min(T.thumbs.n - 1, Math.round(initialFrame / FPS * (T.thumbs.fps || 1)));
   requestPreview(T.thumbs.dir + '/' + String(k).padStart(5, '0') + '.jpg');
@@ -418,7 +422,7 @@ function draw(fullDetail = false) {
   if (pendingFrame !== null && vidReady) return;
   resize(fullDetail);
   gl.viewport(0, 0, cv.width, cv.height);
-  const useStill = stillTex && stillTexFrame === st.frame && pv.paused && !pv.seeking;
+  const useStill = !savingData() && stillTex && stillTexFrame === st.frame && pv.paused && !pv.seeking;
   gl.bindTexture(gl.TEXTURE_2D, useStill ? stillTex : vidTex || previewTex);
   gl.uniform2f(uRes, cv.width, cv.height);
   gl.uniform1f(uYaw, viewLon() * D2R);
@@ -452,6 +456,7 @@ function draw(fullDetail = false) {
   if (hooks.afterDraw) hooks.afterDraw();
   const b = $('badge');
   if (useStill) { b.textContent = `${kLabel(stillW)} still`; b.title = 'Paused: the full-size still of this frame from the export'; }
+  else if (savingData()) { b.textContent = 'Data saver'; b.title = 'Smaller video · switch to full quality in Display'; }
   else if (pv.paused && stillAvail && st.stillWanted === st.frame) { b.textContent = `${kLabel(stillW)}…`; b.title = 'Loading the full-size still of this frame'; }
   else { b.textContent = kLabel(pv.videoWidth) + (st.lighterPlayback && !pv.paused ? ' · Light' : ''); b.title = `${kLabel(pv.videoWidth)} video${pv.paused && stillAvail ? '; the full-size still loads when you stay paused' : ''}`; }
 }
@@ -484,8 +489,12 @@ function showCams() {
   }
   for (const c of CAMS) if (c.box.style.display === 'none' && !c.el.paused) c.el.pause();
 }
-if (!CAMS.length) { st.camOn = false; $('camPanel').classList.add('hidden'); }   // no robot-camera video in this session
-else {
+// The first video frame can arrive before mobile.js on a slow connection.
+if (!CAMS.length || Math.min(innerWidth, innerHeight) < 520 || savingData()) {
+  st.camOn = false;
+  $('camPanel').classList.add('hidden');
+}
+if (CAMS.length) {
   if (CAMS.length === 2) {
     $('camPanel').classList.add('dual');
     $('camBtns').style.display = '';
@@ -524,7 +533,18 @@ function releasePreview() {
   previewTex = openingImage = null;
 }
 
-let lastVFC = 0, callbackId = null;
+let lastVFC = 0, callbackId = null, replaceTexture = false;
+function setDataSaver(on) {
+  const resume = !pv.paused || resumeId === seekId;
+  const frame = st.frame;
+  quality.set(on);
+  pv.pause();
+  replaceTexture = true;
+  pv.src = quality.choose(opening) + (frame ? '#t=' + ((frame + 0.5) / FPS).toFixed(6) : '');
+  pv.load();
+  seekFrame(frame, { resume });
+  hooks.qualityChanged?.();
+}
 const useRAFUpload = !pv.requestVideoFrameCallback;
 const playheadFrame = () => clampF(Math.floor(pv.currentTime * FPS + 1e-3));
 function onFrame(t, isPts = false) {
@@ -533,6 +553,10 @@ function onFrame(t, isPts = false) {
   const f = isPts ? clampF(Math.round(t * FPS)) : playheadFrame();
   if (pendingFrame !== null && (pendingFrame !== f || f !== playheadFrame())) return;
   if (pv.paused && isPts && f !== playheadFrame()) return;
+  if (replaceTexture) {
+    if (vidTex) gl.deleteTexture(vidTex);
+    vidTex = null; textureFrame = -1; replaceTexture = false;
+  }
   if (textureFrame !== f) {
     releasePreview();
     if (!vidTex) vidTex = makeTex(pv.videoWidth, pv.videoHeight);
@@ -575,6 +599,12 @@ pv.addEventListener('pause', () => {
 });
 pv.addEventListener('ended', () => { $('play').textContent = '▶'; });
 function videoError() {
+  if (savingData()) {
+    setDataSaver(false);
+    const option = $('dataSaver');
+    if (option) option.checked = false;
+    return;
+  }
   clearTimeout(seekNotice); hooks.cancelJump?.();
   loadError('Could not load video for ' + T.title);
 }
@@ -647,7 +677,7 @@ function cancelStill() {
 }
 function schedStill() {
   clearTimeout(stillTimer);
-  if (!stillAvail || !pv.paused || tlDrag) return;
+  if (savingData() || !stillAvail || !pv.paused || tlDrag) return;
   stillTimer = setTimeout(loadStill, 450);
 }
 async function loadStill() {
@@ -1281,7 +1311,16 @@ $('mute').onclick = () => { pv.muted = !pv.muted; $('mute').textContent = pv.mut
 const help = on => $('helpBox').classList.toggle('hidden', !on);
 $('helpBtn').onclick = () => help($('helpBox').classList.contains('hidden')); $('helpClose').onclick = () => help(false);
 function toggleMap() { st.mapOn = !st.mapOn; $('mapPanel').classList.toggle('hidden', !st.mapOn); drawMap(); }
-function toggleCam() { if (!CAMS.length) return; st.camOn = !st.camOn; $('camPanel').classList.toggle('hidden', !st.camOn); if (!st.camOn) CAMS.forEach(c => c.el.pause()); else syncCtrl(); }
+function toggleCam() {
+  if (!CAMS.length) return;
+  st.camOn = !st.camOn;
+  $('camPanel').classList.toggle('hidden', !st.camOn);
+  if (st.camOn) return syncCtrl();
+  for (const { el } of CAMS) {
+    el.pause();
+    if (savingData() && el.hasAttribute('src')) { el.removeAttribute('src'); el.load(); }
+  }
+}
 
 document.addEventListener('keydown', ev => {
   const tg = ev.target.tagName; if (tg === 'SELECT' || tg === 'INPUT' || tg === 'TEXTAREA' || ev.target.isContentEditable) return;
@@ -1336,7 +1375,7 @@ sizeTl(); updateHud(); requestAnimationFrame(loop);
 // hooks for tests and scripted demos: page coordinates of a moment on the floor plan / timeline
 const mapXY = t => { const i = clampF(Math.round(t * FPS)), r = mapCv.getBoundingClientRect(), [sx, sy] = mapPxToScreen(msx(fx(i)), msy(fy(i))); return { x: r.left + sx, y: r.top + sy }; };
 const timelineXY = t => { const r = tl.getBoundingClientRect(); return { x: r.left + tlX(t), y: r.top + tl.clientHeight / 2 + 4 }; };
-window.__viewer = { playbackStats, firstPicture, frameReady, get drawnFrame() { return drawnFrame; }, get seekId() { return seekId; }, resolveSpot, nearbyFrames, st, pv, ctrl, rearV, seekTime, setMode, setSteady, steadyTrack, setSpeed, mapXY, timelineXY, get stillAvail() { return stillAvail; }, get stillTexFrame() { return stillTexFrame; }, viewLon, viewMapHeading,
+window.__viewer = { canSaveData: !!opening?.mobile, savingData, setDataSaver, playbackStats, firstPicture, frameReady, get drawnFrame() { return drawnFrame; }, get seekId() { return seekId; }, resolveSpot, nearbyFrames, st, pv, ctrl, rearV, seekTime, setMode, setSteady, steadyTrack, setSpeed, mapXY, timelineXY, get stillAvail() { return stillAvail; }, get stillTexFrame() { return stillTexFrame; }, viewLon, viewMapHeading,
   // used by notes.js
   T, N, FPS, D2R, fx, fy, fh, ffwd, fmt, wrap180, clampF, hooks, cv, mapCv, tl, msx, msy, tlX, kfs, nearestKf,
   get mScale() { return mScale; }, get occRaw() { return occRaw; }, get crop() { return crop; },

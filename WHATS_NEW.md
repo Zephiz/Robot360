@@ -1,5 +1,10 @@
 # What's new in Robot360
 
+## 16 Dec 2026
+
+- **Reveal** now responds to a finger anywhere along the divider in Compare and Another date. Swipe beside the divider to look around.
+- **Data saver** opens smaller videos on phones when the host has prepared them. Turn it off in **360 → Display** for full detail. Both dates keep their place when you switch.
+
 ## 15 Dec 2026
 
 - **Load a map on the robot in Route capture:** Added a **Map on robot** picker (`Refresh maps`, dropdown tagging the active map and expected floor map, **Load map** with confirmation + active-symlink verification, and manual SSH fallback) on **Wizard → Route capture → Record the run**; clicking **Check robot** also populates the list automatically.

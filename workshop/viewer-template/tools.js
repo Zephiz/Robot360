@@ -304,6 +304,10 @@ bSlider.oninput = () => { bright.auto = false; autoChk.checked = false; applyBri
 bRow.append(bSlider, bVal); dm.append(bRow);
 const chkIn = (host, text, title, on, fn) => { const l = mk('label', 'tl-chk'), i = mk('input'); i.type = 'checkbox'; i.checked = on; i.onchange = () => fn(i.checked); l.title = title; l.append(i, mk('span', '', text)); host.append(l); return i; };
 const autoChk = chkIn(dm, 'Auto brightness', 'Brighten dark places automatically', bright.auto, v => { bright.auto = v; if (!v) applyBright(bright.b); else autoBright(); });
+if (V.canSaveData) {
+  const saver = chkIn(dm, 'Data saver', 'Stream smaller 360 videos for both dates. Turn off for full detail.', V.savingData(), V.setDataSaver);
+  saver.id = 'dataSaver';
+}
 const lightKey = 'robot360.lighterPlayback';
 try { st.lighterPlayback = localStorage.getItem(lightKey) === '1'; } catch { }
 chkIn(dm, 'Lighter playback', 'Render fewer pixels while playing. Paused views and saved pictures keep full detail.', st.lighterPlayback, on => {

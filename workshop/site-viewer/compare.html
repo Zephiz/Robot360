@@ -61,6 +61,8 @@
   <p style="text-align:right;margin:10px 0 0"><button id="helpClose">Close</button></p>
 </div>
 <div class="toast" id="toast"></div>
+<script src="/_tpl/quality.js"></script>
+<script src="/_tpl/reveal.js"></script>
 <script src="/nav.js"></script>
 <script>
 'use strict';
@@ -331,6 +333,7 @@ async function assign(p, runId, { toStop = false } = {}) {
 }
 async function loadStill(p, f) {
   p.stillRequest?.abort();
+  if (trk(p)?.mobile && window.R360Video.saver) { p.loading = false; return; }
   const request=p.stillRequest=new AbortController();
   const run = p.run, r = runById(run); p.loading = true; p.stillWanted = f; labels();
   try {
@@ -379,13 +382,22 @@ function makeVideo(p) {
     if (t && v.ended && !v.seeking && p.pendingSeek === null) p.frame = t.frames - 1;
     transport();
   });
-  v.addEventListener('error', () => { p.miss = 'Could not load this run\'s video'; labels(); });
+  v.addEventListener('error', () => {
+    const t = trk(p);
+    if (t?.mobile && v.dataset.src === t.mobile) {
+      t.mobile = null;
+      seekPane(p, Math.max(0, p.pendingSeek ?? p.frame));
+      return;
+    }
+    p.miss = 'Could not load this run\'s video';
+    labels();
+  });
 }
 // put pane p at frame f (paused or playing); a seek asked for while one runs waits for it, only the newest is kept
 function seekPane(p, f) {
   const t = trk(p); if (!t) return;
   f = clamp(Math.round(f), 0, t.frames - 1); p.frame = f; view.dirty = true;
-  const want = t.video; if (!want) return;
+  const want = window.R360Video.choose(t); if (!want) return;
   if (p.video.dataset.src !== want) { p.video.dataset.src = want; p.video.src = want; p.vRun = null; p.vFrame = -1; p.ready = p.stillRun === p.run; p.pendingSeek = f; p.video.load(); return; }
   if (p.video.readyState < 1 || p.video.seeking) { p.pendingSeek = f; return; }
   if (p.vFrame !== f || Math.abs(p.video.currentTime - (f + 0.5) / t.fps) > 0.5 / t.fps) p.video.currentTime = (f + 0.5) / t.fps;
@@ -466,7 +478,7 @@ function follow(now) {
     ((F.video.ended || F.frame === lastFrame) && lastFrame - m.frame < tf.fps / 2);
   const msg = away ? `This run was not here · ${m.d.toFixed(1)} m away` :
     waiting ? 'First frame · Waiting to sync' : finished ? 'Last frame' : '';
-  if (F.video.error && F.video.dataset.src === tf.video) return;
+  if (F.video.error && F.video.dataset.src === window.R360Video.choose(tf)) return;
   if (!away && F.miss) F.miss = '';
   if (F.notice !== msg) { F.notice = msg; labels(); }
   if (away || waiting) {
@@ -748,10 +760,17 @@ const pointerEnd = ev => {
 };
 cv.addEventListener('pointerup', pointerEnd); cv.addEventListener('pointercancel', pointerEnd);
 cv.addEventListener('wheel', ev => { ev.preventDefault(); stopCoast(); const L = lookTarget(paneAt(ev)); L.fov = clamp(L.fov * (ev.deltaY > 0 ? 1.08 : 1 / 1.08), 30, 120); view.dirty = true; }, { passive: false });
-let rdrag = false;
-$('revealBar').addEventListener('pointerdown', ev => { rdrag = true; $('revealBar').setPointerCapture(ev.pointerId); });
-$('revealBar').addEventListener('pointermove', ev => { if (!rdrag) return; const r = cv.getBoundingClientRect(); view.reveal = clamp((ev.clientX - r.left) / r.width, 0.02, 0.98); view.dirty = true; labels(); });
-$('revealBar').addEventListener('pointerup', () => { rdrag = false; });
+const revealBar = $('revealBar');
+window.bindReveal(revealBar, revealBar, {
+  min: 2, max: 98, width: () => cv.clientWidth, value: () => view.reveal * 100, stop: stopCoast,
+  set(pct) {
+    view.reveal = clamp(pct, 2, 98) / 100;
+    revealBar.setAttribute('aria-valuenow', Math.round(view.reveal * 100));
+    view.dirty = true;
+    labels();
+  },
+});
+
 function setMode(m) {
   stopCoast();
   view.mode = m; $('mSplit').classList.toggle('on', m === 'split'); $('mReveal').classList.toggle('on', m === 'reveal');

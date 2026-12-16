@@ -67,7 +67,6 @@ addEventListener('resize', () => {
 setKind();
 const linked = /(^|[#&])(view|at|note)=/.test(location.hash);   // a shared link or a note sets its own view
 if (!linked && innerHeight > innerWidth) keepFov(innerHeight, innerWidth, innerWidth, innerHeight);
-if (kind && st.camOn && V.toggleCam) V.toggleCam();   // the robot camera inset: off on a phone until asked for
 relayout();
 // the measurement list opens by itself when a run has measurements; on a phone it would cover the view: keep it
 // closed at the start (it opens when measuring stops, or with the ruler)

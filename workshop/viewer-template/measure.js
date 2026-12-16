@@ -290,6 +290,7 @@ function start() {
   if (NT.drawing) { toast('Finish the note first'); return; }
   if (!cloudOn()) pv.pause();
   mode = { a: null }; hoverPt = null; hoverGrab = null; paintBar(); redraw();
+  if (V.savingData()) void NT.cloudReady;
   if (EDG && opts.edges) EDG.load();
 }
 function stop() { mode = null; hoverPt = null; paintBar(); redraw(); }
