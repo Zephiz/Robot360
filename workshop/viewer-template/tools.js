@@ -315,7 +315,7 @@ function describePlayback(input, id, description) {
 }
 if (V.canSaveData) {
   const saver = chkIn(dm, 'Lower resolution', 'Stream smaller 360 videos for both dates. Turn off for full detail.', V.savingData(), V.setDataSaver);
-  describePlayback(saver, 'dataSaver', 'Streams at 1600 × 800 to use less data.');
+  describePlayback(saver, 'dataSaver', 'Streams at 800p to use less data.');
 }
 const lightKey = 'robot360.lighterPlayback';
 try { st.lighterPlayback = localStorage.getItem(lightKey) === '1'; } catch { }

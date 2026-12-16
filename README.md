@@ -68,7 +68,7 @@ If Wizard says the selected session has no viewer, the top links open the other 
 
    On touchscreens, drag anywhere along the **Reveal** divider in Compare or **360 → Split → Another date**. Swipe away from it to turn the panorama. With a keyboard, focus the handle and use the arrow keys. Shift moves it in larger steps.
 
-   **360 → Display → Lower resolution** streams smaller 360 videos on PC or phone. It starts on for phones and connections that report low bandwidth. The badge shows the pixel dimensions of the current video or still. It applies to both dates. Switch it off under **360 → Display** for full detail. The choice lasts for the tab. **Performance mode** reduces rendering work on your device. It does not change download size.
+   **360 → Display → Lower resolution** streams smaller 360 videos on PC or phone. It starts on for phones and connections that report low bandwidth. It applies to both dates. The badge shows the source quality, such as **4K**, **800p** or **8K still**. Switch it off under **360 → Display** for full detail. The choice lasts for the tab. **Performance mode** reduces rendering work on your device. It does not change download size.
 
    To enable Lower resolution on a hosting PC, run `npm run prepare:mobile` from the Robot360 folder once and again after adding or reprocessing visits. For multiple sites, use `npm run prepare:mobile -- <site>`. The command needs FFmpeg and ffprobe. It skips failed visits and keeps verified 1600 × 800 copies under `R360_HOME/cache/mobile` (about 9 MB per minute), outside the shared workspace. Visits without a prepared copy use the original video. Point clouds and robot cameras still load at their usual detail when requested.
 

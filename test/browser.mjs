@@ -1017,7 +1017,7 @@ try {
           return video.currentSrc.includes(file) && video.readyState >= 2 && !video.seeking
         }), file)
         assert.equal(await touch.evaluate(() => window.__viewer.st.frame), initial)
-        assert.equal(await touch.locator('#badge').textContent(), '512 × 256')
+        assert.equal(await touch.locator('#badge').textContent(), '256p')
       }
       await touch.evaluate(() => window.__dateSplit.close())
       // Mobile portrait layout: no Back/brand logo in bottom rail, page menu button matches rail button height, minimap canvas fills panel width

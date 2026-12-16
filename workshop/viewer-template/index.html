@@ -463,7 +463,7 @@ function draw(fullDetail = false) {
     b.textContent = videoSize + '…';
     b.title = 'Loading the full-size still of this frame';
   } else {
-    b.textContent = videoSize + (st.lighterPlayback && !pv.paused ? ' · Performance' : '');
+    b.textContent = videoSize;
     b.title = savingData() ? 'Lower resolution · switch to full quality in Display' : videoSize + ' video';
   }
 }
@@ -676,7 +676,14 @@ function syncCam({ name, el, off, note, src }) {
 
 // full-size stills while paused (8K on our runs)
 let stillAvail = false, stillTimer = 0, stillAbort = null, stillW = 7680, stillH = 3840;
-function resolution(w, h) { return w && h ? w + ' × ' + h : '360'; }
+function resolution(w, h) {
+  if (!w || !h) return '360';
+  if (w === 7680 || w === 8192) return '8K';
+  if (w === 5760 || w === 6144) return '6K';
+  if (w === 3840 || w === 4096) return '4K';
+  if (w === 2880) return '3K';
+  return h + 'p';
+}
 firstPicture.then(() => fetch('still/info')).then(r => r.json()).then(j => { stillW = j.width; stillAvail = j.available && maxTex >= j.width; stillH = j.height; schedStill(); }).catch(() => { });
 function cancelStill() {
   clearTimeout(stillTimer);
