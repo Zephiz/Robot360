@@ -458,7 +458,7 @@ function draw(fullDetail = false) {
   if (useStill) { b.textContent = `${kLabel(stillW)} still`; b.title = 'Paused: the full-size still of this frame from the export'; }
   else if (savingData()) { b.textContent = 'Data saver'; b.title = 'Smaller video · switch to full quality in Display'; }
   else if (pv.paused && stillAvail && st.stillWanted === st.frame) { b.textContent = `${kLabel(stillW)}…`; b.title = 'Loading the full-size still of this frame'; }
-  else { b.textContent = kLabel(pv.videoWidth) + (st.lighterPlayback && !pv.paused ? ' · Light' : ''); b.title = `${kLabel(pv.videoWidth)} video${pv.paused && stillAvail ? '; the full-size still loads when you stay paused' : ''}`; }
+  else { b.textContent = kLabel(pv.videoWidth) + (st.lighterPlayback && !pv.paused ? ' · Performance' : ''); b.title = `${kLabel(pv.videoWidth)} video${pv.paused && stillAvail ? '; the full-size still loads when you stay paused' : ''}`; }
 }
 
 // ---------------- video ----------------

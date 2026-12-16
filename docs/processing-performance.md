@@ -19,7 +19,7 @@ Expand **ⓘ → Playback timing**. The figures stay in this page until reload.
 - The 95th percentile (p95) uses up to 300 recent samples for each metric. Draw gaps count changes of video frame during visible playback. Pausing, seeking, changing speed or hiding the tab resets the interval.
 - Dropped and total frames are browser video counters. Draw timing measures submission to WebGL, not physical presentation on the display.
 
-For a useful field comparison, use the same copied visit, screen size and playback speed. Record the browser, power mode, hardware acceleration, Drive availability and whether Lighter playback is enabled. See the [viewer trials](viewer-performance.md) for the operator PC checks.
+For a useful field comparison, use the same copied visit, screen size and playback speed. Record the browser, power mode, hardware acceleration, Drive availability and whether Performance mode is enabled. See the [viewer trials](viewer-performance.md) for the operator PC checks.
 
 ## Verify a reprocess
 

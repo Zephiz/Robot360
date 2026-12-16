@@ -58,7 +58,7 @@ If Wizard says the selected session has no viewer, the top links open the other 
 
    Drag the floor plan’s bottom-left corner to resize it or double-click to reset it. Use **Display** for floor path width, opacity and camera height, the date picker to switch runs, **ⓘ** for run info and **Notes** for findings and inspections.
 
-   **Display → Lighter playback** reduces the number of pixels drawn while playing on slower PCs. It is off by default and remembered in this browser. The same 4K video plays in both modes. Pausing or saving a picture restores full rendering detail.
+   **Display → Performance mode** reduces the number of pixels drawn while playing on slower PCs. It is off by default and remembered in this browser. It keeps the selected video quality. Pausing or saving a picture restores full rendering detail.
 
    The viewer checks both `thumbs` and `thumbs (1)` in the visit’s data folder. Leave synced folders in place. If the opening preview is missing, playback loads directly. Pausing the pointer on a missing hover preview lets the viewer request it from video.
 
@@ -68,7 +68,7 @@ If Wizard says the selected session has no viewer, the top links open the other 
 
    On touchscreens, drag anywhere along the **Reveal** divider in Compare or **360 → Split → Another date**. Swipe away from it to turn the panorama. With a keyboard, focus the handle and use the arrow keys. Shift moves it in larger steps.
 
-   **Data saver** streams smaller 360 videos on phones and connections that report low bandwidth. It applies to both dates. Switch it off under **360 → Display** for full detail. The choice lasts for the tab. **Lighter playback** reduces rendering work on your device. It does not change download size.
+   **Data saver** streams smaller 360 videos on phones and connections that report low bandwidth. It applies to both dates. Switch it off under **360 → Display** for full detail. The choice lasts for the tab. **Performance mode** reduces rendering work on your device. It does not change download size.
 
    To enable Data saver on a hosting PC, run `npm run prepare:mobile` from the Robot360 folder once and again after adding or reprocessing visits. For multiple sites, use `npm run prepare:mobile -- <site>`. The command needs FFmpeg and ffprobe. It skips failed visits and keeps verified 1600 × 800 copies under `R360_HOME/cache/mobile` (about 9 MB per minute), outside the shared workspace. Visits without a prepared copy use the original video. Point clouds and robot cameras still load at their usual detail when requested.
 

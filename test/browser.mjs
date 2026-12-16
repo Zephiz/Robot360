@@ -484,7 +484,7 @@ try {
     assert.deepEqual(fade, [18, true, 18])
     const fullWidth = await opening.evaluate(() => window.__viewer.cv.width)
     await opening.click('#dispBtn')
-    const light = opening.getByLabel('Lighter playback')
+    const light = opening.getByRole('checkbox', { name: 'Performance mode' })
     assert.equal(await light.isChecked(), false)
     await light.check()
     await opening.click('#dispBtn')
@@ -1006,7 +1006,12 @@ try {
       await checkRevealDrag(touch, '#dsHandle')
       const initial = await touch.evaluate(() => window.__viewer.st.frame)
       for (const file of ['pano_4k.mp4', 'pano_mobile.mp4']) {
-        await touch.evaluate(() => document.getElementById('dataSaver').click())
+        await touch.tap('#dispBtn')
+        await touch.locator('#dataSaverHint').waitFor()
+        assert.ok(await touch.locator('#performanceModeHint').isVisible())
+        await shot(touch, 'display-phone')
+        await touch.tap('#dataSaverHint')
+        await touch.tap('#dispBtn')
         await touch.waitForFunction(file => window.__viewer.frameReady() && ['pv', 'dsVid'].every(id => {
           const video = document.getElementById(id)
           return video.currentSrc.includes(file) && video.readyState >= 2 && !video.seeking
