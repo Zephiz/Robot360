@@ -2,7 +2,7 @@
 
 Field is a separate, local browser interface for one operator. The design puts the mapping session on the M20 navigation computer. Once a supported host is configured and running, a phone or G20 can open the same page without a laptop. The desktop Wizard and public demo keep their existing access boundaries.
 
-**Hardware verification is pending.** A successful practice walk verifies the interface and session logic only. The robot controls movement through its existing controller. Field does not drive the robot, record cameras, collect a map into the desktop library or schedule patrols.
+**Onboard connection verified. Supervised mapping pending.** The team M20 runs Field as a private system service. Pairing and checking the map inventory passed from a PC. The first physical phone and controller checks, a real walk and reboot verification are still pending. The robot controls movement through its existing controller. Field does not drive the robot, record cameras, collect a map into the desktop library or schedule patrols.
 
 ## Open Field on your phone or G20
 
@@ -20,7 +20,15 @@ With Node.js 22 or newer, double-click **Field preview.cmd** in the top folder, 
 2. Choose **Start mapping** and confirm. Wait for **Building map**. Reload to see the same session.
 3. Choose **Stop mapping** and confirm. Wait for **Map verified**. Tap the example floor plan to expand it. Use **+** and **−** to zoom, drag to pan and choose **Fit map** to reset. Select **Done**, then **New walk**.
 
-## First connection with the M20
+## Installed M20 service
+
+On the team's M20, start with `systemctl status robot360-field`. The service runs as the dedicated non-login account `robot360-field` using its own Node.js runtime under `/opt/robot360-field`. The private address lives in `/etc/robot360-field.conf`. The service account's home is `/var/lib/robot360-field`. The private configuration and journal are under `.robot360-field` there. Never publish this directory.
+
+- Use a trusted transfer for the public certificate `local-ca.pem`. Check its fingerprint over the trusted SSH connection before installing it as a CA on the operator device. Keep the pairing code private. Never copy the server key. The optional [certificate script](host/issue-local.py) discards its signing key after issuing one server certificate. A new address or certificate renewal requires distributing a new trust certificate.
+- The [service](host/robot360-field.service) uses the root-owned [M20 adapter](host/robot360-field-map) at `/usr/local/sbin/robot360-field-map`. Its [sudo rule](host/robot360-field.sudoers) grants that command alone. This firmware starts a transient systemd unit and returns. The adapter checks the unit and fresh active map directory, monitors the same invocation and refuses to stop a different one. It suppresses the desktop visualization with the vendor's headless option. Always confirm readiness on the controller. A running process alone cannot prove mapping quality.
+- Before maintenance, verify there is no live walk. To disable the web service, run `sudo systemctl disable --now robot360-field`. To restore it, run `sudo systemctl enable --now robot360-field`. Neither command finishes a mapping walk. Check the manufacturer's recovery procedure before the first trial.
+
+## Preparing another M20
 
 Use MobaXterm SFTP or SCP to stage the archive in a new directory under the operator's home on the **navigation computer**. Confirm the host identity and compare the transfer checksum. Keep the directory structure intact. Do not unpack over an existing installation or inside the vendor map directory. No services or startup files are installed by extraction.
 
@@ -38,15 +46,15 @@ Before any live operation, verify all of the following on the specific robot.
 
 1. Run `node field/run.mjs --init` once as the approved non-root service account. It creates a private pairing code in `~/.robot360-field/pairing`. Save it in a password manager. It is never embedded in the downloadable page.
 2. Provide `cert.pem` and `key.pem` under that same directory. Use a certificate trusted by the operator devices with the chosen private IP in its subject alternative names. Keep the directory private (0700) and key and pairing file owner-only (0600). Resolve any trust error before pairing.
-3. Set `FIELD_ADDRESS` to that private IPv4 address and `FIELD_DRMAP` to the verified absolute executable path. Run `node field/run.mjs --inspect` from the extracted folder. This reads prerequisites without running mapping commands. It cannot validate sudo policy, browser trust or behavior on hardware.
-4. After approval, use a supervised onboard process independent of the SSH terminal for `node field/run.mjs --live`. Use a single instance. Keep it running for the whole walk. Do not run it in a terminal that will close during a walk. No autostart configuration is included.
+3. Set `FIELD_ADDRESS` to that private IPv4 address and `FIELD_DRMAP` to the verified, root-owned adapter for the installed firmware. Run `node field/run.mjs --inspect` from the extracted folder. This reads prerequisites without running mapping commands. It cannot validate sudo policy, browser trust or behavior on hardware.
+4. After approval, use a supervised onboard process independent of the SSH terminal for `node field/run.mjs --live`. Use a single instance. Keep it running for the whole walk. Do not run it in a terminal that will close during a walk. Review the supplied systemd unit and account paths for each host.
 5. Open `https://<FIELD_ADDRESS>:8388/` and pair. A new pairing replaces the previous operator. Browser authorization lasts up to 12 hours. Unpair after use. Anyone who retains the pairing code can pair again. To revoke a lost code, retire the old code and initialize a replacement with Field stopped after verifying that no walk is active.
 6. With the robot stationary, test pairing, site and floor entry and **Check connection** only. It reads the map inventory. It does not prove start and stop permissions. Agree on the manual recovery process before the first supervised mapping trial.
 
 ## Field operation and recovery
 
 - Keep the robot stationary until **Building map** appears. Use the existing controller for movement. If the page goes offline, stop moving and check the robot. A browser disconnect does not issue Stop. Reopening the same page reads the host session. Never infer the robot's actual state from a stale display.
-- **Stop mapping** finishes the walk and can change the robot's active map. Allow time for final processing. Field checks that the map is new for the chosen prefix and the grid metadata, grid image and point cloud are nonempty and stable across two reads. Confirm the active map on the controller before collecting it separately. No desktop session is created.
+- **Start mapping** changes the active map immediately on the team's M20 and can interrupt localization. Record the previous active map first. **Stop mapping** finishes the walk and saves the result. Allow time for final processing. Field checks that the map is new for the chosen prefix and the grid metadata, grid image and point cloud are nonempty and stable across two reads. Confirm the active map on the controller before collecting it separately. No desktop session is created.
 - After verification, the paired browser automatically shows the new floor plan. It reads the saved grid from that exact walk, even after reloading. There is no live drawing during the walk. **New walk** clears the preview without deleting any map. Keep the page open until you have reviewed it.
 - The preview only reads `occ_grid.pgm` (8-bit binary P5, up to 4,194,304 pixels and 8,192 per side). If it fails, **Retry preview** only reloads the image. Do not repeat Stop. Check access and file format if it still fails. The map stays on the M20. No Cloudflare account, internet connection or transfer to the desktop is needed to view it.
 - After a service restart, an unfinished journal requires **Reconnect to session** and **Check result**. No command is replayed. Do not assume the mapping process survived a host restart. Only retry Stop if the operator has confirmed that this same walk is still running. **Leave session** abandons verification without stopping anything. Use it only after independently verifying that mapping has stopped.

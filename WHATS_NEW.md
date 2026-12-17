@@ -1,5 +1,9 @@
 # What's new in Robot360
 
+## 17 Dec 2026
+
+- **Field** is running on the team's M20. Pair over robot Wi-Fi and use **Check connection** before a supervised walk. Starting mapping immediately changes the active map on this firmware.
+
 ## 16 Dec 2026
 
 - Open **field.robot360.dev** once online to save the robot connection page for use on Wi-Fi. Live mapping requires Field on the M20.

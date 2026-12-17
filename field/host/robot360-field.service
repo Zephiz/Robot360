@@ -1,0 +1,21 @@
+[Unit]
+Description=Robot360 Field (private phone mapping)
+After=network-online.target
+Wants=network-online.target
+RequiresMountsFor=/opt/robot /var/opt/robot/data /opt/robot360-field
+StartLimitIntervalSec=0
+
+[Service]
+User=robot360-field
+Group=robot360-field
+WorkingDirectory=/opt/robot360-field
+EnvironmentFile=/etc/robot360-field.conf
+Environment=FIELD_DRMAP=/usr/local/sbin/robot360-field-map
+ExecStart=/opt/robot360-field/bin/node field/run.mjs --live
+Restart=on-failure
+RestartSec=15
+UMask=0077
+SyslogIdentifier=robot360-field
+
+[Install]
+WantedBy=multi-user.target

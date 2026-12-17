@@ -1,0 +1,51 @@
+#!/bin/bash
+# Root-owned adapter for the M20 DDS firmware. No caller-supplied paths or options.
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export LC_ALL=C
+cd /
+umask 077
+owner=/run/robot360-field.walk
+maps=/var/opt/robot/data/maps
+drmap=/opt/robot/share/slam/scripts/drmap_scripts/drmap
+unit=mapping.service
+
+state() { systemctl show "$unit" -p "$1" --value; }
+running() {
+  [[ $(state ActiveState) == active && $(state InvocationID) == "$id" ]]
+}
+vendor() (
+  umask 022
+  env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root TERM=dumb LANG=C.UTF-8 "$drmap" "$@" >/dev/null 2>&1
+)
+
+exec 9>/run/robot360-field.lock
+flock -n 9 || exit 75
+if [[ $# == 1 && $1 == stop_mapping ]]; then
+  read -r id < "$owner"
+  [[ $id =~ ^[a-f0-9]{32}$ ]] && running || exit 75
+  vendor stop_mapping 9>&-
+  [[ $(state ActiveState) == inactive ]] || exit 75
+  unlink "$owner"
+  exit 0
+fi
+
+[[ $# == 3 && $1 == mapping && $2 == -n ]] || exit 64
+prefix=$3
+[[ ${#prefix} -le 49 && $prefix =~ ^[a-z0-9]+(-[a-z0-9]+)+$ ]] || exit 64
+# This firmware's start script can stop a previous walk. Require an idle unit.
+[[ $(state ActiveState) == inactive && -z $(state InvocationID) ]] || exit 75
+before=$(readlink -f "$maps/active" || true)
+vendor mapping -s -n "$prefix" 9>&- || result=$?
+id=$(state InvocationID)
+[[ $id =~ ^[a-f0-9]{32}$ ]] && running || exit 75
+folder=$(readlink -f "$maps/active")
+[[ $folder != "$before" && $folder =~ ^$maps/$prefix-[0-9]{8}-[0-9]{6}$ && -d $folder ]] || exit 75
+printf '%s\n' "$id" > "$owner"
+flock -u 9
+exec 9>&-
+# drmap launches a transient unit and exits. Monitor that exact invocation.
+sleep 2
+running && [[ $(readlink -f "$maps/active") == "$folder" && ${result:-0} == 0 ]] || exit 75
+echo 'Building map'
+while sleep 3 && running; do :; done

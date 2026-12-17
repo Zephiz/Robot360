@@ -287,11 +287,11 @@ function choose(op) {
     start:
       'Start ' +
       current.prefix +
-      '? Confirm the robot is stationary and nobody is mapping or recording. Saving makes this the active map.',
+      '? Confirm the robot is stationary and nobody is mapping or recording. Starting switches the active map immediately.',
     stop:
       'End this walk and save ' +
       current.prefix +
-      ' as the active map? Confirm this is the session running on the robot.',
+      '? Confirm this is the session running on the robot.',
     release:
       'Only leave after independently confirming that mapping has stopped. This does not stop or verify the map.',
     unpair: 'You will need the pairing code to return. This does not stop mapping.',
