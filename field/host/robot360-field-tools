@@ -1,0 +1,155 @@
+#!/usr/bin/python3 -I
+"""The only privileged file operations are reversible top-level moves.
+Use the vendor's apply command for maps. Never edit its active link by hand.
+"""
+import os
+import sys
+import fcntl
+import json
+import re
+import stat
+import shutil
+import subprocess
+import time
+from pathlib import Path
+
+os.environ.clear()
+os.environ.update(PATH='/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+                  LANG='C.UTF-8', HOME='/root', TERM='dumb')
+os.chdir('/')
+os.umask(0o022)
+maps = Path('/var/opt/robot/data/maps')
+media = maps.parent / 'robot360-field'
+home = Path('/home/user')
+roots = dict(maps=maps, tracks=media/'tracks', cameras=media/'cameras',
+             bags=home/'robot360_bags', clips=home/'robot360_cams')
+unit = 'robot360-path.service'
+record = Path('/run/robot360-path.json')
+topics = ('/LIO_ODOM /ODOM /fibo_fusion_pose_ /LOCATION_STATUS /LOCATION_STATUS/MATCHING_ERROR '
+          '/RELOC_STATUS /pose_in_apriltag_corrected /local_path /tf /tf_static').split()
+
+def need(ok, message):
+    if not ok:
+        print(message)
+        sys.exit(1)
+
+def cmd(*args):
+    return subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL).returncode == 0
+
+def prop(service, key='ActiveState'):
+    return subprocess.check_output(['systemctl','show',service,'-p',key,'--value'],
+                                   text=True, stderr=subprocess.DEVNULL).strip()
+
+def current():
+    active = (maps/'active').resolve(strict=True)
+    need(active.parent == maps and active.is_dir(), 'Verify the active map on the controller.')
+    return active
+
+def idle():
+    need(prop('mapping.service')=='inactive', 'Mapping is running or needs checking.')
+    need(prop(unit)=='inactive', 'Finish the current path recording first.')
+    pid = roots['bags']/'current.pid'
+    if pid.is_file() and not pid.is_symlink():
+        n = pid.read_text().strip()
+        need(not (n.isdigit() and Path('/proc', n).exists()), 'Check the Wizard recorder first.')
+    for cam in ('front','rear'):
+        need(not (roots['clips']/(cam+'.run')).exists(), 'Stop Wizard recording first.')
+
+def path_start():
+    active = current()
+    need(shutil.disk_usage(media).free >= 1024**3, 'Less than 1 GiB free.')
+    name = time.strftime('route-%Y%m%d-%H%M%S')
+    dest = roots['tracks']/name
+    need(not os.path.lexists(dest) and dest.parent.resolve(strict=True)==dest.parent,'Check recording folder.')
+    # Foxy needs root to receive the vendor DDS topics. Never pass browser input to this shell.
+    ok = cmd('systemd-run','--unit='+unit,'--collect','--setenv=HOME=/root',
+             '--property=LimitCORE=0','--property=KillSignal=SIGINT',
+             '--property=TimeoutStopSec=45s','--property=SendSIGKILL=no',
+             '/bin/bash','-c','source /opt/ros/foxy/setup.bash >/dev/null 2>&1 && export FASTRTPS_DEFAULT_PROFILES_FILE=/opt/robot/fastdds.xml && exec ros2 bag record -o "$@"',
+             'field',str(dest),*topics)
+    need(ok, 'ROS recorder could not launch.')
+    ident = prop(unit,'InvocationID')
+    need(bool(re.fullmatch('[a-f0-9]{32}',ident)), 'Check the recorder on the host.')
+    record.write_text(json.dumps(dict(id=ident,folder=name,map=active.name)))
+    for _ in range(60):
+        if next(dest.glob('*.db3'),None):
+            (dest/'field-map.txt').write_text(active.name+'\n')
+            print(name)
+            return
+        if prop(unit)!='active':
+            break
+        time.sleep(.2)
+    need(False,'Path stream unconfirmed. Check recorder status before retrying.')
+
+def path_stop():
+    saved = json.loads(record.read_text())
+    need(saved['id'] and prop(unit,'InvocationID')==saved['id'], 'This recorder has changed.')
+    need(cmd('systemctl','stop',unit) and prop(unit)=='inactive','Waiting for the bag to close. Check status.')
+    folder = roots['tracks']/saved['folder']
+    need((folder/'metadata.yaml').is_file() and any(p.stat().st_size for p in folder.glob('*.db3')),
+         'Recorder ended. Check the files before relying on this route.')
+    print(saved['folder'])
+
+def item(op,group,name,ino,stamp):
+    need(group in roots and re.fullmatch('[A-Za-z0-9_-][A-Za-z0-9._-]{0,179}',name)
+         and name not in ('active','discarded','current.pid','current.dir'), 'Unsupported selection.')
+    base = roots[group]
+    need(base.resolve(strict=True)==base,'Check the folder.')
+    # Keep the bin on the same filesystem. It is outside the map inventory.
+    trash = media/'trash'/group if group in ('maps','tracks','cameras') else base/'.field-trash'
+    path = (trash if op=='restore' else base)/name
+    need(path.resolve(strict=True)==path,'Select a regular item.')
+    info = path.lstat()
+    need(str(info.st_ino)==ino and abs(info.st_mtime_ns//1000000-int(stamp))<=1, 'The selection changed. Refresh the list.')
+    if group in ('clips','cameras'):
+        need(stat.S_ISREG(info.st_mode) and info.st_nlink==1 and name.endswith(('.mkv','.mp4')), 'Choose a finished video.')
+    else:
+        need(stat.S_ISDIR(info.st_mode),'Choose a folder.')
+    if group=='maps':
+        need(current().name!=name,'The active map is protected.')
+        need(all((path/f).is_file() and not (path/f).is_symlink() and (path/f).stat().st_size>0
+                 for f in ('occ_grid.pgm','occ_grid.yaml','full_cloud.pcd')), 'Map files are incomplete.')
+    if op=='apply':
+        need(group=='maps','Choose a map.')
+        need(cmd('/usr/local/bin/drmap','apply',str(path)), 'Apply failed. Check the controller.')
+        need(current()==path,'The active map did not match. Check the controller.')
+        return
+    need(op in ('trash','restore'), 'Unsupported action.')
+    if group in ('tracks','bags'):
+        need((path/'metadata.yaml').is_file() and next(path.glob('*.db3'),None),'Only completed bags can be moved.')
+    if op=='trash':
+        need(time.time()-info.st_mtime>30,'Recently written. Wait 30 seconds, then refresh.')
+    if group in ('bags','clips'):
+        # The Wizard owns these folders. Drop privileges before writing under its home.
+        import pwd
+        user = pwd.getpwnam('user')
+        os.setgroups([])
+        os.setgid(user.pw_gid)
+        os.setuid(user.pw_uid)
+    trash.mkdir(mode=0o755,parents=True,exist_ok=True)
+    need(trash.resolve()==trash,'Check the trash folder.')
+    dest = (base if op=='restore' else trash)/name
+    need(not os.path.lexists(dest),'An item with this name already exists. Nothing moved.')
+    # renameat2 with NOREPLACE never overwrites a concurrently restored item.
+    import ctypes
+    need(ctypes.CDLL(None).renameat2(-100,os.fsencode(path),-100,os.fsencode(dest),1)==0,'Could not move this item.')
+
+def main(op,*args):
+    with open('/run/robot360-field.lock','a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        if op=='stop' and not args:
+            path_stop()
+            return
+        idle()
+        if op=='start' and not args:
+            path_start()
+        elif op in ('apply','trash','restore') and len(args)==4:
+            item(op,*args)
+        else:
+            sys.exit(64)
+
+try:
+    main(*sys.argv[1:])
+except (OSError, ValueError, subprocess.SubprocessError):
+    need(False,'Check recorder, files and robot status. Refresh before retrying.')

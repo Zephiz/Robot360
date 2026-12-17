@@ -60,6 +60,7 @@ export function createField({ connect, store, practice = false, timing = {} }) {
       floor: record?.floor || '',
       prefix: record?.prefix || '',
       result: record?.saved?.name || '',
+      recovered: !!record?.recovered,
       seconds: record?.started
         ? Math.max(0, Math.floor(((record.ended || Date.now()) - record.started) / 1000))
         : 0,
@@ -84,11 +85,12 @@ export function createField({ connect, store, practice = false, timing = {} }) {
     if (op === 'connect') {
       const a = slug(site),
         b = slug(floor)
-      if (!a || !b) throw new Error('Use 1–24 letters, digits, spaces or hyphens per field.')
+      if (!a || (floor != null && (typeof floor !== 'string' || (floor.trim() && !b))))
+        throw new Error('Use 1–24 letters, digits, spaces or hyphens per field.')
       record = {
         site: site.trim(),
-        floor: floor.trim(),
-        prefix: a + '-' + b,
+        floor: floor?.trim() || '',
+        prefix: b ? a + '-' + b : a,
         session: randomUUID(),
       }
     }
@@ -103,6 +105,7 @@ export function createField({ connect, store, practice = false, timing = {} }) {
     const save = (saved) => {
       const updated = {
         ...record,
+        recovered: !!saved.name && op === 'check',
         saved,
         ...(saved.name ? { ended: Date.now() } : { started: Date.now() }),
       }

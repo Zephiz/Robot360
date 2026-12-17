@@ -7,6 +7,8 @@
     <title>Robot360 Field</title>
     <link rel="stylesheet" href="/field.css" />
     <script src="/field.js" defer></script>
+    <link rel="stylesheet" href="/panel.css" />
+    <script src="/panel.js" defer></script>
   </head>
   <body>
     <header>
@@ -71,7 +73,7 @@
             <circle cx="200" cy="90" r="8" fill="#102435" />
           </svg>
           <div class="kicker" id="mode">MAPPING</div>
-          <h1 id="title">Map a floor</h1>
+          <h1 id="title">Map a site</h1>
           <div class="timer" id="timer" hidden>
             <span>Elapsed</span><strong id="time">00:00</strong>
           </div>
@@ -90,12 +92,9 @@
           </div>
           <form id="pair" hidden>
             <h2>Pair this device</h2>
-            <p>
-              Enter the private code from Field on the robot. Pairing replaces the previous
-              operator.
-            </p>
+            <p>Sign in on the robot’s private page. Pairing replaces the previous operator.</p>
             <label for="code">Pairing code</label>
-            <input id="code" type="password" autocomplete="off" required maxlength="48" />
+            <input id="code" type="password" autocomplete="off" required maxlength="256" />
             <button>Pair device</button>
           </form>
           <div id="controls" hidden>
@@ -115,7 +114,7 @@
                 </div>
                 <div>
                   <label for="floor">Floor</label
-                  ><input id="floor" placeholder="L3" required maxlength="24" autocomplete="off" />
+                  ><input id="floor" placeholder="Optional" maxlength="24" autocomplete="off" />
                 </div>
               </div>
               <button>Check connection</button>
@@ -127,11 +126,25 @@
           <button class="secondary" id="retry" hidden>Reconnect</button>
         </div>
       </section>
+      <div id="health" role="alert" hidden></div>
+      <nav id="tools" hidden>
+        <button id="filesButton">Files</button>
+        <button id="recordButton">Record</button>
+      </nav>
       <footer>
         <span id="foot">Checking Field…</span
         ><button class="link" id="unpair" hidden>Unpair</button>
       </footer>
     </main>
+    <dialog id="panel" aria-labelledby="panelTitle">
+      <div class="bar">
+        <button id="up" class="secondary" hidden>‹ Back</button>
+        <h2 id="panelTitle">Files</h2>
+        <button class="secondary" id="dismiss">Done</button>
+      </div>
+      <div id="panelError" role="alert" hidden></div>
+      <div id="body"></div>
+    </dialog>
     <dialog id="viewer" aria-labelledby="planTitle">
       <div class="toolbar">
         <strong id="planTitle"></strong>

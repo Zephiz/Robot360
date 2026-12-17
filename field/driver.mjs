@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { inventory, proof } from '../workshop/capture/mapping.mjs'
 
-const start = /^SU drmap mapping -n ([a-z0-9]+(?:-[a-z0-9]+)+)$/
+const start = /^SU drmap mapping -n ([a-z0-9]+(?:-[a-z0-9]+)*)$/
 const stop = 'SU drmap stop_mapping'
 
 // Only the Wizard's two constant read-only scripts can reach the shell.

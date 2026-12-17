@@ -28,7 +28,9 @@ To assign a follow-up, use the number and any suffix beside the status in **Team
 
 ## Capture and mapping
 
-**[Robot360 Field](field/README.md)** is a separate phone and G20 mapping interface under development. Open [field.robot360.dev](https://field.robot360.dev/) once while online to save the connection page for offline use. On a configured robot, start and stop a walk in the browser, then inspect the saved floor plan over local Wi-Fi. Tap the map to zoom and pan. Double-click **Field preview.cmd** to practice locally with a synthetic map. Live use requires a supported onboard Linux host, private HTTPS and operator pairing. The onboard service is installed and enabled on the team's M20. HTTPS, pairing and reading the map inventory passed. Physical phone and G20 checks, a supervised walk and startup after reboot remain pending. Starting a walk changes the active map immediately on this firmware. Continue using the desktop Wizard for real visits until verified.
+**[Robot360 Field](field/README.md)** runs on the M20. Open [field.robot360.dev](https://field.robot360.dev/) once online to save the connection page. Join the robot Wi-Fi and sign in on the private robot page with the robot account password. Map a site with or without a floor, browse saved maps and paths in **Files**, and use **Record** to save camera clips or log a localized path on the robot. Starting mapping immediately changes the active map on this firmware. Check the path and controller before relying on a map. An intact file can still contain a tracking error.
+
+The team has captured maps and tested stationary recording. Map switching on the controller, Trash recovery on hardware, recording a moving route and reboot recovery still need field checks. Use the desktop Wizard to collect and process visits. **Field preview.cmd** simulates mapping on this PC.
 
 Choose **Route capture** or **Map a floor** first. **Continue** lists all sessions for that tab and **Recent sessions** shows the latest four. Each tab remembers its own selection. Check the session, site and floor before you start.
 

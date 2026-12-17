@@ -1,10 +1,10 @@
 const $ = (id) => document.getElementById(id)
 const screens = {
-  idle: ['Set up a walk', 'Enter the same site and floor names you use in Robot360.', []],
+  idle: ['Set up a walk', 'Enter the site name. Leave Floor empty for a site without levels.', []],
   connecting: ['Checking access…', 'Reading the map directory.', []],
   connected: [
     'Ready to map',
-    'Check the floor and keep the robot stationary. Wait for “Building map” before moving.',
+    'Check the site and keep the robot stationary. Wait for “Building map” before moving.',
     ['start', 'edit'],
   ],
   starting: [
@@ -25,7 +25,7 @@ const screens = {
   ],
   finished: [
     'Map verified',
-    'Confirm the active map on the controller. The map is stored on the robot.',
+    'Files saved on the robot. Review the map and path before using it for navigation.',
     ['new'],
   ],
   restore: [
@@ -111,10 +111,10 @@ async function showPlan(s) {
   clearPlan()
   document.body.classList.add('reviewing')
   $('review').hidden = false
-  $('planStatus').textContent = 'Loading floor plan…'
+  $('planStatus').textContent = 'Loading map… Large sites can take a moment.'
   const abort = new AbortController()
   planRequest = abort
-  const timeout = setTimeout(() => abort.abort(), 10000)
+  const timeout = setTimeout(() => abort.abort(), 120000)
   try {
     const response = await fetch('/plan', {
       headers: { 'X-Field-Version': s.version },
@@ -138,7 +138,7 @@ async function showPlan(s) {
       grid.data[j + 3] = 255
     }
     ctx.putImageData(grid, 0, 0)
-    $('planStatus').textContent = ''
+    $('planStatus').textContent = response.headers.get('X-Grid-Original') || ''
     $('expandLabel').textContent = s.practice ? 'Example map · Tap to expand' : 'Tap to expand map'
     $('planTitle').textContent = s.practice ? 'Example map' : s.result
     $('expand').hidden = false
@@ -154,6 +154,7 @@ async function showPlan(s) {
 }
 $('retryPlan').onclick = () => showPlan(current)
 function failed() {
+  window.fieldPanel?.reset()
   clearPlan()
   online = false
   last = ''
@@ -166,11 +167,12 @@ function failed() {
   $('foot').textContent = 'Reconnecting to Field…'
 }
 function pairing() {
+  window.fieldPanel?.reset()
   clearPlan()
   current = null
   last = ''
   $('ask').close()
-  $('title').textContent = 'Map a floor'
+  $('title').textContent = 'Map a site'
   $('prefix').textContent = $('site').value = $('floor').value = ''
   showError('')
   $('mode').textContent = 'PRIVATE ACCESS'
@@ -196,19 +198,21 @@ function render(s) {
   $('foot').textContent = s.practice
     ? 'Practice only. No robot connected or map saved.'
     : 'Local session · Check the robot before leaving.'
-  $('title').textContent = s.site ? s.site + ' · ' + s.floor : 'Map a floor'
-  $('timer').hidden = !['building', 'stopping', 'checking', 'finished'].includes(s.phase)
+  $('title').textContent = s.site ? [s.site, s.floor].filter(Boolean).join(' · ') : 'Map a site'
+  $('timer').hidden =
+    s.recovered || !['building', 'stopping', 'checking', 'finished'].includes(s.phase)
   const t = s.seconds
   $('time').textContent = [Math.floor(t / 3600), Math.floor(t / 60) % 60, t % 60]
     .map((n) => String(n).padStart(2, '0'))
     .join(':')
+  window.fieldPanel?.update(s)
   if (last === s.version) return
   $('ask').close()
   last = s.version
   if (s.phase === 'finished' && s.result) showPlan(s)
   else clearPlan()
   const [title, detail, buttons] = screens[s.phase]
-  $('phase').textContent = title
+  $('phase').textContent = !s.practice && s.phase === 'finished' ? 'Map saved' : title
   $('detail').textContent =
     s.practice && s.phase === 'finished'
       ? 'Practice complete. The example map shows what a verified result looks like.'
@@ -287,14 +291,14 @@ function choose(op) {
     start:
       'Start ' +
       current.prefix +
-      '? Confirm the robot is stationary and nobody is mapping or recording. Starting switches the active map immediately.',
+      '? Confirm the robot is stationary and no other operator is mapping or recording. Starting switches the active map immediately.',
     stop:
       'End this walk and save ' +
       current.prefix +
       '? Confirm this is the session running on the robot.',
     release:
       'Only leave after independently confirming that mapping has stopped. This does not stop or verify the map.',
-    unpair: 'You will need the pairing code to return. This does not stop mapping.',
+    unpair: 'You will need to sign in again to return. This does not stop mapping.',
   }[op]
   if (!warning) return request('action', { op, version })
   $('question').textContent = labels[op] + '?'
@@ -319,7 +323,9 @@ $('setup').onsubmit = (event) => {
 }
 $('pair').onsubmit = (event) => {
   event.preventDefault()
-  request('pair', { code: $('code').value.trim() })
+  const code = $('code').value
+  $('code').value = ''
+  request('pair', { code })
 }
 $('cancel').onclick = () => $('ask').close()
 $('unpair').onclick = () => choose('unpair')

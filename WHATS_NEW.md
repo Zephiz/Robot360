@@ -2,6 +2,9 @@
 
 ## 17 Dec 2026
 
+- **Field → Files** previews large maps, paths and camera clips. Check tracking warnings before loading a map. Deleted items can be restored from Trash.
+- **Field → Record** saves front and rear video on the robot with live snapshots, or logs a path on an existing map. Sign in with the robot account password. You can leave Floor blank.
+
 - **Field** is running on the team's M20. Pair over robot Wi-Fi and use **Check connection** before a supervised walk. Starting mapping immediately changes the active map on this firmware.
 
 ## 16 Dec 2026

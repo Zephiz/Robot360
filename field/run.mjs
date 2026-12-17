@@ -14,6 +14,7 @@ import { homedir, networkInterfaces } from 'node:os'
 import { MAPS } from '../workshop/capture/mapping.mjs'
 import { createField, journal } from './session.mjs'
 import { practiceDriver, localDriver } from './driver.mjs'
+import { recorder, robotLogin } from './record.mjs'
 import { serveField } from './server.mjs'
 
 const args = process.argv.slice(2)
@@ -22,6 +23,7 @@ const practice = mode === '--practice'
 if (!['--practice', '--inspect', '--init', '--live'].includes(mode))
   throw new Error('Use --practice, --inspect, --init or --live. See field/README.md.')
 const config = join(homedir(), '.robot360-field')
+const useRobot = !practice && process.env.FIELD_LOGIN === 'robot'
 const pairing = join(config, 'pairing')
 if (mode === '--init') {
   if (process.platform !== 'linux' || process.getuid() === 0)
@@ -82,12 +84,17 @@ if (!practice) {
       const s = statSync(config)
       return s.isDirectory() && s.uid === process.getuid() && !(s.mode & 0o077)
     }),
-    check(
-      'Private pairing code',
-      () =>
-        !(statSync(pairing).mode & 0o077) &&
-        /^[A-Za-z0-9_-]{16}$/.test(readFileSync(pairing, 'utf8')),
-    ),
+    useRobot
+      ? check('Robot account authentication', () => {
+          accessSync('/usr/bin/su', constants.X_OK)
+          return true
+        })
+      : check(
+          'Private pairing code',
+          () =>
+            !(statSync(pairing).mode & 0o077) &&
+            /^[A-Za-z0-9_-]{16}$/.test(readFileSync(pairing, 'utf8')),
+        ),
     check('TLS key and certificate', () => {
       accessSync(cert, constants.R_OK)
       return !(statSync(key).mode & 0o077)
@@ -103,7 +110,7 @@ if (!practice) {
   if (!checks.every(Boolean)) throw new Error('Live mode blocked. Review the preflight checks.')
 }
 const tls = practice ? null : { key: readFileSync(key), cert: readFileSync(cert) }
-const code = practice ? null : readFileSync(pairing, 'utf8')
+const code = practice || useRobot ? null : readFileSync(pairing, 'utf8')
 const store = practice
   ? { read: () => null, write: () => {} }
   : journal(join(config, 'session.json'))
@@ -112,7 +119,15 @@ const field = createField({
   store,
   connect: practice ? practiceDriver : () => localDriver(binary),
 })
-const server = serveField({ field, host, port, tls, code })
+const server = serveField({
+  field,
+  host,
+  port,
+  tls,
+  code,
+  login: useRobot ? robotLogin : null,
+  recording: practice ? null : recorder(config),
+})
 server.on('listening', () => {
   const url = (practice ? 'http' : 'https') + '://' + host + ':' + server.address().port + '/'
   console.log('Robot360 Field', practice ? 'PRACTICE ONLY' : 'LIVE', url)

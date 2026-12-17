@@ -81,7 +81,7 @@ export function createMapping({ connect, delay = wait, startWait = 45000, attemp
 
   async function act({ op, session, prefix, saved, save }) {
     if (pending) throw new Error('Wait for the current mapping command.')
-    if (!/^[a-z0-9]+(?:-[a-z0-9]+)+$/.test(prefix)) throw new Error('Check the site and floor.')
+    if (typeof prefix !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(prefix)) throw new Error('Check the site and floor.')
     if (active() && session !== state.session) throw new Error('Finish mapping in ' + state.session + ' first.')
     if (op !== 'connect' && (session !== state.session || prefix !== state.prefix || !ssh))
       throw new Error('Connect to the robot for this mapping session first.')

@@ -4,13 +4,23 @@ import { once } from 'node:events'
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { mkdirSync, writeFileSync, mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs'
+import {
+  symlinkSync,
+  mkdirSync,
+  writeFileSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  existsSync,
+} from 'node:fs'
 import { request } from 'node:https'
 import { createField, journal } from '../field/session.mjs'
 import { serveField } from '../field/server.mjs'
 import { inventory, proof } from '../workshop/capture/mapping.mjs'
 import { parseGrid, readPlan } from '../field/plan.mjs'
-import { localDriver } from '../field/driver.mjs'
+import { catalog, location, mapTrace } from '../field/storage.mjs'
+import { library } from '../field/api.mjs'
+import { localDriver, practiceDriver } from '../field/driver.mjs'
 
 function scratch(t) {
   const dir = mkdtempSync(join(tmpdir(), 'robot360-field-'))
@@ -100,6 +110,86 @@ test('binary grid keeps all pixels, bounds dimensions and rejects malformed maps
   ])
     assert.throws(() => parseGrid(bad))
   await assert.rejects(readPlan('../other', scratch(t)))
+})
+test('site-only walks use no dummy floor and still validate site names', async (t) => {
+  const service = createField({
+    store: journal(join(scratch(t), 'walk')),
+    connect: practiceDriver,
+    practice: true,
+    timing: { delay: async () => {} },
+  })
+  assert.throws(() => action(service, 'connect', { site: 'a/b' }))
+  action(service, 'connect', { site: 'Test Yard', floor: '  ' })
+  await service.settled()
+  assert.equal(service.state().prefix, 'test-yard')
+  assert.equal(service.state().floor, '')
+  action(service, 'edit')
+  action(service, 'connect', { site: 'Yard' })
+  await service.settled()
+  action(service, 'start', { confirmed: true })
+  await service.settled()
+  assert.equal(service.state().phase, 'building')
+  action(service, 'stop', { confirmed: true })
+  await service.settled()
+  assert.equal(service.state().result, 'yard-practice')
+})
+test('large grids keep both edges and reject a short raster without modifying it', async (t) => {
+  const root = scratch(t)
+  const path = join(root, 'large')
+  mkdirSync(path)
+  const raster = Buffer.alloc(9001 * 511, 255)
+  raster[0] = raster[raster.length - 1] = 0
+  const data = Buffer.concat([Buffer.from('P5\n9001 511\n255\n'), raster])
+  const file = join(path, 'occ_grid.pgm')
+  writeFileSync(file, data)
+  const grid = await readPlan('large', root)
+  assert.equal(grid.originalWidth, 9001)
+  assert.equal(grid.width, 1801)
+  assert.equal(grid.height, 103)
+  assert.equal(grid.pixels.at(-1), 0)
+  assert.equal(grid.pixels[0], 0)
+  assert.equal(grid.pixels[1], 255)
+  assert.ok(data.equals(readFileSync(file)))
+  writeFileSync(file, data.subarray(0, -1))
+  await assert.rejects(readPlan('large', root))
+})
+test('file actions protect active, stale, unconfirmed and unreliable map selections', async (t) => {
+  const root = scratch(t),
+    dirs = { maps: join(root, 'maps') }
+  const name = 'yard-20260101-111111'
+  const m = join(dirs.maps, name)
+  const session = join(m, '.sessions', 'session_0')
+  mkdirSync(session, { recursive: true })
+  writeFileSync(join(m, 'occ_grid.pgm'), file)
+  writeFileSync(join(m, 'occ_grid.yaml'), 'resolution: 0.1\norigin: [0,0,0]')
+  writeFileSync(join(session, 'poses.txt'), '0 0 0 0\n1 34 0 0')
+  const active = join(dirs.maps, 'other')
+  mkdirSync(active)
+  symlinkSync(active, join(dirs.maps, 'active'), 'junction')
+  const { files } = await catalog('maps', dirs)
+  assert.equal(files.length, 2)
+  const linked = files.find((f) => f.active)
+  assert.equal(linked.mutable, false)
+  const selected = files.find((f) => f.mutable)
+  await assert.rejects(location('maps/active', dirs))
+  await assert.rejects(location('maps/../other', dirs))
+  assert.match((await mapTrace(selected.id, dirs)).warning, /34.0/)
+  const commands = []
+  const api = library({
+    field: { state: () => ({ phase: 'idle', version: '1' }) },
+    dirs,
+    command: async (...a) => commands.push(a),
+    recording: { status: async () => ({ cameras: [] }) },
+  })
+  const send = (opts) =>
+    api.mutate({ op: 'trash', version: '1', confirmed: true, ...opts }, () => true)
+  await assert.rejects(send(linked), /protected/)
+  await assert.rejects(send({ ...selected, key: 'stale' }))
+  await assert.rejects(send({ ...selected, confirmed: false }))
+  await assert.rejects(send({ ...selected, op: 'apply' }), /Tracking jump/)
+  assert.equal(commands.length, 0)
+  await send(selected)
+  assert.deepEqual(commands[0].slice(0, 3), ['trash', 'maps', name])
 })
 test('HTTPS requires pairing, one current operator and same-origin actions', async (t) => {
   const dir = scratch(t)

@@ -6,6 +6,8 @@ const shell = read('../index.html')
 const markup = shell
   .split('<div class="timer"')[0]
   .replace('<script src="/field.js" defer>', '<script src="/home.js" defer>')
+  .replace('<script src="/panel.js" defer></script>', '')
+  .replace('<link rel="stylesheet" href="/panel.css" />', '')
   .replace('Connecting…', 'M20')
   .replace('>MAPPING<', '>ROBOT WI-FI<')
 if (

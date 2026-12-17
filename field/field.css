@@ -137,7 +137,7 @@ main {
 }
 #plan {
   display: block;
-  image-rendering: pixelated;
+  image-rendering: auto;
 }
 #expand canvas {
   width: 100%;

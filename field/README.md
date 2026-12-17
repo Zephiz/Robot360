@@ -1,8 +1,8 @@
-# Robot360 Field · Map a floor
+# Robot360 Field · Maps and recording
 
 Field is a separate, local browser interface for one operator. The design puts the mapping session on the M20 navigation computer. Once a supported host is configured and running, a phone or G20 can open the same page without a laptop. The desktop Wizard and public demo keep their existing access boundaries.
 
-**Onboard connection verified. Supervised mapping pending.** The team M20 runs Field as a private system service. Pairing and checking the map inventory passed from a PC. The first physical phone and controller checks, a real walk and reboot verification are still pending. The robot controls movement through its existing controller. Field does not drive the robot, record cameras, collect a map into the desktop library or schedule patrols.
+The team has saved maps on the M20 and tested stationary camera and path recording. Use the existing controller for movement. Field does not drive the robot or automatically import recordings into a desktop visit.
 
 ## Open Field on your phone or G20
 
@@ -10,13 +10,21 @@ Field is a separate, local browser interface for one operator. The design puts t
 2. Once the M20 is configured, join the robot’s Wi-Fi. Enter the private IPv4 address displayed by Field and choose **Open robot**. The address stays in this browser. **Forget address** removes it.
 3. The browser opens the robot directly over HTTPS on port 8388. Pair only on that private page. Bookmark it for direct access on robot Wi-Fi.
 
-Cloudflare serves the connection page only. Pairing, mapping and map review run on the M20. The public site cannot reach the robot over the internet. The offline test below is separate from the website.
+Cloudflare serves the connection page only. On the team's M20, enter the Linux account password used for SSH on the private HTTPS page. Password changes apply at the next sign-in. Pairing replaces the previous operator and lasts up to 12 hours. Unpair when finished. Verify the certificate before entering credentials.
+
+## Files and recording
+
+- **Files → Maps** shows the active map. Search or filter by **Today**. Open a map to review the saved grid and recorded path. **Browse files** gives access to individual files, including the original PGM. Check warnings and confirm localization independently. A large jump may indicate lost tracking, and a smooth path alone cannot prove accuracy.
+- **Load map** uses the vendor's `drmap apply` and checks the active directory. Only do this while stationary with navigation off and recording stopped. Confirm the result and localization on the controller. Field does not change the controller display directly. A map with a detected jump over 5 m cannot be loaded here. This does not deactivate an already active map.
+- **Delete** moves eligible inactive maps, completed path folders or clips to **Trash**. Use **Restore** in the same category to undo. This does not free space. Localization data and vendor recording folders are browse-only. Avoid other operators or Wizard sessions during changes.
+- **Record → Record cameras** saves front, rear or both directly on the robot. Live snapshots refresh about every two seconds while the panel is open. Stop the cameras separately even if you finish mapping. Open **Files → Camera clips** for a browser preview of up to a minute or download the original. Recordings made on the controller stay there.
+- **Record → Record path** logs a route on an existing map. Confirm localization first. Choose **Stop path**, then open **Files → Paths**. During mapping the map already includes the vendor's saved poses. Review these after stopping. **Wizard paths** opens older logs and only overlays a map when a verified association is available. A route without a match is shown by itself.
 
 ## Try it safely on this PC
 
 With Node.js 22 or newer, double-click **Field preview.cmd** in the top folder, or run `node field/run.mjs --practice` and open the printed loopback address on that computer. No npm install or robot connection is needed. The amber **Simulation** label stays visible. Close the terminal to end practice.
 
-1. Enter a site and floor, for example **Office** and **L3**. Use the same identifiers as in the desktop Wizard. Choose **Check connection** and review the resulting prefix.
+1. Enter a site and optionally a floor, for example **Office** and **L3**. Use the same identifiers as in the desktop Wizard. Choose **Check connection** and review the resulting prefix.
 2. Choose **Start mapping** and confirm. Wait for **Building map**. Reload to see the same session.
 3. Choose **Stop mapping** and confirm. Wait for **Map verified**. Tap the example floor plan to expand it. Use **+** and **−** to zoom, drag to pan and choose **Fit map** to reset. Select **Done**, then **New walk**.
 
@@ -24,8 +32,8 @@ With Node.js 22 or newer, double-click **Field preview.cmd** in the top folder, 
 
 On the team's M20, start with `systemctl status robot360-field`. The service runs as the dedicated non-login account `robot360-field` using its own Node.js runtime under `/opt/robot360-field`. The private address lives in `/etc/robot360-field.conf`. The service account's home is `/var/lib/robot360-field`. The private configuration and journal are under `.robot360-field` there. Never publish this directory.
 
-- Use a trusted transfer for the public certificate `local-ca.pem`. Check its fingerprint over the trusted SSH connection before installing it as a CA on the operator device. Keep the pairing code private. Never copy the server key. The optional [certificate script](host/issue-local.py) discards its signing key after issuing one server certificate. A new address or certificate renewal requires distributing a new trust certificate.
-- The [service](host/robot360-field.service) uses the root-owned [M20 adapter](host/robot360-field-map) at `/usr/local/sbin/robot360-field-map`. Its [sudo rule](host/robot360-field.sudoers) grants that command alone. This firmware starts a transient systemd unit and returns. The adapter checks the unit and fresh active map directory, monitors the same invocation and refuses to stop a different one. It suppresses the desktop visualization with the vendor's headless option. Always confirm readiness on the controller. A running process alone cannot prove mapping quality.
+- Use a trusted transfer for the public certificate `local-ca.pem`. Check its fingerprint over the trusted SSH connection before installing it as a CA on the operator device. Keep operator credentials private. Never copy the server key. The optional [certificate script](host/issue-local.py) discards its signing key after issuing one server certificate. A new address or certificate renewal requires distributing a new trust certificate.
+- The [service](host/robot360-field.service) uses the root-owned [M20 adapter](host/robot360-field-map) at `/usr/local/sbin/robot360-field-map`. The [sudo rule](host/robot360-field.sudoers) also allows the root-owned [file and path helper](host/robot360-field-tools) at `/usr/local/sbin/robot360-field-tools`. This firmware starts a transient systemd unit and returns. The adapter checks the unit and fresh active map directory, monitors the same invocation and refuses to stop a different one. It suppresses the desktop visualization with the vendor's headless option. Always confirm readiness on the controller. A running process alone cannot prove mapping quality.
 - Before maintenance, verify there is no live walk. To disable the web service, run `sudo systemctl disable --now robot360-field`. To restore it, run `sudo systemctl enable --now robot360-field`. Neither command finishes a mapping walk. Check the manufacturer's recovery procedure before the first trial.
 
 ## Preparing another M20
@@ -39,16 +47,17 @@ Before any live operation, verify all of the following on the specific robot.
 - Vendor approval for an onboard service, adequate resources, a supported Node.js 22+ runtime and a non-root service account.
 - A private network address reachable from the G20 and phone without disrupting the manufacturer's controller. Allow access only on the trusted local network. Keep the onboard service off public tunnels, forwarding and cloud deployments.
 - Read access to the maps directory, the active map link and the grid and cloud files. Verify the absolute, root-owned drmap executable and the manufacturer's preferred noninteractive launch environment. Check whether start streams the expected confirmation without a terminal. Confirm that stop can run independently while start remains open.
-- Field uses `sudo -n` with fixed argument lists for the two mapping actions only. Check authorization for **both** before starting. A password prompt, a terminal requirement or missing authorization is a blocker. Do not run the web server as root, grant broad sudo access or place a robot password in the browser or package.
+- Review both root-owned helpers and validate their sudo policy with `visudo`. Field runs them through `sudo -n`. Verify systemd, Python 3, ROS 2 Foxy, the vendor DDS profile, FFmpeg and local account authentication. The web process must remain unprivileged.
+- Create `/var/opt/robot/data/robot360-field` and its `tracks` subdirectory under root ownership. Give the Field service write access to the `cameras` subdirectory and read access to completed paths. Keep `camera.json` private in the service configuration directory with local RTSP URLs under `front` and `rear`. Verify sufficient storage before recording. The optional private `route-links.json` associates older Wizard bags with verified maps. Never guess an association by date.
 - Confirm no other operator, desktop session, recorder or mapping process is active. Field serializes its own requests only. The vendor stop operation is global and cannot distinguish another operator's walk.
 
 ## Configure only after host review
 
-1. Run `node field/run.mjs --init` once as the approved non-root service account. It creates a private pairing code in `~/.robot360-field/pairing`. Save it in a password manager. It is never embedded in the downloadable page.
+1. Create the private `~/.robot360-field` directory as the approved service account. For the team's configuration, set `FIELD_LOGIN=robot` in `/etc/robot360-field.conf`. This uses local `su` to verify the fixed Linux account `user` without starting an interactive shell. If this setting is omitted, run `node field/run.mjs --init` once as the service account and keep the generated pairing code private.
 2. Provide `cert.pem` and `key.pem` under that same directory. Use a certificate trusted by the operator devices with the chosen private IP in its subject alternative names. Keep the directory private (0700) and key and pairing file owner-only (0600). Resolve any trust error before pairing.
 3. Set `FIELD_ADDRESS` to that private IPv4 address and `FIELD_DRMAP` to the verified, root-owned adapter for the installed firmware. Run `node field/run.mjs --inspect` from the extracted folder. This reads prerequisites without running mapping commands. It cannot validate sudo policy, browser trust or behavior on hardware.
 4. After approval, use a supervised onboard process independent of the SSH terminal for `node field/run.mjs --live`. Use a single instance. Keep it running for the whole walk. Do not run it in a terminal that will close during a walk. Review the supplied systemd unit and account paths for each host.
-5. Open `https://<FIELD_ADDRESS>:8388/` and pair. A new pairing replaces the previous operator. Browser authorization lasts up to 12 hours. Unpair after use. Anyone who retains the pairing code can pair again. To revoke a lost code, retire the old code and initialize a replacement with Field stopped after verifying that no walk is active.
+5. Open `https://<FIELD_ADDRESS>:8388/` and pair. A new pairing replaces the previous operator. Browser authorization lasts up to 12 hours. Unpair after use. In code mode, anyone who retains the pairing code can pair again. To revoke a lost code, retire the old code and initialize a replacement with Field stopped after verifying that no walk is active.
 6. With the robot stationary, test pairing, site and floor entry and **Check connection** only. It reads the map inventory. It does not prove start and stop permissions. Agree on the manual recovery process before the first supervised mapping trial.
 
 ## Field operation and recovery
@@ -56,7 +65,7 @@ Before any live operation, verify all of the following on the specific robot.
 - Keep the robot stationary until **Building map** appears. Use the existing controller for movement. If the page goes offline, stop moving and check the robot. A browser disconnect does not issue Stop. Reopening the same page reads the host session. Never infer the robot's actual state from a stale display.
 - **Start mapping** changes the active map immediately on the team's M20 and can interrupt localization. Record the previous active map first. **Stop mapping** finishes the walk and saves the result. Allow time for final processing. Field checks that the map is new for the chosen prefix and the grid metadata, grid image and point cloud are nonempty and stable across two reads. Confirm the active map on the controller before collecting it separately. No desktop session is created.
 - After verification, the paired browser automatically shows the new floor plan. It reads the saved grid from that exact walk, even after reloading. There is no live drawing during the walk. **New walk** clears the preview without deleting any map. Keep the page open until you have reviewed it.
-- The preview only reads `occ_grid.pgm` (8-bit binary P5, up to 4,194,304 pixels and 8,192 per side). If it fails, **Retry preview** only reloads the image. Do not repeat Stop. Check access and file format if it still fails. The map stays on the M20. No Cloudflare account, internet connection or transfer to the desktop is needed to view it.
+- Field streams the saved `occ_grid.pgm` (binary P5, max value 255, up to 4 GiB of pixels) into a preview up to 2,048 pixels per side. The whole extent is represented at reduced detail. The original stays unchanged. Very large files can take several seconds on first open. If the preview fails, use **Retry preview** and check access and format. Do not repeat Stop. File size and grid integrity cannot establish whether the robot tracked the whole walk correctly.
 - After a service restart, an unfinished journal requires **Reconnect to session** and **Check result**. No command is replayed. Do not assume the mapping process survived a host restart. Only retry Stop if the operator has confirmed that this same walk is still running. **Leave session** abandons verification without stopping anything. Use it only after independently verifying that mapping has stopped.
 - If a command fails or confirmation is lost, follow the manufacturer's manual mapping procedure with the operator present. Retain the journal in the private configuration directory until the result is understood. Do not run another capture workflow in parallel.
 
@@ -66,4 +75,4 @@ Run `node field/web/build.mjs` from the root. Inspect the files in `field/web/di
 
 ## Development checks
 
-From the full repository, run `node --test test/field.test.mjs test/mapping.test.mjs` with OpenSSL available, then `node test/field-browser.mjs` with Playwright and Edge on Windows. No hardware required. Include only the Field runtime files, this guide, the practice launcher and `workshop/capture/mapping.mjs` when preparing a transfer. Never include credentials, the private configuration directory or the shared workspace.
+From the full repository, run `node --test test/field.test.mjs test/mapping.test.mjs` with OpenSSL available, then `node test/field-browser.mjs` with Playwright and Edge on Windows. No hardware required. Include only the Field runtime files, this guide, the practice launcher `workshop/capture/mapping.mjs` and `workshop/lib/bag.mjs` when preparing a transfer. Never include credentials, the private configuration directory or the shared workspace.

@@ -32,9 +32,10 @@ fi
 
 [[ $# == 3 && $1 == mapping && $2 == -n ]] || exit 64
 prefix=$3
-[[ ${#prefix} -le 49 && $prefix =~ ^[a-z0-9]+(-[a-z0-9]+)+$ ]] || exit 64
+[[ ${#prefix} -le 49 && $prefix =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || exit 64
 # This firmware's start script can stop a previous walk. Require an idle unit.
 [[ $(state ActiveState) == inactive && -z $(state InvocationID) ]] || exit 75
+[[ $(systemctl show robot360-path.service -p ActiveState --value) == inactive ]] || exit 75
 before=$(readlink -f "$maps/active" || true)
 vendor mapping -s -n "$prefix" 9>&- || result=$?
 id=$(state InvocationID)
