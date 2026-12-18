@@ -64,7 +64,7 @@ export function createField({ connect, store, practice = false, timing = {} }) {
       version: change + '/' + phase,
       site: record?.site || '',
       floor: record?.floor || '',
-      route: record?.route || '',
+      section: record?.section || '',
       prefix: record?.prefix || '',
       result: record?.saved?.name || '',
       recovered: !!record?.recovered,
@@ -74,7 +74,7 @@ export function createField({ connect, store, practice = false, timing = {} }) {
     }
   }
   function act(request) {
-    const { op, version, confirmed, site, floor, route } = request
+    const { op, version, confirmed, site, floor, section } = request
     const here = state()
     if (operation || version !== here.version)
       throw new Error('Status changed. Review the current session.')
@@ -90,7 +90,10 @@ export function createField({ connect, store, practice = false, timing = {} }) {
     if (['start', 'stop', 'release'].includes(op) && confirmed !== true)
       throw new Error('Confirm the action first.')
     if (op === 'connect') {
-      const parts = [slug(site, 'Site'), slug(floor, 'Floor', true), slug(route, 'Route', true)]
+      const parts = [slug(site, 'Site'), slug(floor, 'Floor', true)]
+      const area = slug(section, 'Section', true)
+      // Keep sections recognizable on disk even when the site has no floor.
+      if (area) parts.push('section', area)
       const prefix = parts.filter(Boolean).join('-')
       // The installed robot360-field-map adapter limits prefixes to 49 characters.
       if (prefix.length > 49)
@@ -98,7 +101,7 @@ export function createField({ connect, store, practice = false, timing = {} }) {
       record = {
         site: site.trim(),
         floor: floor?.trim() || '',
-        route: route?.trim() || '',
+        section: section?.trim() || '',
         prefix,
         session: randomUUID(),
       }

@@ -22,7 +22,7 @@ Use **Feedback → Team feedback** for private examples. Include the revision, s
 
 ## Existing evidence
 
-**18 December 2026 · Field route names.** Optional route labels passed simulated walks with and without a floor. Four Edge touch layouts covered editing, reconnecting, reloading, reviewing the saved name and clearing the route on the next walk. Targeted tests covered older journals and the robot’s prefix length limit. Saving a named walk on hardware remains a field check.
+**18 December 2026 · Field map sections.** Optional section labels passed simulated walks with and without a floor. Four Edge touch layouts covered editing, reconnecting, reloading, reviewing the saved name and clearing the section on the next walk. Targeted tests covered older journals and the robot’s prefix length limit. Saving a named walk on hardware remains a field check.
 
 **17 December 2026 · Field files and recording.** The team captured real walks. Read all 12 saved grids from the site, including three beyond the former preview limits. One complete grid had implausible pose jumps. Field flags large jumps and blocks loading that map from the browser. Verified robot account login, front and rear live snapshots, saved clips and video decoding on the M20. The stationary route test closed with 77 odometry samples. Six of eight older Wizard logs matched collected map files. Browser checks covered navigation, previews and cancelling changes. Still to verify on hardware with disposable data are map switching and controller refresh, Trash and restore, a moving route on a known map, sustained recording and reboot recovery.
 

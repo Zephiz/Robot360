@@ -2,7 +2,7 @@
 
 ## 18 Dec 2026
 
-- **Field → Set up a walk** now lets you add a route name with or without a floor. Leave Route blank to keep the usual map name.
+- **Field → Set up a walk** now lets you name a map section with or without a floor. Leave Section blank to keep the usual map name.
 
 ## 17 Dec 2026
 

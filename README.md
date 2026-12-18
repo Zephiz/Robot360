@@ -28,7 +28,7 @@ To assign a follow-up, use the number and any suffix beside the status in **Team
 
 ## Capture and mapping
 
-**[Robot360 Field](field/README.md)** runs on the M20. Open [field.robot360.dev](https://field.robot360.dev/) once online to save the connection page. Join the robot Wi-Fi and sign in on the private robot page with the robot account password. Enter a site name and optionally a floor or route for a new map. Browse saved maps and paths in **Files** and use **Record** to save camera clips or log a localized path on the robot. Starting mapping immediately changes the active map on this firmware. Check the path and controller before relying on a map. An intact file can still contain a tracking error.
+**[Robot360 Field](field/README.md)** runs on the M20. Open [field.robot360.dev](https://field.robot360.dev/) once online to save the connection page. Join the robot Wi-Fi and sign in on the private robot page with the robot account password. For a new map, enter a **Site** and optionally a **Floor** and **Section**. Browse saved maps and paths in **Files** and use **Record** to save camera clips or log a localized path on the robot. Starting mapping immediately changes the active map on this firmware. Check the path and controller before relying on a map. An intact file can still contain a tracking error.
 
 The team has captured maps and tested stationary recording. Map switching on the controller, Trash recovery on hardware, recording a moving route and reboot recovery still need field checks. Use the desktop Wizard to collect and process visits. **Field preview.cmd** simulates mapping on this PC.
 

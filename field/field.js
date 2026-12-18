@@ -1,6 +1,6 @@
 const $ = (id) => document.getElementById(id)
 const screens = {
-  idle: ['Set up a walk', 'Enter a site. Floor and route are optional.', []],
+  idle: ['Set up a walk', 'Enter a site. Floor and section are optional.', []],
   connecting: ['Checking access…', 'Reading the map directory.', []],
   connected: [
     'Ready to map',
@@ -173,7 +173,7 @@ function pairing() {
   last = ''
   $('ask').close()
   $('title').textContent = 'Map a site'
-  $('prefix').textContent = $('site').value = $('floor').value = $('route').value = ''
+  $('prefix').textContent = $('site').value = $('floor').value = $('section').value = ''
   showError('')
   $('mode').textContent = 'PRIVATE ACCESS'
   $('controls').hidden =
@@ -199,7 +199,7 @@ function render(s) {
     ? 'Practice only. No robot connected or map saved.'
     : 'Local session · Check the robot before leaving.'
   $('title').textContent = s.site
-    ? [s.site, s.floor, s.route].filter(Boolean).join(' · ')
+    ? [s.site, s.floor, s.section].filter(Boolean).join(' · ')
     : 'Map a site'
   $('timer').hidden =
     s.recovered || !['building', 'stopping', 'checking', 'finished'].includes(s.phase)
@@ -226,7 +226,7 @@ function render(s) {
   if (s.site) {
     $('site').value = s.site
     $('floor').value = s.floor
-    $('route').value = s.route || ''
+    $('section').value = s.section || ''
   }
   $('actions').replaceChildren(
     ...buttons.map((op) => {
@@ -273,7 +273,7 @@ async function request(path = 'status', body) {
       showError(data.error)
     } else {
       if (path === 'pair') $('code').value = ''
-      if (body?.op === 'new') $('route').value = ''
+      if (body?.op === 'new') $('section').value = ''
       render(data)
     }
   } catch {
@@ -322,7 +322,7 @@ $('setup').onsubmit = (event) => {
     op: 'connect',
     site: $('site').value,
     floor: $('floor').value,
-    route: $('route').value,
+    section: $('section').value,
     version: current.version,
   })
 }

@@ -44,13 +44,15 @@ try {
     await snap('setup')
     await page.fill('#site', 'Office')
     const floor = width === 320 ? '' : 'L3'
-    const route = width === 680 ? '' : 'North Loop'
-    const prefix = ['office', floor.toLowerCase(), route && 'north-loop'].filter(Boolean).join('-')
+    const section = width === 680 ? '' : 'East Wing'
+    const prefix = ['office', floor.toLowerCase(), section && 'section-east-wing']
+      .filter(Boolean)
+      .join('-')
     await page.fill('#floor', floor)
-    await page.getByLabel('Route', { exact: true }).fill(route)
+    await page.getByLabel('Section', { exact: true }).fill(section)
     await tap('Check connection')
     await tap('Edit walk details')
-    assert.equal(await page.inputValue('#route'), route)
+    assert.equal(await page.inputValue('#section'), section)
     await tap('Check connection')
     await tap('Start mapping')
     await tap('Cancel')
@@ -67,7 +69,7 @@ try {
     await page.getByText('Building map', { exact: true }).waitFor()
     assert.equal(
       await page.textContent('#title'),
-      ['Office', floor, route].filter(Boolean).join(' · '),
+      ['Office', floor, section].filter(Boolean).join(' · '),
     )
     assert.equal(await page.textContent('#prefix'), prefix)
     await snap('building')
@@ -99,7 +101,7 @@ try {
     await tap('New walk')
     await page.getByText('Set up a walk').waitFor()
     assert.equal(await page.locator('#review').isVisible(), false)
-    assert.equal(await page.inputValue('#route'), '')
+    assert.equal(await page.inputValue('#section'), '')
     await page.close()
     console.log(
       width,

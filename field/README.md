@@ -14,9 +14,18 @@ Cloudflare serves the connection page only. On the team's M20, enter the Linux a
 
 ## Name a walk
 
-Only **Site** is required. Add **Floor** and **Route** independently. For example, **Yard** and **North loop** with no floor give `yard-north-loop` before the timestamp. Adding **L3** makes it `yard-l3-north-loop`. Leaving Route blank keeps your existing naming pattern. Route labels the saved map and does not send a navigation command.
+Only **Site** is required. **Floor** and **Section** are optional. Use Section for the area this walk covers, such as **East wing**. You can record different pieces of the same site as separate maps.
 
-Use up to 24 letters, digits, spaces or hyphens per field, starting with a letter or digit. The combined map prefix has a 49-character limit including separators. Check it before starting and choose **Edit walk details** to make changes. **New walk** clears the route.
+| Site | Floor | Section | Map name before the timestamp |
+| --- | --- | --- | --- |
+| Office | L3 | East wing | `office-l3-section-east-wing` |
+| Yard | | North | `yard-section-north` |
+| Office | L3 | | `office-l3` |
+| Yard | | | `yard` |
+
+The timestamp distinguishes repeated captures. Each map stays independent. Field does not stitch maps or create navigation routes.
+
+Use up to 24 letters, digits, spaces or hyphens per field, starting with a letter or digit. The combined map prefix has a 49-character limit including separators. Check it before starting and choose **Edit walk details** to make changes. **New walk** clears the section.
 
 ## Files and recording
 
@@ -30,7 +39,7 @@ Use up to 24 letters, digits, spaces or hyphens per field, starting with a lette
 
 With Node.js 22 or newer, double-click **Field preview.cmd** in the top folder, or run `node field/run.mjs --practice` and open the printed loopback address on that computer. No npm install or robot connection is needed. The amber **Simulation** label stays visible. Close the terminal to end practice.
 
-1. Enter a site and optionally a floor and route, for example **Office**, **L3** and **North loop**. Use the same identifiers as in the desktop Wizard. Choose **Check connection** and review the resulting prefix.
+1. Enter a site and optionally a floor and section, for example **Office**, **L3** and **East wing**. Use the same identifiers as in the desktop Wizard. Choose **Check connection** and review the resulting prefix.
 2. Choose **Start mapping** and confirm. Wait for **Building map**. Reload to see the same session.
 3. Choose **Stop mapping** and confirm. Wait for **Map verified**. Tap the example floor plan to expand it. Use **+** and **−** to zoom, drag to pan and choose **Fit map** to reset. Select **Done**, then **New walk**.
 
