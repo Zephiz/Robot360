@@ -72,6 +72,22 @@ export async function activeMap(dirs = roots) {
   const path = await realpath(join(dirs.maps, 'active')).catch(() => null)
   return path && dirname(path) === dirs.maps ? basename(path) : null
 }
+async function mapRestriction(path) {
+  const names = await readdir(path).catch(() => null)
+  if (!names) return 'Cannot verify the map files. Refresh the list and try again.'
+  const review =
+    names.includes('alignment.json') &&
+    (await excerpt(join(path, 'alignment.json')).catch(() => '')).includes(
+      'Review only. Not a navigation map.',
+    )
+  if (names.includes('stitched.pcd') || review)
+    return 'Preview only. You can inspect the stitched plan and paths here. Use an original map for M20 navigation.'
+  const required = ['full_cloud.pcd', 'occ_grid.pgm', 'occ_grid.yaml']
+  const files = await Promise.all(required.map((name) => lstat(join(path, name)).catch(() => null)))
+  const missing = required.find((_, i) => !files[i]?.isFile() || !files[i].size)
+  if (missing) return 'Cannot load this map. ' + missing + ' is missing, empty or unavailable.'
+  return ''
+}
 export async function catalog(id, dirs = roots) {
   const { path, group, parts, s, trash } = await location(id, dirs)
   if (!s.isDirectory()) throw new FieldError('Select a folder.')
@@ -89,12 +105,13 @@ export async function catalog(id, dirs = roots) {
     const top = parts.length === 0
     const active = !trash && group === 'maps' && name === current && top
     const map = !trash && group === 'maps' && top && type === 'folder'
+    const restriction = map ? await mapRestriction(item) : ''
     const mutable =
       top &&
       !trash &&
       !active &&
       name !== 'discarded' &&
-      ((map && !!current) ||
+      ((map && !!current && !restriction) ||
         (['bags', 'tracks'].includes(group) && type === 'folder') ||
         (['cameras', 'clips'].includes(group) && type === 'video'))
     files.push({
@@ -104,6 +121,7 @@ export async function catalog(id, dirs = roots) {
       type,
       active,
       map,
+      ...(restriction && { restriction }),
       mutable,
       bytes: type === 'folder' ? null : info.size,
       stamp: Math.floor(info.mtimeMs),

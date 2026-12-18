@@ -221,6 +221,7 @@ export function library({ field, recording, routes, dirs = roots, command = host
       )
         throw new FieldError('This item is protected.')
       if (op === 'apply') {
+        if (item.restriction) throw new FieldError(item.restriction)
         const meta = await mapTrace(id, dirs)
         if (meta.warning) throw new FieldError(meta.warning)
         await readGrid((await location(id + '/occ_grid.pgm', dirs)).path)

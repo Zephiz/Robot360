@@ -38,6 +38,8 @@ Open **Routes** in the bottom bar (available in both live and `--practice` simul
 
 ## Files and recording
 
+Stitched review exports appear as **Preview only**. Open the map to inspect the plan, use **Hide path** or **Show path**, or choose **Browse files** to download the cloud. Loading a map changes localization. Field hides that action on review exports, missing or empty map files, and unreadable map coordinates.
+
 - **Files → Maps** shows the active map. Search or filter by **Today**. Open a map to review the saved grid and recorded path. **Browse files** gives access to individual files, including the original PGM. Check warnings and confirm localization independently. A large jump may indicate lost tracking, and a smooth path alone cannot prove accuracy.
 - **Load map** uses the vendor's `drmap apply` and checks the active directory. Only do this while stationary with navigation off and recording stopped. Confirm the result and localization on the controller. Field does not change the controller display directly. A map with a detected jump over 5 m cannot be loaded here. This does not deactivate an already active map.
 - **Delete** moves eligible inactive maps, completed path folders or clips to **Trash**. Use **Restore** in the same category to undo. This does not free space. Localization data and vendor recording folders are browse-only. Avoid other operators or Wizard sessions during changes.

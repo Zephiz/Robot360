@@ -187,15 +187,10 @@
                   : preview(f, reload),
             'item',
           )
+          const kind = f.map ? 'Map' : f.type === 'folder' ? 'Folder' : bytes(f.bytes)
           main.append(
             el('strong', (f.active ? '● ' : '') + f.name),
-            el(
-              'small',
-              [
-                f.type === 'folder' ? (f.map ? 'Map' : 'Folder') : bytes(f.bytes),
-                d.toLocaleString(),
-              ].join(' · '),
-            ),
+            el('small', (f.restriction ? 'Preview only' : kind) + ' · ' + d.toLocaleString()),
           )
           const row = line(main)
           if (f.mutable || f.restore)
@@ -267,7 +262,7 @@
       ),
     )
   }
-  async function grid(id, run, route = null) {
+  async function grid(id, run, route = null, mapInfo) {
     const result = await get('grid', id)
     const data = new Uint8Array(await result.arrayBuffer())
     if (run !== generation) return
@@ -286,7 +281,10 @@
     body.append(el('p', info || canvas.width + ' × ' + canvas.height + ' px · full grid'))
     zoomable(canvas)
     if (!/^maps\/[^/]+\/occ_grid\.pgm$/.test(id)) return
-    const meta = await get('mapTrace', id.slice(0, id.lastIndexOf('/'))).catch(() => null)
+    const meta =
+      mapInfo === undefined
+        ? await get('mapTrace', id.slice(0, id.lastIndexOf('/'))).catch(() => null)
+        : mapInfo
     if (!meta || run !== generation) return
     const paths = route ? [route] : meta.paths
     if (!paths.length) return
@@ -343,7 +341,12 @@
       const meta = await get('mapTrace', f.id).catch(() => null)
       if (generation !== run) return
       if (meta?.warning) body.append(el('p', meta.warning, 'caution'))
-      if (!f.active && !meta?.warning)
+      if (f.restriction) body.append(el('p', f.restriction, 'notice'))
+      else if (!meta)
+        body.append(
+          el('p', 'Cannot verify map coordinates. Check the map files before loading.', 'caution'),
+        )
+      if (!f.active && !f.restriction && meta && !meta.warning)
         options.append(
           button(
             'Load map',
@@ -372,7 +375,7 @@
               (meta.warning ? ' · unreliable' : ''),
           ),
         )
-      await grid(f.id + '/occ_grid.pgm', run)
+      await grid(f.id + '/occ_grid.pgm', run, null, meta)
     })
   }
   function preview(f, parent) {
