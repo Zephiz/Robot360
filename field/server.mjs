@@ -27,6 +27,7 @@ function same(a, b) {
 export function serveField({
   field,
   host,
+  extraHosts = [],
   port,
   tls,
   code,
@@ -75,8 +76,13 @@ export function serveField({
   const server = tls ? https.createServer(tls) : http.createServer()
   server.requestTimeout = 10000
   server.on('request', async (req, res) => {
-    const authority = host + ':' + server.address().port
-    const origin = (tls ? 'https://' : 'http://') + authority
+    const scheme = tls ? 'https://' : 'http://'
+    const listenPort = server.address().port
+    const allowedHosts = new Set(
+      [host, ...extraHosts].filter(Boolean).map((h) => h + ':' + listenPort),
+    )
+    const reqHost = req.headers.host || ''
+    const origin = scheme + reqHost
     const send = (status, body, type = 'application/json') => {
       res.writeHead(status, {
         'Content-Type':
@@ -93,7 +99,7 @@ export function serveField({
     }
     const fail = (status, error) => send(status, { error })
     try {
-      if (req.headers.host !== authority || (req.headers.origin && req.headers.origin !== origin))
+      if (!allowedHosts.has(reqHost) || (req.headers.origin && req.headers.origin !== origin))
         return fail(403, 'Use the local Field address.')
       const asset = assets.get(req.url)
       if (asset && req.method === 'GET') {

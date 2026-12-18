@@ -41,6 +41,13 @@ if (mode === '--init') {
 }
 const binary = process.env.FIELD_DRMAP
 const host = practice ? '127.0.0.1' : process.env.FIELD_ADDRESS
+const privateIp = /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)\d{1,3}(\.\d{1,3}){1,2}$/
+const extraHosts = practice
+  ? []
+  : String(process.env.FIELD_ALT_ADDRESS || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => privateIp.test(s) && s !== host)
 const port = practice ? 0 : 8388
 const key = join(config, 'key.pem'),
   cert = join(config, 'cert.pem')
@@ -136,6 +143,7 @@ const routes = createRouteRunner({
 const server = serveField({
   field,
   host,
+  extraHosts,
   port,
   tls,
   code,

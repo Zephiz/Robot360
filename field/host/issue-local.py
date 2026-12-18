@@ -1,4 +1,5 @@
 # Run once under the Field account. Only the server key is persisted.
+# Pass one or more private IPv4 addresses (e.g. 10.21.31.106 10.21.41.1).
 import datetime, ipaddress, os, sys
 from cryptography import x509
 from cryptography.hazmat.backends import default_backend
@@ -6,8 +7,8 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID, ExtendedKeyUsageOID
 
-ip = ipaddress.IPv4Address(sys.argv[1])
-assert ip.is_private
+ips = [ipaddress.IPv4Address(arg) for arg in sys.argv[1:]]
+assert ips and all(ip.is_private for ip in ips)
 os.chdir(os.path.expanduser('~/.robot360-field'))
 os.umask(0o077)
 now = datetime.datetime.utcnow()
@@ -26,15 +27,15 @@ root = (base(signer, 'Robot360 Field M20 local only', 366)
     .issuer_name(subject('Robot360 Field M20 local only'))
     .add_extension(x509.BasicConstraints(ca=True,path_length=0),True)
     .add_extension(x509.KeyUsage(False,False,False,False,False,True,True,False,False),True)
-    .add_extension(x509.NameConstraints([x509.IPAddress(ipaddress.ip_network(str(ip)+'/32'))],None),True)
+    .add_extension(x509.NameConstraints([x509.IPAddress(ipaddress.ip_network(str(ip)+'/32')) for ip in ips],None),True)
     .sign(signer, hashes.SHA256(), default_backend()))
 server = key()
-cert = (base(server, str(ip), 365).issuer_name(root.subject)
+cert = (base(server, str(ips[0]), 365).issuer_name(root.subject)
     .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(signer.public_key()),False)
     .add_extension(x509.BasicConstraints(ca=False,path_length=None),True)
     .add_extension(x509.KeyUsage(True,False,False,False,False,False,False,False,False),True)
     .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]),False)
-    .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ip)]),False)
+    .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ip) for ip in ips]),False)
     .sign(signer,hashes.SHA256(), default_backend()))
 del signer
 with open('key.pem','xb') as out:

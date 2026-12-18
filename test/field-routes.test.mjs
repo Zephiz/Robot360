@@ -410,7 +410,16 @@ test('HTTPS /routes API enforces pairing, origin, body limit and autonomous run 
     pollMs: 40,
   })
   const code = 'pair-code'
-  const server = serveField({ host, port: 0, field, routes, tls, code, mapRoot: env.dirs.maps })
+  const server = serveField({
+    host,
+    extraHosts: ['10.21.41.1'],
+    port: 0,
+    field,
+    routes,
+    tls,
+    code,
+    mapRoot: env.dirs.maps,
+  })
   t.after(() => {
     nav.close()
     server.close()
@@ -419,7 +428,7 @@ test('HTTPS /routes API enforces pairing, origin, body limit and autonomous run 
   const port = server.address().port
   const origin = 'https://' + host + ':' + port
 
-  function send(path, body = null, cookie = '', from = origin) {
+  function send(path, body = null, cookie = '', from = origin, hostHeader = host + ':' + port) {
     return new Promise((resolve, reject) => {
       const payload =
         body === null ? undefined : typeof body === 'string' ? body : JSON.stringify(body)
@@ -431,6 +440,7 @@ test('HTTPS /routes API enforces pairing, origin, body limit and autonomous run 
           ca: tls.cert,
           method: body !== null ? 'POST' : 'GET',
           headers: {
+            host: hostHeader,
             origin: from,
             cookie,
             'content-type': 'application/json',
@@ -464,6 +474,15 @@ test('HTTPS /routes API enforces pairing, origin, body limit and autonomous run 
   }
 
   assert.equal((await send('/routes')).status, 401)
+  // Allowed extraHost (e.g. robot Wi-Fi gateway 10.21.41.1) passes Host/Origin check; unknown host is 403
+  assert.equal(
+    (await send('/routes', null, '', 'https://10.21.41.1:' + port, '10.21.41.1:' + port)).status,
+    401,
+  )
+  assert.equal(
+    (await send('/routes', null, '', 'https://10.21.99.9:' + port, '10.21.99.9:' + port)).status,
+    403,
+  )
   const paired = await send('/pair', { code })
   assert.equal(paired.status, 200)
   const cookie = paired.cookie
