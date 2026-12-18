@@ -25,6 +25,7 @@ function same(a, b) {
 }
 
 export function serveField({
+  sessions,
   field,
   host,
   extraHosts = [],
@@ -45,7 +46,7 @@ export function serveField({
     (practice ? createRouteRunner({ practice: true, nav: practiceNavClient(), field, dirs }) : null)
   const api =
     recording && !practice
-      ? library({ field, recording, routes: routeService, dirs: mapDirs, command })
+      ? library({ field, recording, sessions, routes: routeService, dirs: mapDirs, command })
       : null
   let loggingIn = false
   if (!practice && (!tls?.cert || !tls?.key || (!code && !login)))
@@ -66,6 +67,7 @@ export function serveField({
       activeMap: active,
       recording: !!(recording?.busy() || recording?.tracking?.()),
       hasLibrary: !!api,
+      hasSessions: !!(api && sessions),
       hasRoutes: !!routeService,
       routing: !!r?.active,
       routeStatus: r

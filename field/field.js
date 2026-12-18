@@ -169,7 +169,27 @@ function failed() {
   connection('Offline', true)
   $('foot').textContent = 'Reconnecting to Field…'
 }
+let groupId = ''
+function selectGroup(id) {
+  groupId = id
+  $('standalone').hidden = !id
+  $('site').readOnly = $('floor').readOnly = $('section').required = !!id
+  $('section').placeholder = id ? 'Name this section' : 'Optional'
+  if (current?.phase === 'idle') $('phase').textContent = id ? 'New section' : screens.idle[0]
+}
+$('standalone').onclick = () => selectGroup('')
+window.beginSection = async (group) => {
+  if (!online || sending || !current) return false
+  if (current.phase === 'finished') await request('action', { op: 'new', version: current.version })
+  if (!online || current?.phase !== 'idle') return false
+  selectGroup(group.id)
+  $('site').value = group.site
+  $('floor').value = group.floor
+  $('section').value = ''
+  return true
+}
 function pairing() {
+  selectGroup('')
   window.fieldPanel?.reset()
   clearPlan()
   current = null
@@ -221,7 +241,7 @@ function render(s) {
   if (s.activeMap || (s.phase === 'finished' && s.result)) showPlan(s)
   else clearPlan()
   const [title, detail, buttons] = screens[s.phase]
-  $('phase').textContent = title
+  $('phase').textContent = s.phase === 'idle' && groupId ? 'New section' : title
   $('detail').textContent = detail
   if (s.phase === 'finished') {
     if (s.practice) {
@@ -238,6 +258,7 @@ function render(s) {
   $('mapLabel').textContent = s.result ? (s.practice ? 'Verified map' : 'Last walk') : 'Map prefix'
   $('prefix').textContent = s.result || s.prefix
   if (s.site) {
+    selectGroup(s.groupId || '')
     $('site').value = s.site
     $('floor').value = s.floor
     $('section').value = s.section || ''
@@ -287,7 +308,10 @@ async function request(path = 'status', body) {
       showError(data.error)
     } else {
       if (path === 'pair') $('code').value = ''
-      if (body?.op === 'new') $('section').value = ''
+      if (body?.op === 'new') {
+        selectGroup('')
+        $('section').value = ''
+      }
       render(data)
     }
   } catch {
@@ -334,6 +358,7 @@ $('setup').onsubmit = (event) => {
   event.preventDefault()
   request('action', {
     op: 'connect',
+    groupId,
     site: $('site').value,
     floor: $('floor').value,
     section: $('section').value,

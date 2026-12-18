@@ -191,7 +191,13 @@
           const kind = f.map ? 'Map' : f.type === 'folder' ? 'Folder' : bytes(f.bytes)
           main.append(
             el('strong', (f.active ? '● ' : '') + f.name),
-            el('small', (f.restriction ? 'Preview only' : kind) + ' · ' + d.toLocaleString()),
+            el(
+              'small',
+              (f.linked ? 'Session · ' : '') +
+                (f.restriction ? 'Preview only' : kind) +
+                ' · ' +
+                d.toLocaleString(),
+            ),
           )
           const row = line(main)
           if (f.mutable || f.restore)
@@ -596,6 +602,202 @@
     })
   }
   byId('filesButton').onclick = files
+  byId('sessionsButton').onclick = sessions
+  function input(placeholder, maxLength = 24) {
+    const node = el('input')
+    node.maxLength = maxLength
+    node.placeholder = placeholder
+    node.setAttribute('aria-label', placeholder)
+    return node
+  }
+  async function saveSession(command) {
+    if (pending) return
+    const run = generation
+    pending = true
+    byId('dismiss').disabled = byId('up').disabled = body.inert = true
+    try {
+      const response = await fetch('/library', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Field': 'mapping' },
+        body: JSON.stringify({ ...command, confirmed: true, version: state.version }),
+      })
+      const data = await response.json()
+      if (!response.ok) throw Error(data.error)
+      if (run === generation) return data.session.id
+    } catch (e) {
+      if (run === generation) error(e)
+    } finally {
+      pending = false
+      byId('dismiss').disabled = byId('up').disabled = body.inert = false
+    }
+  }
+  const groupTitle = (g) => [g.site, g.floor].filter(Boolean).join(' · ')
+  function sessions() {
+    view('Mapping sessions', null, async (run) => {
+      const groups = await get('sessions')
+      if (run !== generation) return
+      body.append(
+        el('p', 'Group walks by site. Add another section now or come back later.'),
+        button(
+          'New session',
+          () => {
+            view('New session', sessions, () => {
+              const site = input('Site'),
+                floor = input('Floor (optional)')
+              body.append(
+                site,
+                floor,
+                button(
+                  'Create session',
+                  async () => {
+                    const id = await saveSession({
+                      op: 'createSession',
+                      site: site.value,
+                      floor: floor.value,
+                    })
+                    if (id) sessionView(id)
+                  },
+                  '',
+                ),
+              )
+            })
+          },
+          '',
+        ),
+      )
+      for (const g of groups) {
+        const b = button(groupTitle(g), () => sessionView(g.id), 'item')
+        b.append(
+          el(
+            'small',
+            new Date(g.created).toLocaleString() +
+              ' · ' +
+              g.sections.length +
+              ' sections' +
+              (g.preview ? ' · Preview' : ''),
+          ),
+        )
+        body.append(b)
+      }
+    })
+  }
+  function sessionView(id) {
+    view('Session', sessions, async (run) => {
+      const reload = here
+      const [groups, { files }] = await Promise.all([get('sessions'), get('list', 'maps')])
+      if (run !== generation) return
+      const group = groups.find((g) => g.id === id)
+      if (!group) throw Error('Reopen the session list.')
+      byId('panelTitle').textContent = groupTitle(group)
+      const edit = async (op, map, label, extra = {}) => {
+        if (await saveSession({ op, map, label, id, revision: group.revision, ...extra })) reload()
+      }
+      const start = button(
+        'New section',
+        async () => {
+          if (await window.beginSection(group)) {
+            dialog.close()
+            byId('section').focus()
+          } else error(Error('Finish the current walk first.'))
+        },
+        '',
+      )
+      start.disabled = !['finished', 'idle'].includes(state.phase) || state.busy
+      body.append(
+        line(
+          start,
+          button('Add saved map', () => {
+            view('Add saved map', reload, () => {
+              const select = el('select'),
+                label = input('Section name (optional)', 60)
+              select.setAttribute('aria-label', 'Saved map')
+              const maps = files.filter(
+                (f) => f.map && !f.restriction && !group.sections.some((s) => s.map === f.name),
+              )
+              if (!maps.length) return body.append(el('p', 'No other saved maps available.'))
+              for (const f of maps) select.add(new Option(f.name))
+              body.append(
+                select,
+                label,
+                button(
+                  'Add to session',
+                  () => {
+                    const f = maps[select.selectedIndex]
+                    edit('addSection', f.name, label.value, { key: f.key, stamp: f.stamp })
+                  },
+                  '',
+                ),
+              )
+            })
+          }),
+        ),
+      )
+      if (group.preview)
+        body.append(
+          button('Combined preview', () => {
+            view('Combined preview', reload, () => {
+              const img = el('img')
+              img.alt = 'Session overview for review only'
+              img.onerror = () => {
+                if (img.isConnected) error(Error('Preview unavailable. Reopen this session.'))
+              }
+              img.src = url('sessionPreview', id)
+              body.append(
+                el('p', group.preview),
+                el(
+                  'small',
+                  'Saved snapshot for review only. Changes to sections do not update it.',
+                ),
+              )
+              zoomable(img)
+              const a = el('a', 'Open full size', 'download')
+              a.href = img.src
+              a.target = '_blank'
+              a.rel = 'noopener'
+              body.append(a)
+            })
+          }),
+        )
+      body.append(el('p', 'Sections link to original maps. Tap a name to inspect it.'))
+      const rows = el('div', '', 'rows')
+      for (const { map, label } of group.sections) {
+        const file = files.find((f) => f.map && f.name === map)
+        const main = button(label, () => mapView(file, reload), 'item')
+        main.disabled = !file
+        main.append(el('small', (file ? '' : 'Unavailable · ') + map))
+        rows.append(
+          line(
+            main,
+            button('Edit', () => {
+              view('Edit section', reload, () => {
+                const name = input('Section name', 60)
+                name.value = label
+                body.append(
+                  el('p', map),
+                  name,
+                  button('Save name', () => edit('renameSection', map, name.value), ''),
+                  button('Unlink section', () => {
+                    view('Unlink section?', here, () => {
+                      body.append(
+                        el(
+                          'p',
+                          'Remove ' +
+                            label +
+                            ' from this session? The original map stays in Files.',
+                        ),
+                        button('Unlink', () => edit('unlinkSection', map, ''), 'danger'),
+                      )
+                    })
+                  }),
+                )
+              })
+            }),
+          ),
+        )
+      }
+      body.append(rows)
+    })
+  }
   byId('recordButton').onclick = record
 
   // ---------------- Autonomous onboard Routes ----------------
@@ -1706,6 +1908,7 @@
       const hasRoutes = !!s.hasRoutes
       byId('tools').hidden = !hasLib && !hasRoutes
       byId('filesButton').hidden = !hasLib
+      byId('sessionsButton').hidden = !s.hasSessions
       byId('recordButton').hidden = !hasLib
       byId('routesButton').hidden = !hasRoutes
       if (!dialog.open) byId('recordButton').textContent = s.recording ? '● Recording' : 'Record'

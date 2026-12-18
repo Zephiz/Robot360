@@ -12,6 +12,14 @@ The team has saved maps on the M20 and tested stationary camera and path recordi
 
 Cloudflare serves the connection page only. On the team's M20, enter the Linux account password used for SSH on the private HTTPS page. Password changes apply at the next sign-in. Pairing replaces the previous operator and lasts up to 12 hours. Unpair when finished. Verify the certificate before entering credentials.
 
+## Map a site in sections
+
+1. Choose **Sessions → New session**. Enter a site. Leave Floor empty for outdoor work.
+2. Choose **New section**, give the area a short name and follow the usual connection and start checks. The session links the map after Field verifies the save. Use **Switch to standalone walk** before connecting to leave the session.
+3. Open the same session again for the next section. **Add saved map** links an existing walk without moving its files. Tap a section to inspect it. **Edit** changes its label or unlinks it. Field protects linked maps from Trash until you unlink them from every session.
+
+Session details live under the Field account’s private `~/.robot360-field/sessions/<id>/session.json`. Keep the original map folders with any backup. An optional `preview.png` with a `preview` description in the session file provides a zoomable snapshot prepared offline. Review it separately from the active map. Editing the session does not regenerate the image or create a navigation map.
+
 ## Name a walk
 
 Only **Site** is required. **Floor** and **Section** are optional. Use Section for the area this walk covers, such as **East wing**. You can record different pieces of the same site as separate maps.

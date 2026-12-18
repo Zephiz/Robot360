@@ -102,6 +102,9 @@
             <h2 id="phase" role="status"></h2>
             <p id="detail"></p>
             <form id="setup">
+              <button id="standalone" type="button" class="secondary" hidden>
+                Switch to standalone walk
+              </button>
               <div class="fields">
                 <div>
                   <label for="site">Site</label
@@ -132,6 +135,7 @@
       <div id="health" role="alert" hidden></div>
       <nav id="tools" hidden>
         <button id="filesButton">Files</button>
+        <button id="sessionsButton" hidden>Sessions</button>
         <button id="recordButton">Record</button>
         <button id="routesButton">Routes</button>
       </nav>

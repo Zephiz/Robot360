@@ -30,7 +30,14 @@ export function gridReply(grid, res, send) {
   return send(200, grid.pixels, 'application/octet-stream')
 }
 
-export function library({ field, recording, routes, dirs = roots, command = hostAction }) {
+export function library({
+  field,
+  recording,
+  routes,
+  sessions,
+  dirs = roots,
+  command = hostAction,
+}) {
   let busy = false,
     previewing = false,
     stream = null
@@ -48,9 +55,24 @@ export function library({ field, recording, routes, dirs = roots, command = host
     const op = query.get('op'),
       id = query.get('id')
     const reply = (data) => (paired() ? send(200, data) : send(401, { error: 'Pair again.' }))
+    if (sessions && op === 'sessions') return reply(sessions.list())
+    if (sessions && op === 'sessionPreview') {
+      const image = await sessions.preview(id)
+      if (!paired()) return send(401, { error: 'Pair again.' })
+      return send(200, image, 'image/png')
+    }
     if (op === 'list') {
       try {
-        return reply(await catalog(id, dirs))
+        const listing = await catalog(id, dirs)
+        if (sessions && id === 'maps') {
+          const protectedMaps = sessions.protectedMaps()
+          for (const f of listing.files)
+            if (f.map && protectedMaps.has(f.name)) {
+              f.mutable = false
+              f.linked = true
+            }
+        }
+        return reply(listing)
       } catch (e) {
         if (e.code === 'ENOENT' && /^[a-z]+\/Trash$/.test(id)) return reply({ files: [] })
         throw e
@@ -186,6 +208,24 @@ export function library({ field, recording, routes, dirs = roots, command = host
       throw new FieldError('Finish mapping or refresh the page.')
     busy = true
     try {
+      if (
+        sessions &&
+        ['createSession', 'addSection', 'renameSection', 'unlinkSection'].includes(op)
+      ) {
+        if (op === 'addSection') {
+          const item = (await catalog('maps', dirs)).files.find((f) => f.map && f.name === body.map)
+          if (
+            !item ||
+            item.key !== key ||
+            item.stamp !== stamp ||
+            item.restriction ||
+            !paired() ||
+            version !== field.state().version
+          )
+            throw new FieldError('Choose an available original map and try again.')
+        }
+        return { session: op === 'createSession' ? sessions.create(body) : sessions.edit(body) }
+      }
       if (['cameraStart', 'cameraStop', 'start', 'stop'].includes(op)) {
         const result = await recording.operate(op, body.choice, phase === 'building')
         return {
@@ -220,6 +260,8 @@ export function library({ field, recording, routes, dirs = roots, command = host
         op === 'apply' ? !item.map || item.active : op === 'trash' ? !item.mutable : !item.restore
       )
         throw new FieldError('This item is protected.')
+      if (op === 'trash' && item.map && sessions?.protectedMaps().has(item.name))
+        throw new FieldError('Unlink this map from its mapping sessions first.')
       if (op === 'apply') {
         if (item.restriction) throw new FieldError(item.restriction)
         const meta = await mapTrace(id, dirs)

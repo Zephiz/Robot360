@@ -13,6 +13,7 @@ import { join, isAbsolute } from 'node:path'
 import { homedir, networkInterfaces } from 'node:os'
 import { MAPS } from '../workshop/capture/mapping.mjs'
 import { createField, journal } from './session.mjs'
+import { mappingSessions } from './sessions.mjs'
 import { practiceDriver, localDriver } from './driver.mjs'
 import { recorder, robotLogin } from './record.mjs'
 import { createNavClient, DEFAULT_ROBOT_HOST, DEFAULT_TCP_PORT, practiceNavClient } from './nav.mjs'
@@ -123,7 +124,9 @@ const code = practice || useRobot ? null : readFileSync(pairing, 'utf8')
 const store = practice
   ? { read: () => null, write: () => {} }
   : journal(join(config, 'session.json'))
+const sessions = practice ? null : mappingSessions(config)
 const field = createField({
+  sessions,
   practice,
   store,
   connect: practice ? practiceDriver : () => localDriver(binary),
@@ -141,6 +144,7 @@ const routes = createRouteRunner({
   practice,
 })
 const server = serveField({
+  sessions,
   field,
   host,
   extraHosts,

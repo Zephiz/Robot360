@@ -2,6 +2,8 @@
 
 ## 18 Dec 2026
 
+- **Field → Sessions** lets you map a site in sections and return later. Link existing walks, rename sections and open a combined preview when one is available. Unlinking keeps the original map.
+
 - **Field** now updates the main floor plan after **Load map** and keeps the previous recording under **Last walk**.
 
 - **Field → Files → Maps** marks stitched review exports as **Preview only**. Open the plan and toggle its paths without changing the active map. Field explains missing files before you try to load a map.

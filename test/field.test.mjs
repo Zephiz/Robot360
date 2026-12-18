@@ -15,6 +15,7 @@ import {
 } from 'node:fs'
 import { request } from 'node:https'
 import { createField, journal } from '../field/session.mjs'
+import { mappingSessions } from '../field/sessions.mjs'
 import { serveField } from '../field/server.mjs'
 import { inventory, proof } from '../workshop/capture/mapping.mjs'
 import { parseGrid, readPlan } from '../field/plan.mjs'
@@ -53,6 +54,63 @@ function fixture(t) {
 const action = (service, op, extra = {}) =>
   service.act({ op, version: service.state().version, ...extra })
 const walk = { site: 'Office', floor: 'L3' }
+test('a verified walk links to a persistent session, with stale edits and deletion guarded', async (t) => {
+  const dir = scratch(t)
+  const sessions = mappingSessions(dir)
+  const group = sessions.create({ site: 'Yard' })
+  const field = createField({
+    store: journal(join(dir, 'walk')),
+    connect: practiceDriver,
+    sessions,
+    timing: { delay: async () => {} },
+  })
+  const details = { site: 'Yard', groupId: group.id }
+  assert.throws(() => action(field, 'connect', details), /Section/)
+  assert.throws(
+    () => action(field, 'connect', { ...details, site: 'Wrong', section: 'East' }),
+    /Reopen/,
+  )
+  assert.throws(() => sessions.read('../'), /Choose/)
+  action(field, 'connect', { ...details, section: 'East' })
+  await field.settled()
+  action(field, 'start', { confirmed: true })
+  await field.settled()
+  assert.equal(sessions.read(group.id).sections.length, 0)
+  action(field, 'stop', { confirmed: true })
+  await field.settled()
+  const map = field.state().result
+  assert.ok(map)
+  const saved = mappingSessions(dir).read(group.id)
+  assert.deepEqual(saved.sections, [{ map, label: 'East' }])
+  const unlink = { op: 'unlinkSection', id: group.id, map, label: '' }
+  assert.throws(() => sessions.edit({ ...unlink, revision: group.revision }), /changed/)
+  const dirs = { maps: join(dir, 'maps') }
+  for (const name of [map, 'other']) {
+    mkdirSync(join(dirs.maps, name), { recursive: true })
+    for (const file of ['full_cloud.pcd', 'occ_grid.yaml', 'occ_grid.pgm'])
+      writeFileSync(join(dirs.maps, name, file), 'x')
+  }
+  symlinkSync(join(dirs.maps, 'other'), join(dirs.maps, 'active'), 'junction')
+  const api = library({
+    dirs,
+    field,
+    sessions,
+    recording: { status: async () => ({ cameras: [] }) },
+    command: () => assert.fail('No robot commands'),
+  })
+  const file = (await catalog('maps', dirs)).files.find((f) => f.name === map)
+  assert.ok(file.mutable)
+  await assert.rejects(
+    api.mutate(
+      { ...file, op: 'trash', confirmed: true, version: field.state().version },
+      () => true,
+    ),
+    /Unlink/,
+  )
+  sessions.edit({ ...unlink, revision: saved.revision })
+  assert.equal(sessions.protectedMaps().size, 0)
+  assert.ok(existsSync(join(dirs.maps, map)))
+})
 test('one confirmed start survives stale tabs, failed stop and service restart without command replay', async (t) => {
   const f = fixture(t)
   const a = f.open()

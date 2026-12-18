@@ -24,9 +24,13 @@ main:has(#tools:not([hidden])) {
 }
 #tools {
   order: -2;
+  flex-wrap: wrap;
   margin-bottom: 12px;
 }
 #tools button {
+  flex: 1 1 auto;
+  width: auto;
+  padding-inline: 6px;
   margin: 0;
   background: #173752;
   color: #bff8ed;
@@ -214,6 +218,11 @@ main:has(#tools:not([hidden])) {
   margin-top: 12px;
   border: 1px solid #bccfda;
   border-radius: 10px;
+}
+#panel .imagebox img {
+  max-height: none;
+  margin: 0;
+  height: 100%;
 }
 #panel canvas {
   display: block;

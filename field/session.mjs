@@ -28,7 +28,7 @@ export function journal(file) {
   }
 }
 
-function slug(value, label, optional = false) {
+export function slug(value, label, optional = false) {
   const text = typeof value === 'string' ? value.trim() : value
   if (optional && (text == null || text === '')) return ''
   if (typeof text !== 'string' || !/^[a-z0-9][a-z0-9 -]{0,23}$/i.test(text))
@@ -40,7 +40,7 @@ function slug(value, label, optional = false) {
 }
 
 // One mapping session belongs to the host, independent of browser connections.
-export function createField({ connect, store, practice = false, timing = {} }) {
+export function createField({ connect, store, sessions, practice = false, timing = {} }) {
   const control = createMapping({ connect, ...timing })
   let record = store.read()
   if (record?.released) record = null
@@ -65,6 +65,7 @@ export function createField({ connect, store, practice = false, timing = {} }) {
       site: record?.site || '',
       floor: record?.floor || '',
       section: record?.section || '',
+      groupId: record?.groupId || '',
       prefix: record?.prefix || '',
       result: record?.saved?.name || '',
       recovered: !!record?.recovered,
@@ -91,7 +92,12 @@ export function createField({ connect, store, practice = false, timing = {} }) {
       throw new Error('Confirm the action first.')
     if (op === 'connect') {
       const parts = [slug(site, 'Site'), slug(floor, 'Floor', true)]
-      const area = slug(section, 'Section', true)
+      const area = slug(section, 'Section', !request.groupId)
+      if (request.groupId) {
+        const group = sessions?.read(request.groupId)
+        if (!group || group.site !== site || group.floor !== (floor || ''))
+          throw new Error('Reopen the mapping session.')
+      }
       // Keep sections recognizable on disk even when the site has no floor.
       if (area) parts.push('section', area)
       const prefix = parts.filter(Boolean).join('-')
@@ -104,6 +110,7 @@ export function createField({ connect, store, practice = false, timing = {} }) {
         section: section?.trim() || '',
         prefix,
         session: randomUUID(),
+        groupId: request.groupId || '',
       }
     }
     problem = ''
@@ -123,6 +130,13 @@ export function createField({ connect, store, practice = false, timing = {} }) {
       }
       store.write(updated)
       record = updated
+      if (saved.name && record.groupId) {
+        try {
+          sessions.attach(record.groupId, saved.name, record.section)
+        } catch {
+          problem = 'Map saved. Open Sessions and add this saved map to the session.'
+        }
+      }
     }
     operation = control
       .act({ ...record, op: action, save })
