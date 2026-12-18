@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { examplePlan, readGrid, readPlan } from './plan.mjs'
 import { library, gridReply } from './api.mjs'
-import { FieldError, location, mapTrace, roots } from './storage.mjs'
+import { activeMap, FieldError, location, mapTrace, roots } from './storage.mjs'
 import { createRouteRunner, PRACTICE_META } from './routes.mjs'
 import { practiceNavClient } from './nav.mjs'
 import http from 'node:http'
@@ -39,12 +39,13 @@ export function serveField({
   command,
 }) {
   const practice = field.state().practice
+  const mapDirs = dirs || (mapRoot ? { ...roots, maps: mapRoot } : roots)
   const routeService =
     routes ||
     (practice ? createRouteRunner({ practice: true, nav: practiceNavClient(), field, dirs }) : null)
   const api =
     recording && !practice
-      ? library({ field, recording, routes: routeService, dirs, command })
+      ? library({ field, recording, routes: routeService, dirs: mapDirs, command })
       : null
   let loggingIn = false
   if (!practice && (!tls?.cert || !tls?.key || (!code && !login)))
@@ -54,10 +55,15 @@ export function serveField({
     expires = 0,
     failures = 0,
     retry = 0
-  const status = () => {
+  const currentMap = (s) =>
+    !practice && ['idle', 'connected', 'finished'].includes(s.phase) ? activeMap(mapDirs) : null
+  const status = async () => {
+    const snapshot = field.state()
+    const active = await currentMap(snapshot)
     const r = routeService?.statusSnapshot()
     return {
-      ...field.state(),
+      ...snapshot,
+      activeMap: active,
       recording: !!(recording?.busy() || recording?.tracking?.()),
       hasLibrary: !!api,
       hasRoutes: !!routeService,
@@ -159,7 +165,6 @@ export function serveField({
             }
             const mapName = query.get('map') || ''
             const mapId = 'maps/' + mapName
-            const mapDirs = dirs || (mapRoot ? { ...roots, maps: mapRoot } : roots)
             const meta = await mapTrace(mapId, mapDirs)
             const { path } = await location(mapId + '/occ_grid.pgm', mapDirs)
             const grid = await readGrid(path)
@@ -174,16 +179,25 @@ export function serveField({
         }
       }
       if (req.url === '/status' && req.method === 'GET') {
-        return paired() ? send(200, status()) : fail(401, 'Pair this device to continue.')
+        if (!paired()) return fail(401, 'Pair this device to continue.')
+        const snapshot = await status()
+        return paired() ? send(200, snapshot) : fail(401, 'Pair this device to continue.')
       }
       if (req.url === '/plan' && req.method === 'GET') {
         if (!paired()) return fail(401, 'Pair this device to continue.')
         const s = field.state()
-        if (s.phase !== 'finished' || !s.result || req.headers['x-field-version'] !== s.version)
-          return fail(409, 'Review the latest session.')
+        const active = await currentMap(s)
+        const name = active || (s.phase === 'finished' && s.result)
+        if (
+          !name ||
+          req.headers['x-field-version'] !== s.version ||
+          (req.headers['x-field-map'] || null) !== active
+        )
+          return fail(409, 'Map changed. Refresh the preview.')
         try {
-          const grid = practice ? examplePlan() : await readPlan(s.result, mapRoot)
-          if (!paired() || field.state().version !== s.version) return fail(409, 'Session changed.')
+          const grid = practice ? examplePlan() : await readPlan(name, mapDirs.maps)
+          if ((await currentMap(s)) !== active || !paired() || field.state().version !== s.version)
+            return fail(409, 'Map or session changed.')
           return gridReply(grid, res, send)
         } catch {
           return fail(422, 'The saved grid could not be displayed.')
@@ -234,7 +248,7 @@ export function serveField({
           'Set-Cookie',
           '__Host-field=' + token + '; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=43200',
         )
-        return send(200, status())
+        return send(200, await status())
       }
       if (!paired()) return fail(401, 'Pair this device to continue.')
       if (req.url === '/unpair') {
@@ -275,7 +289,8 @@ export function serveField({
         return fail(409, 'Finish active routes, file operations and recording first.')
       if (req.url !== '/action') return fail(404, 'Unknown route.')
       try {
-        return send(200, field.act(body))
+        field.act(body)
+        return send(200, await status())
       } catch (e) {
         return fail(409, e.message)
       }

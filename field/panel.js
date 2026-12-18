@@ -117,6 +117,7 @@
             const data = await r.json()
             if (run !== generation) return
             notice = data.message || data.error
+            if (command.op === 'apply') window.dispatchEvent(new Event('field-map-changed'))
           } catch {
             notice = 'Could not confirm the result. Check robot status before retrying.'
           } finally {
@@ -1678,7 +1679,7 @@
   let healthKey
   function checkHealth(s) {
     if (!s || s.practice || !['idle', 'finished', 'connected'].includes(s.phase)) return
-    const key = s.version + '/' + Math.floor(Date.now() / 30000)
+    const key = s.version + '/' + s.activeMap + '/' + Math.floor(Date.now() / 30000)
     if (healthKey === key) return
     healthKey = key
     fetch(url('health'), { cache: 'no-store' })
@@ -1689,14 +1690,8 @@
         byId('health').textContent = info.warning
           ? 'Active map · ' + info.active + ' · ' + info.warning
           : ''
-        if (s.phase === 'finished' && (!info.warning || s.result !== info.active)) {
-          byId('phase').textContent = 'Map saved'
-          byId('mapLabel').textContent = 'Last walk'
-        }
-        if (info.warning && s.result === info.active) {
-          byId('phase').textContent = 'Check tracking'
-          byId('mapLabel').textContent = 'Saved map'
-        }
+        if (s.phase === 'finished' && s.result === info.active)
+          byId('phase').textContent = info.warning ? 'Check tracking' : 'Map saved'
       })
       .catch(() => {})
   }

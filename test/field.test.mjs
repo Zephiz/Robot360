@@ -277,7 +277,7 @@ test('HTTPS requires pairing, one current operator and same-origin actions', asy
   await once(server, 'listening')
   const port = server.address().port
   const origin = 'https://' + host + ':' + port
-  function send(path, body, cookie = '', from = origin, version = field.state().version) {
+  function send(path, body, cookie = '', from = origin, version = field.state().version, map) {
     return new Promise((resolve, reject) => {
       const r = request(
         {
@@ -292,6 +292,7 @@ test('HTTPS requires pairing, one current operator and same-origin actions', asy
             'content-type': 'application/json',
             'x-field': 'mapping',
             'x-field-version': version,
+            ...(map && { 'x-field-map': map }),
           },
         },
         (res) => {
@@ -344,6 +345,22 @@ test('HTTPS requires pairing, one current operator and same-origin actions', asy
   assert.equal(grid.headers['x-grid-width'], '3')
   assert.equal(grid.headers['x-grid-height'], '2')
   assert.equal(grid.headers['cache-control'], 'no-store')
+  // Loading a different map does not change the last walk or its session version.
+  const version = field.state().version
+  const active = join(dir, 'active')
+  const other = 'other-section'
+  mkdirSync(join(dir, other))
+  writeFileSync(join(dir, other, 'occ_grid.pgm'), Buffer.from('P5\n1 1\n255\nX'))
+  symlinkSync(join(dir, other), active, 'junction')
+  const info = JSON.parse((await send('/status', null, second.cookie)).content)
+  assert.equal(info.activeMap, other)
+  assert.equal(info.result, 'office-l3-new')
+  assert.equal(info.version, version)
+  const preview = () => send('/plan', null, second.cookie, origin, version, other)
+  assert.equal((await preview()).content.toString(), 'X')
+  rmSync(active)
+  assert.equal((await preview()).status, 409)
+  assert.deepEqual((await plan()).content, raster)
   action(field, 'new')
   assert.equal((await plan()).status, 409)
   assert.equal((await send('/unpair', {}, second.cookie)).status, 200)

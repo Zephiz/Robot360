@@ -38,6 +38,8 @@ Open **Routes** in the bottom bar (available in both live and `--practice` simul
 
 ## Files and recording
 
+After **Load map**, return to the main screen to see the active floor plan. **Last walk** keeps the name of the saved recording. A map change from another device is picked up on the next status refresh. An updated preview does not confirm the robot’s position.
+
 Stitched review exports appear as **Preview only**. Open the map to inspect the plan, use **Hide path** or **Show path**, or choose **Browse files** to download the cloud. Loading a map changes localization. Field hides that action on review exports, missing or empty map files, and unreadable map coordinates.
 
 - **Files → Maps** shows the active map. Search or filter by **Today**. Open a map to review the saved grid and recorded path. **Browse files** gives access to individual files, including the original PGM. Check warnings and confirm localization independently. A large jump may indicate lost tracking, and a smooth path alone cannot prove accuracy.

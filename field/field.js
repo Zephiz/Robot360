@@ -117,7 +117,10 @@ async function showPlan(s) {
   const timeout = setTimeout(() => abort.abort(), 120000)
   try {
     const response = await fetch('/plan', {
-      headers: { 'X-Field-Version': s.version },
+      headers: {
+        'X-Field-Version': s.version,
+        ...(s.activeMap && { 'X-Field-Map': s.activeMap }),
+      },
       cache: 'no-store',
       signal: abort.signal,
     })
@@ -140,13 +143,13 @@ async function showPlan(s) {
     ctx.putImageData(grid, 0, 0)
     $('planStatus').textContent = response.headers.get('X-Grid-Original') || ''
     $('expandLabel').textContent = s.practice ? 'Example map · Tap to expand' : 'Tap to expand map'
-    $('planTitle').textContent = s.practice ? 'Example map' : s.result
+    $('planTitle').textContent = s.practice ? 'Example map' : s.activeMap || s.result
     $('expand').hidden = false
   } catch {
     if (planRequest !== abort || last !== s.version) return
     $('planStatus').textContent = s.practice
       ? 'Example unavailable.'
-      : 'Map saved. Could not display the grid. Check file access and format.'
+      : 'Could not display the grid. Check file access and format.'
     $('retryPlan').hidden = false
   } finally {
     clearTimeout(timeout)
@@ -188,40 +191,51 @@ function pairing() {
 }
 function render(s) {
   online = true
+  const mapChanged = current?.activeMap !== s.activeMap
   current = s
   $('offline').hidden = $('retry').hidden = $('pair').hidden = true
   $('controls').hidden = false
   $('unpair').hidden = s.practice || s.busy
   document.body.classList.toggle('practice', s.practice)
   connection(s.practice ? 'Practice' : 'Paired', s.practice)
-  $('mode').textContent = s.practice ? 'SIMULATION' : 'MAPPING'
+  const switched = !!s.activeMap && s.activeMap !== s.result
+  $('mode').textContent = s.practice ? 'SIMULATION' : s.activeMap ? 'ACTIVE MAP' : 'MAPPING'
   $('foot').textContent = s.practice
     ? 'Practice only. No robot connected or map saved.'
     : 'Local session · Check the robot before leaving.'
-  $('title').textContent = s.site
-    ? [s.site, s.floor, s.section].filter(Boolean).join(' · ')
-    : 'Map a site'
+  $('title').textContent = switched
+    ? s.activeMap
+    : s.site
+      ? [s.site, s.floor, s.section].filter(Boolean).join(' · ')
+      : 'Map a site'
   $('timer').hidden =
-    s.recovered || !['building', 'stopping', 'checking', 'finished'].includes(s.phase)
+    switched || s.recovered || !['building', 'stopping', 'checking', 'finished'].includes(s.phase)
   const t = s.seconds
   $('time').textContent = [Math.floor(t / 3600), Math.floor(t / 60) % 60, t % 60]
     .map((n) => String(n).padStart(2, '0'))
     .join(':')
   window.fieldPanel?.update(s)
-  if (last === s.version) return
+  if (last === s.version && !mapChanged) return
   $('ask').close()
   last = s.version
-  if (s.phase === 'finished' && s.result) showPlan(s)
+  if (s.activeMap || (s.phase === 'finished' && s.result)) showPlan(s)
   else clearPlan()
   const [title, detail, buttons] = screens[s.phase]
-  $('phase').textContent = !s.practice && s.phase === 'finished' ? 'Map saved' : title
-  $('detail').textContent =
-    s.practice && s.phase === 'finished'
-      ? 'Practice complete. The example map shows what a verified result looks like.'
-      : detail
+  $('phase').textContent = title
+  $('detail').textContent = detail
+  if (s.phase === 'finished') {
+    if (s.practice) {
+      $('detail').textContent =
+        'Practice complete. The example map shows what a verified result looks like.'
+    } else {
+      $('phase').textContent = switched ? 'Map loaded' : 'Map saved'
+      if (switched)
+        $('detail').textContent = 'Check position and heading on the controller before moving.'
+    }
+  }
   $('setup').hidden = s.phase !== 'idle'
   $('mapName').hidden = !s.prefix
-  $('mapLabel').textContent = s.result ? 'Verified map' : 'Map prefix'
+  $('mapLabel').textContent = s.result ? (s.practice ? 'Verified map' : 'Last walk') : 'Map prefix'
   $('prefix').textContent = s.result || s.prefix
   if (s.site) {
     $('site').value = s.site
@@ -335,6 +349,7 @@ $('pair').onsubmit = (event) => {
 $('cancel').onclick = () => $('ask').close()
 $('unpair').onclick = () => choose('unpair')
 $('retry').onclick = () => request()
+window.addEventListener('field-map-changed', () => request())
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) {
     $('ask').close()

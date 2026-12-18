@@ -2,6 +2,8 @@
 
 ## 18 Dec 2026
 
+- **Field** now updates the main floor plan after **Load map** and keeps the previous recording under **Last walk**.
+
 - **Field → Files → Maps** marks stitched review exports as **Preview only**. Open the plan and toggle its paths without changing the active map. Field explains missing files before you try to load a map.
 
 - **Field → Routes web localization:** Added live localization status (`Localized` / `Relocalizing…` / `Localization lost`) and two-tap **Localize robot** (plus **Localize at #1**) in both **New/Edit route** and the **Start route** screen using Lynx M20 `2101/1` location initialization, so you can relocalize right from the phone browser before starting a route.
