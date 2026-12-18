@@ -368,6 +368,7 @@ footer {
   font-size: 15px;
 }
 dialog {
+  overflow-wrap: anywhere;
   border: 0;
   border-radius: 18px;
   width: min(92%, 430px);

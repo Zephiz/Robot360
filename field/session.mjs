@@ -28,9 +28,15 @@ export function journal(file) {
   }
 }
 
-function slug(value) {
-  if (typeof value !== 'string' || !/^[a-z0-9][a-z0-9 -]{0,23}$/i.test(value.trim())) return ''
-  return value.trim().toLowerCase().replace(/[ -]+/g, '-').replace(/-$/, '')
+function slug(value, label, optional = false) {
+  const text = typeof value === 'string' ? value.trim() : value
+  if (optional && (text == null || text === '')) return ''
+  if (typeof text !== 'string' || !/^[a-z0-9][a-z0-9 -]{0,23}$/i.test(text))
+    throw new Error(
+      label +
+        ' must start with a letter or digit. Use up to 24 letters, digits, spaces or hyphens.',
+    )
+  return text.toLowerCase().replace(/[ -]+/g, '-').replace(/-$/, '')
 }
 
 // One mapping session belongs to the host, independent of browser connections.
@@ -58,6 +64,7 @@ export function createField({ connect, store, practice = false, timing = {} }) {
       version: change + '/' + phase,
       site: record?.site || '',
       floor: record?.floor || '',
+      route: record?.route || '',
       prefix: record?.prefix || '',
       result: record?.saved?.name || '',
       recovered: !!record?.recovered,
@@ -67,7 +74,7 @@ export function createField({ connect, store, practice = false, timing = {} }) {
     }
   }
   function act(request) {
-    const { op, version, confirmed, site, floor } = request
+    const { op, version, confirmed, site, floor, route } = request
     const here = state()
     if (operation || version !== here.version)
       throw new Error('Status changed. Review the current session.')
@@ -83,14 +90,16 @@ export function createField({ connect, store, practice = false, timing = {} }) {
     if (['start', 'stop', 'release'].includes(op) && confirmed !== true)
       throw new Error('Confirm the action first.')
     if (op === 'connect') {
-      const a = slug(site),
-        b = slug(floor)
-      if (!a || (floor != null && (typeof floor !== 'string' || (floor.trim() && !b))))
-        throw new Error('Use 1–24 letters, digits, spaces or hyphens per field.')
+      const parts = [slug(site, 'Site'), slug(floor, 'Floor', true), slug(route, 'Route', true)]
+      const prefix = parts.filter(Boolean).join('-')
+      // The installed robot360-field-map adapter limits prefixes to 49 characters.
+      if (prefix.length > 49)
+        throw new Error('Shorten the walk details. The map prefix can have at most 49 characters.')
       record = {
         site: site.trim(),
         floor: floor?.trim() || '',
-        prefix: b ? a + '-' + b : a,
+        route: route?.trim() || '',
+        prefix,
         session: randomUUID(),
       }
     }

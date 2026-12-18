@@ -1,5 +1,9 @@
 # What's new in Robot360
 
+## 18 Dec 2026
+
+- **Field → Set up a walk** now lets you add a route name with or without a floor. Leave Route blank to keep the usual map name.
+
 ## 17 Dec 2026
 
 - **Field → Files** previews large maps, paths and camera clips. Check tracking warnings before loading a map. Deleted items can be restored from Trash.

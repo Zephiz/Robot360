@@ -43,7 +43,14 @@ try {
     await page.getByText('Set up a walk').waitFor()
     await snap('setup')
     await page.fill('#site', 'Office')
-    await page.fill('#floor', 'L3')
+    const floor = width === 320 ? '' : 'L3'
+    const route = width === 680 ? '' : 'North Loop'
+    const prefix = ['office', floor.toLowerCase(), route && 'north-loop'].filter(Boolean).join('-')
+    await page.fill('#floor', floor)
+    await page.getByLabel('Route', { exact: true }).fill(route)
+    await tap('Check connection')
+    await tap('Edit walk details')
+    assert.equal(await page.inputValue('#route'), route)
     await tap('Check connection')
     await tap('Start mapping')
     await tap('Cancel')
@@ -58,12 +65,17 @@ try {
     await page.getByText('Building map', { exact: true }).waitFor()
     await page.reload()
     await page.getByText('Building map', { exact: true }).waitFor()
+    assert.equal(
+      await page.textContent('#title'),
+      ['Office', floor, route].filter(Boolean).join(' · '),
+    )
+    assert.equal(await page.textContent('#prefix'), prefix)
     await snap('building')
     await tap('Stop mapping')
     await snap('confirm')
     await page.tap('#confirm')
     await page.getByText('Map verified').waitFor()
-    assert.equal(await page.textContent('#prefix'), 'office-l3-practice')
+    assert.equal(await page.textContent('#prefix'), prefix + '-practice')
     await page.locator('#expand').waitFor()
     await snap('finished')
     await page.tap('#expand')
@@ -87,6 +99,7 @@ try {
     await tap('New walk')
     await page.getByText('Set up a walk').waitFor()
     assert.equal(await page.locator('#review').isVisible(), false)
+    assert.equal(await page.inputValue('#route'), '')
     await page.close()
     console.log(
       width,

@@ -1,6 +1,6 @@
 const $ = (id) => document.getElementById(id)
 const screens = {
-  idle: ['Set up a walk', 'Enter the site name. Leave Floor empty for a site without levels.', []],
+  idle: ['Set up a walk', 'Enter a site. Floor and route are optional.', []],
   connecting: ['Checking access…', 'Reading the map directory.', []],
   connected: [
     'Ready to map',
@@ -41,7 +41,7 @@ const screens = {
 }
 const labels = {
   start: 'Start mapping',
-  edit: 'Change site or floor',
+  edit: 'Edit walk details',
   stop: 'Stop mapping',
   check: 'Check result',
   resume: 'Reconnect to session',
@@ -173,7 +173,7 @@ function pairing() {
   last = ''
   $('ask').close()
   $('title').textContent = 'Map a site'
-  $('prefix').textContent = $('site').value = $('floor').value = ''
+  $('prefix').textContent = $('site').value = $('floor').value = $('route').value = ''
   showError('')
   $('mode').textContent = 'PRIVATE ACCESS'
   $('controls').hidden =
@@ -198,7 +198,9 @@ function render(s) {
   $('foot').textContent = s.practice
     ? 'Practice only. No robot connected or map saved.'
     : 'Local session · Check the robot before leaving.'
-  $('title').textContent = s.site ? [s.site, s.floor].filter(Boolean).join(' · ') : 'Map a site'
+  $('title').textContent = s.site
+    ? [s.site, s.floor, s.route].filter(Boolean).join(' · ')
+    : 'Map a site'
   $('timer').hidden =
     s.recovered || !['building', 'stopping', 'checking', 'finished'].includes(s.phase)
   const t = s.seconds
@@ -224,6 +226,7 @@ function render(s) {
   if (s.site) {
     $('site').value = s.site
     $('floor').value = s.floor
+    $('route').value = s.route || ''
   }
   $('actions').replaceChildren(
     ...buttons.map((op) => {
@@ -270,6 +273,7 @@ async function request(path = 'status', body) {
       showError(data.error)
     } else {
       if (path === 'pair') $('code').value = ''
+      if (body?.op === 'new') $('route').value = ''
       render(data)
     }
   } catch {
@@ -318,6 +322,7 @@ $('setup').onsubmit = (event) => {
     op: 'connect',
     site: $('site').value,
     floor: $('floor').value,
+    route: $('route').value,
     version: current.version,
   })
 }

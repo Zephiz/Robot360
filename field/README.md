@@ -12,6 +12,12 @@ The team has saved maps on the M20 and tested stationary camera and path recordi
 
 Cloudflare serves the connection page only. On the team's M20, enter the Linux account password used for SSH on the private HTTPS page. Password changes apply at the next sign-in. Pairing replaces the previous operator and lasts up to 12 hours. Unpair when finished. Verify the certificate before entering credentials.
 
+## Name a walk
+
+Only **Site** is required. Add **Floor** and **Route** independently. For example, **Yard** and **North loop** with no floor give `yard-north-loop` before the timestamp. Adding **L3** makes it `yard-l3-north-loop`. Leaving Route blank keeps your existing naming pattern. Route labels the saved map and does not send a navigation command.
+
+Use up to 24 letters, digits, spaces or hyphens per field, starting with a letter or digit. The combined map prefix has a 49-character limit including separators. Check it before starting and choose **Edit walk details** to make changes. **New walk** clears the route.
+
 ## Files and recording
 
 - **Files → Maps** shows the active map. Search or filter by **Today**. Open a map to review the saved grid and recorded path. **Browse files** gives access to individual files, including the original PGM. Check warnings and confirm localization independently. A large jump may indicate lost tracking, and a smooth path alone cannot prove accuracy.
@@ -24,7 +30,7 @@ Cloudflare serves the connection page only. On the team's M20, enter the Linux a
 
 With Node.js 22 or newer, double-click **Field preview.cmd** in the top folder, or run `node field/run.mjs --practice` and open the printed loopback address on that computer. No npm install or robot connection is needed. The amber **Simulation** label stays visible. Close the terminal to end practice.
 
-1. Enter a site and optionally a floor, for example **Office** and **L3**. Use the same identifiers as in the desktop Wizard. Choose **Check connection** and review the resulting prefix.
+1. Enter a site and optionally a floor and route, for example **Office**, **L3** and **North loop**. Use the same identifiers as in the desktop Wizard. Choose **Check connection** and review the resulting prefix.
 2. Choose **Start mapping** and confirm. Wait for **Building map**. Reload to see the same session.
 3. Choose **Stop mapping** and confirm. Wait for **Map verified**. Tap the example floor plan to expand it. Use **+** and **−** to zoom, drag to pan and choose **Fit map** to reset. Select **Done**, then **New walk**.
 
@@ -58,7 +64,7 @@ Before any live operation, verify all of the following on the specific robot.
 3. Set `FIELD_ADDRESS` to that private IPv4 address and `FIELD_DRMAP` to the verified, root-owned adapter for the installed firmware. Run `node field/run.mjs --inspect` from the extracted folder. This reads prerequisites without running mapping commands. It cannot validate sudo policy, browser trust or behavior on hardware.
 4. After approval, use a supervised onboard process independent of the SSH terminal for `node field/run.mjs --live`. Use a single instance. Keep it running for the whole walk. Do not run it in a terminal that will close during a walk. Review the supplied systemd unit and account paths for each host.
 5. Open `https://<FIELD_ADDRESS>:8388/` and pair. A new pairing replaces the previous operator. Browser authorization lasts up to 12 hours. Unpair after use. In code mode, anyone who retains the pairing code can pair again. To revoke a lost code, retire the old code and initialize a replacement with Field stopped after verifying that no walk is active.
-6. With the robot stationary, test pairing, site and floor entry and **Check connection** only. It reads the map inventory. It does not prove start and stop permissions. Agree on the manual recovery process before the first supervised mapping trial.
+6. With the robot stationary, test pairing, walk details and **Check connection** only. It reads the map inventory. It does not prove start and stop permissions. Agree on the manual recovery process before the first supervised mapping trial.
 
 ## Field operation and recovery
 
