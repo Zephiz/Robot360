@@ -1,8 +1,8 @@
-# Robot360 Field · Maps and recording
+# Robot360 Field · Maps, recording and routes
 
-Field is a separate, local browser interface for one operator. The design puts the mapping session on the M20 navigation computer. Once a supported host is configured and running, a phone or G20 can open the same page without a laptop. The desktop Wizard and public demo keep their existing access boundaries.
+Field is a separate, local browser interface for one operator. The design puts mapping, recording and autonomous route execution directly on the M20 navigation computer (`10.21.31.106`). Once a supported host is configured and running, a phone or G20 can open the same page without a laptop. The desktop Wizard and public demo keep their existing access boundaries.
 
-The team has saved maps on the M20 and tested stationary camera and path recording. Use the existing controller for movement. Field does not drive the robot or automatically import recordings into a desktop visit.
+The team has saved maps on the M20 and tested stationary camera and path recording. Mapping walks still use the existing controller for movement. Autonomous **Routes** have been verified in simulation, loopback TCP protocol tests and Edge browser disconnect tests; physical movement on the M20 awaits supervised field testing. Field does not automatically import recordings into a desktop visit.
 
 ## Open Field on your phone or G20
 
@@ -23,9 +23,18 @@ Only **Site** is required. **Floor** and **Section** are optional. Use Section f
 | Office | L3 | | `office-l3` |
 | Yard | | | `yard` |
 
-The timestamp distinguishes repeated captures. Each map stays independent. Field does not stitch maps or create navigation routes.
+The timestamp distinguishes repeated captures. Each map stays independent. Field does not stitch maps automatically.
 
 Use up to 24 letters, digits, spaces or hyphens per field, starting with a letter or digit. The combined map prefix has a 49-character limit including separators. Check it before starting and choose **Edit walk details** to make changes. **New walk** clears the section.
+
+## Autonomous onboard routes
+
+Open **Routes** in the bottom bar (available in both live and `--practice` simulation modes) to build and run autonomous waypoint routes directly on the M20 navigation host (`10.21.31.106`).
+
+- **Create or import routes:** Tap **+ New route**, then tap directly on the floor plan to place ordered waypoints (`Pass`, `Stop`, `Stop 3s`, `Stop 5s`, `Charge`), or choose **Import path** to simplify a saved map walk or recorded track into clean straight-line waypoints. Routes are saved per map under `~/.robot360-field/routes/*.json`.
+- **Onboard execution survives disconnect:** Pressing **Start route** (with explicit confirmation) runs the waypoint loop inside `robot360-field` on the navigation host over local TCP (`FIELD_ROBOT_HOST`, default `10.21.31.103`, port `FIELD_ROBOT_PORT`, default `30001`, using Lynx M20 Development Guide V1.3.1 commands `1007/2` pose, `1101/5` Navigation Mode, `1003/1` waypoint navigation, `1004/1` cancel and `2/22` soft E-stop). Once started, the robot keeps advancing through every waypoint even if your phone or browser closes, reloads or drops off Wi-Fi.
+- **Safety interlocks:** Field refuses to start a route unless the route matches the active map, the active map has no tracking-jump warning (`> 5 m`), mapping is idle, and live localization reports `Location === 0`. While a route is active, **Start mapping** and **Load map** are blocked, and one-tap **Stop route** (`1004/1`) and **Soft E-stop** (`2/22` `MotionParam=2`) remain visible. If `robot360-field` restarts mid-run, any leftover running journal is marked `interrupted` — Field never auto-resumes robot motion on boot.
+- **No sudoers change required:** Because `robot360-field` communicates with the motion host over standard TCP (`10.21.31.103:30001`), deploying Routes to an existing M20 Field installation only requires updating the application files under `/opt/robot360-field` (plus `workshop/lib/robotproto.mjs` and `workshop/lib/navlog.mjs`) and restarting `robot360-field`. Always keep the physical controller E-stop ready during supervised live trials.
 
 ## Files and recording
 
@@ -90,4 +99,4 @@ Run `node field/web/build.mjs` from the root. Inspect the files in `field/web/di
 
 ## Development checks
 
-From the full repository, run `node --test test/field.test.mjs test/mapping.test.mjs` with OpenSSL available, then `node test/field-browser.mjs` with Playwright and Edge on Windows. No hardware required. Include only the Field runtime files, this guide, the practice launcher `workshop/capture/mapping.mjs` and `workshop/lib/bag.mjs` when preparing a transfer. Never include credentials, the private configuration directory or the shared workspace.
+From the full repository, run `node --test test/field.test.mjs test/field-routes.test.mjs test/mapping.test.mjs` with OpenSSL available, then `node test/field-browser.mjs` with Playwright and Edge on Windows. No hardware required. Include only the Field runtime files, this guide, the practice launcher `workshop/capture/mapping.mjs`, `workshop/lib/bag.mjs`, `workshop/lib/robotproto.mjs` and `workshop/lib/navlog.mjs` when preparing a transfer. Never include credentials, the private configuration directory or the shared workspace.

@@ -15,6 +15,8 @@ import { MAPS } from '../workshop/capture/mapping.mjs'
 import { createField, journal } from './session.mjs'
 import { practiceDriver, localDriver } from './driver.mjs'
 import { recorder, robotLogin } from './record.mjs'
+import { createNavClient, DEFAULT_ROBOT_HOST, DEFAULT_TCP_PORT, practiceNavClient } from './nav.mjs'
+import { createRouteRunner } from './routes.mjs'
 import { serveField } from './server.mjs'
 
 const args = process.argv.slice(2)
@@ -119,6 +121,18 @@ const field = createField({
   store,
   connect: practice ? practiceDriver : () => localDriver(binary),
 })
+const nav = practice
+  ? practiceNavClient()
+  : createNavClient({
+      host: process.env.FIELD_ROBOT_HOST || DEFAULT_ROBOT_HOST,
+      port: Number(process.env.FIELD_ROBOT_PORT || DEFAULT_TCP_PORT),
+    })
+const routes = createRouteRunner({
+  configDir: practice ? null : config,
+  nav,
+  field,
+  practice,
+})
 const server = serveField({
   field,
   host,
@@ -127,6 +141,7 @@ const server = serveField({
   code,
   login: useRobot ? robotLogin : null,
   recording: practice ? null : recorder(config),
+  routes,
 })
 server.on('listening', () => {
   const url = (practice ? 'http' : 'https') + '://' + host + ':' + server.address().port + '/'
@@ -139,6 +154,10 @@ server.on('listening', () => {
   }
 })
 process.on('SIGINT', () => {
+  if (!practice && routes.active()) {
+    console.error('Stop the active route before closing Field.')
+    return
+  }
   if (
     !practice &&
     ['starting', 'building', 'checking', 'stopping', 'uncertain', 'restore'].includes(
@@ -148,5 +167,6 @@ process.on('SIGINT', () => {
     console.error('Resolve mapping before closing Field.')
     return
   }
+  nav.close()
   process.exit(0)
 })

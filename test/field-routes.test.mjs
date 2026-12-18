@@ -1,0 +1,510 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import net from 'node:net'
+import { execFileSync } from 'node:child_process'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { request } from 'node:https'
+import { Deframer, encode } from '../workshop/lib/robotproto.mjs'
+import {
+  buildNavTaskItems,
+  createNavClient,
+  GAIT,
+  NAV_MODE,
+  POINT_KIND,
+  practiceNavClient,
+  SPEED,
+} from '../field/nav.mjs'
+import { createRouteRunner, simplifyPath, validateRoute } from '../field/routes.mjs'
+import { library } from '../field/api.mjs'
+import { serveField } from '../field/server.mjs'
+import { createField, journal } from '../field/session.mjs'
+import { practiceDriver } from '../field/driver.mjs'
+
+function scratch(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'robot360-routes-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  return dir
+}
+
+const sampleGrid = Buffer.concat([
+  Buffer.from('P5\n# test\n3 2\n255\n'),
+  Buffer.from([10, 35, 0, 128, 255, 13]),
+])
+
+function makeMapEnv(t, { name = 'site-l1-20261218-100000', jump = false } = {}) {
+  const root = scratch(t)
+  const dirs = {
+    maps: join(root, 'maps'),
+    tracks: join(root, 'tracks'),
+    trash: join(root, 'trash'),
+  }
+  const mapDir = join(dirs.maps, name)
+  const session = join(mapDir, '.sessions', 'session_0')
+  mkdirSync(session, { recursive: true })
+  mkdirSync(dirs.tracks, { recursive: true })
+  writeFileSync(join(mapDir, 'occ_grid.pgm'), sampleGrid)
+  writeFileSync(join(mapDir, 'occ_grid.yaml'), 'resolution: 0.05\norigin: [-2.0, -2.0, 0]\n')
+  writeFileSync(
+    join(session, 'poses.txt'),
+    jump ? '0 0 0 0\n1 34.5 0 0\n' : '0 0 0 0\n1 1 0 0\n2 2 0.1 0\n3 2 1.5 0\n',
+  )
+  symlinkSync(mapDir, join(dirs.maps, 'active'), 'junction')
+  return { root, dirs, name }
+}
+
+test('buildNavTaskItems enforces V1.3.1 Auto-mode flat gait and low speed', () => {
+  const auto = buildNavTaskItems(
+    {
+      x: 1.23456,
+      y: -2.5,
+      z: 0,
+      yaw: 0.5,
+      kind: POINT_KIND.TASK,
+      navMode: NAV_MODE.AUTO,
+      gait: GAIT.STAIR,
+      speed: SPEED.HIGH,
+      obsMode: 1,
+    },
+    3,
+  )
+  assert.equal(auto.Value, 3)
+  assert.equal(auto.NavMode, NAV_MODE.AUTO)
+  assert.equal(auto.Gait, GAIT.FLAT)
+  assert.equal(auto.Speed, SPEED.LOW)
+  assert.equal(auto.ObsMode, 1)
+  assert.equal(auto.PosX, 1.2346)
+
+  const straight = buildNavTaskItems(
+    {
+      x: 2,
+      y: 1,
+      kind: POINT_KIND.TRANSITION,
+      navMode: NAV_MODE.STRAIGHT,
+      gait: GAIT.STAIR,
+      speed: SPEED.HIGH,
+    },
+    1,
+  )
+  assert.equal(straight.NavMode, NAV_MODE.STRAIGHT)
+  assert.equal(straight.Gait, GAIT.STAIR)
+  assert.equal(straight.Speed, SPEED.HIGH)
+})
+
+test('TCP nav client talks M20 V1.3.1 frames, handles async 1003/1 replies, cancel and soft E-stop', async (t) => {
+  const seen = []
+  let activeTask = null
+  const mock = net.createServer((sock) => {
+    const df = new Deframer()
+    sock.on('data', (chunk) => {
+      for (const m of df.push(chunk)) {
+        if (!m.ok) continue
+        seen.push({ type: m.type, command: m.command, items: m.items })
+        if (m.type === 1007 && m.command === 2) {
+          sock.write(
+            encode(1007, 2, m.id, {
+              PosX: 1.25,
+              PosY: -0.5,
+              PosZ: 0,
+              Roll: 0,
+              Pitch: 0,
+              Yaw: 0.25,
+              Location: 0,
+              Confidence: 0.99,
+              Relocation: 1,
+            }),
+          )
+        } else if (m.type === 1101 && m.command === 5) {
+          sock.write(encode(1101, 5, m.id, { ErrorCode: 0, ErrorMessage: 'ok' }))
+        } else if (m.type === 1003 && m.command === 1) {
+          // Send immediate CallStatus OK first (like real M20 firmware)
+          sock.write(encode(1003, 1, m.id, { ErrorCode: 0, ErrorMessage: 'accepted' }))
+          const val = m.items.Value
+          if (val === 1) {
+            // Normal arrival echoing header id
+            setTimeout(() => {
+              sock.write(encode(1003, 1, m.id, { Value: 1, Status: 0, ErrorCode: 0x2300 }))
+            }, 20)
+          } else if (val === 2) {
+            // Async arrival with a different header id (server counter 9999)
+            setTimeout(() => {
+              sock.write(encode(1003, 1, 9999, { Value: 2, Status: 0, ErrorCode: 0x2300 }))
+            }, 20)
+          } else if (val === 3) {
+            // Obstacle error
+            setTimeout(() => {
+              sock.write(encode(1003, 1, m.id, { Value: 3, Status: 0, ErrorCode: 0xa34b }))
+            }, 20)
+          } else if (val === 4) {
+            // Stays navigating until 1004/1 cancels it
+            activeTask = { id: m.id, value: 4, sock }
+          }
+        } else if (m.type === 1004 && m.command === 1) {
+          sock.write(encode(1004, 1, m.id, { ErrorCode: 0 }))
+          if (activeTask) {
+            activeTask.sock.write(
+              encode(1003, 1, activeTask.id, {
+                Value: activeTask.value,
+                Status: 0,
+                ErrorCode: 0x2302,
+              }),
+            )
+            activeTask = null
+          }
+        } else if (m.type === 2 && m.command === 22) {
+          sock.write(encode(2, 22, m.id, { ErrorCode: 0, ErrorMessage: 'stopped' }))
+        }
+      }
+    })
+  })
+  mock.listen(0, '127.0.0.1')
+  await once(mock, 'listening')
+  t.after(() => mock.close())
+
+  const client = createNavClient({ host: '127.0.0.1', port: mock.address().port })
+  t.after(() => client.close())
+
+  const pose = await client.queryPose()
+  assert.equal(pose.x, 1.25)
+  assert.equal(pose.loc, 0)
+
+  assert.equal((await client.setNavigationMode()).ok, true)
+
+  const p1 = await client.issuePoint({ x: 1, y: 0 }, 1)
+  assert.equal(p1.ok, true)
+  assert.equal(p1.errorCode, 0x2300)
+
+  const p2 = await client.issuePoint({ x: 2, y: 0 }, 2)
+  assert.equal(p2.ok, true)
+  assert.equal(p2.value, 2)
+
+  const p3 = await client.issuePoint({ x: 3, y: 0 }, 3)
+  assert.equal(p3.ok, false)
+  assert.equal(p3.errorCode, 0xa34b)
+  assert.match(p3.errorName, /obstacle/i)
+
+  const p4Promise = client.issuePoint({ x: 4, y: 0 }, 4)
+  await new Promise((r) => setTimeout(r, 25))
+  const cancel = await client.cancelTask()
+  assert.equal(cancel.ok, true)
+  const p4 = await p4Promise
+  assert.equal(p4.cancelled, true)
+  assert.equal(p4.errorCode, 0x2302)
+
+  assert.equal((await client.softStop()).ok, true)
+  assert.ok(seen.some((s) => s.type === 1101 && s.command === 5 && s.items.Mode === 1))
+  assert.ok(seen.some((s) => s.type === 2 && s.command === 22 && s.items.MotionParam === 2))
+})
+
+test('simplifyPath and validateRoute enforce bounds, names, point counts and auto yaw', () => {
+  const dense = [
+    [0, 0],
+    [0.5, 0.02],
+    [1.0, 0.01],
+    [2.0, 0],
+    [2.02, 1.0],
+    [2.0, 2.0],
+  ]
+  const pts = simplifyPath(dense, { toleranceM: 0.15, minStepM: 0.5 })
+  assert.equal(pts.length, 3)
+  assert.equal(pts[0].x, 0)
+  assert.equal(pts[1].x, 2)
+  assert.equal(pts[2].y, 2)
+  assert.equal(pts[2].kind, POINT_KIND.TASK)
+
+  assert.throws(() => validateRoute({ name: '../bad', map: 'm', points: [{ x: 0, y: 0 }] }))
+  assert.throws(() => validateRoute({ name: 'Empty', map: 'm', points: [] }))
+  assert.throws(() => validateRoute({ name: 'Far', map: 'm', points: [{ x: 9999, y: 0 }] }))
+  const clean = validateRoute({
+    name: 'Substation Loop 1',
+    map: 'site-l1',
+    points: [
+      { x: 0, y: 0 },
+      { x: 0, y: 2, kind: POINT_KIND.TASK, dwellSec: 3 },
+    ],
+  })
+  assert.equal(clean.id, 'substation-loop-1')
+  assert.ok(Math.abs(clean.points[0].yaw - Math.PI / 2) < 0.001)
+  assert.equal(clean.points[1].dwellSec, 3)
+})
+
+test('route runner blocks unsafe maps, lost localization, conflicts, and recovers interrupted runs safely', async (t) => {
+  // 1. Unreliable map (tracking jump > 5m) must be hard-blocked
+  const badEnv = makeMapEnv(t, { name: 'substation-l1-20261217-123425', jump: true })
+  const badConfig = join(badEnv.root, 'cfg')
+  const badRunner = createRouteRunner({
+    configDir: badConfig,
+    dirs: badEnv.dirs,
+    nav: practiceNavClient({ speedMps: 10, tickMs: 20 }),
+    field: { state: () => ({ phase: 'idle', version: '1' }) },
+    pollMs: 50,
+  })
+  const savedBad = badRunner.saveRoute({
+    name: 'Jump Test',
+    map: badEnv.name,
+    points: [{ x: 1, y: 0 }],
+  })
+  await assert.rejects(badRunner.startRoute(savedBad.id, { confirmed: false }), /Confirm/)
+  await assert.rejects(badRunner.startRoute(savedBad.id, { confirmed: true }), /Tracking jump/)
+
+  // 2. Good map + lost localization block + wrong map block + mapping conflict block
+  const goodEnv = makeMapEnv(t)
+  const cfg = join(goodEnv.root, 'cfg')
+  let phase = 'building'
+  const lostRunner = createRouteRunner({
+    configDir: cfg,
+    dirs: goodEnv.dirs,
+    nav: practiceNavClient({ speedMps: 10, tickMs: 20, locLost: true }),
+    field: { state: () => ({ phase, version: '1' }) },
+    pollMs: 50,
+  })
+  const route = lostRunner.saveRoute({
+    name: 'Patrol A',
+    map: goodEnv.name,
+    points: [
+      { x: 1, y: 0, kind: POINT_KIND.TRANSITION },
+      { x: 1, y: 1, kind: POINT_KIND.TASK, dwellSec: 1 },
+      { x: 0, y: 1, kind: POINT_KIND.TASK },
+    ],
+  })
+  const wrongMapRoute = lostRunner.saveRoute({
+    name: 'Other Floor',
+    map: 'other-floor-map',
+    points: [{ x: 1, y: 0 }],
+  })
+  await assert.rejects(lostRunner.startRoute(route.id, { confirmed: true }), /Finish mapping/)
+  phase = 'idle'
+  await assert.rejects(lostRunner.startRoute(wrongMapRoute.id, { confirmed: true }), /belongs to/)
+  await assert.rejects(lostRunner.startRoute(route.id, { confirmed: true }), /localization is lost/)
+
+  // 3. Autonomous execution completes all points + blocks Load map while active
+  const nav = practiceNavClient({ speedMps: 12, tickMs: 15 })
+  const runner = createRouteRunner({
+    configDir: cfg,
+    dirs: goodEnv.dirs,
+    nav,
+    field: { state: () => ({ phase: 'idle', version: '1' }) },
+    pollMs: 40,
+  })
+  const sources = await runner.importSources(goodEnv.name)
+  assert.ok(sources.length >= 1)
+
+  const api = library({
+    field: { state: () => ({ phase: 'idle', version: '1' }) },
+    dirs: goodEnv.dirs,
+    routes: runner,
+    command: async () => {},
+    recording: { status: async () => ({ cameras: [] }) },
+  })
+
+  const started = await runner.startRoute(route.id, { confirmed: true })
+  assert.equal(started.active, true)
+  // Cannot edit/delete active route or load a map while routing
+  assert.throws(() => runner.deleteRoute(route.id), /Stop the active route/)
+  await assert.rejects(
+    api.mutate(
+      { op: 'apply', id: 'maps/' + goodEnv.name, key: 'k', version: '1', confirmed: true },
+      () => true,
+    ),
+    /Stop the active route/i,
+  )
+
+  await runner.settled()
+  const final = runner.statusSnapshot()
+  assert.equal(final.active, false)
+  assert.equal(final.run.status, 'completed')
+  assert.equal(final.run.total, 3)
+
+  // 4. Obstacle error stops remaining waypoints cleanly
+  const failNav = practiceNavClient({ speedMps: 5, tickMs: 15, failAtValue: 2, failCode: 0xa34b })
+  const failRunner = createRouteRunner({
+    configDir: cfg,
+    dirs: goodEnv.dirs,
+    nav: failNav,
+    field: { state: () => ({ phase: 'idle', version: '1' }) },
+    pollMs: 40,
+  })
+  await failRunner.startRoute(route.id, { confirmed: true })
+  await failRunner.settled()
+  assert.equal(failRunner.statusSnapshot().run.status, 'failed')
+  assert.match(failRunner.statusSnapshot().run.lastError, /obstacle/i)
+
+  // 5. Boot recovery: simulated crash mid-run becomes 'interrupted' and never auto-resumes
+  writeFileSync(
+    join(cfg, 'route-run.json'),
+    JSON.stringify({
+      runId: 'old',
+      routeId: route.id,
+      routeName: route.name,
+      map: goodEnv.name,
+      status: 'running',
+      currentIndex: 1,
+      total: 3,
+    }),
+  )
+  const rebooted = createRouteRunner({
+    configDir: cfg,
+    dirs: goodEnv.dirs,
+    nav,
+    field: { state: () => ({ phase: 'idle', version: '1' }) },
+  })
+  assert.equal(rebooted.active(), false)
+  assert.equal(rebooted.statusSnapshot().run.status, 'interrupted')
+  assert.match(rebooted.statusSnapshot().run.lastError, /restarted/)
+})
+
+test('HTTPS /routes API enforces pairing, origin, body limit and autonomous run control', async (t) => {
+  const dir = scratch(t)
+  const openssl =
+    process.platform === 'win32' && existsSync('C:/Program Files/Git/usr/bin/openssl.exe')
+      ? 'C:/Program Files/Git/usr/bin/openssl.exe'
+      : 'openssl'
+  execFileSync(
+    openssl,
+    [
+      'req',
+      '-new',
+      '-x509',
+      '-newkey',
+      'ec',
+      '-pkeyopt',
+      'ec_paramgen_curve:prime256v1',
+      '-nodes',
+      '-days',
+      '1',
+      '-keyout',
+      'key.pem',
+      '-out',
+      'cert.pem',
+      '-subj',
+      '/CN=localhost',
+      '-addext',
+      'subjectAltName=IP:127.0.0.1',
+    ],
+    { cwd: dir, windowsHide: true, stdio: 'pipe' },
+  )
+  const tls = { key: readFileSync(join(dir, 'key.pem')), cert: readFileSync(join(dir, 'cert.pem')) }
+  const host = '127.0.0.1'
+  const field = createField({
+    store: journal(join(dir, 'walk.json')),
+    connect: practiceDriver,
+    practice: false,
+  })
+  const env = makeMapEnv(t)
+  const nav = practiceNavClient({ speedMps: 4, tickMs: 25 })
+  const routes = createRouteRunner({
+    configDir: join(dir, 'cfg'),
+    dirs: env.dirs,
+    nav,
+    field,
+    pollMs: 40,
+  })
+  const code = 'pair-code'
+  const server = serveField({ host, port: 0, field, routes, tls, code, mapRoot: env.dirs.maps })
+  t.after(() => {
+    nav.close()
+    server.close()
+  })
+  await once(server, 'listening')
+  const port = server.address().port
+  const origin = 'https://' + host + ':' + port
+
+  function send(path, body = null, cookie = '', from = origin) {
+    return new Promise((resolve, reject) => {
+      const payload =
+        body === null ? undefined : typeof body === 'string' ? body : JSON.stringify(body)
+      const r = request(
+        {
+          host,
+          port,
+          path,
+          ca: tls.cert,
+          method: body !== null ? 'POST' : 'GET',
+          headers: {
+            origin: from,
+            cookie,
+            'content-type': 'application/json',
+            'x-field': 'mapping',
+          },
+        },
+        (res) => {
+          const chunks = []
+          res.on('data', (c) => chunks.push(c))
+          res.on('end', () => {
+            const raw = Buffer.concat(chunks)
+            let json = null
+            try {
+              json = JSON.parse(raw.toString('utf8'))
+            } catch {
+              /* binary */
+            }
+            resolve({
+              status: res.statusCode,
+              raw,
+              json,
+              headers: res.headers,
+              cookie: res.headers['set-cookie']?.[0].split(';')[0],
+            })
+          })
+        },
+      )
+      r.on('error', reject)
+      r.end(payload)
+    })
+  }
+
+  assert.equal((await send('/routes')).status, 401)
+  const paired = await send('/pair', { code })
+  assert.equal(paired.status, 200)
+  const cookie = paired.cookie
+
+  assert.equal((await send('/routes', { op: 'save' }, cookie, 'https://evil.invalid')).status, 403)
+  assert.equal((await send('/routes', 'x'.repeat(40000), cookie)).status, 413)
+
+  const grid = await send('/routes?op=grid&map=' + encodeURIComponent(env.name), null, cookie)
+  assert.equal(grid.status, 200)
+  assert.equal(grid.headers['x-grid-resolution'], '0.05')
+
+  const saved = await send(
+    '/routes',
+    {
+      op: 'save',
+      route: {
+        name: 'API Patrol',
+        map: env.name,
+        points: [
+          { x: 1, y: 0 },
+          { x: 2, y: 0 },
+        ],
+      },
+    },
+    cookie,
+  )
+  assert.equal(saved.status, 200)
+  const routeId = saved.json.route.id
+
+  const started = await send('/routes', { op: 'start', id: routeId, confirmed: true }, cookie)
+  assert.equal(started.status, 200)
+  assert.equal(started.json.active, true)
+
+  const st = await send('/status', null, cookie)
+  assert.equal(st.json.hasRoutes, true)
+  assert.equal(st.json.routing, true)
+
+  const stopped = await send('/routes', { op: 'stop' }, cookie)
+  assert.equal(stopped.status, 200)
+  assert.equal(stopped.json.active, false)
+
+  const del = await send('/routes', { op: 'delete', id: routeId }, cookie)
+  assert.equal(del.status, 200)
+})

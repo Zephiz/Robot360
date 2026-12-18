@@ -2,6 +2,7 @@
 
 ## 18 Dec 2026
 
+- **Field → Routes (autonomous onboard routing):** Create routes by tapping waypoints on the floor plan or importing a recorded walk, then press **Start route** to run waypoint-by-waypoint directly on the robot host (`10.21.31.103:30001`). Once started, the robot keeps moving through all waypoints even if your phone or browser disconnects, with one-tap **Stop route**, **Soft E-stop**, tracking-jump/localization safety checks, and practice simulation in **Field preview.cmd**. Live robot testing is pending.
 - **Field → Set up a walk** now lets you name a map section with or without a floor. Leave Section blank to keep the usual map name.
 
 ## 17 Dec 2026

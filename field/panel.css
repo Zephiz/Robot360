@@ -222,6 +222,117 @@ main:has(#tools:not([hidden])) {
   object-fit: contain;
   image-rendering: auto;
 }
+#panel canvas.pickable {
+  cursor: crosshair;
+  touch-action: manipulation;
+}
+#panel .route-card {
+  background: white;
+  border: 1px solid #c9d9e6;
+  border-radius: 14px;
+  padding: 14px;
+  margin-bottom: 12px;
+}
+#panel .route-card.running {
+  border-color: #1380bb;
+  background: #eff7fd;
+}
+#panel .route-card.failed,
+#panel .route-card.interrupted {
+  border-color: #d97a66;
+  background: #fdf3f1;
+}
+#panel .route-pill {
+  display: inline-block;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #dcebf7;
+  color: #0f4c7a;
+  margin-bottom: 6px;
+}
+#panel .route-card.running .route-pill {
+  background: #0d72b8;
+  color: white;
+}
+#panel .route-card.failed .route-pill,
+#panel .route-card.interrupted .route-pill {
+  background: #b5382a;
+  color: white;
+}
+#panel .route-card.completed .route-pill {
+  background: #147a61;
+  color: white;
+}
+#panel .wp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+#panel .wp-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: white;
+  border: 1px solid #dbe4ec;
+  border-radius: 10px;
+  padding: 6px 10px;
+}
+#panel .wp-row strong {
+  min-width: 28px;
+  color: #0e4f82;
+}
+#panel .wp-row span {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  color: #31485e;
+  overflow-wrap: anywhere;
+}
+#panel .wp-row button {
+  margin: 0;
+  min-height: 36px;
+  width: auto;
+  flex: 0 0 auto;
+  padding: 4px 10px;
+  font-size: 13px;
+}
+#panel .route-log {
+  font-size: 13px;
+  color: #3d5266;
+  background: #f2f6f9;
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-top: 10px;
+  max-height: 150px;
+  overflow: auto;
+}
+#panel .route-log div + div {
+  margin-top: 4px;
+}
+#panel .form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 8px;
+}
+#panel .form-grid label {
+  display: block;
+  font-size: 13px;
+  color: #465d73;
+  margin-bottom: 2px;
+}
+#panel .form-grid select {
+  margin-top: 4px;
+}
+#tools button.active-route {
+  background: #0d72b8;
+  color: #ffffff;
+}
 @media (max-width: 680px), (max-height: 560px) {
   #panel {
     width: 100%;

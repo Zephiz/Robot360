@@ -6,10 +6,14 @@ import { tmpdir } from 'node:os'
 import { serveField } from '../field/server.mjs'
 import { createField } from '../field/session.mjs'
 import { practiceDriver } from '../field/driver.mjs'
+import { createRouteRunner } from '../field/routes.mjs'
+import { practiceNavClient } from '../field/nav.mjs'
 
 const store = { read: () => null, write: () => {} }
 const field = createField({ connect: practiceDriver, practice: true, store })
-const server = serveField({ host: '127.0.0.1', port: 0, field })
+const nav = practiceNavClient({ speedMps: 2.4, tickMs: 60 })
+const routes = createRouteRunner({ practice: true, nav, field, pollMs: 120 })
+const server = serveField({ host: '127.0.0.1', port: 0, field, routes })
 await once(server, 'listening')
 const url = 'http://127.0.0.1:' + server.address().port
 const browser = await chromium.launch({
@@ -109,8 +113,85 @@ try {
       'practice start, cancel, reload, stop, verified, map, zoom and reset passed',
     )
   }
+
+  // Autonomous onboard Routes browser test (mobile 390x844 + desktop 960x600)
+  for (const [width, height] of [
+    [390, 844],
+    [960, 600],
+  ]) {
+    const page = await browser.newPage({
+      isMobile: width < 500,
+      hasTouch: width < 500,
+      viewport: { width, height },
+    })
+    page.setDefaultTimeout(10000)
+    page.on('pageerror', (e) => errors.push(e.message))
+    const snap = async (step) => {
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+      if (process.env.R360_SHOTS)
+        await page.screenshot({
+          path: join(tmpdir(), 'field-routes-' + width + '-' + step + '.png'),
+          fullPage: true,
+        })
+    }
+    const click = (name) => page.getByRole('button', { name, exact: true }).click()
+    await page.goto(url)
+    await page.locator('#routesButton').waitFor({ state: 'visible' })
+    await page.click('#routesButton')
+    await page.getByText('Example Patrol Loop').waitFor()
+    await snap('home')
+
+    // Create route by importing recorded walk + tapping floor plan + saving
+    if (width === 390) {
+      await click('+ New route')
+      await page.locator('#routeName').fill('Hallway Quick')
+      await page.getByRole('button', { name: 'Import path', exact: true }).waitFor()
+      await click('Import path')
+      const beforePts = await page.locator('.wp-row').count()
+      assert.ok(beforePts >= 2)
+      const canvas = page.locator('#body canvas.pickable')
+      await canvas.waitFor()
+      const box = await canvas.boundingBox()
+      await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.5)
+      assert.equal(await page.locator('.wp-row').count(), beforePts + 1)
+      await snap('editor')
+      await click('Save route')
+      await page.getByText('Start route', { exact: true }).waitFor()
+      await snap('detail')
+
+      // Start route, then go completely offline while onboard runner completes autonomously
+      await click('Start route')
+      await click('Start route now')
+      await page.getByText('Running onboard', { exact: true }).waitFor()
+      await snap('running')
+      await page.context().setOffline(true)
+      // Wait for onboard runner to keep advancing & finish while browser has zero connectivity
+      await routes.settled()
+      assert.equal(routes.statusSnapshot().run.status, 'completed')
+      await page.context().setOffline(false)
+      await page.reload()
+      await page.locator('#routesButton').waitFor({ state: 'visible' })
+      await page.click('#routesButton')
+      await page.getByText('Completed', { exact: true }).waitFor()
+      await snap('completed')
+      await click('Clear')
+    } else {
+      // Desktop: open sample route, start it, verify live progress and one-tap Stop route
+      await page.getByText('Example Patrol Loop').click()
+      await click('Start route')
+      await click('Start route now')
+      await page.getByText('Running onboard', { exact: true }).waitFor()
+      await click('Stop route')
+      await page.getByText('Stopped', { exact: true }).waitFor()
+      await snap('stopped')
+    }
+    await page.close()
+    console.log(width, height, 'autonomous routes create, start, offline-continue and stop passed')
+  }
+
   assert.deepEqual(errors, [])
 } finally {
+  nav.close()
   await browser.close()
   server.close()
 }

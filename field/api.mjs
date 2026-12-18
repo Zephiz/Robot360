@@ -30,7 +30,7 @@ export function gridReply(grid, res, send) {
   return send(200, grid.pixels, 'application/octet-stream')
 }
 
-export function library({ field, recording, dirs = roots, command = hostAction }) {
+export function library({ field, recording, routes, dirs = roots, command = hostAction }) {
   let busy = false,
     previewing = false,
     stream = null
@@ -198,6 +198,8 @@ export function library({ field, recording, dirs = roots, command = hostAction }
         }
       }
       if (!['apply', 'trash', 'restore'].includes(op)) throw new FieldError('Unknown action.')
+      if (op === 'apply' && routes?.active?.())
+        throw new FieldError('Stop the active route before loading another map.')
       const rec = await recording.status()
       if (rec.tracking || rec.cameras.length) throw new FieldError('Stop recording first.')
       const { group, parts, trash } = await location(id, dirs)

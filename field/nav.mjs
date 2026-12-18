@@ -1,0 +1,530 @@
+// Lynx M20 Pro inspection & navigation protocol client (Development Guide V1.3.1, §1.2 & §1.4).
+// Used exclusively by the onboard Field service (10.21.31.106 -> 10.21.31.103:30001 TCP).
+// Keeps workshop/lib/robotproto.mjs strictly read-only.
+import net from 'node:net'
+import { NAV_STATUS, NAV_ERROR } from '../workshop/lib/navlog.mjs'
+import {
+  Deframer,
+  encode,
+  isCallStatus,
+  poseRecord,
+  isPoseItems,
+} from '../workshop/lib/robotproto.mjs'
+
+export const DEFAULT_ROBOT_HOST = '10.21.31.103'
+export const DEFAULT_TCP_PORT = 30001
+
+export const GAIT = {
+  FLAT: 0x3002,
+  STAIR: 0x3003,
+}
+
+export const POINT_KIND = {
+  TRANSITION: 0,
+  TASK: 1,
+  CHARGE: 3,
+}
+
+export const NAV_MODE = {
+  STRAIGHT: 0,
+  AUTO: 1,
+}
+
+export const SPEED = {
+  NORMAL: 0,
+  LOW: 1,
+  HIGH: 2,
+}
+
+export const MOTION_PARAM = {
+  IDLE: 0,
+  STAND: 1,
+  SOFT_ESTOP: 2,
+  DAMPING: 3,
+  SIT: 4,
+}
+
+const num = (v) => {
+  if (v === undefined || v === null || v === '') return null
+  const n = typeof v === 'string' && /^0x/i.test(v) ? parseInt(v, 16) : Number(v)
+  return Number.isFinite(n) ? n : null
+}
+
+const hex = (n) => (n === null ? null : '0x' + n.toString(16).toUpperCase().padStart(4, '0'))
+
+export function describeNavError(code) {
+  const n = num(code)
+  if (n === null || n === 0) return { code: 0, hex: null, name: 'none' }
+  return { code: n, hex: hex(n), name: NAV_ERROR[n] || 'error ' + hex(n) }
+}
+
+export function buildNavTaskItems(point, value) {
+  const navMode = point.navMode === NAV_MODE.AUTO ? NAV_MODE.AUTO : NAV_MODE.STRAIGHT
+  // Development Guide V1.3.1 §1.4.4: Auto navigation supports only Flat gait and Low speed.
+  const gait =
+    navMode === NAV_MODE.AUTO ? GAIT.FLAT : point.gait === GAIT.STAIR ? GAIT.STAIR : GAIT.FLAT
+  const speed =
+    navMode === NAV_MODE.AUTO
+      ? SPEED.LOW
+      : [SPEED.NORMAL, SPEED.LOW, SPEED.HIGH].includes(point.speed)
+        ? point.speed
+        : SPEED.NORMAL
+  const kind = [POINT_KIND.TRANSITION, POINT_KIND.TASK, POINT_KIND.CHARGE].includes(point.kind)
+    ? point.kind
+    : POINT_KIND.TRANSITION
+  return {
+    Value: value,
+    MapID: 0,
+    PosX: +Number(point.x).toFixed(4),
+    PosY: +Number(point.y).toFixed(4),
+    PosZ: +Number(point.z || 0).toFixed(4),
+    AngleYaw: +Number(point.yaw || 0).toFixed(5),
+    PointInfo: kind,
+    Gait: gait,
+    Speed: speed,
+    Manner: 0,
+    ObsMode: point.obsMode === 1 ? 1 : 0,
+    NavMode: navMode,
+  }
+}
+
+export function createNavClient({ host = DEFAULT_ROBOT_HOST, port = DEFAULT_TCP_PORT } = {}) {
+  if (!net.isIPv4(host)) throw new Error('Robot navigation host must be an IPv4 address.')
+  let sock = null
+  let connecting = null
+  let nextId = Math.floor(Math.random() * 1000)
+  const pending = new Map()
+
+  function failAll(err) {
+    for (const p of pending.values()) {
+      clearTimeout(p.to)
+      p.reject(err)
+    }
+    pending.clear()
+  }
+
+  function handleFrame(m) {
+    if (!m.ok) return
+    let key = m.id
+    let p = pending.get(key)
+    if (!p || p.type !== m.type || p.command !== m.command) {
+      // Some M20 firmware builds send the final 1003/1 arrival reply asynchronously with a new header ID.
+      if (m.type === 1003 && m.command === 1 && !isCallStatus(m)) {
+        const val = num(m.items?.Value)
+        for (const [k, cand] of pending.entries()) {
+          if (cand.type === 1003 && cand.command === 1 && (val === null || cand.value === val)) {
+            key = k
+            p = cand
+            break
+          }
+        }
+      }
+      if (!p || p.type !== m.type || p.command !== m.command) return
+    }
+    if (isCallStatus(m)) {
+      const code = num(m.items.ErrorCode)
+      if (code !== null && code !== 0) {
+        clearTimeout(p.to)
+        pending.delete(key)
+        p.resolve({ statusError: m.items, code })
+        return
+      }
+      if (p.acceptCallStatus) {
+        clearTimeout(p.to)
+        pending.delete(key)
+        p.resolve({ callStatus: m.items, code: 0 })
+      }
+      return
+    }
+    if (p.want && !p.want(m.items)) return
+    clearTimeout(p.to)
+    pending.delete(key)
+    p.resolve({ msg: m })
+  }
+
+  async function ensureOpen(timeoutMs = 3000) {
+    if (sock && !sock.destroyed) return sock
+    if (connecting) return connecting
+    connecting = new Promise((resolve, reject) => {
+      const df = new Deframer()
+      const s = net.createConnection({ host, port })
+      s.setNoDelay(true)
+      const to = setTimeout(() => {
+        s.destroy()
+        reject(new Error(`Could not connect to robot protocol ${host}:${port}.`))
+      }, timeoutMs)
+      s.once('connect', () => {
+        clearTimeout(to)
+        sock = s
+        connecting = null
+        resolve(s)
+      })
+      s.on('data', (chunk) => {
+        for (const frame of df.push(chunk)) handleFrame(frame)
+      })
+      s.on('error', (err) => {
+        clearTimeout(to)
+        if (sock === s) sock = null
+        connecting = null
+        failAll(err)
+        reject(err)
+      })
+      s.on('close', () => {
+        if (sock === s) sock = null
+        connecting = null
+        failAll(new Error('Robot protocol connection closed.'))
+      })
+    })
+    return connecting
+  }
+
+  async function sendRequest(
+    type,
+    command,
+    items = {},
+    {
+      timeoutMs = 2500,
+      want = null,
+      acceptCallStatus = false,
+      allowTimeout = false,
+      signal = null,
+    } = {},
+  ) {
+    const s = await ensureOpen(Math.min(3000, timeoutMs))
+    const id = (nextId = (nextId + 1) & 0xffff)
+    const frame = encode(type, command, id, items)
+    return new Promise((resolve, reject) => {
+      const done = (fn, val) => {
+        clearTimeout(to)
+        signal?.removeEventListener('abort', onAbort)
+        pending.delete(id)
+        fn(val)
+      }
+      const onAbort = () => done(reject, Object.assign(new Error('Cancelled'), { aborted: true }))
+      const to = setTimeout(() => {
+        if (allowTimeout) done(resolve, { timedOut: true })
+        else done(reject, new Error(`No response from robot for command ${type}/${command}.`))
+      }, timeoutMs)
+      if (signal) {
+        if (signal.aborted) return onAbort()
+        signal.addEventListener('abort', onAbort, { once: true })
+      }
+      pending.set(id, {
+        type,
+        command,
+        value: num(items?.Value),
+        want,
+        acceptCallStatus,
+        to,
+        resolve: (v) => done(resolve, v),
+        reject: (e) => done(reject, e),
+      })
+      s.write(frame)
+    })
+  }
+
+  async function queryPose(timeoutMs = 1500) {
+    const r = await sendRequest(1007, 2, {}, { timeoutMs, want: isPoseItems })
+    if (r.statusError) throw new Error('Robot refused pose query.')
+    const now = Date.now() / 1000
+    return poseRecord({ msg: r.msg, tSend: now, tRecv: now })
+  }
+
+  async function queryNavState(timeoutMs = 1500) {
+    const r = await sendRequest(
+      1007,
+      1,
+      {},
+      { timeoutMs, want: (it) => it && 'Status' in it && !('ErrorMessage' in it) },
+    )
+    if (r.statusError) throw new Error('Robot refused navigation state query.')
+    const it = r.msg.items
+    const point = num(it.Value)
+    const status = num(it.Status)
+    const err = describeNavError(it.ErrorCode)
+    return {
+      point,
+      status,
+      statusName: NAV_STATUS[status] ?? `status ${status}`,
+      errorCode: err.code,
+      error: err.hex,
+      errorName: err.name,
+    }
+  }
+
+  async function setNavigationMode(timeoutMs = 1500) {
+    const r = await sendRequest(
+      1101,
+      5,
+      { Mode: 1 },
+      { timeoutMs, acceptCallStatus: true, allowTimeout: true },
+    )
+    if (r.statusError) {
+      throw new Error(
+        `Could not switch robot to Navigation Mode (${r.statusError.ErrorMessage || r.code}).`,
+      )
+    }
+    return { ok: true }
+  }
+
+  async function issuePoint(point, value, { timeoutMs = 180000, signal = null } = {}) {
+    const items = buildNavTaskItems(point, value)
+    const r = await sendRequest(1003, 1, items, {
+      timeoutMs,
+      signal,
+      want: (it) => it && ('Status' in it || 'ErrorCode' in it) && !('ErrorMessage' in it),
+    })
+    if (r.statusError) {
+      const err = describeNavError(r.code)
+      return {
+        ok: false,
+        cancelled: err.code === 0x2302,
+        value,
+        status: null,
+        errorCode: err.code,
+        error: err.hex,
+        errorName: r.statusError.ErrorMessage || err.name,
+      }
+    }
+    const it = r.msg.items
+    const err = describeNavError(it.ErrorCode)
+    const status = num(it.Status)
+    return {
+      ok: err.code === 0x2300,
+      cancelled: err.code === 0x2302,
+      value: num(it.Value) ?? value,
+      status,
+      statusName: NAV_STATUS[status] ?? `status ${status}`,
+      errorCode: err.code,
+      error: err.hex,
+      errorName: err.name,
+    }
+  }
+
+  async function cancelTask(timeoutMs = 2500) {
+    const r = await sendRequest(
+      1004,
+      1,
+      {},
+      {
+        timeoutMs,
+        acceptCallStatus: true,
+        allowTimeout: true,
+        want: (it) => it && 'ErrorCode' in it,
+      },
+    )
+    if (r.statusError) return { ok: false, errorCode: r.code }
+    const code = num(r.msg?.items?.ErrorCode ?? r.callStatus?.ErrorCode ?? 0)
+    return { ok: code === 0, errorCode: code }
+  }
+
+  async function softStop(timeoutMs = 2000) {
+    await cancelTask(1000).catch(() => {})
+    const r = await sendRequest(
+      2,
+      22,
+      { MotionParam: MOTION_PARAM.SOFT_ESTOP },
+      { timeoutMs, acceptCallStatus: true, allowTimeout: true },
+    )
+    return { ok: !r.statusError }
+  }
+
+  function close() {
+    if (sock && !sock.destroyed) sock.destroy()
+    sock = null
+    connecting = null
+    failAll(new Error('Navigation client closed.'))
+  }
+
+  return {
+    queryPose,
+    queryNavState,
+    setNavigationMode,
+    issuePoint,
+    cancelTask,
+    softStop,
+    close,
+  }
+}
+
+// Local kinematics simulator for --practice mode and automated unit/browser tests.
+// Continues stepping server-side even if the browser closes or loses network access.
+export function practiceNavClient({
+  speedMps = 0.85,
+  tickMs = 100,
+  startPose = { x: 0, y: 0, z: 0, yaw: 0 },
+  failAtValue = null,
+  failCode = 0xa34b,
+  locLost = false,
+} = {}) {
+  const pose = { x: startPose.x, y: startPose.y, z: startPose.z || 0, yaw: startPose.yaw || 0 }
+  let navState = {
+    point: 0,
+    status: 0,
+    statusName: 'idle',
+    errorCode: 0,
+    error: null,
+    errorName: 'none',
+  }
+  let active = null
+
+  function cancelActive() {
+    if (!active) return
+    clearInterval(active.timer)
+    const finish = active.finish
+    const value = active.value
+    active = null
+    navState = {
+      point: value,
+      status: 0,
+      statusName: 'idle',
+      errorCode: 0x2302,
+      error: '0x2302',
+      errorName: NAV_ERROR[0x2302],
+    }
+    finish({
+      ok: false,
+      cancelled: true,
+      value,
+      status: 0,
+      statusName: 'idle',
+      errorCode: 0x2302,
+      error: '0x2302',
+      errorName: NAV_ERROR[0x2302],
+    })
+  }
+
+  return {
+    async queryPose() {
+      return {
+        t: +(Date.now() / 1000).toFixed(4),
+        rtt: 1.0,
+        x: +pose.x.toFixed(4),
+        y: +pose.y.toFixed(4),
+        z: +pose.z.toFixed(4),
+        roll: 0,
+        pitch: 0,
+        yaw: +pose.yaw.toFixed(5),
+        loc: locLost ? 1 : 0,
+        conf: locLost ? 0.1 : 0.98,
+        reloc: 1,
+        rtime: new Date().toISOString().slice(0, 19).replace('T', ' '),
+      }
+    },
+    async queryNavState() {
+      return { ...navState }
+    },
+    async setNavigationMode() {
+      return { ok: true }
+    },
+    issuePoint(point, value, { signal = null } = {}) {
+      if (active) {
+        return Promise.resolve({
+          ok: false,
+          cancelled: false,
+          value,
+          status: 3,
+          statusName: 'navigating',
+          errorCode: 0xa341,
+          error: '0xA341',
+          errorName: NAV_ERROR[0xa341],
+        })
+      }
+      navState = {
+        point: value,
+        status: 3,
+        statusName: 'navigating',
+        errorCode: 0,
+        error: null,
+        errorName: 'none',
+      }
+      return new Promise((resolve, reject) => {
+        const onAbort = () => {
+          cancelActive()
+          reject(Object.assign(new Error('Cancelled'), { aborted: true }))
+        }
+        if (signal) {
+          if (signal.aborted) return onAbort()
+          signal.addEventListener('abort', onAbort, { once: true })
+        }
+        const finish = (res) => {
+          signal?.removeEventListener('abort', onAbort)
+          resolve(res)
+        }
+        const speedMult = point.speed === SPEED.LOW ? 0.6 : point.speed === SPEED.HIGH ? 1.35 : 1.0
+        const stepDist = Math.max(0.05, speedMps * speedMult * (tickMs / 1000))
+        let steps = 0
+        const timer = setInterval(() => {
+          steps++
+          const dx = point.x - pose.x
+          const dy = point.y - pose.y
+          const dist = Math.hypot(dx, dy)
+          if (failAtValue === value && steps >= 2) {
+            clearInterval(timer)
+            active = null
+            const err = describeNavError(failCode)
+            navState = {
+              point: value,
+              status: 0,
+              statusName: 'idle',
+              errorCode: err.code,
+              error: err.hex,
+              errorName: err.name,
+            }
+            return finish({
+              ok: false,
+              cancelled: false,
+              value,
+              status: 0,
+              statusName: 'idle',
+              errorCode: err.code,
+              error: err.hex,
+              errorName: err.name,
+            })
+          }
+          if (dist <= stepDist) {
+            pose.x = point.x
+            pose.y = point.y
+            pose.z = point.z || 0
+            pose.yaw = Number.isFinite(point.yaw) ? point.yaw : pose.yaw
+            clearInterval(timer)
+            active = null
+            navState = {
+              point: value,
+              status: 0,
+              statusName: 'idle',
+              errorCode: 0x2300,
+              error: '0x2300',
+              errorName: NAV_ERROR[0x2300],
+            }
+            return finish({
+              ok: true,
+              cancelled: false,
+              value,
+              status: 0,
+              statusName: 'idle',
+              errorCode: 0x2300,
+              error: '0x2300',
+              errorName: NAV_ERROR[0x2300],
+            })
+          }
+          pose.yaw = Math.atan2(dy, dx)
+          pose.x += (dx / dist) * stepDist
+          pose.y += (dy / dist) * stepDist
+        }, tickMs)
+        active = { timer, finish, value }
+      })
+    },
+    async cancelTask() {
+      cancelActive()
+      return { ok: true, errorCode: 0 }
+    },
+    async softStop() {
+      cancelActive()
+      return { ok: true }
+    },
+    close() {
+      cancelActive()
+    },
+  }
+}

@@ -593,6 +593,800 @@
   }
   byId('filesButton').onclick = files
   byId('recordButton').onclick = record
+
+  // ---------------- Autonomous onboard Routes ----------------
+  const routeUrl = (op = 'overview', extra = {}) =>
+    '/routes?' + new URLSearchParams({ op, ...extra })
+  async function getRouteApi(op = 'overview', extra = {}) {
+    const r = await fetch(routeUrl(op, extra), { cache: 'no-store', signal: abort.signal })
+    if (!r.ok) throw Error((await r.json()).error || 'Could not load routes.')
+    return op === 'grid' ? r : r.json()
+  }
+  async function postRouteApi(payload) {
+    const r = await fetch('/routes', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Field': 'mapping' },
+      body: JSON.stringify(payload),
+    })
+    const data = await r.json()
+    if (!r.ok) throw Error(data.error || 'Route action failed.')
+    return data
+  }
+  const fmtElapsed = (sec) => {
+    const s = Math.max(0, Number(sec) || 0)
+    return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0')
+  }
+  const routeLengthM = (pts) => {
+    let d = 0
+    for (let i = 1; i < pts.length; i++)
+      d += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y)
+    return d
+  }
+  const kindLabel = (pt) => {
+    if (pt.kind === 3) return 'Charge'
+    if (pt.kind === 1) return pt.dwellSec ? `Stop ${pt.dwellSec}s` : 'Stop'
+    return 'Pass'
+  }
+  const runStatusLabel = (st) =>
+    ({
+      starting: 'Starting',
+      running: 'Running onboard',
+      stopping: 'Stopping',
+      completed: 'Completed',
+      stopped: 'Stopped',
+      failed: 'Failed',
+      interrupted: 'Interrupted',
+    })[st] || st
+
+  async function loadRouteGrid(mapName, run) {
+    const r = await getRouteApi('grid', { map: mapName })
+    const data = new Uint8Array(await r.arrayBuffer())
+    if (run !== generation) return null
+    const width = +r.headers.get('X-Grid-Width')
+    const height = +r.headers.get('X-Grid-Height')
+    const step = +r.headers.get('X-Grid-Step') || 1
+    const sourceHeight = +r.headers.get('X-Source-Height') || height
+    const resolution = +r.headers.get('X-Grid-Resolution')
+    const origin = (r.headers.get('X-Grid-Origin') || '0,0').split(',').map(Number)
+    const canvas = el('canvas')
+    canvas.width = width
+    canvas.height = height
+    const ctx = canvas.getContext('2d')
+    const img = ctx.createImageData(width, height)
+    for (let i = 0; i < data.length; i++) {
+      const j = i * 4
+      img.data[j] = img.data[j + 1] = img.data[j + 2] = data[i]
+      img.data[j + 3] = 255
+    }
+    const worldToPx = (x, y) => [
+      (x - origin[0]) / resolution / step,
+      (sourceHeight - (y - origin[1]) / resolution) / step,
+    ]
+    const pxToWorld = (px, py) => [
+      origin[0] + px * step * resolution,
+      origin[1] + (sourceHeight - py * step) * resolution,
+    ]
+    return {
+      canvas,
+      ctx,
+      img,
+      width,
+      height,
+      step,
+      sourceHeight,
+      resolution,
+      origin,
+      worldToPx,
+      pxToWorld,
+    }
+  }
+
+  function drawRouteOverlay(g, points, { pose = null, currentIndex = -1, running = false } = {}) {
+    const { ctx, img, width, worldToPx } = g
+    ctx.putImageData(img, 0, 0)
+    const lw = Math.max(2, width / 160)
+    if (points.length > 1) {
+      ctx.lineWidth = lw
+      ctx.strokeStyle = '#0d72b8'
+      ctx.beginPath()
+      points.forEach((pt, i) => {
+        const [x, y] = worldToPx(pt.x, pt.y)
+        if (i === 0) ctx.moveTo(x, y)
+        else ctx.lineTo(x, y)
+      })
+      ctx.stroke()
+    }
+    const rad = Math.max(6, width / 38)
+    points.forEach((pt, i) => {
+      const [x, y] = worldToPx(pt.x, pt.y)
+      const activePt = running && i === currentIndex
+      const donePt = running && i < currentIndex
+      ctx.fillStyle = activePt
+        ? '#f07c19'
+        : donePt
+          ? '#14866d'
+          : pt.kind === 3
+            ? '#c98a00'
+            : pt.kind === 1
+              ? '#7b4cc9'
+              : i === 0
+                ? '#0f8a6c'
+                : '#0d72b8'
+      ctx.beginPath()
+      ctx.arc(x, y, activePt ? rad * 1.25 : rad, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.lineWidth = Math.max(1.5, rad / 4.5)
+      ctx.strokeStyle = '#ffffff'
+      ctx.stroke()
+      ctx.fillStyle = '#ffffff'
+      ctx.font = `700 ${Math.round(rad * 1.15)}px system-ui, sans-serif`
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillText(String(i + 1), x, y + 0.5)
+    })
+    if (pose && Number.isFinite(pose.x) && Number.isFinite(pose.y)) {
+      const [rx, ry] = worldToPx(pose.x, pose.y)
+      const yaw = Number(pose.yaw) || 0
+      const sz = Math.max(8, width / 26)
+      ctx.save()
+      ctx.translate(rx, ry)
+      // Canvas Y increases downward while map Y increases upward
+      ctx.rotate(-yaw)
+      ctx.fillStyle = pose.loc === 0 ? '#00c49a' : '#d93d32'
+      ctx.strokeStyle = '#0a1c2b'
+      ctx.lineWidth = Math.max(1.5, sz / 6)
+      ctx.beginPath()
+      ctx.moveTo(sz, 0)
+      ctx.lineTo(-sz * 0.7, -sz * 0.65)
+      ctx.lineTo(-sz * 0.35, 0)
+      ctx.lineTo(-sz * 0.7, sz * 0.65)
+      ctx.closePath()
+      ctx.fill()
+      ctx.stroke()
+      ctx.restore()
+    }
+  }
+
+  function renderRunBanner(info, { onOpenRoute, onRefresh }) {
+    const { run, pose } = info
+    if (!run || run.status === 'idle') return null
+    const isAct = ['starting', 'running', 'stopping'].includes(run.status)
+    const card = el('div', '', 'route-card ' + (isAct ? 'running' : run.status))
+    card.append(el('span', runStatusLabel(run.status), 'route-pill'))
+    card.append(el('h3', run.routeName || 'Active route'))
+    const progress =
+      run.total > 0
+        ? `Point ${Math.min(run.total, Math.max(1, run.currentIndex + 1))} of ${run.total}` +
+          (run.pointStatus ? ` · ${run.pointStatus}` : '') +
+          ` · ${fmtElapsed(run.elapsedSec)}`
+        : ''
+    if (progress) card.append(el('p', progress))
+    if (pose) {
+      card.append(
+        el(
+          'small',
+          pose.loc === 0
+            ? `Robot localized · x ${pose.x.toFixed(2)} m, y ${pose.y.toFixed(2)} m`
+            : 'Robot localization lost — check controller',
+        ),
+      )
+    }
+    if (run.lastError) card.append(el('p', run.lastError, 'caution'))
+    const actions = line()
+    if (isAct) {
+      const stopBtn = button(
+        'Stop route',
+        async () => {
+          stopBtn.disabled = true
+          stopBtn.textContent = 'Stopping…'
+          try {
+            await postRouteApi({ op: 'stop' })
+          } catch (e) {
+            error(e)
+          }
+          onRefresh()
+        },
+        'danger',
+      )
+      const estopBtn = button(
+        'Soft E-stop',
+        async () => {
+          estopBtn.disabled = true
+          try {
+            await postRouteApi({ op: 'estop' })
+          } catch (e) {
+            error(e)
+          }
+          onRefresh()
+        },
+        'remove',
+      )
+      actions.append(stopBtn, estopBtn)
+      if (onOpenRoute && run.routeId) {
+        actions.append(button('Live map', () => onOpenRoute(run.routeId)))
+      }
+    } else {
+      if (onOpenRoute && run.routeId) {
+        actions.append(button('Open route', () => onOpenRoute(run.routeId)))
+      }
+      actions.append(
+        button('Clear', async () => {
+          try {
+            await postRouteApi({ op: 'clear' })
+          } catch (e) {
+            error(e)
+          }
+          onRefresh()
+        }),
+      )
+    }
+    card.append(actions)
+    if (run.log?.length) {
+      const box = el('div', '', 'route-log')
+      for (const entry of [...run.log].reverse().slice(0, 8)) {
+        box.append(el('div', new Date(entry.t).toLocaleTimeString() + ' · ' + entry.text))
+      }
+      card.append(box)
+    }
+    return card
+  }
+
+  function routesHome() {
+    view('Routes', null, async (runToken) => {
+      const host = el('div')
+      body.append(host)
+      let layoutKey = ''
+      const refresh = async () => {
+        if (runToken !== generation) return
+        try {
+          const info = await getRouteApi('overview')
+          if (runToken !== generation) return
+          const key = JSON.stringify([
+            info.activeMap,
+            info.mapWarning,
+            info.run,
+            info.pose?.loc,
+            info.pose ? [Math.round(info.pose.x * 10), Math.round(info.pose.y * 10)] : null,
+            info.routes.map((r) => [r.id, r.updated, r.points.length]),
+          ])
+          if (key !== layoutKey) {
+            layoutKey = key
+            const frag = document.createDocumentFragment()
+            const banner = renderRunBanner(info, {
+              onOpenRoute: (id) => {
+                const hit = info.routes.find((r) => r.id === id)
+                if (hit) routeDetail(hit, routesHome)
+              },
+              onRefresh: () => {
+                layoutKey = ''
+                refresh()
+              },
+            })
+            if (banner) frag.append(banner)
+            if (info.mapWarning) {
+              frag.append(el('p', 'Active map warning · ' + info.mapWarning, 'caution'))
+            }
+            const metaText = info.activeMap
+              ? `Active map · ${info.activeMap}` +
+                (info.pose ? (info.pose.loc === 0 ? ' · Localized' : ' · Localization lost') : '')
+              : 'No active map on robot. Load a map in Files first.'
+            frag.append(el('div', metaText, 'notice'))
+            frag.append(
+              el(
+                'p',
+                'Routes run directly on the robot. Once started, the robot keeps moving through all waypoints even if this browser disconnects.',
+              ),
+            )
+            const topBar = line(
+              button(
+                '+ New route',
+                () => routeEditor(null, info, routesHome),
+                info.activeMap ? '' : 'secondary',
+              ),
+              button('Refresh', () => {
+                layoutKey = ''
+                refresh()
+              }),
+            )
+            if (!info.activeMap) topBar.firstChild.disabled = true
+            frag.append(topBar)
+
+            const rows = el('div', '', 'rows')
+            const sorted = [...info.routes].sort(
+              (a, b) => Number(b.map === info.activeMap) - Number(a.map === info.activeMap),
+            )
+            for (const r of sorted) {
+              const matching = r.map === info.activeMap
+              const main = button('', () => routeDetail(r, routesHome), 'item')
+              main.append(
+                el('strong', (info.active && info.run.routeId === r.id ? '● ' : '') + r.name),
+                el(
+                  'small',
+                  `${r.points.length} pts · ${Math.round(routeLengthM(r.points))} m · ` +
+                    (matching ? 'Active map' : r.map),
+                ),
+              )
+              rows.append(line(main))
+            }
+            if (!sorted.length) {
+              rows.append(
+                el(
+                  'p',
+                  'No saved routes yet. Tap “+ New route” to tap waypoints on the map or import a recorded walk.',
+                ),
+              )
+            }
+            frag.append(rows)
+            host.replaceChildren(frag)
+            problem.hidden = true
+          }
+        } catch (e) {
+          if (runToken === generation) error(e)
+        }
+        if (runToken === generation) timer = setTimeout(refresh, 1500)
+      }
+      await refresh()
+    })
+  }
+
+  function confirmRouteStart(route, mapName, parent) {
+    view('Start route', parent, () => {
+      const go = button('Start route now', async () => {
+        if (pending) return
+        pending = true
+        go.disabled = byId('dismiss').disabled = byId('up').disabled = true
+        go.textContent = 'Starting on robot…'
+        const runToken = generation
+        try {
+          await postRouteApi({
+            op: 'start',
+            id: route.id,
+            confirmed: true,
+            version: state?.version,
+          })
+          if (runToken !== generation) return
+          notice = `Route "${route.name}" started onboard. The robot will continue even if this device disconnects.`
+        } catch (e) {
+          if (runToken !== generation) return
+          notice = e.message
+        } finally {
+          pending = false
+          byId('dismiss').disabled = byId('up').disabled = false
+          if (runToken === generation) routeDetail(route, routesHome)
+        }
+      })
+      body.append(
+        el(
+          'p',
+          `Start autonomous route “${route.name}” (${route.points.length} waypoints, ${Math.round(routeLengthM(route.points))} m) on active map “${mapName}”?`,
+        ),
+        el(
+          'p',
+          'Confirm the path is clear and localization matches the robot controller. Keep the physical E-stop ready. Once started, the robot keeps executing onboard even if this browser disconnects.',
+          'caution',
+        ),
+        go,
+        button('Cancel', parent),
+      )
+    })
+  }
+
+  function routeDetail(route, parent) {
+    view(route.name, parent, async (runToken) => {
+      const statusHost = el('div')
+      const mapHost = el('div')
+      const controlsHost = el('div')
+      body.append(statusHost, mapHost, controlsHost)
+
+      const info0 = await getRouteApi('overview')
+      if (runToken !== generation) return
+      const fresh = info0.routes.find((r) => r.id === route.id) || route
+      let gridData = null
+      try {
+        gridData = await loadRouteGrid(fresh.map, runToken)
+      } catch {
+        gridData = null
+      }
+      if (runToken !== generation) return
+      if (gridData) {
+        drawRouteOverlay(gridData, fresh.points, {
+          pose: info0.pose,
+          currentIndex: info0.run.currentIndex,
+          running: info0.active && info0.run.routeId === fresh.id,
+        })
+        // Render zoomable frame inside mapHost
+        const frame = el('div', '', 'imagebox')
+        frame.append(gridData.canvas)
+        let scale = 1
+        const change = (n) => {
+          const x = (frame.scrollLeft + frame.clientWidth / 2) / frame.scrollWidth
+          const y = (frame.scrollTop + frame.clientHeight / 2) / frame.scrollHeight
+          scale = Math.max(1, Math.min(8, n))
+          gridData.canvas.style.width = gridData.canvas.style.height = scale * 100 + '%'
+          frame.scrollLeft = x * frame.scrollWidth - frame.clientWidth / 2
+          frame.scrollTop = y * frame.scrollHeight - frame.clientHeight / 2
+        }
+        mapHost.append(
+          frame,
+          line(
+            button('−', () => change(scale / 2)),
+            button('Fit', () => change(1)),
+            button('+', () => change(scale * 2)),
+          ),
+          el('small', 'Green start · Blue pass · Purple stop · Teal arrow = robot'),
+        )
+      } else {
+        mapHost.append(el('p', `Map preview unavailable for ${fresh.map}.`))
+      }
+
+      const wpSection = el('section')
+      wpSection.append(
+        el(
+          'h3',
+          `Waypoints (${fresh.points.length} · ${Math.round(routeLengthM(fresh.points))} m)`,
+        ),
+      )
+      const listEl = el('div', '', 'wp-list')
+      fresh.points.forEach((pt, idx) => {
+        const row = el('div', '', 'wp-row')
+        row.append(
+          el('strong', '#' + (idx + 1)),
+          el(
+            'span',
+            `${kindLabel(pt)} · (${pt.x.toFixed(2)}, ${pt.y.toFixed(2)} m)` +
+              (pt.label ? ' · ' + pt.label : ''),
+          ),
+        )
+        listEl.append(row)
+      })
+      wpSection.append(listEl)
+
+      let lastRender = ''
+      const tick = async () => {
+        if (runToken !== generation) return
+        try {
+          const st = await getRouteApi('status')
+          if (runToken !== generation) return
+          const isThisRunning = st.active && st.run.routeId === fresh.id
+          if (gridData) {
+            drawRouteOverlay(gridData, fresh.points, {
+              pose: st.pose,
+              currentIndex: st.run.currentIndex,
+              running: isThisRunning,
+            })
+          }
+          const sig = JSON.stringify([st.activeMap, st.mapWarning, st.run, st.pose?.loc])
+          if (sig !== lastRender) {
+            lastRender = sig
+            statusHost.replaceChildren()
+            const banner = renderRunBanner(st, {
+              onRefresh: () => {
+                lastRender = ''
+                tick()
+              },
+            })
+            if (banner) statusHost.append(banner)
+
+            controlsHost.replaceChildren()
+            const canStart =
+              !st.active &&
+              st.activeMap === fresh.map &&
+              !st.mapWarning &&
+              ['idle', 'connected', 'finished'].includes(state?.phase || 'idle')
+            if (!isThisRunning) {
+              const startBtn = button(
+                'Start route',
+                () => confirmRouteStart(fresh, st.activeMap, () => routeDetail(fresh, parent)),
+                '',
+              )
+              startBtn.disabled = !canStart
+              controlsHost.append(startBtn)
+              if (!canStart) {
+                const reason = st.active
+                  ? 'Another route is currently running.'
+                  : st.mapWarning
+                    ? 'Blocked: ' + st.mapWarning
+                    : st.activeMap !== fresh.map
+                      ? `Load map “${fresh.map}” in Files first (active: ${st.activeMap || 'none'}).`
+                      : 'Finish mapping first.'
+                controlsHost.append(el('p', reason, 'caution'))
+              }
+              controlsHost.append(
+                line(
+                  button('Edit route', () =>
+                    routeEditor(fresh, { activeMap: fresh.map }, () => routeDetail(fresh, parent)),
+                  ),
+                  button('Reverse', async () => {
+                    const rev = [...fresh.points].reverse().map((p, i, arr) => {
+                      const next = arr[i + 1]
+                      const prev = arr[i - 1]
+                      const yaw = next
+                        ? Math.atan2(next.y - p.y, next.x - p.x)
+                        : prev
+                          ? Math.atan2(p.y - prev.y, p.x - prev.x)
+                          : 0
+                      return { ...p, yaw: +yaw.toFixed(4) }
+                    })
+                    const saved = await postRouteApi({
+                      op: 'save',
+                      route: { ...fresh, points: rev },
+                    })
+                    notice = 'Waypoint order reversed.'
+                    routeDetail(saved.route, parent)
+                  }),
+                  button(
+                    'Delete',
+                    () => {
+                      const prev = () => routeDetail(fresh, parent)
+                      view('Delete route', prev, () => {
+                        body.append(
+                          el('p', `Delete saved route “${fresh.name}”?`),
+                          button(
+                            'Delete route',
+                            async () => {
+                              await postRouteApi({ op: 'delete', id: fresh.id })
+                              notice = `Deleted route “${fresh.name}”.`
+                              routesHome()
+                            },
+                            'danger',
+                          ),
+                          button('Cancel', prev),
+                        )
+                      })
+                    },
+                    'remove',
+                  ),
+                ),
+              )
+            }
+            controlsHost.append(wpSection)
+          }
+        } catch (e) {
+          if (runToken === generation) error(e)
+        }
+        if (runToken === generation) timer = setTimeout(tick, 1200)
+      }
+      await tick()
+    })
+  }
+
+  function routeEditor(existing, info, parent) {
+    const mapName = existing?.map || info.activeMap
+    view(existing ? 'Edit · ' + existing.name : 'New route', parent, async (runToken) => {
+      let points = existing ? existing.points.map((p) => ({ ...p })) : []
+      const defaults = {
+        speed: existing?.defaults?.speed ?? 0,
+        gait: existing?.defaults?.gait ?? 0x3002,
+        navMode: existing?.defaults?.navMode ?? 0,
+        obsMode: existing?.defaults?.obsMode ?? 0,
+        dwellSec: existing?.defaults?.dwellSec ?? 0,
+      }
+
+      const nameInput = el('input')
+      nameInput.id = 'routeName'
+      nameInput.placeholder = 'Route name (e.g. L3 Patrol)'
+      nameInput.maxLength = 48
+      nameInput.value = existing?.name || ''
+      nameInput.setAttribute('aria-label', 'Route name')
+
+      const gridRow = el('div', '', 'form-grid')
+      const mkSel = (labelText, opts, cur, onChange) => {
+        const wrap = el('div')
+        const lbl = el('label', labelText)
+        const s = el('select')
+        for (const [v, t] of opts) {
+          const o = el('option', t)
+          o.value = String(v)
+          s.append(o)
+        }
+        s.value = String(cur)
+        s.onchange = () => onChange(Number(s.value))
+        wrap.append(lbl, s)
+        return wrap
+      }
+      gridRow.append(
+        mkSel(
+          'Speed',
+          [
+            [0, 'Normal'],
+            [1, 'Low'],
+            [2, 'High'],
+          ],
+          defaults.speed,
+          (v) => (defaults.speed = v),
+        ),
+        mkSel(
+          'Navigation',
+          [
+            [0, 'Straight'],
+            [1, 'Auto (slow)'],
+          ],
+          defaults.navMode,
+          (v) => (defaults.navMode = v),
+        ),
+      )
+
+      const importHost = el('div')
+      const mapHost = el('div')
+      const wpHost = el('div', '', 'wp-list')
+      const summaryEl = el('p', '')
+
+      let gridData = null
+      const redraw = () => {
+        if (gridData) drawRouteOverlay(gridData, points, { pose: info.pose })
+        summaryEl.textContent = points.length
+          ? `${points.length} waypoints · ${Math.round(routeLengthM(points))} m · Tap map to add more`
+          : 'Tap the floor plan below to place waypoints in order, or import from a recorded walk.'
+        wpHost.replaceChildren()
+        points.forEach((pt, idx) => {
+          const row = el('div', '', 'wp-row')
+          row.append(
+            el('strong', '#' + (idx + 1)),
+            el('span', `(${pt.x.toFixed(2)}, ${pt.y.toFixed(2)} m)`),
+            button(kindLabel(pt), () => {
+              // Cycle Pass -> Stop -> Stop 3s -> Stop 5s -> Charge -> Pass
+              if (pt.kind === 0) {
+                pt.kind = 1
+                pt.dwellSec = 0
+              } else if (pt.kind === 1 && !pt.dwellSec) {
+                pt.dwellSec = 3
+              } else if (pt.kind === 1 && pt.dwellSec === 3) {
+                pt.dwellSec = 5
+              } else if (pt.kind === 1) {
+                pt.kind = 3
+                pt.dwellSec = 0
+              } else {
+                pt.kind = 0
+                pt.dwellSec = 0
+              }
+              redraw()
+            }),
+            button(
+              '×',
+              () => {
+                points.splice(idx, 1)
+                redraw()
+              },
+              'remove',
+            ),
+          )
+          wpHost.append(row)
+        })
+      }
+
+      const saveBtn = button('Save route', async () => {
+        try {
+          problem.hidden = true
+          const saved = await postRouteApi({
+            op: 'save',
+            route: {
+              id: existing?.id,
+              name: nameInput.value,
+              map: mapName,
+              defaults,
+              points,
+            },
+          })
+          notice = `Saved route “${saved.route.name}”.`
+          routeDetail(saved.route, routesHome)
+        } catch (e) {
+          error(e)
+        }
+      })
+
+      body.append(
+        el('small', `Map · ${mapName}`),
+        nameInput,
+        gridRow,
+        importHost,
+        summaryEl,
+        mapHost,
+        line(
+          button('Undo', () => {
+            points.pop()
+            redraw()
+          }),
+          button('Reverse', () => {
+            points.reverse()
+            redraw()
+          }),
+          button('Clear', () => {
+            points = []
+            redraw()
+          }),
+        ),
+        wpHost,
+        saveBtn,
+      )
+
+      // Load interactive floor plan
+      gridData = await loadRouteGrid(mapName, runToken).catch(() => null)
+      if (runToken !== generation) return
+      if (gridData) {
+        gridData.canvas.classList.add('pickable')
+        gridData.canvas.addEventListener('click', (ev) => {
+          const r = gridData.canvas.getBoundingClientRect()
+          if (!r.width || !r.height) return
+          // Account for object-fit: contain letterboxing inside canvas box
+          const arC = gridData.width / gridData.height
+          const arR = r.width / r.height
+          let drawW = r.width,
+            drawH = r.height,
+            offX = 0,
+            offY = 0
+          if (arR > arC) {
+            drawW = r.height * arC
+            offX = (r.width - drawW) / 2
+          } else {
+            drawH = r.width / arC
+            offY = (r.height - drawH) / 2
+          }
+          const lx = ev.clientX - r.left - offX
+          const ly = ev.clientY - r.top - offY
+          if (lx < 0 || ly < 0 || lx > drawW || ly > drawH) return
+          const px = (lx / drawW) * gridData.width
+          const py = (ly / drawH) * gridData.height
+          const [wx, wy] = gridData.pxToWorld(px, py)
+          points.push({
+            x: +wx.toFixed(3),
+            y: +wy.toFixed(3),
+            z: 0,
+            kind: 0,
+            dwellSec: 0,
+            label: '',
+          })
+          redraw()
+        })
+        const frame = el('div', '', 'imagebox')
+        frame.append(gridData.canvas)
+        let scale = 1
+        const change = (n) => {
+          const x = (frame.scrollLeft + frame.clientWidth / 2) / frame.scrollWidth
+          const y = (frame.scrollTop + frame.clientHeight / 2) / frame.scrollHeight
+          scale = Math.max(1, Math.min(8, n))
+          gridData.canvas.style.width = gridData.canvas.style.height = scale * 100 + '%'
+          frame.scrollLeft = x * frame.scrollWidth - frame.clientWidth / 2
+          frame.scrollTop = y * frame.scrollHeight - frame.clientHeight / 2
+        }
+        mapHost.append(
+          frame,
+          line(
+            button('−', () => change(scale / 2)),
+            button('Fit', () => change(1)),
+            button('+', () => change(scale * 2)),
+          ),
+        )
+      } else {
+        mapHost.append(el('p', 'Floor plan grid unavailable. Import a recorded path below.'))
+      }
+
+      // Load importable recorded walks for this map
+      getRouteApi('sources', { map: mapName })
+        .then(({ sources }) => {
+          if (runToken !== generation || !sources?.length) return
+          const sel = el('select')
+          sel.setAttribute('aria-label', 'Import recorded walk')
+          sources.forEach((src, i) => {
+            const o = el('option', src.label)
+            o.value = String(i)
+            sel.append(o)
+          })
+          const btn = button('Import path', () => {
+            const picked = sources[Number(sel.value)]
+            if (!picked) return
+            points = picked.points.map((p) => ({ ...p }))
+            if (!nameInput.value.trim()) nameInput.value = picked.label.split(' (')[0].slice(0, 48)
+            redraw()
+          })
+          importHost.replaceChildren(line(sel, btn))
+        })
+        .catch(() => {})
+
+      redraw()
+    })
+  }
+
+  byId('routesButton').onclick = routesHome
   let healthKey
   function checkHealth(s) {
     if (!s || s.practice || !['idle', 'finished', 'connected'].includes(s.phase)) return
@@ -625,10 +1419,20 @@
         byId('health').hidden = true
       }
       state = s
-      byId('tools').hidden = s.practice
+      const hasLib = s.hasLibrary !== undefined ? s.hasLibrary : !s.practice
+      const hasRoutes = !!s.hasRoutes
+      byId('tools').hidden = !hasLib && !hasRoutes
+      byId('filesButton').hidden = !hasLib
+      byId('recordButton').hidden = !hasLib
+      byId('routesButton').hidden = !hasRoutes
       if (!dialog.open) byId('recordButton').textContent = s.recording ? '● Recording' : 'Record'
       byId('recordButton').disabled =
         !s.recording && !['idle', 'connected', 'finished', 'building'].includes(s.phase)
+      const rs = s.routeStatus
+      byId('routesButton').classList.toggle('active-route', !!s.routing)
+      byId('routesButton').textContent = s.routing
+        ? `● Routing (${Math.min(rs.total, Math.max(1, rs.currentIndex + 1))}/${rs.total})`
+        : 'Routes'
       checkHealth(s)
     },
     reset() {

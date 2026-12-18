@@ -1,8 +1,10 @@
 import { readFileSync } from 'node:fs'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
-import { examplePlan, readPlan } from './plan.mjs'
+import { examplePlan, readGrid, readPlan } from './plan.mjs'
 import { library, gridReply } from './api.mjs'
-import { FieldError } from './storage.mjs'
+import { FieldError, location, mapTrace, roots } from './storage.mjs'
+import { createRouteRunner, PRACTICE_META } from './routes.mjs'
+import { practiceNavClient } from './nav.mjs'
 import http from 'node:http'
 import https from 'node:https'
 
@@ -30,12 +32,19 @@ export function serveField({
   code,
   mapRoot,
   recording,
+  routes,
   login,
   dirs,
   command,
 }) {
   const practice = field.state().practice
-  const api = recording && !practice ? library({ field, recording, dirs, command }) : null
+  const routeService =
+    routes ||
+    (practice ? createRouteRunner({ practice: true, nav: practiceNavClient(), field, dirs }) : null)
+  const api =
+    recording && !practice
+      ? library({ field, recording, routes: routeService, dirs, command })
+      : null
   let loggingIn = false
   if (!practice && (!tls?.cert || !tls?.key || (!code && !login)))
     throw new Error('Live mode requires TLS and pairing.')
@@ -44,10 +53,25 @@ export function serveField({
     expires = 0,
     failures = 0,
     retry = 0
-  const status = () => ({
-    ...field.state(),
-    recording: !!(recording?.busy() || recording?.tracking?.()),
-  })
+  const status = () => {
+    const r = routeService?.statusSnapshot()
+    return {
+      ...field.state(),
+      recording: !!(recording?.busy() || recording?.tracking?.()),
+      hasLibrary: !!api,
+      hasRoutes: !!routeService,
+      routing: !!r?.active,
+      routeStatus: r
+        ? {
+            status: r.run.status,
+            routeName: r.run.routeName,
+            currentIndex: r.run.currentIndex,
+            total: r.run.total,
+            pointStatus: r.run.pointStatus,
+          }
+        : null,
+    }
+  }
   const server = tls ? https.createServer(tls) : http.createServer()
   server.requestTimeout = 10000
   server.on('request', async (req, res) => {
@@ -96,6 +120,53 @@ export function serveField({
           )
         }
       }
+      if (
+        routeService &&
+        req.method === 'GET' &&
+        (req.url === '/routes' || req.url.startsWith('/routes?'))
+      ) {
+        if (!paired()) return fail(401, 'Pair this device to continue.')
+        try {
+          const query = new URL(req.url, 'https://field.invalid').searchParams
+          const op = query.get('op') || 'overview'
+          if (op === 'overview') return send(200, await routeService.overview())
+          if (op === 'status') {
+            const info = await routeService.overview()
+            return send(200, {
+              activeMap: info.activeMap,
+              mapWarning: info.mapWarning,
+              run: info.run,
+              pose: info.pose,
+              active: info.active,
+            })
+          }
+          if (op === 'sources') {
+            const mapName = query.get('map') || ''
+            return send(200, { sources: await routeService.importSources(mapName) })
+          }
+          if (op === 'grid') {
+            if (practice) {
+              const grid = examplePlan()
+              res.setHeader('X-Grid-Resolution', String(PRACTICE_META.resolution))
+              res.setHeader('X-Grid-Origin', PRACTICE_META.origin.join(','))
+              return gridReply(grid, res, send)
+            }
+            const mapName = query.get('map') || ''
+            const mapId = 'maps/' + mapName
+            const mapDirs = dirs || (mapRoot ? { ...roots, maps: mapRoot } : roots)
+            const meta = await mapTrace(mapId, mapDirs)
+            const { path } = await location(mapId + '/occ_grid.pgm', mapDirs)
+            const grid = await readGrid(path)
+            if (!paired()) return fail(401, 'Pair this device to continue.')
+            res.setHeader('X-Grid-Resolution', String(meta.resolution))
+            res.setHeader('X-Grid-Origin', meta.origin.join(','))
+            return gridReply(grid, res, send)
+          }
+          return fail(400, 'Unknown routes request.')
+        } catch (e) {
+          return fail(422, e instanceof FieldError ? e.message : 'Could not read route data.')
+        }
+      }
       if (req.url === '/status' && req.method === 'GET') {
         return paired() ? send(200, status()) : fail(401, 'Pair this device to continue.')
       }
@@ -112,7 +183,10 @@ export function serveField({
           return fail(422, 'The saved grid could not be displayed.')
         }
       }
-      if (req.method !== 'POST' || !['/pair', '/action', '/unpair', '/library'].includes(req.url))
+      if (
+        req.method !== 'POST' ||
+        !['/pair', '/action', '/unpair', '/library', '/routes'].includes(req.url)
+      )
         return fail(404, 'Unknown route.')
       if (
         req.headers.origin !== origin ||
@@ -120,11 +194,12 @@ export function serveField({
         req.headers['x-field'] !== 'mapping'
       )
         return fail(403, 'Use the Field page.')
+      const limit = req.url === '/routes' ? 32768 : 1024
       const chunks = []
       let bytes = 0
       for await (const chunk of req) {
         bytes += chunk.length
-        if (bytes > 1024) return fail(413, 'Request too large.')
+        if (bytes > limit) return fail(413, 'Request too large.')
         chunks.push(chunk)
       }
       const body = JSON.parse(Buffer.concat(chunks).toString())
@@ -171,8 +246,26 @@ export function serveField({
           return fail(409, e instanceof FieldError ? e.message : 'Check robot status and refresh.')
         }
       }
-      if (body.op === 'start' && api?.blocked())
-        return fail(409, 'Finish file operations and recording first.')
+      if (req.url === '/routes' && routeService) {
+        try {
+          const { op } = body
+          if (op === 'save') return send(200, { route: routeService.saveRoute(body.route) })
+          if (op === 'delete') return send(200, routeService.deleteRoute(body.id))
+          if (op === 'start') {
+            if (body.version && body.version !== field.state().version)
+              return fail(409, 'Status changed. Refresh and review before starting.')
+            return send(200, await routeService.startRoute(body.id, { confirmed: body.confirmed }))
+          }
+          if (op === 'stop') return send(200, await routeService.stopRoute())
+          if (op === 'estop') return send(200, await routeService.emergencyStop())
+          if (op === 'clear') return send(200, routeService.clearHistory())
+          return fail(400, 'Unknown route action.')
+        } catch (e) {
+          return fail(409, e instanceof FieldError ? e.message : 'Check robot status and refresh.')
+        }
+      }
+      if (body.op === 'start' && (api?.blocked() || routeService?.active()))
+        return fail(409, 'Finish active routes, file operations and recording first.')
       if (req.url !== '/action') return fail(404, 'Unknown route.')
       try {
         return send(200, field.act(body))
