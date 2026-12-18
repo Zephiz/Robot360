@@ -252,6 +252,30 @@ export function createNavClient({ host = DEFAULT_ROBOT_HOST, port = DEFAULT_TCP_
     }
   }
 
+  async function initLocation({ x, y, z = 0, yaw = 0 }, timeoutMs = 3000) {
+    const r = await sendRequest(
+      2101,
+      1,
+      {
+        PosX: +Number(x).toFixed(4),
+        PosY: +Number(y).toFixed(4),
+        PosZ: +Number(z || 0).toFixed(4),
+        Yaw: +Number(yaw || 0).toFixed(5),
+      },
+      {
+        timeoutMs,
+        acceptCallStatus: true,
+        want: (it) => it && 'ErrorCode' in it,
+      },
+    )
+    if (r.statusError) {
+      throw new Error(`Robot refused localization (${r.statusError.ErrorMessage || r.code}).`)
+    }
+    const code = num(r.msg?.items?.ErrorCode ?? r.callStatus?.ErrorCode ?? 0)
+    if (code !== 0) throw new Error(`Robot localization failed (code ${code}).`)
+    return { ok: true, errorCode: 0 }
+  }
+
   async function setNavigationMode(timeoutMs = 1500) {
     const r = await sendRequest(
       1101,
@@ -339,6 +363,7 @@ export function createNavClient({ host = DEFAULT_ROBOT_HOST, port = DEFAULT_TCP_
   return {
     queryPose,
     queryNavState,
+    initLocation,
     setNavigationMode,
     issuePoint,
     cancelTask,
@@ -358,6 +383,8 @@ export function practiceNavClient({
   locLost = false,
 } = {}) {
   const pose = { x: startPose.x, y: startPose.y, z: startPose.z || 0, yaw: startPose.yaw || 0 }
+  let isLocLost = !!locLost
+  let relocState = 1
   let navState = {
     point: 0,
     status: 0,
@@ -405,14 +432,23 @@ export function practiceNavClient({
         roll: 0,
         pitch: 0,
         yaw: +pose.yaw.toFixed(5),
-        loc: locLost ? 1 : 0,
-        conf: locLost ? 0.1 : 0.98,
-        reloc: 1,
+        loc: isLocLost ? 1 : 0,
+        conf: isLocLost ? 0.1 : 0.98,
+        reloc: relocState,
         rtime: new Date().toISOString().slice(0, 19).replace('T', ' '),
       }
     },
     async queryNavState() {
       return { ...navState }
+    },
+    async initLocation({ x, y, z = 0, yaw = 0 }) {
+      pose.x = Number(x) || 0
+      pose.y = Number(y) || 0
+      pose.z = Number(z) || 0
+      pose.yaw = Number(yaw) || 0
+      isLocLost = false
+      relocState = 2
+      return { ok: true, errorCode: 0 }
     },
     async setNavigationMode() {
       return { ok: true }

@@ -126,6 +126,8 @@ test('TCP nav client talks M20 V1.3.1 frames, handles async 1003/1 replies, canc
           )
         } else if (m.type === 1101 && m.command === 5) {
           sock.write(encode(1101, 5, m.id, { ErrorCode: 0, ErrorMessage: 'ok' }))
+        } else if (m.type === 2101 && m.command === 1) {
+          sock.write(encode(2101, 1, m.id, { ErrorCode: 0 }))
         } else if (m.type === 1003 && m.command === 1) {
           // Send immediate CallStatus OK first (like real M20 firmware)
           sock.write(encode(1003, 1, m.id, { ErrorCode: 0, ErrorMessage: 'accepted' }))
@@ -179,6 +181,12 @@ test('TCP nav client talks M20 V1.3.1 frames, handles async 1003/1 replies, canc
   assert.equal(pose.loc, 0)
 
   assert.equal((await client.setNavigationMode()).ok, true)
+  assert.equal((await client.initLocation({ x: 1.5, y: -0.75, yaw: 1.57 })).ok, true)
+  assert.ok(
+    seen.some(
+      (s) => s.type === 2101 && s.command === 1 && s.items.PosX === 1.5 && s.items.PosY === -0.75,
+    ),
+  )
 
   const p1 = await client.issuePoint({ x: 1, y: 0 }, 1)
   assert.equal(p1.ok, true)
@@ -511,6 +519,11 @@ test('HTTPS /routes API enforces pairing, origin, body limit and autonomous run 
   )
   assert.equal(saved.status, 200)
   const routeId = saved.json.route.id
+
+  const locRes = await send('/routes', { op: 'localize', x: 0.5, y: 0.25, yaw: 0.2 }, cookie)
+  assert.equal(locRes.status, 200)
+  assert.equal(locRes.json.ok, true)
+  assert.equal(locRes.json.pose.x, 0.5)
 
   const started = await send('/routes', { op: 'start', id: routeId, confirmed: true }, cookie)
   assert.equal(started.status, 200)

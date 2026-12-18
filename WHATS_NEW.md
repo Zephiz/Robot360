@@ -2,6 +2,7 @@
 
 ## 18 Dec 2026
 
+- **Field → Routes web localization:** Added live localization status (`Localized` / `Relocalizing…` / `Localization lost`) and two-tap **Localize robot** (plus **Localize at #1**) in both **New/Edit route** and the **Start route** screen using Lynx M20 `2101/1` location initialization, so you can relocalize right from the phone browser before starting a route.
 - **Field on Android without turning off mobile data:** Added optional `FIELD_ALT_ADDRESS` support and multi-IP SAN certificates (`10.21.31.106` and `10.21.41.1`) so the M20 Wi-Fi gateway forwards `https://10.21.41.1:8388/` directly to Field on the same `10.21.41.0/24` Wi-Fi subnet. Open `10.21.41.1` on Android while keeping mobile data enabled.
 - **Field → Routes (autonomous onboard routing):** Create routes by tapping waypoints on the floor plan or importing a recorded walk, then press **Start route** to run waypoint-by-waypoint directly on the robot host (`10.21.31.103:30001`). Once started, the robot keeps moving through all waypoints even if your phone or browser disconnects, with one-tap **Stop route**, **Soft E-stop**, tracking-jump/localization safety checks, and practice simulation in **Field preview.cmd**. Deployed to the M20 and verified stationary; supervised movement testing is pending.
 - **Field → Set up a walk** now lets you name a map section with or without a floor. Leave Section blank to keep the usual map name.

@@ -681,7 +681,53 @@
     }
   }
 
-  function drawRouteOverlay(g, points, { pose = null, currentIndex = -1, running = false } = {}) {
+  function poseSummary(pose) {
+    if (!pose) return { ok: false, text: 'Waiting for robot pose…' }
+    if (pose.reloc === 0) return { ok: false, text: 'Relocalizing on map…' }
+    if (pose.loc === 0) {
+      const pct = Number.isFinite(pose.conf) ? ` · ${Math.round(pose.conf * 100)}%` : ''
+      return { ok: true, text: `Localized${pct}` }
+    }
+    return { ok: false, text: 'Localization lost' }
+  }
+
+  function mapClickWorld(ev, g) {
+    const r = g.canvas.getBoundingClientRect()
+    if (!r.width || !r.height) return null
+    const arC = g.width / g.height
+    const arR = r.width / r.height
+    let drawW = r.width,
+      drawH = r.height,
+      offX = 0,
+      offY = 0
+    if (arR > arC) {
+      drawW = r.height * arC
+      offX = (r.width - drawW) / 2
+    } else {
+      drawH = r.width / arC
+      offY = (r.height - drawH) / 2
+    }
+    const lx = ev.clientX - r.left - offX
+    const ly = ev.clientY - r.top - offY
+    if (lx < 0 || ly < 0 || lx > drawW || ly > drawH) return null
+    const px = (lx / drawW) * g.width
+    const py = (ly / drawH) * g.height
+    return g.pxToWorld(px, py)
+  }
+
+  function startPointPose(points) {
+    if (!points?.length) return null
+    const p0 = points[0]
+    const p1 = points[1]
+    const yaw = p1 ? Math.atan2(p1.y - p0.y, p1.x - p0.x) : Number.isFinite(p0.yaw) ? p0.yaw : 0
+    return { x: p0.x, y: p0.y, z: p0.z || 0, yaw }
+  }
+
+  function drawRouteOverlay(
+    g,
+    points,
+    { pose = null, currentIndex = -1, running = false, locPin = null } = {},
+  ) {
     const { ctx, img, width, worldToPx } = g
     ctx.putImageData(img, 0, 0)
     const lw = Math.max(2, width / 160)
@@ -724,6 +770,23 @@
       ctx.textBaseline = 'middle'
       ctx.fillText(String(i + 1), x, y + 0.5)
     })
+    if (locPin && Number.isFinite(locPin.x) && Number.isFinite(locPin.y)) {
+      const [lx, ly] = worldToPx(locPin.x, locPin.y)
+      const r2 = Math.max(9, width / 26)
+      ctx.save()
+      ctx.strokeStyle = '#f07c19'
+      ctx.lineWidth = Math.max(2.5, r2 / 4)
+      ctx.beginPath()
+      ctx.arc(lx, ly, r2, 0, Math.PI * 2)
+      ctx.stroke()
+      ctx.beginPath()
+      ctx.moveTo(lx - r2 * 1.4, ly)
+      ctx.lineTo(lx + r2 * 1.4, ly)
+      ctx.moveTo(lx, ly - r2 * 1.4)
+      ctx.lineTo(lx, ly + r2 * 1.4)
+      ctx.stroke()
+      ctx.restore()
+    }
     if (pose && Number.isFinite(pose.x) && Number.isFinite(pose.y)) {
       const [rx, ry] = worldToPx(pose.x, pose.y)
       const yaw = Number(pose.yaw) || 0
@@ -929,7 +992,7 @@
     })
   }
 
-  function confirmRouteStart(route, mapName, parent) {
+  function confirmRouteStart(route, mapName, pose, parent) {
     view('Start route', parent, () => {
       const go = button('Start route now', async () => {
         if (pending) return
@@ -955,14 +1018,16 @@
           if (runToken === generation) routeDetail(route, routesHome)
         }
       })
+      const ps = poseSummary(pose)
       body.append(
+        el('div', ps.text, 'loc-bar ' + (ps.ok ? 'ok' : 'lost')),
         el(
           'p',
           `Start autonomous route “${route.name}” (${route.points.length} waypoints, ${Math.round(routeLengthM(route.points))} m) on active map “${mapName}”?`,
         ),
         el(
           'p',
-          'Confirm the path is clear and localization matches the robot controller. Keep the physical E-stop ready. Once started, the robot keeps executing onboard even if this browser disconnects.',
+          'Confirm the path is clear and robot position matches the map. Keep the physical E-stop ready. Once started, the robot keeps executing onboard even if this browser disconnects.',
           'caution',
         ),
         go,
@@ -974,9 +1039,10 @@
   function routeDetail(route, parent) {
     view(route.name, parent, async (runToken) => {
       const statusHost = el('div')
+      const locHost = el('div')
       const mapHost = el('div')
       const controlsHost = el('div')
-      body.append(statusHost, mapHost, controlsHost)
+      body.append(statusHost, locHost, mapHost, controlsHost)
 
       const info0 = await getRouteApi('overview')
       if (runToken !== generation) return
@@ -988,12 +1054,118 @@
         gridData = null
       }
       if (runToken !== generation) return
-      if (gridData) {
+
+      let locMode = false
+      let locPin = null
+      let locBusy = false
+      let locNote = ''
+      let latestSt = info0
+
+      const redrawMap = () => {
+        if (!gridData) return
+        gridData.canvas.classList.toggle('pickable', locMode)
         drawRouteOverlay(gridData, fresh.points, {
-          pose: info0.pose,
-          currentIndex: info0.run.currentIndex,
-          running: info0.active && info0.run.routeId === fresh.id,
+          pose: latestSt.pose,
+          currentIndex: latestSt.run.currentIndex,
+          running: latestSt.active && latestSt.run.routeId === fresh.id,
+          locPin,
         })
+      }
+
+      const sendLocalize = async (target) => {
+        if (locBusy) return
+        locBusy = true
+        locNote = 'Sending localization to robot…'
+        renderLocBar()
+        try {
+          problem.hidden = true
+          await postRouteApi({ op: 'localize', ...target })
+          locMode = false
+          locPin = null
+          locNote = 'Localization sent — waiting for robot lock…'
+        } catch (e) {
+          locNote = ''
+          error(e)
+        } finally {
+          locBusy = false
+          lastRender = ''
+          renderLocBar()
+          redrawMap()
+        }
+      }
+
+      const renderLocBar = () => {
+        const st = latestSt
+        const isThisRunning = st.active && st.run.routeId === fresh.id
+        const ps = poseSummary(st.pose)
+        if (ps.ok && locNote) locNote = ''
+        const bar = el('div', '', 'loc-bar ' + (ps.ok ? 'ok' : 'lost'))
+        const msg = locMode
+          ? locPin
+            ? 'Tap the direction the robot is facing'
+            : 'Tap where the robot is standing on the map'
+          : locNote || ps.text
+        bar.append(el('strong', msg))
+        const canLoc =
+          !st.active &&
+          !isThisRunning &&
+          st.activeMap === fresh.map &&
+          !st.mapWarning &&
+          ['idle', 'connected', 'finished'].includes(state?.phase || 'idle')
+        if (canLoc && !locBusy) {
+          const actions = el('div', '', 'loc-actions')
+          if (locMode) {
+            if (locPin) {
+              actions.append(
+                button('Apply (0°)', () => sendLocalize({ x: locPin.x, y: locPin.y, yaw: 0 })),
+              )
+            }
+            actions.append(
+              button('Cancel', () => {
+                locMode = false
+                locPin = null
+                renderLocBar()
+                redrawMap()
+              }),
+            )
+          } else {
+            if (gridData) {
+              actions.append(
+                button('Localize robot', () => {
+                  locMode = true
+                  locPin = null
+                  locNote = ''
+                  renderLocBar()
+                  redrawMap()
+                }),
+              )
+            }
+            const sp = startPointPose(fresh.points)
+            if (sp) {
+              actions.append(button('Localize at #1', () => sendLocalize(sp)))
+            }
+          }
+          bar.append(actions)
+        }
+        locHost.replaceChildren(bar)
+      }
+
+      if (gridData) {
+        gridData.canvas.addEventListener('click', (ev) => {
+          if (!locMode || locBusy) return
+          const w = mapClickWorld(ev, gridData)
+          if (!w) return
+          const [wx, wy] = w
+          if (!locPin) {
+            locPin = { x: +wx.toFixed(3), y: +wy.toFixed(3) }
+            renderLocBar()
+            redrawMap()
+          } else {
+            const yaw = Math.atan2(wy - locPin.y, wx - locPin.x)
+            sendLocalize({ x: locPin.x, y: locPin.y, yaw: +yaw.toFixed(4) })
+          }
+        })
+        redrawMap()
         // Render zoomable frame inside mapHost
         const frame = el('div', '', 'imagebox')
         frame.append(gridData.canvas)
@@ -1013,7 +1185,7 @@
             button('Fit', () => change(1)),
             button('+', () => change(scale * 2)),
           ),
-          el('small', 'Green start · Blue pass · Purple stop · Teal arrow = robot'),
+          el('small', 'Green start · Blue pass · Purple stop · Teal/Red arrow = robot'),
         )
       } else {
         mapHost.append(el('p', `Map preview unavailable for ${fresh.map}.`))
@@ -1047,17 +1219,20 @@
         try {
           const st = await getRouteApi('status')
           if (runToken !== generation) return
+          latestSt = st
           const isThisRunning = st.active && st.run.routeId === fresh.id
-          if (gridData) {
-            drawRouteOverlay(gridData, fresh.points, {
-              pose: st.pose,
-              currentIndex: st.run.currentIndex,
-              running: isThisRunning,
-            })
-          }
-          const sig = JSON.stringify([st.activeMap, st.mapWarning, st.run, st.pose?.loc])
+          redrawMap()
+          const sig = JSON.stringify([
+            st.activeMap,
+            st.mapWarning,
+            st.run,
+            st.pose?.loc,
+            st.pose?.reloc,
+            st.pose?.conf ? Math.round(st.pose.conf * 100) : null,
+          ])
           if (sig !== lastRender) {
             lastRender = sig
+            renderLocBar()
             statusHost.replaceChildren()
             const banner = renderRunBanner(st, {
               onRefresh: () => {
@@ -1068,15 +1243,18 @@
             if (banner) statusHost.append(banner)
 
             controlsHost.replaceChildren()
+            const locOk = !st.pose || st.pose.loc === 0
             const canStart =
               !st.active &&
               st.activeMap === fresh.map &&
               !st.mapWarning &&
+              locOk &&
               ['idle', 'connected', 'finished'].includes(state?.phase || 'idle')
             if (!isThisRunning) {
               const startBtn = button(
                 'Start route',
-                () => confirmRouteStart(fresh, st.activeMap, () => routeDetail(fresh, parent)),
+                () =>
+                  confirmRouteStart(fresh, st.activeMap, st.pose, () => routeDetail(fresh, parent)),
                 '',
               )
               startBtn.disabled = !canStart
@@ -1088,13 +1266,17 @@
                     ? 'Blocked: ' + st.mapWarning
                     : st.activeMap !== fresh.map
                       ? `Load map “${fresh.map}” in Files first (active: ${st.activeMap || 'none'}).`
-                      : 'Finish mapping first.'
+                      : !locOk
+                        ? 'Localization lost — tap Localize robot or Localize at #1 above first.'
+                        : 'Finish mapping first.'
                 controlsHost.append(el('p', reason, 'caution'))
               }
               controlsHost.append(
                 line(
                   button('Edit route', () =>
-                    routeEditor(fresh, { activeMap: fresh.map }, () => routeDetail(fresh, parent)),
+                    routeEditor(fresh, { activeMap: fresh.map, pose: st.pose }, () =>
+                      routeDetail(fresh, parent),
+                    ),
                   ),
                   button('Reverse', async () => {
                     const rev = [...fresh.points].reverse().map((p, i, arr) => {
@@ -1206,17 +1388,111 @@
         ),
       )
 
+      const locHost = el('div')
+      const modeHost = el('div', '', 'mode-bar')
       const importHost = el('div')
       const mapHost = el('div')
       const wpHost = el('div', '', 'wp-list')
       const summaryEl = el('p', '')
 
       let gridData = null
+      let livePose = info.pose || null
+      let mapMode = 'waypoint' // 'waypoint' | 'localize'
+      let locPin = null
+      let locBusy = false
+      let locNote = ''
+
+      const renderLocBar = () => {
+        const ps = poseSummary(livePose)
+        if (ps.ok && locNote) locNote = ''
+        const bar = el('div', '', 'loc-bar ' + (ps.ok ? 'ok' : 'lost'))
+        const msg =
+          mapMode === 'localize'
+            ? locPin
+              ? 'Tap the direction the robot is facing'
+              : 'Tap where the robot is standing on the map'
+            : locNote || ps.text
+        bar.append(el('strong', msg))
+        if (!locBusy) {
+          const actions = el('div', '', 'loc-actions')
+          if (mapMode === 'localize') {
+            if (locPin) {
+              actions.append(
+                button('Apply (0°)', () => sendLocalize({ x: locPin.x, y: locPin.y, yaw: 0 })),
+              )
+            }
+            actions.append(
+              button('Cancel', () => {
+                mapMode = 'waypoint'
+                locPin = null
+                redraw()
+              }),
+            )
+          } else {
+            const sp = startPointPose(points)
+            if (sp) actions.append(button('Localize at #1', () => sendLocalize(sp)))
+          }
+          if (actions.childNodes.length) bar.append(actions)
+        }
+        locHost.replaceChildren(bar)
+      }
+
+      const sendLocalize = async (target) => {
+        if (locBusy) return
+        locBusy = true
+        locNote = 'Sending localization to robot…'
+        renderLocBar()
+        try {
+          problem.hidden = true
+          const res = await postRouteApi({ op: 'localize', ...target })
+          if (res?.pose) livePose = res.pose
+          mapMode = 'waypoint'
+          locPin = null
+          locNote = 'Localization sent — waiting for robot lock…'
+        } catch (e) {
+          locNote = ''
+          error(e)
+        } finally {
+          locBusy = false
+          redraw()
+        }
+      }
+
+      const renderModeBar = () => {
+        const wpBtn = button(
+          'Add waypoints',
+          () => {
+            mapMode = 'waypoint'
+            locPin = null
+            redraw()
+          },
+          mapMode === 'waypoint' ? 'active' : '',
+        )
+        const lcBtn = button(
+          'Localize robot',
+          () => {
+            mapMode = 'localize'
+            locPin = null
+            locNote = ''
+            redraw()
+          },
+          mapMode === 'localize' ? 'active' : '',
+        )
+        modeHost.replaceChildren(wpBtn, lcBtn)
+      }
+
       const redraw = () => {
-        if (gridData) drawRouteOverlay(gridData, points, { pose: info.pose })
-        summaryEl.textContent = points.length
-          ? `${points.length} waypoints · ${Math.round(routeLengthM(points))} m · Tap map to add more`
-          : 'Tap the floor plan below to place waypoints in order, or import from a recorded walk.'
+        renderLocBar()
+        renderModeBar()
+        if (gridData) drawRouteOverlay(gridData, points, { pose: livePose, locPin })
+        summaryEl.textContent =
+          mapMode === 'localize'
+            ? locPin
+              ? 'Localize step 2: tap the direction the robot is facing (or tap Apply above).'
+              : 'Localize step 1: tap where the robot is currently standing on the floor plan.'
+            : points.length
+              ? `${points.length} waypoints · ${Math.round(routeLengthM(points))} m · Tap map to add more`
+              : 'Tap the floor plan below to place waypoints in order, or import from a recorded walk.'
         wpHost.replaceChildren()
         points.forEach((pt, idx) => {
           const row = el('div', '', 'wp-row')
@@ -1276,9 +1552,11 @@
 
       body.append(
         el('small', `Map · ${mapName}`),
+        locHost,
         nameInput,
         gridRow,
         importHost,
+        modeHost,
         summaryEl,
         mapHost,
         line(
@@ -1305,28 +1583,20 @@
       if (gridData) {
         gridData.canvas.classList.add('pickable')
         gridData.canvas.addEventListener('click', (ev) => {
-          const r = gridData.canvas.getBoundingClientRect()
-          if (!r.width || !r.height) return
-          // Account for object-fit: contain letterboxing inside canvas box
-          const arC = gridData.width / gridData.height
-          const arR = r.width / r.height
-          let drawW = r.width,
-            drawH = r.height,
-            offX = 0,
-            offY = 0
-          if (arR > arC) {
-            drawW = r.height * arC
-            offX = (r.width - drawW) / 2
-          } else {
-            drawH = r.width / arC
-            offY = (r.height - drawH) / 2
+          const w = mapClickWorld(ev, gridData)
+          if (!w) return
+          const [wx, wy] = w
+          if (mapMode === 'localize') {
+            if (locBusy) return
+            if (!locPin) {
+              locPin = { x: +wx.toFixed(3), y: +wy.toFixed(3) }
+              redraw()
+            } else {
+              const yaw = Math.atan2(wy - locPin.y, wx - locPin.x)
+              sendLocalize({ x: locPin.x, y: locPin.y, yaw: +yaw.toFixed(4) })
+            }
+            return
           }
-          const lx = ev.clientX - r.left - offX
-          const ly = ev.clientY - r.top - offY
-          if (lx < 0 || ly < 0 || lx > drawW || ly > drawH) return
-          const px = (lx / drawW) * gridData.width
-          const py = (ly / drawH) * gridData.height
-          const [wx, wy] = gridData.pxToWorld(px, py)
           points.push({
             x: +wx.toFixed(3),
             y: +wy.toFixed(3),
@@ -1383,6 +1653,21 @@
         .catch(() => {})
 
       redraw()
+      // Poll live pose while editing so localization lock & robot arrow update automatically
+      const pollPose = async () => {
+        if (runToken !== generation) return
+        try {
+          const st = await getRouteApi('status')
+          if (runToken !== generation) return
+          livePose = st.pose
+          renderLocBar()
+          if (gridData) drawRouteOverlay(gridData, points, { pose: livePose, locPin })
+        } catch {
+          /* ignore transient poll error */
+        }
+        if (runToken === generation) timer = setTimeout(pollPose, 1500)
+      }
+      timer = setTimeout(pollPose, 1500)
     })
   }
 

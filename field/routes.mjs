@@ -531,6 +531,46 @@ export function createRouteRunner({
     }
   }
 
+  async function localize({ x, y, z = 0, yaw = 0 } = {}) {
+    if (!nav || typeof nav.initLocation !== 'function') {
+      throw new FieldError('Navigation client is not configured on this host.')
+    }
+    if (active()) throw new FieldError('Stop the active route before relocalizing.')
+    const phase = field?.state().phase || 'idle'
+    if (!['idle', 'connected', 'finished'].includes(phase)) {
+      throw new FieldError('Finish mapping before relocalizing.')
+    }
+    const mapInfo = await currentMapInfo()
+    if (!mapInfo.active) {
+      throw new FieldError('No active map found on the robot. Load a map first.')
+    }
+    if (mapInfo.warning) {
+      throw new FieldError('Cannot localize on this map: ' + mapInfo.warning)
+    }
+    const nx = Number(x)
+    const ny = Number(y)
+    const nz = Number(z || 0)
+    const nyaw = Number(yaw || 0)
+    if (
+      !Number.isFinite(nx) ||
+      !Number.isFinite(ny) ||
+      !Number.isFinite(nz) ||
+      !Number.isFinite(nyaw)
+    ) {
+      throw new FieldError('Select a valid position on the floor plan.')
+    }
+    if (Math.abs(nx) > 5000 || Math.abs(ny) > 5000 || Math.abs(nz) > 500) {
+      throw new FieldError('Localization coordinates are out of bounds.')
+    }
+    try {
+      await nav.initLocation({ x: nx, y: ny, z: nz, yaw: nyaw }, 3000)
+    } catch (e) {
+      throw new FieldError(e.message || 'Could not send localization command to robot.')
+    }
+    const pose = await pollPoseSafe()
+    return { ok: true, activeMap: mapInfo.active, pose }
+  }
+
   async function startRoute(id, { confirmed } = {}) {
     if (confirmed !== true) throw new FieldError('Confirm before starting robot movement.')
     if (!nav) throw new FieldError('Navigation client is not configured on this host.')
@@ -687,6 +727,7 @@ export function createRouteRunner({
     saveRoute,
     deleteRoute,
     importSources,
+    localize,
     startRoute,
     stopRoute,
     emergencyStop,

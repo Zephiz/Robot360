@@ -333,6 +333,58 @@ main:has(#tools:not([hidden])) {
   background: #0d72b8;
   color: #ffffff;
 }
+#panel .loc-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  margin-top: 8px;
+  font-size: 14px;
+  background: #eef4f8;
+  color: #1c3952;
+}
+#panel .loc-bar.ok {
+  background: #d9f4ee;
+  color: #12493d;
+}
+#panel .loc-bar.lost {
+  background: #feead9;
+  color: #852b0e;
+}
+#panel .loc-bar button {
+  margin: 0;
+  min-height: 36px;
+  width: auto;
+  flex: 0 0 auto;
+  padding: 4px 12px;
+  font-size: 13px;
+}
+#panel .loc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+#panel .mode-bar {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+#panel .mode-bar button {
+  margin: 0;
+  flex: 1;
+  min-height: 40px;
+  padding: 6px 10px;
+  font-size: 14px;
+  background: #e6eff6;
+  color: #173b59;
+}
+#panel .mode-bar button.active {
+  background: #0d72b8;
+  color: #ffffff;
+}
 @media (max-width: 680px), (max-height: 560px) {
   #panel {
     width: 100%;

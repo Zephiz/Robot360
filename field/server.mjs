@@ -257,6 +257,7 @@ export function serveField({
           const { op } = body
           if (op === 'save') return send(200, { route: routeService.saveRoute(body.route) })
           if (op === 'delete') return send(200, routeService.deleteRoute(body.id))
+          if (op === 'localize') return send(200, await routeService.localize(body))
           if (op === 'start') {
             if (body.version && body.version !== field.state().version)
               return fail(409, 'Status changed. Refresh and review before starting.')

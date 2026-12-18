@@ -154,9 +154,17 @@ try {
       const box = await canvas.boundingBox()
       await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.5)
       assert.equal(await page.locator('.wp-row').count(), beforePts + 1)
+      // Two-tap Localize robot right inside New route editor
+      await click('Localize robot')
+      await page.mouse.click(box.x + box.width * 0.35, box.y + box.height * 0.5)
+      await page.mouse.click(box.x + box.width * 0.55, box.y + box.height * 0.5)
+      await page.locator('.loc-bar.ok').waitFor()
       await snap('editor')
       await click('Save route')
       await page.getByText('Start route', { exact: true }).waitFor()
+      // Also verify Localize at #1 right on Start route detail screen
+      await click('Localize at #1')
+      await page.locator('.loc-bar.ok').waitFor()
       await snap('detail')
 
       // Start route, then go completely offline while onboard runner completes autonomously
