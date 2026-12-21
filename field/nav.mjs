@@ -1,5 +1,5 @@
 // Lynx M20 Pro inspection & navigation protocol client (Development Guide V1.3.1, §1.2 & §1.4).
-// Used exclusively by the onboard Field service (10.21.31.106 -> 10.21.31.103:30001 TCP).
+// Onboard Field connects to the M20 motion host. The desktop uses its own private settings.
 // Keeps workshop/lib/robotproto.mjs strictly read-only.
 import net from 'node:net'
 import { NAV_STATUS, NAV_ERROR } from '../workshop/lib/navlog.mjs'

@@ -295,6 +295,14 @@ test('route runner blocks unsafe maps, lost localization, conflicts, and recover
   await assert.rejects(lostRunner.startRoute(wrongMapRoute.id, { confirmed: true }), /belongs to/)
   await assert.rejects(lostRunner.startRoute(route.id, { confirmed: true }), /localization is lost/)
 
+  const offlineRunner = createRouteRunner({
+    configDir: cfg,
+    dirs: goodEnv.dirs,
+    nav: { queryPose: async () => null },
+    field: { state: () => ({ phase, version: '1' }) },
+  })
+  await assert.rejects(offlineRunner.startRoute(route.id, { confirmed: true }), /Cannot read the robot position/)
+
   // 3. Autonomous execution completes all points + blocks Load map while active
   const nav = practiceNavClient({ speedMps: 12, tickMs: 15 })
   const runner = createRouteRunner({

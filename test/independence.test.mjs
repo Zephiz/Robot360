@@ -176,17 +176,26 @@ test('no code reads the original app checkout, its temp names or its environment
     [/["']wizard["'],\s*["']x5\.local\.json/, 'the original app X5 Wi-Fi file location'],
     [/@echo '\\r/, 'the robot password (it belongs in Tools/Robot360/robot.local.json)'],
     [/printf\s+["']'\\n["']\s*\|\s*sudo\s+-S/, 'a hardcoded robot sudo password (it belongs in Tools/Robot360/robot.local.json)'],
-    [/\b10\.21\.31\.\d+/, 'a hardcoded robot IP address (it belongs in Tools/Robot360/robot.local.json)'],
     [/^\s*import\b[^;\n]*['"]node:sqlite['"]/m, 'a static node:sqlite import (breaks Node 22.5-22.12; use lazy dynamic import)'],
   ]
   const hits = []
+  const endpoints = []
   for (const f of files) {
-    const text = (await readFile(f, 'utf8'))
-      .split('\n')
+    const lines = (await readFile(f, 'utf8'))
+      .split(/\r?\n/)
       .filter((line) => !/^\s*\/\//.test(line))
-      .join('\n')
+    for (const line of lines) {
+      if (/\b10\.21\.31\.\d+/.test(line)) {
+        assert.equal(line === "export const DEFAULT_ROBOT_HOST = '10.21.31.103'", true,
+          'Unexpected robot address in ' + relative(repo, f))
+        endpoints.push(relative(repo, f))
+      }
+    }
+    const text = lines.join('\n')
     for (const [re, what] of banned) if (re.test(text)) hits.push(`${relative(repo, f)}: ${what}`)
   }
   assert.deepEqual(hits, [])
+  // Pin the one onboard factory default. Desktop targets come from robot.local.json.
+  assert.deepEqual(endpoints, [join('field', 'nav.mjs')])
   assert.ok(existsSync(join(repo, 'workshop', 'lib', 'setup.mjs')))
 })

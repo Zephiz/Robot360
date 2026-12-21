@@ -2,7 +2,8 @@
 
 ## 21 Dec 2026
 
-- **Field** lets you switch between office Wi-Fi, the robot hotspot, a direct connection and saved IP addresses without typing them again.
+- **Field → Routes** points you to the configured navigation service if the robot position is unavailable.
+- **Field** remembers office, hotspot, direct and custom addresses. Join the matching Wi-Fi network on your device before opening the robot.
 
 ## 18 Dec 2026
 

@@ -599,7 +599,7 @@ export function createRouteRunner({
     const pose = await nav.queryPose(2000).catch(() => null)
     if (!pose) {
       throw new FieldError(
-        'Cannot reach robot navigation service (10.21.31.103:30001). Check robot power and network.',
+        'Cannot read the robot position. Check the navigation service and the configured host and port.',
       )
     }
     lastPose = pose

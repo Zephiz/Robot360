@@ -16,7 +16,7 @@ import { createField, journal } from './session.mjs'
 import { mappingSessions } from './sessions.mjs'
 import { practiceDriver, localDriver } from './driver.mjs'
 import { recorder, robotLogin } from './record.mjs'
-import { createNavClient, DEFAULT_ROBOT_HOST, DEFAULT_TCP_PORT, practiceNavClient } from './nav.mjs'
+import { createNavClient, practiceNavClient } from './nav.mjs'
 import { createRouteRunner } from './routes.mjs'
 import { serveField } from './server.mjs'
 
@@ -134,8 +134,8 @@ const field = createField({
 const nav = practice
   ? practiceNavClient()
   : createNavClient({
-      host: process.env.FIELD_ROBOT_HOST || DEFAULT_ROBOT_HOST,
-      port: Number(process.env.FIELD_ROBOT_PORT || DEFAULT_TCP_PORT),
+      host: process.env.FIELD_ROBOT_HOST || undefined,
+      port: process.env.FIELD_ROBOT_PORT ? Number(process.env.FIELD_ROBOT_PORT) : undefined,
     })
 const routes = createRouteRunner({
   configDir: practice ? null : config,

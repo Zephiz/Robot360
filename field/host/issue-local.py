@@ -1,5 +1,5 @@
 # Run once under the Field account. Only the server key is persisted.
-# Pass one or more private IPv4 addresses (e.g. 10.21.31.106 10.21.41.1).
+# Pass the private IPv4 addresses used to open Field on this installation.
 import datetime, ipaddress, os, sys
 from cryptography import x509
 from cryptography.hazmat.backends import default_backend
