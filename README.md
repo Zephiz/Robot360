@@ -1,17 +1,18 @@
 # Robot360
 
-Capture a site visit with a robot and a 360° camera, inspect the recording against a floor plan, compare visits and export a report. Robot360 runs on the operator’s PC. Two teammates can work from a shared Google Drive workspace.
+Capture a site visit with a robot and a 360° camera, inspect the recording against a floor plan, compare visits and export a report. The inspection workspace runs on the operator’s PC. Field runs on the M20 and opens on a phone or controller without a laptop. Two teammates can work from a shared Google Drive workspace.
 
 Robot360 replaced the original app (repo Veridian_Robotic). The two apps run independently and never share data: Robot360 uses `Sync_Workspace`, and the original app, kept for reference, uses `Sync_Workspace/Legacy`.
 
 **Phase 0 is done** (signed off on 14 December 2026). The current work is UI improvements, then [Phase 1](#roadmap).
 
-[Quick start](#open-the-inspection-workspace) · [Capture and mapping](#capture-and-mapping) · [Review a visit](#review-a-visit) · [What’s new](WHATS_NEW.md) · [Field guide](docs/field.md) · [Roadmap](#roadmap) · [New chat](STARTING_PROMPT.md)
+[Quick start](#open-the-inspection-workspace) · [Capture and mapping](#capture-and-mapping) · [Review a visit](#review-a-visit) · [What’s new](WHATS_NEW.md) · [Field guide](docs/field.md) · [Roadmap](#roadmap) · [New chat and engineering handoff](STARTING_PROMPT.md)
 
 ## Choose how to start
 
 | Goal | Open | What you need |
 | --- | --- | --- |
+| Start a new engineering chat | [Robot360 handoff](STARTING_PROMPT.md) | Share the link and your task. It covers the current deployment, evidence, open checks and proposed Android companion. |
 | Capture, process or review team visits | **Robot360.cmd** → **Wizard** | A Windows PC and the team workspace. Live capture also needs the private device settings. |
 | Explore without team data or equipment | [Standalone training example](#training-and-standalone-recordings) | Run `node app.mjs review --open` for a local practice visit. |
 | Test a change | [Development](#development) | A Git checkout, dependencies and disposable data. |
