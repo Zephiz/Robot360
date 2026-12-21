@@ -1,5 +1,9 @@
 # What's new in Robot360
 
+## 21 Dec 2026
+
+- **Field** lets you switch between office Wi-Fi, the robot hotspot, a direct connection and saved IP addresses without typing them again.
+
 ## 18 Dec 2026
 
 - **Field → Sessions** lets you map a site in sections and return later. Link existing walks, rename sections and open a combined preview when one is available. Unlinking keeps the original map.

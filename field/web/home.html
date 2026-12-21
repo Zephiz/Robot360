@@ -1,30 +1,42 @@
 <div class="content">
   <h2>Connect to your M20</h2>
-  <p>
-    Join the robot’s Wi-Fi, then open Field to start mapping and review the finished map.
-  </p>
-  <form id="robot">
-    <label for="address">Robot IP address</label>
-    <input
-      id="address"
-      placeholder="192.168.x.x"
-      autocomplete="off"
-      autocapitalize="off"
-      spellcheck="false"
-      required
-      maxlength="15"
-      aria-describedby="hint"
-    />
-    <p class="hint" id="hint">Saved on this device when you open the robot.</p>
-    <p id="error" role="alert" hidden>Enter a private IPv4 address without the port.</p>
+  <p>Choose the address for the Wi-Fi you’re using.</p>
+  <form id="robot" autocomplete="off">
+    <label for="destination">Robot address</label>
+    <select id="destination">
+      <option value="192.168.0.89">Office Wi-Fi · 192.168.0.89</option>
+      <option value="10.21.41.1">Robot hotspot · 10.21.41.1</option>
+      <option value="10.21.31.106">Direct · 10.21.31.106</option>
+      <optgroup label="Saved on this device" id="saved" hidden></optgroup>
+      <option value="">Enter another IP address…</option>
+    </select>
+    <div id="custom" hidden>
+      <label for="address">Private IP address</label>
+      <input
+        id="address"
+        placeholder="192.168.x.x"
+        autocomplete="off"
+        autocapitalize="off"
+        spellcheck="false"
+        required
+        disabled
+        maxlength="15"
+        aria-describedby="hint error"
+      />
+      <p class="hint" id="hint">Opening this address saves it in this browser.</p>
+      <p id="error" role="alert" hidden>Enter a private IPv4 address without the port.</p>
+    </div>
     <button>Open robot <span aria-hidden="true">↗</span></button>
   </form>
   <details>
     <summary>First connection</summary>
     <p>
-      Field must be running on the robot. Enter the IP address it displays, then pair on the robot’s
-      own page. Stop if the browser reports a certificate error.
+      Join the office Wi-Fi or the robot’s hotspot before opening Field. Changing the address here
+      won’t switch Wi-Fi.
     </p>
-    <p>After pairing, bookmark the robot page for direct access on its Wi-Fi.</p>
+    <p>
+      Sign in on the robot’s page. If you see a certificate warning, stop and verify the certificate
+      with your team.
+    </p>
   </details>
 </div>

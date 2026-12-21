@@ -7,8 +7,10 @@ The team has saved maps on the M20 and tested stationary camera and path recordi
 ## Open Field on your phone or G20
 
 1. While online, open [field.robot360.dev](https://field.robot360.dev/) in your usual browser. Wait for **Connection page available offline** before switching Wi-Fi. If the browser clears saved site data, open the link online again.
-2. Once the M20 is configured, join the robot’s Wi-Fi. Enter `10.21.41.1` (the Wi-Fi gateway alias forwarded to Field — works on Android **without turning off mobile data** because it is on the same `10.21.41.0/24` Wi-Fi subnet; `10.21.31.106` also works on iOS/PC) and choose **Open robot**. The address stays in this browser. **Forget address** removes it.
+2. Join the matching network and select **Office Wi-Fi** for the configured office relay or **Robot hotspot** for the M20 Wi-Fi gateway (`10.21.41.1`). **Direct** uses `10.21.31.106` when reachable. The selector does not change Wi-Fi networks. Choose **Open robot**.
 3. The browser opens the robot directly over HTTPS on port 8388. Pair only on that private page. Bookmark `https://10.21.41.1:8388/` for direct access on robot Wi-Fi.
+
+For another robot, select **Enter another IP address…** and enter its private IPv4 address without the port. This browser remembers the last address opened and up to eight recent custom addresses. Select a custom entry and tap **Forget address** to remove it. **Forget selection** clears the last preset choice.
 
 Cloudflare serves the connection page only. On the team's M20, enter the Linux account password used for SSH on the private HTTPS page. Password changes apply at the next sign-in. Pairing replaces the previous operator and lasts up to 12 hours. Unpair when finished. Verify the certificate before entering credentials.
 

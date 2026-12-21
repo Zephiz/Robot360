@@ -1,7 +1,18 @@
+const destination = document.getElementById('destination')
 const address = document.getElementById('address')
+const custom = document.getElementById('custom')
+const saved = document.getElementById('saved')
+const error = document.getElementById('error')
 const forget = document.getElementById('forget')
+const presets = new Set([...destination.options].map((option) => option.value).filter(Boolean))
 const key = 'field-address'
+const historyKey = 'field-addresses'
+const maxSaved = 8
+let addresses = []
+let last = ''
+
 function privateIP(ip) {
+  if (typeof ip !== 'string') return false
   const parts = ip.split('.')
   return (
     parts.length === 4 &&
@@ -9,42 +20,78 @@ function privateIP(ip) {
     /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip)
   )
 }
-function refreshAddress() {
-  let saved = ''
-  try {
-    saved = localStorage.getItem(key) || ''
-  } catch {
-    /* Storage is optional. */
-  }
-  forget.hidden = !privateIP(saved)
-  address.value = forget.hidden ? '' : saved
-  document.getElementById('error').hidden = true
+
+function showSelection() {
+  custom.hidden = address.disabled = Boolean(destination.value)
+  error.hidden = true
+  forget.hidden =
+    !destination.value || (presets.has(destination.value) && destination.value !== last)
+  forget.textContent = presets.has(destination.value) ? 'Forget selection' : 'Forget address'
 }
-window.addEventListener('pageshow', refreshAddress)
+
+function showAddresses() {
+  saved.replaceChildren(...addresses.map((ip) => new Option(ip, ip)))
+  saved.hidden = !addresses.length
+  destination.selectedIndex = 0
+  if (last) destination.value = last
+  address.value = ''
+  showSelection()
+}
+
+function save() {
+  try {
+    if (last) localStorage.setItem(key, last)
+    else localStorage.removeItem(key)
+    if (addresses.length) localStorage.setItem(historyKey, JSON.stringify(addresses))
+    else localStorage.removeItem(historyKey)
+  } catch {
+    // Opening a robot also works with browser storage disabled.
+  }
+}
+
+window.addEventListener('pageshow', () => {
+  let history = []
+  try {
+    const previous = localStorage.getItem(key)
+    last = privateIP(previous) ? previous : ''
+    const list = JSON.parse(localStorage.getItem(historyKey))
+    if (Array.isArray(list)) history = list
+  } catch {
+    // Keep a valid address from the single-address version.
+  }
+  addresses = [...new Set([last, ...history])]
+    .filter((ip) => privateIP(ip) && !presets.has(ip))
+    .slice(0, maxSaved)
+  showAddresses()
+})
+
+destination.onchange = showSelection
+address.oninput = () => {
+  error.hidden = true
+}
 forget.onclick = () => {
-  try {
-    localStorage.removeItem(key)
-  } catch {
-    /* Storage is optional. */
-  }
-  refreshAddress()
-  address.focus()
+  addresses = addresses.filter((ip) => ip !== destination.value)
+  if (last === destination.value) last = ''
+  save()
+  showAddresses()
+  destination.focus()
 }
+
 document.getElementById('robot').onsubmit = (event) => {
   event.preventDefault()
-  const ip = address.value.trim()
+  const ip = destination.value || address.value.trim()
   if (!privateIP(ip)) {
-    document.getElementById('error').hidden = false
+    error.hidden = false
     address.focus()
     return
   }
-  try {
-    localStorage.setItem(key, ip)
-  } catch {
-    /* A direct visit still works. */
-  }
+  if (!presets.has(ip))
+    addresses = [ip, ...addresses.filter((item) => item !== ip)].slice(0, maxSaved)
+  last = ip
+  save()
   location.assign('https://' + ip + ':8388/')
 }
+
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker
     .register('/offline.js')

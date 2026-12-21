@@ -1,5 +1,7 @@
 # Acceptance status
 
+**21 December 2026 · Field address selector.** Edge layout checks passed at 320, 390, 844 and 1280 pixels wide. The 390-pixel test covered all three presets, a previously saved IP, private address validation, forgetting one saved entry and offline reopening. These local checks intercepted links to private addresses. Physical phone testing remains open.
+
 **18 December 2026 · Field mapping sessions.** The session tests cover verified saves, persistence, stale edits and protection from Trash. A local phone-sized HTTPS browser check covered creating a session, linking and renaming a saved map, reopening, zooming a review image, starting a section and returning to standalone setup. A supervised walk and on-device confirmation remain open. Stitching is an offline experiment. A combined image provides no evidence of navigation accuracy.
 
 **The team signed off on Phase 0 on 14 December 2026.** UI improvements are the current priority. See the [README roadmap](README.md#roadmap) for the current phase and planned work.

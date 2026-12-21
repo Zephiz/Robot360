@@ -9,7 +9,8 @@ const markup = shell
   .replace('<script src="/panel.js" defer></script>', '')
   .replace('<link rel="stylesheet" href="/panel.css" />', '')
   .replace('Connecting…', 'M20')
-  .replace('>MAPPING<', '>ROBOT WI-FI<')
+  .replace('>Map a site<', '>Open Field<')
+  .replace('>MAPPING<', '>LOCAL CONNECTION<')
 if (
   !markup.includes('<h1 id="title">') ||
   markup.includes('<form') ||
