@@ -180,6 +180,8 @@ The Flutter column describes proposed capabilities. Device permissions, operatin
 
 The first reason to build the companion is the connection experience. Choosing **Robot hotspot** should help the operator join it, confirm the correct robot and return to the current visit. If the operating system requires approval, explain the prompt and offer a manual route through settings. Keep the browser available throughout.
 
+**Open question for later.** [Could the G20 be the primary Robot360 field device?](docs/g20.md) We could start by checking whether Field can use the controller’s existing radio link while the operator drives with the factory controls.
+
 ## How we get there
 
 We already have a working foundation. Rewriting the Wizard, Field and viewer together would put useful workflows at risk and make regressions harder to isolate. Connect the existing tools one step at a time, and keep each step usable on its own.
