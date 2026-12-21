@@ -61,13 +61,6 @@ export function gyroLag({ imu, W, sm, fps, E, range = [-1, 2.5] }) {
   return { lag: best.L, r: best.r, r0: corr(0), edge: best.L - range[0] < 2 / fps || range[1] - best.L < 2 / fps };
 }
 
-// Heading read `shift` s later than the frame, linear between frames. (process-session now moves the whole gyro
-// clock by the measured gyroLag instead; the test capture tests still compare against the reference made with 0.19 s.)
-export function shiftedHeading(rows, fps, shift) {
-  const m = rows.length;
-  return rows.map((_, i) => { const x = Math.max(0, Math.min(m - 1.0001, i + shift * fps)), a = Math.floor(x), u = x - a; return rows[a][2] + (rows[Math.min(m - 1, a + 1)][2] - rows[a][2]) * u; });
-}
-
 // Turns on the spot (>= 45 deg within 3 s while moving < 0.6 m): the sync turns at the start and end of a run.
 export function findEvents(rows, heading, keyframes, fps, kind = 'Mapping') {
   const N = rows.length, w = Math.round(3 * fps), hits = [];

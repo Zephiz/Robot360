@@ -1,4 +1,4 @@
-// Map library: TrainingData\maps\<site>\<floor>\<robot map folder>\ (project notes, section 3).
+// Map library: Sync_Workspace\maps\<site>\<floor>\<robot map folder>\ (project notes, section 3).
 // Every robot map is kept as its own dated copy (the robot names its folders <name>-<date>-<time>) and is never written
 // over: saving a map that is already there with the same files says so and writes nothing; different files stop with
 // an error. Per floor, floor.json says which map is in use for route runs, every map saved, and map-to-map alignments
@@ -187,7 +187,7 @@ export function fitMaps(fromDir, toDir, { step = 2, coarse = 0.2 } = {}) {
   if (A.pts.length < 50 || B.pts.length < 50) throw new Error('Too few walls on one of the two floor plans to line them up.');
   // coarse: rasterise `to` once, `from` per angle, correlate with an FFT
   const bb = pts => pts.reduce((b, p) => [Math.min(b[0], p[0]), Math.min(b[1], p[1]), Math.max(b[2], p[0]), Math.max(b[3], p[1])], [Infinity, Infinity, -Infinity, -Infinity]);
-  const bB = bb(B.pts), rA = Math.max(...A.pts.map(p => Math.hypot(p[0], p[1])));
+  const bB = bb(B.pts);
   const cA = A.pts.reduce((c, p) => [c[0] + p[0] / A.pts.length, c[1] + p[1] / A.pts.length], [0, 0]);
   const rad = Math.max(...A.pts.map(p => Math.hypot(p[0] - cA[0], p[1] - cA[1])));
   const span = Math.max(bB[2] - bB[0], bB[3] - bB[1]) + 2 * rad;

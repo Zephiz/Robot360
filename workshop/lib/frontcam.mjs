@@ -1,6 +1,5 @@
 // Front and rear robot cameras recorded ON the robot (nos), so a walk out of Wi-Fi range loses nothing.
-// Tested 7 Dec 2026; notes in docs/HARDWARE.md (robot cameras). Approved by Hafiz 7 Dec: record on board, copy to the session,
-// delete the robot copy once the copy is verified (size + md5 + full decode).
+// After copying to the session, only delete the robot copy once the copy is verified (size + md5 + full decode).
 //
 //   import * as cams from './frontcam.mjs';
 //   await cams.start({ cams: ['front', 'rear'] });   // detached ffmpeg per camera on nos, -c copy (no re-encode)
@@ -16,14 +15,13 @@
 //
 // Command line: node frontcam.mjs start [front,rear] | status | stop | copy <sessionDir> [--keep]
 import { spawn } from 'node:child_process';
-import { writeFileSync, existsSync, mkdirSync, statSync, readFileSync, createReadStream } from 'node:fs';
-import { join, dirname, resolve, basename } from 'node:path';
-import { createHash } from 'node:crypto';
+import { writeFileSync, existsSync, mkdirSync, statSync, readFileSync } from 'node:fs';
+import { join, dirname, resolve } from 'node:path';
+import { md5File } from './freshguard.mjs';
 import { fileURLToPath } from 'node:url';
-import os from 'node:os';
 import { DATA_ROOT } from './paths.mjs';
-import { askpass, robotCameraUrl, robotHost, robotTarget } from './setup.mjs';
-import { probe, FFMPEG, FFPROBE } from './util.mjs';
+import { robotSsh, robotCameraUrl, robotHost } from './setup.mjs';
+import { run, probe, FFMPEG, FFPROBE } from './util.mjs';
 
 export const REMOTE = '~/robot360_cams';
 export const CAMS = {
@@ -31,24 +29,10 @@ export const CAMS = {
   rear: { folder: 'rearcam' },
 };
 
-// SSH host, user and password come from <workspace>/Tools/Robot360/robot.local.json (never in Git).
-const ASKPASS = join(os.tmpdir(), 'r360_askpass.cmd');
-const SSH_ENV = { SSH_ASKPASS: ASKPASS, SSH_ASKPASS_REQUIRE: 'force', DISPLAY: 'robot360' };
-const SSH_OPTS = ['-o', 'ConnectTimeout=20', '-o', 'StrictHostKeyChecking=accept-new'];
-
-function run(cmd, args, { cwd, timeoutMs = 120000, input } = {}) {
-  writeFileSync(ASKPASS, askpass(DATA_ROOT));
-  return new Promise(res => {
-    let out = '', done = false;
-    const p = spawn(cmd, args, { cwd, env: { ...process.env, ...SSH_ENV }, windowsHide: true });
-    const t = setTimeout(() => { if (!done) { out += `\n[stopped after ${timeoutMs / 1000} s]`; p.kill(); } }, timeoutMs);
-    p.stdout.on('data', d => out += d); p.stderr.on('data', d => out += d);
-    p.on('error', e => { out += `\n${e.message}`; });
-    p.on('close', code => { done = true; clearTimeout(t); res({ code, out }); });
-    if (input !== undefined) p.stdin.end(input); else p.stdin.end();
-  });
+function ssh(cmd, opts) {
+  const { target, options, env } = robotSsh(DATA_ROOT);
+  return run('ssh', [...options, target, cmd], { ...opts, env });
 }
-const ssh = (cmd, opts) => run('ssh', [...SSH_OPTS, robotTarget(DATA_ROOT).target, cmd], opts);
 
 // Recorder loop, runs on nos as user `user` (no root, no install: plain bash + the robot's own ffmpeg 4.2).
 // Files per part P = <cam>_t<launch epoch>_pNN: P.mkv.part while recording, P.mkv when closed, P.log (ffmpeg log, its
@@ -130,7 +114,6 @@ function decodeOnce(file) {
 }
 const decodeCheck = async f => { const a = await decodeOnce(f); return a.ok ? a : decodeOnce(f); };
 
-const md5 = f => new Promise((res, rej) => { const h = createHash('md5'); createReadStream(f).on('data', d => h.update(d)).on('end', () => res(h.digest('hex'))).on('error', rej); });
 function framePts(file) {           // all frame times (s since the first frame), from the file itself
   return new Promise(res => {
     let out = ''; const p = spawn(FFPROBE, ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'packet=pts_time', '-of', 'csv=p=0', file], { windowsHide: true });
@@ -161,9 +144,10 @@ export async function copy(sessionDir, { keepRobotCopy = false, log = () => {} }
     const local = join(dest, it.name);
     log(`copying ${it.name} (${(it.bytes / 1e6).toFixed(1)} MB)`);
     const t0 = Date.now();
-    const scp = await run('scp', [...SSH_OPTS, '-q', `${robotTarget(DATA_ROOT).target}:${REMOTE}/${it.name}`, '.'], { cwd: dest, timeoutMs: 1800000 });
+    const { target, options, env } = robotSsh(DATA_ROOT);
+    const scp = await run('scp', [...options, '-q', `${target}:${REMOTE}/${it.name}`, '.'], { cwd: dest, env, timeoutMs: 1800000 });
     const secs = (Date.now() - t0) / 1000;
-    const lb = existsSync(local) ? statSync(local).size : -1, lm = lb === it.bytes ? await md5(local) : '';
+    const lb = existsSync(local) ? statSync(local).size : -1, lm = lb === it.bytes ? await md5File(local) : '';
     const dec = lm === it.md5 ? await decodeCheck(local) : { ok: false, first: 'not checked (copy mismatch)' };
     const ok = scp.code === 0 && lb === it.bytes && lm === it.md5 && dec.ok;
     let entry = { camera: cam, file: `${folder}/${it.name}`, bytes: it.bytes, md5: it.md5, ok,

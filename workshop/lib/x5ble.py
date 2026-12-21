@@ -3,7 +3,7 @@
 
 Why: the laptop has one Wi-Fi and it stays on the robot. Over BLE the X5 answers without a Wi-Fi hop, and BLE can
 switch the camera hotspot back on (it turns itself off ~2 min after the last BLE session ends), so the existing
-Wi-Fi download (lib/x5wifi.mjs) finds it. See docs/HARDWARE.md (Insta360 X5).
+Wi-Fi download (lib/x5wifi.mjs) finds it. See docs/desktop.md (Insta360 X5).
 
 Protocol: written from the public description in soul667/insta360-x5-toolkit docs/x5-ble-protocol.md (MIT,
 "Copyright (c) 2026 insta360-x5-toolkit contributors"). Nothing here comes from the licensed Insta360 SDK.

@@ -248,7 +248,7 @@
       }
     }
   }
-  function zoomable(canvas) {
+  function zoomable(canvas, host = body) {
     const frame = el('div', '', 'imagebox')
     frame.append(canvas)
     let scale = 1
@@ -260,7 +260,7 @@
       frame.scrollLeft = x * frame.scrollWidth - frame.clientWidth / 2
       frame.scrollTop = y * frame.scrollHeight - frame.clientHeight / 2
     }
-    body.append(
+    host.append(
       frame,
       line(
         button('−', () => change(scale / 2)),
@@ -269,13 +269,11 @@
       ),
     )
   }
-  async function grid(id, run, route = null, mapInfo) {
-    const result = await get('grid', id)
-    const data = new Uint8Array(await result.arrayBuffer())
-    if (run !== generation) return
+  function gridImage(result, data) {
     const canvas = el('canvas')
     canvas.width = +result.headers.get('X-Grid-Width')
     canvas.height = +result.headers.get('X-Grid-Height')
+    if (data.length !== canvas.width * canvas.height) throw Error('Incomplete map preview.')
     const ctx = canvas.getContext('2d')
     const img = ctx.createImageData(canvas.width, canvas.height)
     for (let i = 0; i < data.length; i++) {
@@ -283,6 +281,13 @@
       img.data[p] = img.data[p + 1] = img.data[p + 2] = data[i]
       img.data[p + 3] = 255
     }
+    return { canvas, ctx, img }
+  }
+  async function grid(id, run, route = null, mapInfo) {
+    const result = await get('grid', id)
+    const data = new Uint8Array(await result.arrayBuffer())
+    if (run !== generation) return
+    const { canvas, ctx, img } = gridImage(result, data)
     ctx.putImageData(img, 0, 0)
     const info = result.headers.get('X-Grid-Original')
     body.append(el('p', info || canvas.width + ' × ' + canvas.height + ' px · full grid'))
@@ -848,22 +853,12 @@
     const r = await getRouteApi('grid', { map: mapName })
     const data = new Uint8Array(await r.arrayBuffer())
     if (run !== generation) return null
-    const width = +r.headers.get('X-Grid-Width')
-    const height = +r.headers.get('X-Grid-Height')
+    const { canvas, ctx, img } = gridImage(r, data)
+    const { width, height } = canvas
     const step = +r.headers.get('X-Grid-Step') || 1
     const sourceHeight = +r.headers.get('X-Source-Height') || height
     const resolution = +r.headers.get('X-Grid-Resolution')
     const origin = (r.headers.get('X-Grid-Origin') || '0,0').split(',').map(Number)
-    const canvas = el('canvas')
-    canvas.width = width
-    canvas.height = height
-    const ctx = canvas.getContext('2d')
-    const img = ctx.createImageData(width, height)
-    for (let i = 0; i < data.length; i++) {
-      const j = i * 4
-      img.data[j] = img.data[j + 1] = img.data[j + 2] = data[i]
-      img.data[j + 3] = 255
-    }
     const worldToPx = (x, y) => [
       (x - origin[0]) / resolution / step,
       (sourceHeight - (y - origin[1]) / resolution) / step,
@@ -1372,27 +1367,8 @@
           }
         })
         redrawMap()
-        // Render zoomable frame inside mapHost
-        const frame = el('div', '', 'imagebox')
-        frame.append(gridData.canvas)
-        let scale = 1
-        const change = (n) => {
-          const x = (frame.scrollLeft + frame.clientWidth / 2) / frame.scrollWidth
-          const y = (frame.scrollTop + frame.clientHeight / 2) / frame.scrollHeight
-          scale = Math.max(1, Math.min(8, n))
-          gridData.canvas.style.width = gridData.canvas.style.height = scale * 100 + '%'
-          frame.scrollLeft = x * frame.scrollWidth - frame.clientWidth / 2
-          frame.scrollTop = y * frame.scrollHeight - frame.clientHeight / 2
-        }
-        mapHost.append(
-          frame,
-          line(
-            button('−', () => change(scale / 2)),
-            button('Fit', () => change(1)),
-            button('+', () => change(scale * 2)),
-          ),
-          el('small', 'Green start · Blue pass · Purple stop · Teal/Red arrow = robot'),
-        )
+        zoomable(gridData.canvas, mapHost)
+        mapHost.append(el('small', 'Green start · Blue pass · Purple stop · Teal/Red arrow = robot'))
       } else {
         mapHost.append(el('p', `Map preview unavailable for ${fresh.map}.`))
       }
@@ -1813,25 +1789,7 @@
           })
           redraw()
         })
-        const frame = el('div', '', 'imagebox')
-        frame.append(gridData.canvas)
-        let scale = 1
-        const change = (n) => {
-          const x = (frame.scrollLeft + frame.clientWidth / 2) / frame.scrollWidth
-          const y = (frame.scrollTop + frame.clientHeight / 2) / frame.scrollHeight
-          scale = Math.max(1, Math.min(8, n))
-          gridData.canvas.style.width = gridData.canvas.style.height = scale * 100 + '%'
-          frame.scrollLeft = x * frame.scrollWidth - frame.clientWidth / 2
-          frame.scrollTop = y * frame.scrollHeight - frame.clientHeight / 2
-        }
-        mapHost.append(
-          frame,
-          line(
-            button('−', () => change(scale / 2)),
-            button('Fit', () => change(1)),
-            button('+', () => change(scale * 2)),
-          ),
-        )
+        zoomable(gridData.canvas, mapHost)
       } else {
         mapHost.append(el('p', 'Floor plan grid unavailable. Import a recorded path below.'))
       }

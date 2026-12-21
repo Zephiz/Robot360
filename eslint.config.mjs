@@ -15,6 +15,9 @@ export default [
   {
     files: ['workshop/**/*.mjs'],
     languageOptions: { globals: globals.node },
-    rules: { 'no-undef': 'error' },
+    rules: {
+      'no-undef': 'error',
+      'no-unused-vars': ['error', { args: 'none', caughtErrors: 'none', ignoreRestSiblings: true }],
+    },
   },
 ]

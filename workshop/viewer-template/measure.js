@@ -36,7 +36,6 @@ const LS = 'robot360.measurements.v1' + (T.id ? ':' + T.id : '');
 const OPT_LS = 'robot360.measure.opts';
 const SHOW_NEAR = 9;   // m: in the 360 view, measurements farther than this from the camera are not drawn (unless selected)
 const COL = '#ffe14d', COL_SEL = '#4fb3ff', COL_LOCK = '#6ef0c8';
-const rgba = h => { const v = parseInt(h.slice(1), 16); return [(v >> 16 & 255) / 255, (v >> 8 & 255) / 255, (v & 255) / 255, 1]; };
 const mapped = (() => { if (!INFO.mapped) return null; const d = new Date(INFO.mapped); return isNaN(d) ? INFO.mapped : d.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); })();
 const SOURCE = mapped ? `Point cloud from the ${mapped} mapping run` : INFO.from ? `Point cloud from ${INFO.from}` : 'Point cloud from the robot\'s map';
 

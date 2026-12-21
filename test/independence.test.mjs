@@ -9,7 +9,7 @@ import { join, relative } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { checkWorkspace, findWorkspaces, LEGACY_MARK, WORKSPACE_MARK } from '../workshop/lib/paths.mjs'
-import { findSdk, x5Conf, robotConf, robotHost, robotProtocolHost, robotLogin, robotTarget, robotCameraUrl, robotConfMissing, askpass, elevateScript } from '../workshop/lib/setup.mjs'
+import { findSdk, x5Conf, robotConf, robotHost, robotProtocolHost, robotLogin, robotTarget, robotCameraUrl, robotConfMissing, robotSsh, elevateScript } from '../workshop/lib/setup.mjs'
 import { keptRoot, appHome } from '../workshop/viewer-template/feedback-store.mjs'
 import { TOOL_DIR } from '../workshop/viewer-template/outside.mjs'
 
@@ -98,7 +98,7 @@ test('the robot settings, sudo password, X5 Wi-Fi file and SDK come from the wor
   assert.equal(robotProtocolHost(root), null)
   assert.equal(robotLogin(root), null)
   assert.deepEqual(robotConfMissing(root), ['file'])
-  assert.throws(() => askpass(root), /robot\.local\.json/)
+  assert.throws(() => robotSsh(root), /robot\.local\.json/)
   assert.throws(() => elevateScript(root), /robot\.local\.json/)
   assert.throws(() => robotTarget(root), /robot\.local\.json/)
   assert.throws(() => robotCameraUrl(root, 'front'), /robot\.local\.json/)
@@ -141,7 +141,18 @@ test('the robot settings, sudo password, X5 Wi-Fi file and SDK come from the wor
   })
   assert.equal(robotCameraUrl(root, 'front'), 'rtsp://198.51.100.11:8554/video1')
   assert.equal(robotCameraUrl(root, 'rear'), 'rtsp://198.51.100.11:8554/video2')
-  assert.equal(askpass(root), "@echo a'b^&c$d\r\n")
+  const { target, env } = robotSsh(root)
+  assert.equal(target, 'operator@198.51.100.10')
+  assert.equal(env.R360_SSH_PASSWORD, "a'b&c$d")
+  assert.equal(env.SSH_ASKPASS_REQUIRE, 'force')
+  assert.equal(env.SSH_ASKPASS, join(repo, 'workshop', 'capture', 'robot-askpass.cmd'))
+  if (process.platform === 'win32') {
+    const prompt = spawnSync('cmd.exe', ['/d', '/c', 'robot-askpass.cmd'], {
+      cwd: join(repo, 'workshop', 'capture'), env: { ...process.env, ...env }, encoding: 'utf8',
+    })
+    assert.equal(prompt.status, 0)
+    assert.equal(prompt.stdout.trimEnd(), env.R360_SSH_PASSWORD)
+  }
   assert.equal(elevateScript(root), "SU() { printf '%s\\n' 'a'\\''b&c$d' | sudo -S -p '' \"$@\"; }")
   assert.equal(findSdk(root), null)
   const bin = join(root, 'Tools', 'Insta360_SDK', 'Windows_SDK', 'MediaSDK-3.2.0', 'bin')

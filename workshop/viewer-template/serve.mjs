@@ -22,11 +22,11 @@
 // usage: node serve.mjs [--open] [--local-only] [--port N] [--notes-dir DIR] [--session NAME]   env: PORT, MASTER_8K (path to the 8K export), NOTES_DIR
 import http from 'node:http';
 import { createReadStream, statSync, existsSync, mkdirSync, readdirSync, unlinkSync, renameSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, extname, normalize, dirname, sep, isAbsolute, basename } from 'node:path';
+import { join, normalize, dirname, sep, isAbsolute, basename } from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import os from 'node:os';
+import { sendFile as streamFile, json, readBody } from './http.mjs';
 
 import { previewFile } from './preview.mjs';
 import { feedbackApi, feedbackDir, codeVersion, APP, appHome } from './feedback-store.mjs';
@@ -62,25 +62,8 @@ const TITLE = VIEW.title || 'Hallway 360 viewer';
 const CACHE = join(appHome(), 'cache', 'stills', createHash('sha1').update(`${MASTER}|${MASTER ? statSync(MASTER).size : 0}${F0 ? `|${F0}` : ''}`).digest('hex').slice(0, 12));
 mkdirSync(CACHE, { recursive: true });
 
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css', '.json': 'application/json',
-  '.png': 'image/png', '.jpg': 'image/jpeg', '.mp4': 'video/mp4', '.svg': 'image/svg+xml', '.txt': 'text/plain; charset=utf-8', '.las': 'application/vnd.las' };
-
-function sendFile(req, res, file, type) {
-  let size; try { size = statSync(file).size; } catch { res.writeHead(404); return res.end('not found'); }
-  const headers = { 'Content-Type': type || TYPES[extname(file).toLowerCase()] || 'application/octet-stream', 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-cache' };
-  const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
-  if (m && (m[1] || m[2])) {
-    let start = m[1] ? Number(m[1]) : size - Number(m[2]);
-    let end = m[1] && m[2] ? Number(m[2]) : size - 1;
-    if (start < 0) start = 0; if (end >= size) end = size - 1;
-    if (start > end) { res.writeHead(416, { 'Content-Range': `bytes */${size}` }); return res.end(); }
-    res.writeHead(206, { ...headers, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': end - start + 1 });
-    return createReadStream(file, { start, end }).pipe(res);
-  }
-  res.writeHead(200, { ...headers, 'Content-Length': size });
-  if (req.method === 'HEAD') return res.end();
-  createReadStream(file).pipe(res);
-}
+// Standalone visits can be edited in place. Always read the current file.
+const sendFile = (req, res, file, type) => streamFile(req, res, file, type, 'no-cache', false);
 
 let job = null; // only the latest still request is decoded; a newer one cancels the older
 function still(req, res, f) {
@@ -142,13 +125,6 @@ function prune() {
 const NOTES_DIR = arg('--notes-dir') || process.env.NOTES_DIR || join(DATA, 'data');
 const NOTES = join(NOTES_DIR, 'annotations.json'), SNAPS = join(NOTES_DIR, 'snapshots');
 mkdirSync(SNAPS, { recursive: true });
-function readBody(req, limit) {
-  return new Promise((resolve, reject) => {
-    const chunks = []; let n = 0;
-    req.on('data', c => { n += c.length; if (n > limit) { reject(new Error('too large')); req.destroy(); } else chunks.push(c); });
-    req.on('end', () => resolve(Buffer.concat(chunks))); req.on('error', reject);
-  });
-}
 // ---- BIM compare: where the design model is (this session's own, else its floor's in the site folder) ----
 function bimDir() {
   const own = join(DATA, 'data', 'bim');
@@ -220,7 +196,6 @@ const FEEDBACK = await (async () => {
 const CODE = codeVersion(VIEW.pipeline && existsSync(VIEW.pipeline) ? VIEW.pipeline : ROOT);
 const feedbackServer = () => ({ app: '360 viewer', session: (() => { try { return basename(dirname(DATA)); } catch { return ''; } })(), viewer: DATA, code: CODE, template: ROOT });
 
-const json = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
 async function notesApi(req, res, url) {
   try {
 

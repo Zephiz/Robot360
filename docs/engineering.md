@@ -40,7 +40,7 @@ The capture PC runs Wizard. It drives the robot and X5 (`workshop/capture`), col
 | `workshop/capture` | Wizard capture steps: robot and X5 control, recording, mapping and collection. |
 | `workshop/lib` | Processing and device libraries: X5 (`x5*.mjs`, `insv.mjs`), robot bags and maps, sync, cut, stitch, calibration, QA, LAS and PCD, workspace paths (`paths.mjs`) and private settings (`setup.mjs`). |
 | `workshop/process-session.mjs` | Stitch and process one session into its viewer and QA report. |
-| `workshop/viewer-template` | The 360 and Cloud viewer, notes, measurements, feedback and sharing. |
+| `workshop/viewer-template` | The 360 and Cloud viewer, notes, measurements, feedback and sharing. Site and the exported viewer share `http.mjs`. Keep exported dependencies inside the template and listed in `VIEWER_FILES` so a copied visit works without this checkout. |
 | `workshop/site-viewer` | Site server, Wizard, Site page, Compare and phone sharing. |
 | `workshop/maps.mjs`, `site.mjs`, `bim.mjs`, `pcd-to-las.mjs` | Map library, site index, IFC import and LAS export. |
 | `core/`, `web/`, `server.mjs` | Standalone review library (`node app.mjs review`) and raw staging (`plan`, `stage`). |

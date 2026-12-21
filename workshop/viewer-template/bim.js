@@ -409,7 +409,6 @@ hooks.afterMap = ctx => {
 };
 // the model over the point cloud: drawn on a canvas between the cloud and its labels, with the cloud's camera
 const cc = mk('canvas'); cc.id = 'bimCloudCv'; cc.className = 'hidden';
-let gl2 = null;
 if (C && C.canvas) {
   const after = $('cloudOv'); if (after) after.before(cc); else C.canvas.after(cc);
   const prevAfter = C.afterDraw;

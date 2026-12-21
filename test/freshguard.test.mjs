@@ -15,7 +15,12 @@ import {
   sessionNeeds,
 } from '../workshop/lib/freshguard.mjs'
 
-const hasBash = spawnSync('bash', ['-c', 'md5sum --version && stat --version'], { encoding: 'utf8' }).status === 0
+// Git Bash can inherit Windows find.exe ahead of GNU find on the developer PC.
+function robotBash(script, env = process.env) {
+  const prefix = process.platform === 'win32' ? 'export PATH=/usr/bin:/bin:$PATH\n' : ''
+  return spawnSync('bash', ['-c', prefix + script], { env, encoding: 'utf8' })
+}
+const hasBash = robotBash('md5sum --version && stat --version && find --version').status === 0
 
 async function world(t) {
   const root = await mkdtemp(join(tmpdir(), 'r360-fresh-'))
@@ -41,7 +46,7 @@ async function world(t) {
   return { root, robot, sessions, downloads, s, put, kept: [{ name: '2026-12-14_run', dir: s }] }
 }
 const prints = (robot, paths, md5 = true) => {
-  const r = spawnSync('bash', ['-c', robotPrintScript(paths, { md5 })], { env: { ...process.env, HOME: robot }, encoding: 'utf8' })
+  const r = robotBash(robotPrintScript(paths, { md5 }), { ...process.env, HOME: robot })
   assert.equal(r.status, 0, r.stderr)
   return parseRobotPrints(r.stdout)
 }

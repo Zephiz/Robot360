@@ -36,6 +36,8 @@ Use **Feedback → Team feedback** for private examples. Include the revision, s
 
 ## Desktop and viewer evidence
 
+**Desktop capture and export checks.** A disposable viewer copy served notes and media ranges independently. Simulated SSH, SCP and Wi-Fi commands plus a Windows helper check used synthetic credentials. Verify the next supervised robot login, camera transfer and mapping session on Windows before treating those paths as hardware-tested.
+
 | Area | Acceptance check | Evidence or remaining step |
 |---|---|---|
 | Ready locally | Default Site, 360, Compare, Report and preparation Wizard | Browser checks cover stop jumps, linked stills, reveal, timing, edit conflicts and offline report images. |

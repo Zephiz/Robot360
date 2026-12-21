@@ -123,10 +123,10 @@ function build(P, { floorZ, ceilZ }) {
       const out = E.e === A.a ? [-A.u[0], -A.u[1]] : A.u, s = (F.e[0] - E.e[0]) * out[0] + (F.e[1] - E.e[1]) * out[1];   // F's end lies ahead of E's end, along the wall
       const fOut = F.e === B.a ? [-B.u[0], -B.u[1]] : B.u; if (fOut[0] * out[0] + fOut[1] * out[1] > -0.9) continue;     // and faces back towards it
       if (s < 0.55 || s > 2.6) continue;
-      if (!best || s < best.s) best = { F, s, out };
+      if (!best || s < best.s) best = { F, s };
     }
     if (!best) continue;
-    const { F, out } = best, a = E.e, b = F.e, gx = b[0] - a[0], gy = b[1] - a[1], L = Math.hypot(gx, gy), ux = gx / L, uy = gy / L, nx = -uy, ny = ux;
+    const { F } = best, a = E.e, b = F.e, gx = b[0] - a[0], gy = b[1] - a[1], L = Math.hypot(gx, gy), ux = gx / L, uy = gy / L, nx = -uy, ny = ux;
     // open floor in the gap: few wall columns on the line between the ends (an open door leaf or a person is allowed)
     let blocked = 0, cells = 0;
     for (let t = 0.08; t <= L - 0.08; t += RES) { const x = a[0] + ux * t, y = a[1] + uy * t, i = Math.floor((y - y0) / RES) * W + Math.floor((x - x0) / RES); cells++; if (i >= 0 && i < cnt.length && cnt[i] >= minCol) blocked++; }

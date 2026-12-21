@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import { VIEWER_FILES } from '../workshop/lib/paths.mjs'
 
 const files = []
+const viewerFiles = new Set(VIEWER_FILES.map(name => join('workshop', 'viewer-template', name)))
 function collect(dir) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (entry.name.startsWith('.') || entry.name === 'node_modules') continue
@@ -26,12 +27,14 @@ for (const file of files) {
     for (const [, rel] of source.matchAll(
       /(?:^import .*? from |^export .*? from |import\()['"](\.[^'"]+\.(?:js|mjs))['"]/gm,
     )) {
-      assert.ok(statSync(join(dirname(file), rel)).isFile(), rel)
+      const dependency = join(dirname(file), rel)
+      assert.ok(statSync(dependency).isFile(), rel)
+      if (viewerFiles.has(file))
+        assert.ok(viewerFiles.has(dependency), `Standalone viewer missing ${rel} imported by ${file}`)
     }
   }
 }
-for (const name of VIEWER_FILES)
-  assert.ok(statSync(join('workshop/viewer-template', name)).isFile())
+for (const file of viewerFiles) assert.ok(statSync(file).isFile(), file)
 for (const tool of ['ffmpeg', 'ffprobe'])
   assert.equal(spawnSync(tool, ['-version']).status, 0, tool + ' required on PATH')
 console.log('Source build verified for', files.length, 'files. No bundling needed.')

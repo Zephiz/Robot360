@@ -1,4 +1,4 @@
-/* layout.js: the viewer's layout (docs/design/UI_SYSTEM.md): Robot360 bar and run box top left, the view rail under
+/* layout.js: the viewer's layout: Robot360 bar and run box top left, the view rail under
    them, Note / Measure / zoom bottom right, the player along the bottom */
 body.ly { --railW: 64px; }
 .ly-rail { left: 10px; top: 50%; transform: translateY(-50%); width: 56px; padding: 6px 4px; display: flex; flex-direction: column; gap: 4px; z-index: 6; max-height: calc(100vh - var(--barH, 76px) - 80px); }
@@ -73,14 +73,7 @@ body.ly .ly-rail { top: var(--railTop, 56px); transform: none; max-height: calc(
 .ly-topl { position: fixed; left: calc(10px + env(safe-area-inset-left, 0px)); top: 10px; z-index: 6; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; max-width: calc(100vw - var(--planW, 0px) - 40px); }
 .ly-topl > * { pointer-events: auto; }
 .ly-topl:empty { display: none; }
-.ly-sitebar { display: flex; align-items: center; gap: 8px; padding: 3px 12px 3px 3px; border-radius: 9px; border: 1px solid var(--line); background: var(--bg); backdrop-filter: blur(8px); }
-.ly-back { display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border-radius: 7px; border: 1px solid var(--line); background: rgba(255,255,255,.07); color: var(--acc); text-decoration: none; font-size: 13px; }
-.ly-back:hover { background: rgba(255,255,255,.14); }
-.ly-back.on { background: var(--acc); color: #001522; }
-.ly-sitename { font-weight: 600; font-size: 13px; color: var(--fg); white-space: nowrap; max-width: 30vw; overflow: hidden; text-overflow: ellipsis; }
-body.touch .ly-back { height: 36px; }
 body:not(.phone) .ly-phoneonly { display: none !important; }
-body.phone .ly-topl .ly-sitebar { display: none; }
 /* on a phone the Robot360 bar is the rail's first group: ‹ Back and the Pages menu, without its own frame */
 .ly-rail .r360nav { border: 0; background: none; padding: 0; backdrop-filter: none; flex-direction: column; gap: 4px; }
 .ly-rail .r360bar { flex-direction: column; gap: 4px; }   /* the bar, then the Feedback pill (icon only), as on every page */
@@ -101,7 +94,7 @@ body:not(.phone) .ly-phoneonly + .ly-grp { border-top: none; padding-top: 0; mar
 a.tl-item { color: var(--fg); text-decoration: none; box-sizing: border-box; }
 a.tl-item.ly-hidden { display: none; }
 
-/* ---- one set of sizes and the player (docs/design/UI_SYSTEM.md, 9 Dec) ---- */
+/* ---- one set of sizes and the player ---- */
 body.ly .panel { border-radius: 12px; }
 body.ly button, body.ly select { border-radius: 8px; }
 /* segmented controls (a note's Status, Severity; feedback e394): one joined row, rounded at the two ends only, one

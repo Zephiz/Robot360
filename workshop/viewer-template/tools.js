@@ -1,4 +1,4 @@
-// tools.js - quality-of-life tools for the 360 viewer (docs/BACKLOG.md items 1-6, 9, 10).
+// tools.js - quality-of-life tools for the 360 viewer.
 
 //    (S), save the full 360 frame (8K export when there is one), one-page PDF of the view (picture, plan, notes and
 //    measurements in view; the browser's Print / Save as PDF)

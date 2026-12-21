@@ -14,7 +14,6 @@
 const V = window.__viewer, MS = window.__measure, NT = window.__notes, TL = window.__tools, C = window.__cloud;
 if (!V || !MS || !NT || !TL) return;
 const { T, FPS, fmt, st, pv } = V;
-const $ = id => document.getElementById(id);
 const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const cm1 = m => `${(Math.round(Math.abs(m) * 1000) / 10).toFixed(1)} cm`;

@@ -2,8 +2,7 @@ import { readBagPoses } from '../workshop/lib/bag.mjs'
 import { readFileSync, copyFileSync, existsSync, mkdtempSync, lstatSync, rmSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { MAPS } from '../workshop/capture/mapping.mjs'
-import { homedir } from 'node:os'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 const path = process.argv[2]
 // ROS uses SQLite WAL. Even a read-only open can require sidecar files.

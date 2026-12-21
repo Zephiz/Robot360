@@ -587,7 +587,6 @@ function dataFolderHtml() {
   if (!ST.dataRoot) return '';
   return `<div class="note" style="margin-top:10px">Sessions are saved in <code>${esc(ST.dataRoot + '\\sessions' + (S.session ? '\\' + S.session : ''))}</code>${ST.dataSource === 'setting' ? ' (set on this computer)' : ''}. <a href="#" onclick="setDataRoot();return false">Change</a></div>`;
 }
-async function useDataRoot(i) { const r = await api('setDataRoot', { path: (ST.dataCandidates || [])[i] }); alert(r.ok ? r.out : r.error); }
 async function setDataRoot() {
   const p = prompt('Paste the path of the team folder containing sessions, sites and feedback.', needsSetup() ? '' : ST.dataRoot || '');
   if (!p) return; const r = await api('setDataRoot', { path: p }); alert(r.ok ? r.out : r.error);
@@ -617,7 +616,7 @@ const PICS = {}; let MAPSAVE = null;
 async function loadPic(key, body) { if (PICS[key] !== undefined) return; PICS[key] = null; const r = await api('mapPicture', body).catch(() => ({})); PICS[key] = r.png || ''; render(); }
 const picHtml = (key, alt) => PICS[key] ? `<img class="frame" src="data:image/png;base64,${PICS[key]}" alt="${esc(alt)}">` : PICS[key] === null ? '<div class="waiting spin">Loading the picture…</div>' : '';
 function mapSaveHtml() {
-  const p = P(), L = p.lib, sess = S.session;
+  const p = P(), sess = S.session;
   if (!MAPSAVE || MAPSAVE.session !== sess) { MAPSAVE = { session: sess, busy: true }; api('mapSave', { session: sess }).then(r => { MAPSAVE = { session: sess, r }; ST.library = r.library || ST.library; render(); }); }
   if (MAPSAVE.busy) return '<div class="waiting spin">Checking the map in this session against the library… (a few seconds)</div>';
   const r = MAPSAVE.r || {}, name = r.name, lib = p.lib, m = lib && name ? lib.maps.find(x => x.name === name) : null;
@@ -646,7 +645,7 @@ function mapSaveHtml() {
   return h;
 }
 async function doRobotMaps(b) { await busy(b, 'Asking the robot… (read-only)', async () => {
-  const r = await api('robotMaps'), lib = P().lib, inLib = new Set(((ST.library || {}).floors || []).flatMap(f => f.maps.map(m => m.name)));
+  const r = await api('robotMaps'), inLib = new Set(((ST.library || {}).floors || []).flatMap(f => f.maps.map(m => m.name)));
   setOut('robotmaps', r.ok ? `${r.names.length} maps on the robot · active: ${r.active || '?'}` : 'Robot not reachable: is the laptop on the robot Wi-Fi?', r.ok ? 'ok' : 'bad',
     r.ok ? r.names.map(n => `${n === r.active ? '* ' : '  '}${n}${inLib.has(n) ? '   (in the library)' : ''}`).join('\n') + '\n\n* = active (used for localisation and navigation now)' : r.out); }); }
 async function doMapUse(b, name) { const p = P(); if (!confirm(`Route runs on ${p.site} ${p.floor} use ${name} from now on (on every laptop)?\n\nThe old map stays in the library and on the robot. Set and save the routes on the controller on this map.`)) return;

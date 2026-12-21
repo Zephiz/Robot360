@@ -13,6 +13,7 @@
 // Nothing here reads the original app's checkout or its Legacy data.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 export const toolsOf = (root) => process.env.R360_TOOLS || join(root, 'Tools')
 export const x5Conf = (root) => process.env.R360_X5_CONF || join(toolsOf(root), 'Robot360', 'x5.local.json')
@@ -100,10 +101,20 @@ export function robotPassword(root) {
   return password
 }
 
-// askpass() is the SSH_ASKPASS script that types the SSH password (Windows .cmd).
-export function askpass(root) {
-  const password = robotPassword(root)
-  return '@echo ' + password.replace(/[&|<>^%()]/g, (c) => '^' + c) + '\r\n'
+// Share the mapping helper with camera and file transfers. The password belongs
+// only to the SSH/SCP child environment, never a generated command file.
+export function robotSsh(root) {
+  const { target } = robotTarget(root)
+  return {
+    target,
+    options: ['-o', 'ConnectTimeout=20', '-o', 'StrictHostKeyChecking=accept-new'],
+    env: {
+      SSH_ASKPASS: fileURLToPath(new URL('../capture/robot-askpass.cmd', import.meta.url)),
+      SSH_ASKPASS_REQUIRE: 'force',
+      DISPLAY: 'robot360',
+      R360_SSH_PASSWORD: robotPassword(root),
+    },
+  }
 }
 
 // elevateScript() defines a bash SU() helper that feeds the password from robot.local.json to sudo -S.

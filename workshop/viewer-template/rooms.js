@@ -1,4 +1,4 @@
-// rooms.js - named rooms (zones) on the floor plan (docs/BACKLOG.md item 8).
+// rooms.js - named rooms (zones) on the floor plan.
 // "Rooms" on the plan's header: click the corners of a room on the plan, double-click (or Enter) to close it, type its
 // name. Click a room while in Rooms mode to rename or delete it. Rooms show on the plan, the HUD says which room the
 // robot is in, and notes get their room (filter and report in notes.js, picture stamp and PDF in tools.js).

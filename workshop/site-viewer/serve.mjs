@@ -16,15 +16,14 @@ import { controller } from '../capture/controller.mjs';
 import { sharing } from './sharing.mjs';
 import { station, connection } from './station.mjs';
 import { validName } from '../../core/inspections.mjs';
-import { pipeline } from 'node:stream';
 import http from 'node:http';
-import { createReadStream, statSync, existsSync, mkdirSync, readdirSync, unlinkSync, renameSync, readFileSync, writeFileSync } from 'node:fs';
+import { statSync, existsSync, mkdirSync, readdirSync, unlinkSync, renameSync, readFileSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { join, extname, normalize, dirname, sep } from 'node:path';
+import { join, normalize, dirname, sep } from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import os from 'node:os';
+import { sendFile, json, readBody } from '../viewer-template/http.mjs';
 import { SESSIONS, SITES, DATA_ROOT, selectedSite, shared, workspaceMissing } from '../lib/paths.mjs';
 
 import { previewFile } from '../viewer-template/preview.mjs';
@@ -81,39 +80,7 @@ function withIssues(fn) {   // one change at a time; atomic write with the previ
 function saveSite() { writeJsonAtomic(join(SDIR, 'site.json'), site); }
 
 // ---------------------------------------------------------------- http helpers
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css', '.json': 'application/json',
-  '.png': 'image/png', '.jpg': 'image/jpeg', '.mp4': 'video/mp4', '.svg': 'image/svg+xml', '.txt': 'text/plain; charset=utf-8', '.bin': 'application/octet-stream', '.las': 'application/vnd.las' };
-function sendFile(req, res, file, type, cacheControl) {
-  let entry; try { entry = statSync(file); if (!entry.isFile()) throw new Error(); } catch { res.writeHead(404); return res.end('not found'); }
-  const size = entry.size;
-  const etag = `"${size.toString(36)}-${Math.trunc(entry.mtimeMs).toString(36)}"`;
-  const headers = { 'Content-Type': type || TYPES[extname(file).toLowerCase()] || 'application/octet-stream', 'Accept-Ranges': 'bytes', 'ETag': etag, 'Cache-Control': cacheControl || 'no-cache' };
-  const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
-  if (m && (m[1] || m[2])) {
-    let start = m[1] ? Number(m[1]) : size - Number(m[2]), end = m[1] && m[2] ? Number(m[2]) : size - 1;
-    if (start < 0) start = 0; if (end >= size) end = size - 1;
-    if (start > end) { res.writeHead(416, { 'Content-Range': `bytes */${size}` }); return res.end(); }
-    res.writeHead(206, { ...headers, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': end - start + 1 });
-    if (req.method === 'HEAD') return res.end();
-    return pipeline(createReadStream(file, { start, end }), res, () => {});
-  }
-  if (req.headers['if-none-match'] === etag && (req.method === 'GET' || req.method === 'HEAD')) {
-    res.writeHead(304, headers);
-    return res.end();
-  }
-  res.writeHead(200, { ...headers, 'Content-Length': size });
-  if (req.method === 'HEAD') return res.end();
-  pipeline(createReadStream(file), res, () => {});
-}
-const json = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
 const html = (res, code, text) => { res.writeHead(code, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(text); };
-function readBody(req, limit) {
-  return new Promise((resolve, reject) => {
-    const chunks = []; let n = 0;
-    req.on('data', c => { n += c.length; if (n > limit) { reject(new Error('too large')); req.destroy(); } else chunks.push(c); });
-    req.on('end', () => resolve(Buffer.concat(chunks))); req.on('error', reject);
-  });
-}
 const bodyJson = async req => JSON.parse((await readBody(req, 20e6)).toString('utf8') || '{}');
 const inside = (base, rel) => { const f = join(base, normalize(rel).replace(/^[\\/]+/, '')); return f.startsWith(base + sep) || f === base ? f : null; };
 

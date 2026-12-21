@@ -205,6 +205,7 @@ export const VIEWER_FILES = [
   'edges-core.js',
   'edges.js',
   'feedback-store.mjs',
+  'http.mjs',
   'feedback.css',
   'feedback.js',
   'index.html',

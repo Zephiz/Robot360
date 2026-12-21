@@ -2,7 +2,7 @@
 // Capture Wizard drags a box around what they mean, writes a note, and it is saved here with where they were (run,
 // video time, mode, view, browser, screen). A later Claude session reads the open items and answers each one.
 //
-// Folder: <data folder>/feedback/  (Google Drive TrainingData/feedback, so every PC and every session sees the same)
+// Folder: <data folder>/feedback/  (Sync_Workspace/feedback, so every PC and every session sees the same)
 //   <id>.json        the item as sent: note, kind, name (typed, optional), context, server facts. Never changed.
 //   <id>.jpg         the screenshot (JPEG, at most 1600 px across, about 100-300 KB)
 //   <id>.a1.jpg ...  more pictures with the note: snips kept with + on other pages, or pictures attached from the
@@ -18,13 +18,14 @@
 // <app home>/feedback-kept/<device>/ until the note is sent: on this PC only, not on Drive, one list per device
 // (this PC's browsers share one; a phone has its own), so a snip kept on the wizard is there on the site viewer.
 // Used by viewer-template/serve.mjs (copied with it into each session's viewer, so no imports outside this folder),
-// site-viewer/serve.mjs, the wizard (wizard/server.mjs) and "robot360 feedback" (pipeline/feedback.mjs).
+// site-viewer/serve.mjs (including Wizard).
 // The browser side is feedback.js.
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, renameSync, statSync, createReadStream, rmSync, unlinkSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import os from 'node:os';
+import { readBody, json as sendJson } from './http.mjs';
 
 // This app's own folder on this PC (R360_HOME, else ~/.robot360). Machine-local things (kept snips, picture cache,
 // tools) live here, never in the system temp folder or %LOCALAPPDATA%\Robot360, which the original app also uses.
@@ -302,7 +303,7 @@ const brief = it => ({ id: it.id, number: it.number, numberSuffix: it.numberSuff
 export async function feedbackApi(req, res, url, { dir, server = {}, noDir = '' }) {
   const p = url.pathname;
   if (p !== '/api/feedback' && !p.startsWith('/api/feedback/')) return false;
-  const json = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
+  const json = (code, obj) => sendJson(res, code, obj);
   const D = typeof dir === 'function' ? dir() : dir;
   try {
     // snips kept with + wait in this PC's temp folder, so keeping one works before a data folder is set (
@@ -348,11 +349,4 @@ export async function feedbackApi(req, res, url, { dir, server = {}, noDir = '' 
     }
     return json(404, { error: 'unknown feedback api' }), true;
   } catch (e) { return json(e.code === 400 || e.code === 404 ? e.code : e.message === 'too large' ? 413 : e instanceof SyntaxError ? 400 : 500, { error: String(e.message || e) }), true; }
-}
-function readBody(req, limit) {
-  return new Promise((resolve, reject) => {
-    const chunks = []; let n = 0;
-    req.on('data', c => { n += c.length; if (n > limit) { reject(new Error('too large')); req.destroy(); } else chunks.push(c); });
-    req.on('end', () => resolve(Buffer.concat(chunks))); req.on('error', reject);
-  });
 }

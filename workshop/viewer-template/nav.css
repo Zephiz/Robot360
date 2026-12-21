@@ -13,7 +13,6 @@
 body.touch .r360-brand { height: 34px; }
 .r360-back:hover { background: var(--nhov); text-decoration: none !important; }
 .r360-back .r360-arrow { font-size: 17px; line-height: 0; margin-top: -2px; }
-.r360-back .r360-sub { color: var(--ndim); font-size: 11.5px; max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
 .r360-places { display: inline-flex; align-items: center; gap: 2px; }
 .r360-i { display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border-radius: 7px; color: var(--nfg) !important; }
 .r360-i:hover { background: var(--nhov); text-decoration: none !important; }
@@ -32,7 +31,6 @@ body.touch .r360-brand { height: 34px; }
 /* folded (narrow screens): Back stays, the places go into the Pages menu */
 .r360nav.folded .r360-places { display: none; }
 .r360nav.folded .r360-menuwrap { display: inline-flex; }
-.r360nav.folded .r360-back .r360-sub { display: none; }
 body.touch .r360-back, body.touch .r360-i, body.touch .r360-menu { height: 34px; }
 @media print { .r360nav { display: none !important; } }
 /* the bar and, right after it, the Feedback pill (feedback.js): together, in the same place on every page (UI_SYSTEM.md) */
@@ -42,7 +40,6 @@ body.touch .r360-back, body.touch .r360-i, body.touch .r360-menu { height: 34px;
 .r360bar.folded .fb-quiet.fb-inline { padding: 0 7px; }
 @media print { .r360bar .fb-quiet { display: none !important; } }
 /* ‹ Back: a plain accent link, then a divider before the places */
-.r360-back .r360-sub { display: none; }
 .r360-back { border: 0 !important; }
 /* one spot for ‹ Back or the Robot360 name, as wide as ‹ Back: the name shrinks to fit (nav.js), the places never move */
 .r360-first { display: inline-grid; flex: none; margin-right: 5px; position: relative; }

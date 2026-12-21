@@ -1,14 +1,13 @@
-// Run X5 OSC commands from this laptop: hop the laptop Wi-Fi to the X5, run fn(osc), hop back. See docs/HARDWARE.md (X5 over Wi-Fi).
+// Run X5 OSC commands from this laptop: hop the laptop Wi-Fi to the X5, run fn(osc), hop back. See docs/desktop.md (X5 over Wi-Fi).
 //   import { withX5 } from './x5wifi.mjs';
 //   const { out, log } = await withX5(osc => osc.state());
 // Only one hop runs at a time on this laptop, across every process: a lock file in %TEMP% guards it, so the wizard
 // and other scripts never switch the Wi-Fi at the same time. A lock older than 3 minutes counts as stale.
 // SSID and password: <workspace>\Tools\Robot360\x5.local.json (on Drive, never in Git: the repo is public):
 // {"ssid": "X5 ….OSC", "password": "…"}.
-import { spawn } from 'node:child_process';
+import { run as runCommand } from './util.mjs';
 import { readFileSync, writeFileSync, openSync, closeSync, unlinkSync, statSync } from 'node:fs';
-import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import os from 'node:os';
 import { DATA_ROOT } from './paths.mjs';
 import { x5Conf } from './setup.mjs';
@@ -17,15 +16,7 @@ export const X5_CONF = x5Conf(DATA_ROOT);
 export const LOCK = join(os.tmpdir(), 'robot360_wifi_hop.lock');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function run(cmd, args, verbatim = false) {
-  return new Promise((res) => {
-    let out = '';
-    const p = spawn(cmd, args, { windowsHide: true, windowsVerbatimArguments: verbatim });
-    p.stdout.on('data', (d) => (out += d)); p.stderr.on('data', (d) => (out += d));
-    p.on('error', (e) => (out += e.message));
-    p.on('close', (code) => res({ code, out }));
-  });
-}
+const run = (cmd, args, verbatim = false) => runCommand(cmd, args, { timeoutMs: 0, verbatim });
 
 export const wlanSsid = async () => ((await run('netsh', ['wlan', 'show', 'interfaces'])).out.match(/^\s*SSID\s*:\s*(.+)$/m) || [])[1]?.trim() || null;
 const wifiIp = async () => (await run('powershell.exe', ['-NoProfile', '-Command',

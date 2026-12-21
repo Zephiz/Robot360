@@ -4,6 +4,38 @@ import { existsSync, readFileSync, writeFileSync, statSync, appendFileSync, mkdi
 import { join, dirname, basename } from 'node:path';
 import os from 'node:os';
 
+// A zero timeout leaves the lifetime to the caller. Only streamed logs are capped.
+/** @param {{cwd?: string, env?: NodeJS.ProcessEnv, timeoutMs?: number, input?: string, verbatim?: boolean, onOutput?: (text: string) => void}} [options] */
+export function run(cmd, args, options = {}) {
+  const { cwd, env, timeoutMs = 120000, input, verbatim = false, onOutput } = options;
+  return new Promise(resolve => {
+    let out = '';
+    const child = spawn(cmd, args, {
+      cwd, env: { ...process.env, ...env }, windowsHide: true, windowsVerbatimArguments: verbatim,
+    });
+    const timer = timeoutMs && setTimeout(() => {
+      out += `\n[stopped after ${timeoutMs / 1000} s]`;
+      child.kill();
+    }, timeoutMs);
+    const receive = chunk => {
+      out += chunk;
+      if (onOutput) {
+        out = out.slice(-8192);
+        onOutput(out);
+      }
+    };
+    child.stdout.setEncoding('utf8').on('data', receive);
+    child.stderr.setEncoding('utf8').on('data', receive);
+    child.stdin.on('error', () => {}); // A failed connection can close stdin before the script is sent.
+    child.on('error', e => { out += `\n${e.message}`; });
+    child.on('close', code => {
+      clearTimeout(timer);
+      resolve({ code, out });
+    });
+    child.stdin.end(input);
+  });
+}
+
 export const D2R = Math.PI / 180;
 export const wrap180 = a => ((a % 360) + 540) % 360 - 180;
 

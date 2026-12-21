@@ -1,4 +1,4 @@
-// robot360 maps - the map library in TrainingData\maps (lib/maplib.mjs). Nothing here talks to the robot: maps come
+// robot360 maps - the map library in Sync_Workspace\maps (lib/maplib.mjs). Nothing here talks to the robot: maps come
 // from sessions (the wizard's Collect step copies the robot's map into <session>\robot\) or from a map folder.
 //   robot360 maps list                                   every floor, its maps (newest last) and the one in use
 //   robot360 maps save <session|map folder> [--site s --floor f] [--use]   keep a dated copy (never overwrites)

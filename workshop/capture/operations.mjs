@@ -3,7 +3,8 @@ import { readFileSync, writeFileSync, existsSync, readdirSync, statSync, mkdirSy
 import { join, dirname, basename, resolve, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
-import { SESSIONS, DATA_ROOT, SITES, MAPS as MAPLIB, DATA_SOURCE, DATA_CANDIDATES, HOME, workDir, partDir, saveLocalSettings, driveOf, onDriveStream } from '../lib/paths.mjs';
+import { SESSIONS, DATA_ROOT, SITES, MAPS as MAPLIB, DATA_SOURCE, DATA_CANDIDATES, workDir, partDir, saveLocalSettings, driveOf, onDriveStream } from '../lib/paths.mjs';
+import { run } from '../lib/util.mjs';
 import { spacePlan } from '../lib/space.mjs';
 import { createMapping, loadRobotMap, MAPS } from './mapping.mjs';
 import { saveMap, useMap, listLibrary, acceptAlign, readFloor, floorDir } from '../lib/maplib.mjs';
@@ -24,18 +25,6 @@ const PIPE = resolve(HERE, '..');
 const mappingControl = createMapping({ connect: () => device.mappingConnection() });
 export const mappingBusy = () => mappingControl.active() || mappingControl.status().pending;
 export const SAFE_NAME = /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/;
-// ---------- helpers ----------
-function run(cmd, args, { cwd = undefined, env = undefined, timeoutMs = 120000, input = undefined, verbatim = false } = {}) {
-  return new Promise(res => {
-    let out = '', done = false;
-    const p = spawn(cmd, args, { cwd, env: { ...process.env, ...env }, windowsHide: true, windowsVerbatimArguments: !!verbatim });
-    const t = setTimeout(() => { if (!done) { out += `\n[stopped after ${timeoutMs / 1000} s]`; p.kill(); } }, timeoutMs);
-    p.stdout.on('data', d => out += d); p.stderr.on('data', d => out += d);
-    p.on('error', e => { out += `\n${e.message}`; });
-    p.on('close', code => { done = true; clearTimeout(t); res({ code, out }); });
-    if (input !== undefined) p.stdin.end(input); else p.stdin.end();
-  });
-}
 // ---------- connection watch ----------
 // The robot carries its own Wi-Fi, so the laptop loses it as soon as the robot walks off on its route. That is
 // expected: the pose recording and both robot cameras run on the robot, the X5 records on its card, and none of them
@@ -470,7 +459,7 @@ esac`;
   return `echo ${Buffer.from(s).toString('base64')} | base64 -d | bash`;
 }
 
-// ---------- navigation-state log (docs/design/ROBOT_AUTOSTOP_PLAN.md phase 0, team OK 9 Dec) ----------
+// ---------- navigation-state log ----------
 // Read-only: while a route run records, the laptop asks the robot for its navigation task state (1007/1) twice a second
 // and its pose once a second, into <session>\robot\navstate.jsonl (lib/navlog.mjs). It tells us what a controller
 // route looks like in 1007/1, before a robot-side auto-stop is built. Gaps while the laptop is out of range are logged.
@@ -801,7 +790,7 @@ export const actions = {
     if (!a.ok || !SAFE_NAME.test(a.name)) return { ok: false, out: 'Could not read the active map name.\n' + a.out };
     const remote = `${MAPS}/${a.name}`;
     const cnt = await ssh(`find ${remote} -type f -printf '%s\\n' | awk '{s+=$1} END {print NR, s}'`);
-    const scp = await device.download(remote, robot, true);
+    const scp = await device.download(remote, robot);
     const local = join(robot, a.name);
     const [ln, lb] = existsSync(local) ? walk(local) : [0, 0];
     const [rn, rb] = (cnt.out.trim().split(/\s+/).map(Number));
@@ -967,7 +956,7 @@ export const actions = {
     const st = await ssh(bagScript('last'), 40000);
     const m = st.out.match(/^LAST (\S+) (\d+) (\d+)/m);
     if (!m || !SAFE_NAME.test(basename(m[1]))) return { ok: false, out: 'No finished on-board recording found.\n' + st.out };
-    const scp = await device.download(m[1], robot, false);
+    const scp = await device.download(m[1], robot);
     const local = join(robot, basename(m[1])), [ln, lb] = existsSync(local) ? walk(local) : [0, 0];
     const ok = scp.code === 0 && ln === +m[2] && lb === +m[3] && ln > 0;
     return { ok, out: `On-board recording: ${m[1]}\nRobot:  ${m[2]} files, ${m[3]} bytes\nLaptop: ${ln} files, ${lb} bytes  (${local})\n${ok ? 'MATCH - copy complete.' : 'MISMATCH or error - press Copy again.'}\n${scp.out}` };
