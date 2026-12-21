@@ -4,7 +4,7 @@
 
 This page is the public handoff. It works without access to the team's Drive, computers or chat history. Check later commits and the user's latest instructions before treating any snapshot as current.
 
-[Software and features](FEATURES.md) · [Next task](#the-next-problem-to-solve) · [Product](#how-the-product-fits-together) · [Network](#connection-map-and-evidence) · [Code and tests](#where-to-work) · [Team references](#shared-work-and-priorities)
+[Software and features](FEATURES.md) · [Product vision](VISION.md) · [Next task](#the-next-problem-to-solve) · [Product](#how-the-product-fits-together) · [Network](#connection-map-and-evidence) · [Code and tests](#where-to-work) · [Team references](#shared-work-and-priorities)
 
 ## Message for the next model
 

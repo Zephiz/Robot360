@@ -6,7 +6,7 @@ Robot360 replaced the original app (repo Veridian_Robotic). The two apps run ind
 
 **Phase 0 is done** (signed off on 14 December 2026). The current work is UI improvements, then [Phase 1](#roadmap).
 
-[Software and features](FEATURES.md) · [Quick start](#open-the-inspection-workspace) · [Capture and mapping](#capture-and-mapping) · [Review a visit](#review-a-visit) · [What’s new](WHATS_NEW.md) · [Field guide](docs/field.md) · [Roadmap](#roadmap) · [New chat and engineering handoff](STARTING_PROMPT.md)
+[Software and features](FEATURES.md) · [Product vision](VISION.md) · [Quick start](#open-the-inspection-workspace) · [Capture and mapping](#capture-and-mapping) · [Review a visit](#review-a-visit) · [What’s new](WHATS_NEW.md) · [Field guide](docs/field.md) · [Roadmap](#roadmap) · [New chat and engineering handoff](STARTING_PROMPT.md)
 
 ## Choose how to start
 

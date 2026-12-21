@@ -110,4 +110,4 @@ The longer-term goal is **schedule → navigate → capture → transfer → pro
 2. **Field validation.** Verify cold startup, reconnection, moving recordings, full X5 transfers and supervised navigation before relying on unattended operation.
 3. **Mapping and inspection.** Explore repeatable incremental stitching, scheduled capture and automated change detection. AI defect detection, BIM integration and a hosted production workspace remain ideas.
 
-See the [roadmap](README.md#roadmap) for engineering priorities, [release notes](WHATS_NEW.md) for changes and the [engineering handoff](STARTING_PROMPT.md) for project context. Update this inventory when a capability ships or its evidence changes.
+See the [product vision](VISION.md) for the proposed inspection workflow, the [roadmap](README.md#roadmap) for engineering priorities, [release notes](WHATS_NEW.md) for changes and the [engineering handoff](STARTING_PROMPT.md) for project context. Update this inventory when a capability ships or its evidence changes.
