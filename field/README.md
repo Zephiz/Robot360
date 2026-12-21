@@ -4,6 +4,8 @@ Field is a separate, local browser interface for one operator. The design puts m
 
 The team has saved maps on the M20 and tested stationary camera and path recording. Mapping walks still use the existing controller for movement. Autonomous **Routes** have been verified in simulation, loopback TCP protocol tests and Edge browser disconnect tests; physical movement on the M20 awaits supervised field testing. Field does not automatically import recordings into a desktop visit.
 
+For the Windows Wizard, team workspace and processing instructions see the [desktop guide](../docs/desktop.md).
+
 ## Open Field on your phone or G20
 
 1. While online, open [field.robot360.dev](https://field.robot360.dev/) in your usual browser. Wait for **Connection page available offline** before switching Wi-Fi. If the browser clears saved site data, open the link online again.
@@ -42,7 +44,7 @@ Use up to 24 letters, digits, spaces or hyphens per field, starting with a lette
 Open **Routes** in the bottom bar (available in both live and `--practice` simulation modes) to build and run autonomous waypoint routes directly on the M20 navigation host (`10.21.31.106`).
 
 - **Create, localize or import routes:** Tap **+ New route**, then tap directly on the floor plan to place ordered waypoints (`Pass`, `Stop`, `Stop 3s`, `Stop 5s`, `Charge`), or choose **Import path** to simplify a saved map walk or recorded track into clean straight-line waypoints. Both **New/Edit route** and the **Start route** screen display live localization status and let you tap **Localize robot** (Tap 1 = robot position, Tap 2 = facing direction) or **Localize at #1** to send M20 `2101/1` location initialization directly from the phone browser. Routes are saved per map under `~/.robot360-field/routes/*.json`.
-- **Onboard execution survives disconnect:** Pressing **Start route** (with explicit confirmation) runs the waypoint loop inside `robot360-field` on the navigation host over local TCP (`FIELD_ROBOT_HOST`, default `10.21.31.103`, port `FIELD_ROBOT_PORT`, default `30001`, using Lynx M20 Development Guide V1.3.1 commands `1007/2` pose, `1101/5` Navigation Mode, `1003/1` waypoint navigation, `1004/1` cancel and `2/22` soft E-stop). Once started, the robot keeps advancing through every waypoint even if your phone or browser closes, reloads or drops off Wi-Fi.
+- **Onboard execution survives disconnect:** Pressing **Start route** (with explicit confirmation) runs the waypoint loop inside `robot360-field` on the navigation host over local TCP (`FIELD_ROBOT_HOST`, default `10.21.31.103`, port `FIELD_ROBOT_PORT`, default `30001`, using Lynx M20 Development Guide V1.3.1 commands `1007/2` pose, `1101/5` Navigation Mode, `1003/1` waypoint navigation, `1004/1` cancel and `2/22` soft E-stop). Closing the browser or losing Wi-Fi does not send a stop command. The onboard runner can continue. Physical navigation still needs supervised validation.
 - **Safety interlocks:** Field refuses to start a route unless the route matches the active map, the active map has no tracking-jump warning (`> 5 m`), mapping is idle, and live localization reports `Location === 0`. While a route is active, **Start mapping** and **Load map** are blocked, and one-tap **Stop route** (`1004/1`) and **Soft E-stop** (`2/22` `MotionParam=2`) remain visible. If `robot360-field` restarts mid-run, any leftover running journal is marked `interrupted` — Field never auto-resumes robot motion on boot.
 - **No sudoers change required:** Because `robot360-field` communicates with the motion host over standard TCP (`10.21.31.103:30001`), deploying Routes to an existing M20 Field installation only requires updating the application files under `/opt/robot360-field` (plus `workshop/lib/robotproto.mjs` and `workshop/lib/navlog.mjs`) and restarting `robot360-field`. Always keep the physical controller E-stop ready during supervised live trials.
 
@@ -65,6 +67,22 @@ With Node.js 22 or newer, double-click **Field preview.cmd** in the top folder, 
 1. Enter a site and optionally a floor and section, for example **Office**, **L3** and **East wing**. Use the same identifiers as in the desktop Wizard. Choose **Check connection** and review the resulting prefix.
 2. Choose **Start mapping** and confirm. Wait for **Building map**. Reload to see the same session.
 3. Choose **Stop mapping** and confirm. Wait for **Map verified**. Tap the example floor plan to expand it. Use **+** and **−** to zoom, drag to pan and choose **Fit map** to reset. Select **Done**, then **New walk**.
+
+## Connection map and evidence
+
+| Operator choice | Path | Evidence and limits |
+| --- | --- | --- |
+| Office Wi-Fi | Phone or laptop → office LAN → GOS → encrypted TCP relay → Field on NOS | Real PC browser opened the M20 login from the published selector. Sign-in, authenticated status, sign-out and rejection checks passed separately over office HTTPS. A physical phone and cold startup need confirmation. |
+| Robot hotspot | Phone or G20 → M20 hotspot → AOS gateway → NOS | Used for live mapping. The gateway rule was present and Field accepted the gateway address with the renewed certificate. A fresh end-to-end hotspot test after renewal remains open. |
+| Direct | Reachable device → NOS | Works only when the device has a route to the navigation computer. The backend served HTTPS successfully. |
+| Custom | Operator-selected private IPv4 address | Field must accept that host and its certificate must cover it. Typing an IP cannot configure the robot. |
+
+Use [the selector](web/home.html) for the presets in this checkout. [Its script](web/home.js) remembers the last opened IP and up to eight custom entries in this browser. It migrates a previously saved address. Opening an IP is not proof of successful login. The [service worker](web/offline.js) caches the launcher only. Open it online once and wait for **Connection page available offline**.
+
+- **NOS** runs `robot360-field.service`, owns the Field session and serves HTTPS. **AOS** hosts the robot Wi-Fi gateway and is the navigation protocol endpoint. **GOS** carries the TP-Link Archer T2UB Nano USB Wi-Fi/Bluetooth adapter. GOS is the office SSH entry point. On the configured PC, `ssh m20-gos`, `ssh m20-nos` and `ssh m20-aos` were verified. Other machines need setup. Verify the board by interface and address before maintenance.
+- GOS joins the office LAN with a restricted profile. Office access permits SSH and Field HTTPS from the intended subnet. The robot's normal routes and DNS were preserved. The office address is a DHCP lease. A router reservation has not been confirmed. If it changes, check the relay listener, firewall, certificate, allowed hosts, launcher and SSH configuration together.
+- The GOS driver is specific to the tested vendor kernel. A stock driver failed despite a matching release string. A rebuilt module passed dual-band scanning, then automatic reload with a guarded persistent rule. Factory files remain intact. Do not copy it to another board or kernel. The next normal cold boot still needs verification. Driver binaries, relay configuration, credentials and private trust material are outside this repository.
+- Field uses a private certificate for all three configured addresses. Only the setup PC's current user was confirmed to trust the renewed CA. The recorded server certificate expires **21 December 2027 UTC**. Other clients need verified provisioning. Use the team's private office guide for fingerprints and recovery. Avoid entering credentials after any certificate warning.
 
 ## Installed M20 service
 
@@ -110,6 +128,12 @@ Before any live operation, verify all of the following on the specific robot.
 ## Publishing the connection page
 
 Run `node field/web/build.mjs` from the root. Inspect the files in `field/web/dist` before using `wrangler deploy --config field/web/wrangler.jsonc`. Only publish the static connection page to the dedicated Field Worker. Keep the M20 bundle, certificates, pairing codes and maps outside that directory. The public viewer demo is a separate deployment.
+
+## Connection tests on real devices
+
+Check the existing browser first. Test the office network and the hotspot without internet on a phone and the G20. On Android repeat with mobile data enabled. Record device, OS, network, certificate trust and whether the private sign-in page opens. One operator previously had to disable mobile data. Opening the launcher alone does not verify the connection.
+
+If the team takes up the [native companion proposal](../VISION.md#should-we-build-a-flutter-app), verify WebView routing separately from native requests. Keep credentials on the trusted private page. Never bypass a certificate error. Handle cancellation, release network requests on disconnect and read the current state on reconnect. Never replay an uncertain control command.
 
 ## Development checks
 

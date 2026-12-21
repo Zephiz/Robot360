@@ -2,17 +2,15 @@
 
 Capture a site visit with a robot and a 360° camera, inspect the recording against a floor plan, compare visits and export a report. The inspection workspace runs on the operator’s PC. Field runs on the M20 and opens on a phone or controller without a laptop. Two teammates can work from a shared Google Drive workspace.
 
-Robot360 replaced the original app (repo Veridian_Robotic). The two apps run independently and never share data: Robot360 uses `Sync_Workspace`, and the original app, kept for reference, uses `Sync_Workspace/Legacy`.
-
-**Phase 0 is done** (signed off on 14 December 2026). The current work is UI improvements, then [Phase 1](#roadmap).
-
-[Software and features](FEATURES.md) · [Product vision](VISION.md) · [Quick start](#open-the-inspection-workspace) · [Capture and mapping](#capture-and-mapping) · [Review a visit](#review-a-visit) · [What’s new](WHATS_NEW.md) · [Field guide](docs/field.md) · [Roadmap](#roadmap) · [New chat and engineering handoff](STARTING_PROMPT.md)
+[Software and features](FEATURES.md) · [Product vision](VISION.md) · [Quick start](#open-the-inspection-workspace) · [Capture and mapping](#capture-and-mapping) · [Review a visit](#review-a-visit) · [What’s new](WHATS_NEW.md) · [Desktop guide](docs/desktop.md) · [Robot360 Field](field/README.md) · [Roadmap](#roadmap) · [New chat and engineering handoff](STARTING_PROMPT.md)
 
 ## Choose how to start
 
 | Goal | Open | What you need |
 | --- | --- | --- |
-| Start a new engineering chat | [Robot360 handoff](STARTING_PROMPT.md) | Share the link and your task. It covers the current deployment, evidence, open checks and proposed Android companion. |
+| Start a new engineering chat | [Robot360 handoff](STARTING_PROMPT.md) | Include your task. The handoff points to the relevant code, evidence and operating limits. |
+| Map or record on the robot | [Open Field](https://field.robot360.dev/) · [Field guide](field/README.md) | Join the matching network. The connection page selects an address. The M20 runs the private controls. |
+| Try a published visit | [Public demo](https://demo.robot360.dev/) | A browser and internet access. No robot or team workspace required. |
 | Capture, process or review team visits | **Robot360.cmd** → **Wizard** | A Windows PC and the team workspace. Live capture also needs the private device settings. |
 | Explore without team data or equipment | [Standalone training example](#training-and-standalone-recordings) | Run `node app.mjs review --open` for a local practice visit. |
 | Test a change | [Development](#development) | A Git checkout, dependencies and disposable data. |
@@ -23,7 +21,7 @@ Robot360 replaced the original app (repo Veridian_Robotic). The two apps run ind
 2. Double-click **Robot360.cmd**. Keep the terminal open. The launcher opens **Wizard**. For a manual launch, run `node app.mjs serve --open` from the project folder. With `npm start`, append `/wizard.html` to the local origin printed in the terminal, for example `http://127.0.0.1:8370/wizard.html`.
 3. Confirm **Shared workspace** and the expected visits before editing. Open **What’s new** for [release notes](WHATS_NEW.md) and recent commits. Finish recording, mapping and transfers before **Update & restart** or **Quit**.
 
-**Team workspace.** The data root is `Sync_Workspace` itself, the folder that directly contains `sessions`, `sites`, `feedback`, `maps` and `Tools`. On first start Robot360 finds it on Google Drive by itself. To pick or switch it, use **Wizard → Visits & file checks → Working folder**. Wait for Drive sync between computers, and let one person edit a visit or process a session at a time. [Work together](docs/field.md#work-together) covers the details, multiple sites and sharing.
+**Team workspace.** The data root is `Sync_Workspace` itself, the folder that directly contains `sessions`, `sites`, `feedback`, `maps` and `Tools`. On first start Robot360 finds it on Google Drive by itself. To pick or switch it, use **Wizard → Visits & file checks → Working folder**. Wait for Drive sync between computers, and let one person edit a visit or process a session at a time. [Work together](docs/desktop.md#work-together) covers the details, multiple sites and sharing.
 
 To assign a follow-up, use the number and any suffix beside the status in **Team feedback**. Reopen the list after Drive syncs. Use **Notes** in the viewer for findings tied to a location in an inspection.
 
@@ -42,13 +40,13 @@ Choose **Route capture** or **Map a floor** first. **Continue** lists all sessio
 | Wizard tab | Workflow |
 | --- | --- |
 | **Route capture** | Select the saved route, create a session and check the robot and X5. Start recording in Wizard, run the route from the controller, then stop and confirm the recordings. Collect the files, stitch, process and open **QA report**. |
-| **Map a floor** | Choose a floor, connect and start mapping. Wait for **Building map** before moving with the controller. Stop mapping, wait for verification, collect the map and check the library save. Mapping uses no camera recording or stitching. [Mapping and recovery](docs/field.md#mapping-and-recovery) |
+| **Map a floor** | Choose a floor, connect and start mapping. Wait for **Building map** before moving with the controller. Stop mapping, wait for verification, collect the map and check the library save. Mapping uses no camera recording or stitching. [Mapping and recovery](docs/desktop.md#mapping-and-recovery) |
 
-Robot and X5 connection code is in this repository (`workshop/capture`, `workshop/lib`). Wizard reads the private robot and X5 settings (`Tools/Robot360/robot.local.json`, `Tools/Robot360/x5.local.json`) and the licensed Insta360 SDK (`Tools/Insta360_SDK`) from the workspace. **Check** names any missing file or field. See [Capture equipment](docs/field.md#capture-equipment).
+Robot and X5 connection code is in this repository (`workshop/capture`, `workshop/lib`). Wizard reads the private robot and X5 settings (`Tools/Robot360/robot.local.json`, `Tools/Robot360/x5.local.json`) and the licensed Insta360 SDK (`Tools/Insta360_SDK`) from the workspace. **Check** names any missing file or field. See [Capture equipment](docs/desktop.md#capture-equipment).
 
 During collection, the timestamped log in Wizard and the terminal shows what is present and what is still missing. **Save notes** is available separately.
 
-**Check the timing before relying on a location.** A playable viewer can still have failed timing checks. Read the [QA guide](docs/field.md#review-the-qa-report) before using a visit for comparison, measurements or reports.
+**Check the timing before relying on a location.** A playable viewer can still have failed timing checks. Read the [QA guide](docs/desktop.md#review-the-qa-report) before using a visit for comparison, measurements or reports.
 
 ### Find a slow step
 
@@ -83,7 +81,7 @@ If Wizard says the selected session has no viewer, the top links open the other 
 
 5. **Report** can print to PDF or download a self-contained HTML report. It includes private photographs and comments. Review it before sharing.
 6. **Wizard → Visits & file checks** includes route endpoints, frame timing and QA. **Refresh runs** on Site rebuilds the index after sync.
-7. On trusted Wi-Fi, **Site → Share** or **360 → Share → Share on Wi-Fi or outside** shows a QR code and **Copy link**. The link views the whole site, including reports, until you choose **Stop phone sharing** or quit Robot360. Outside sharing starts separately. See [Work together](docs/field.md#work-together).
+7. On trusted Wi-Fi, **Site → Share** or **360 → Share → Share on Wi-Fi or outside** shows a QR code and **Copy link**. The link views the whole site, including reports, until you choose **Stop phone sharing** or quit Robot360. Outside sharing starts separately. See [Work together](docs/desktop.md#work-together).
 
 ## Training and standalone recordings
 
@@ -100,9 +98,9 @@ Start with a **copy** of a completed session. Open **Import run** for the inbox 
 
 - A processed session needs `viewer/media/pano_4k.mp4` and `viewer/data/track.js`. Keep `session.json` for site, floor, map, route and visit metadata. Imported scripts never run in the review workspace.
 - A simple run needs `pano.mp4`. Add `poses.json` for a located track. Video alone stays explicitly unlocated.
-- For X5 originals, robot bags, maps, calibration, reports, point clouds, measurement, site issues and IFC, see the [field and workshop guide](docs/field.md).
+- For X5 originals, robot bags, maps, calibration, reports, point clouds, measurement, site issues and IFC, see the [desktop and workshop guide](docs/desktop.md).
 
-**All runs → Archive** hides a run. Restore it from the same list. [Move safely](docs/field.md#move-safely) describes how to remove a copy.
+**All runs → Archive** hides a run. Restore it from the same list. [Move safely](docs/desktop.md#move-safely) describes how to remove a copy.
 
 ## What to expect
 
@@ -117,7 +115,7 @@ Start with a **copy** of a completed session. Open **Import run** for the inbox 
 | Wizard says the folder belongs to the original app | Choose `Sync_Workspace` itself. Robot360 refuses anything inside `Legacy` and any folder named `Robot360_Data`. |
 | Wizard cannot reach the workspace | Wait for Drive to sync, then choose **Try again**. If the folder moved, use **Choose folder…** or **Find on Google Drive**, then **Quit** and reopen Robot360.cmd. |
 | **Check** reports a missing Tools file or field | Make sure Drive has synced `Tools/Robot360/robot.local.json`, `Tools/Robot360/x5.local.json` and `Tools/Insta360_SDK` on this PC. Check names the missing file or field, such as `protocolHost`. |
-| **Check robot** works but **Connect** fails, or the reverse | They use different settings: `protocolHost` for Check robot, `host`, `user` and `password` for Connect. See [Check robot or Connect?](docs/field.md#check-robot-or-connect). |
+| **Check robot** works but **Connect** fails, or the reverse | They use different settings: `protocolHost` for Check robot, `host`, `user` and `password` for Connect. See [Check robot or Connect?](docs/desktop.md#check-robot-or-connect). |
 | Tools missing or no demo | Run `node -v`, `ffmpeg -version` and `ffprobe -version` in a fresh terminal. Check `ffmpeg -encoders` for libx264. Then try `node app.mjs sample` with the server closed. |
 | Video rejected | Use the processed playback copy. Check that the video and track belong to the same export. Variable rate, missing frames, nonzero start and drift can invalidate locations. |
 | Unfinished or full disk | Free space on the library drive. Keep the original input unchanged. Retry from Import run. Check both the recording and working volumes for raw processing. |
@@ -127,7 +125,7 @@ Start with a **copy** of a completed session. Open **Import run** for the inbox 
 
 ## Roadmap
 
-**Phase 0 is done** (signed off on 14 December 2026). The current work is UI improvements. Phase 1 starts after that and will verify timing against physical landmarks. The exact route cut is already implemented. Field checks still open from Phase 0 are listed in [acceptance status](PROGRESS.md#phase-0-migration-review). The [engineering practices from the T3 Code study](docs/engineering.md#engineering-practices) apply throughout the roadmap. Each phase still needs its own evidence.
+**Phase 0 is done** (signed off on 14 December 2026). UI refinements and field verification continue. The next planned phase checks timing against physical landmarks. The [product vision](VISION.md) describes possibilities beyond the agreed phases. The exact route cut is already implemented. Field checks still open from Phase 0 are listed in [acceptance status](PROGRESS.md#phase-0-migration-review). The [engineering practices from the T3 Code study](docs/engineering.md#engineering-practices) apply throughout the roadmap. Each phase still needs its own evidence.
 
 | Phase | What we want to verify |
 | --- | --- |
@@ -147,7 +145,7 @@ npm ci --ignore-scripts
 npm run check
 ```
 
-The check runs a source build, lint, type checks, unit and recovery tests, compatibility suites, browser journeys and a benchmark. For minor fixes (labels, wording, small styling, one-file UI tweaks), run only the tests that cover the change and let GitHub CI run the full check on the pull request; see [AGENTS.md](AGENTS.md). Browser tests use installed Edge on Windows and Chrome on Linux. Set `BROWSER_CHANNEL` to an installed Playwright channel if needed. The main app uses Node built-ins. The optional IFC importer uses web-ifc from the lockfile.
+The check runs a source build, lint, type checks, unit and recovery tests, compatibility suites, browser journeys and a benchmark. For minor fixes (labels, wording, small styling, one-file UI tweaks), run only the tests that cover the change and let GitHub CI run the full check on GitHub. See [AGENTS.md](AGENTS.md). Browser tests use installed Edge on Windows and Chrome on Linux. Set `BROWSER_CHANNEL` to an installed Playwright channel if needed. The main app uses Node built-ins. The optional IFC importer uses web-ifc from the lockfile.
 
 See [engineering notes and measurements](docs/engineering.md), [acceptance status](PROGRESS.md) and [source origins](NOTICE.md). To contribute, use synthetic data and a short branch. Include the command that proves the change and what an operator should see. Keep recordings, addresses, device configuration, vendor software, logs and credentials out of Git. Check both ordinary playback and recovery for changes to import or storage.
 

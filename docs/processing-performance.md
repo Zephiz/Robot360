@@ -19,7 +19,18 @@ Expand **ⓘ → Playback timing**. The figures stay in this page until reload.
 - The 95th percentile (p95) uses up to 300 recent samples for each metric. Draw gaps count changes of video frame during visible playback. Pausing, seeking, changing speed or hiding the tab resets the interval.
 - Dropped and total frames are browser video counters. Draw timing measures submission to WebGL, not physical presentation on the display.
 
-For a useful field comparison, use the same copied visit, screen size and playback speed. Record the browser, power mode, hardware acceleration, Drive availability and whether Performance mode is enabled. See the [viewer trials](viewer-performance.md) for the operator PC checks.
+For a useful field comparison, use the same copied visit, screen size and playback speed. Record the browser, power mode, hardware acceleration, Drive availability and whether Performance mode is enabled. Use the targets below as proposals until both operator PCs are measured.
+
+## Operator PC checks
+
+Compare the same copied visit before and after each change. Record browser, hardware acceleration, power mode, viewport and whether the media is already local. Separate first open, warm reopen, date switch, Wi-Fi and outside access. Use the normal front and rear cameras, LiDAR and a visit with real notes. Record the selected run, frame and viewing direction after every jump.
+
+| Task | Proposed acceptance target on the operator PC |
+|---|---|
+| Open a local run ten times, including a shared timestamp | Show a labelled preview within 250 ms when available and the correct 4K picture within 1 s on at least nine attempts. Never flash frame zero on a targeted link. |
+| Play 60 seconds at 1× with the map visible and pan during playback | Under 1% video frame drops, no freeze over 100 ms and p95 draw gap under 50 ms for 30 fps footage. Check 2× and 4× separately. |
+| Make 30 timeline, map and floor jumps, including rapid reversals | Final request wins every time. Aim for p95 under 300 ms from release to correct picture on local media. Count stale frames independently. |
+| Switch dates and check inspection evidence | Keep the same map rules, 3 m navigation allowance and 0.5 m Compare warning. Verify note anchors, measurements, stop IDs, camera offsets and exported pictures at the start, a turn and the end. |
 
 ## Verify a reprocess
 
@@ -50,3 +61,45 @@ To compare tracking against the prior implementation, pass the path to a trusted
 | Track 180 generated 960 × 120 gray frames, including file reads | 4,445 ms | 2,961 ms |
 
 Both preview paths decoded all video frames and checked all JPEGs. The bytes matched. Both tracking paths produced identical results. The matcher uses the same shifts and upper median as before. Byte histograms replace per-pixel sorting. The raw reader uses blocks of at most 8 MiB at production sizes. The histogram and result arrays use additional memory. A 20-minute, 30 fps body band still needs about 4.15 GB of disk space. Multiple sequential passes trade disk reads for lower peak memory. Long visits and the licensed stitcher still need measurements on the operator PCs.
+
+## Synthetic viewer results
+
+The viewer starts the Site video request early, projects the selected visit’s prepared preview and waits for the requested video frame before starting a jump transition. Dragging the timeline previews adjacent moments and commits one seek on release. Hidden cameras wait until selected. Notes, measurements and the cloud viewer share one point buffer. Existing visits retain the original turn calculation. New processing saves the turn fit so the viewer can calculate only the smoothed directions it needs.
+
+[Browser checks](https://github.com/Zephiz/Robot360/actions/runs/49429365139) exercised delayed video, shared and date links, scrubbing and rapid reversals. The [4K check](https://github.com/Zephiz/Robot360/actions/runs/49429499733) used this [temporary probe](https://github.com/Zephiz/Robot360/blob/9f7a46da427602fcfb5b9553da264f9f21400547/test/profile-360.test.mjs) on the updated viewer with the long synthetic route. All 64 seeks drew the requested frame. Across initial display, rotation, zoom, enlargement and reset, mean absolute channel differences between cached and direct map renders stayed below 0.05 on a 0–255 scale.
+
+| Median across four runs per track format | Existing track | With saved turn fit |
+|---|---:|---:|
+| First projected preview draw | 409 ms | 325 ms |
+| First 4K draw | 1,119 ms | 586 ms |
+| Stabilization setup | 105 ms | 20 ms |
+| Median HUD update | 0.65 ms | 0.75 ms |
+
+The second column of timings used a supplied turn fit for the synthetic curve. The existing track ran first on both cold browsers. These are WebGL submissions, including the projected preview, so the earlier flat image paint times are a different measurement. The software renderer still managed only 5–7.5 draws per second. These runs do not establish smooth playback on the operator PCs.
+
+The original and indexed search selected the same floor and map frames at 720 points on looping routes. On the 20-minute route, 240 floor queries took about 10 ms after a 4 ms build, compared with 182 ms for the full scan in the same local Node test. The original and lazy stabilization outputs also matched at every frame of those routes.
+
+**Optional Performance mode.** In a [second trial](https://github.com/Zephiz/Robot360/actions/runs/49430021393) with the same 4K source, scaling the projected image to 60% of each dimension during motion increased average draws per second from 8.1 to 9.7 on one runner and from 5.95 to 7.2 on the other. Each runner tested each setting twice, in opposite orders. This is a separate comparison within that trial. Changing the video texture upload method alone had little benefit. The [temporary test](https://github.com/Zephiz/Robot360/blob/cc77453cfc9d761086d9f21b7620a8fd437c5062/test/profile-360.test.mjs) used a device pixel ratio of one. Performance mode is off by default. It reduces screen detail in motion and keeps the same source, decoding workload, paused rendering and exports.
+
+## Standalone reader and tracking benchmarks
+
+Local measurements used Windows x64, Ryzen 7 4800HS, 16 logical CPUs, approximately 15.4 GiB RAM, Node 26.14, npm 11.21.3, FFmpeg and FFprobe 9.0.2. They cover synthetic inputs. Maxima below are observed maxima, not population percentiles.
+
+| Experiment | Earlier behavior | Result and cost |
+|---|---|---|
+| Track interpolation, 20 minutes at 30 fps, 6,000 poses and 120,000 IMU samples | Restarting the keyframe search every frame took 182.14 ms median, 242.12 ms maximum. | A forward cursor took 19.13 ms median, 28.35 ms maximum across 11 alternating runs. The entire serialized output matched every time. Paired Node peak RSS was 202,080 KiB. Requires ordered times. Retained. |
+| Matching 150 positions against 36,000 frames | A full scan took 111.64 ms in the clean Windows run. | Grid construction took 4.12 ms and queries 2.55 ms. Results matched the scan. One batch only. Extra memory for cell lists and a possible full scan in one crowded cell. Retained for continuous playback. |
+| Capture recovery | Earlier work protected individual file replacements. Site stop detection had no independent import receipt or per-stop image set. | One visible capture after a killed copy, damaged prefix and lost reply. Receipts, stills and a second copy require disk space and extra reads. |
+| New 4K path | No equivalent verified library operation in the original. | 3840×1920 H.264, 300 frames, 67,955,511 bytes, one hold. Five fresh imports took 3,005 ms median and 3,081 ms maximum. Verified duplicates took 177 ms median and 195 ms maximum. Peak importer RSS 121,744 KiB excludes FFmpeg processes. |
+| Browser reload | No matched timing for the former viewer. | Five warm Edge reloads to playable video plus the correct missing-position indicator took 153 ms median, 200 ms maximum on a 512×256, 80-frame fixture. This excludes first sample generation. |
+
+Run `npm run bench` for the generated track and lookup comparison. To compare an authorized earlier build, run `node tools/bench.mjs PATH_TO_TRUSTED_COPY_OF_lib/track.mjs` with that module’s dependencies beside it. The script dynamically imports the supplied code. It warms each implementation, alternates order, hashes results outside timing and reports the process peak. The provisional 500 ms limits are coarse regression alarms. A speedup in geometry does not measure total stitching speed.
+
+To reproduce the 4K probe, create an empty folder and generate `pano.mp4` there.
+
+```sh
+ffmpeg -f lavfi -i testsrc2=size=3840x1920:rate=30:duration=10 -an -g 15 -preset ultrafast -crf 20 -pix_fmt yuv420p -c:v libx264 -movflags +faststart pano.mp4
+node -e "require('node:fs').writeFileSync('poses.json',JSON.stringify({version:1,poses:Array.from({length:101},(_,i)=>[i/10,Math.min(i,60)/10,5,0,0])}))"
+```
+
+Use a fresh `R360_HOME` for each run. Time `ingest` from `core/store.mjs` after acquiring `lock`, call `verify` and repeat `ingest` on the same input. The browser timings are emitted by `npm run test:browser`. Use the numbers as a local cost model. Field laptop playback, variable light, thermal throttling, real lens seams and site accuracy require separate checks.

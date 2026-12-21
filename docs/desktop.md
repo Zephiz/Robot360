@@ -1,4 +1,6 @@
-# Field and workshop guide
+# Desktop Wizard and workshop guide
+
+For the phone and controller app on the M20, see [Robot360 Field](../field/README.md).
 
 ## Work together
 

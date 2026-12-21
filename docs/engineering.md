@@ -44,6 +44,8 @@ The capture PC runs Wizard. It drives the robot and X5 (`workshop/capture`), col
 | `workshop/site-viewer` | Site server, Wizard, Site page, Compare and phone sharing. |
 | `workshop/maps.mjs`, `site.mjs`, `bim.mjs`, `pcd-to-las.mjs` | Map library, site index, IFC import and LAS export. |
 | `core/`, `web/`, `server.mjs` | Standalone review library (`node app.mjs review`) and raw staging (`plan`, `stage`). |
+| [Field](../field/README.md) | Onboard web service, sessions, robot files, cameras, navigation and host integration. |
+| [Field launcher](../field/web/) | Public address selector and offline cache. The robot serves the private controls. |
 | `test/`, `workshop/test` | Unit, recovery and browser tests, and synthetic or fake-device checks. |
 | `tools/` | Build, compatibility and benchmark scripts. |
 
@@ -60,7 +62,7 @@ The capture PC runs Wizard. It drives the robot and X5 (`workshop/capture`), col
 
 Our study of [T3 Code](https://github.com/pingdotgg/t3code/tree/9a9c41143fc26be65338b426ffea223089efc42a) informed how we test failures and measure cost. These practices apply in every phase. Robot360 keeps its own implementation. The checks below cover specific components. For example, a retry test for the standalone importer cannot prove that changes have reached a second computer through Drive.
 
-For Phase 0, reproduce a familiar workflow on the migrated data, check the saved result after reopening, and repeat the same steps after each fix. For later performance changes, first establish that both versions show the same evidence, then measure the operator's wait on the same workload.
+For regression checks, reproduce a familiar workflow on disposable copies, check the saved result after reopening, and repeat the same steps after each fix. For later performance changes, first establish that both versions show the same evidence, then measure the operator's wait on the same workload.
 
 | Study | Decision | Check |
 |---|---|---|
@@ -73,27 +75,4 @@ For Phase 0, reproduce a familiar workflow on the migrated data, check the saved
 | REF-10 | Compare output before timing. Keep the paired benchmark, browser journeys and a provisional 500 ms median track budget. | `npm run check` fails on missing measurements, wrong output or a large regression. |
 | REF-11 | Keep power-loss claims open. File flushes and a local rename do not establish controller or disk behavior after power loss. | Physical storage test remains pending. |
 
-## Scorecard
-
-The [360° viewer performance study](viewer-performance.md) covers opening a visit, playback, floor jumps and timeline scrubbing. It includes synthetic browser measurements and proposed checks on the operator PCs.
-
-Local measurements used Windows x64, Ryzen 7 4800HS, 16 logical CPUs, approximately 15.4 GiB RAM, Node 26.14, npm 11.21.3, FFmpeg and FFprobe 9.0.2. They cover synthetic inputs. Maxima below are observed maxima, not population percentiles.
-
-| Experiment | Earlier behavior | Result and cost |
-|---|---|---|
-| Track interpolation, 20 minutes at 30 fps, 6,000 poses and 120,000 IMU samples | Restarting the keyframe search every frame took 182.14 ms median, 242.12 ms maximum. | A forward cursor took 19.13 ms median, 28.35 ms maximum across 11 alternating runs. The entire serialized output matched every time. Paired Node peak RSS was 202,080 KiB. Requires ordered times. Retained. |
-| Matching 150 positions against 36,000 frames | A full scan took 111.64 ms in the clean Windows run. | Grid construction took 4.12 ms and queries 2.55 ms. Results matched the scan. One batch only. Extra memory for cell lists and a possible full scan in one crowded cell. Retained for continuous playback. |
-| Capture recovery | Earlier work protected individual file replacements. Site stop detection had no independent import receipt or per-stop image set. | One visible capture after a killed copy, damaged prefix and lost reply. Receipts, stills and a second copy require disk space and extra reads. |
-| New 4K path | No equivalent verified library operation in the original. | 3840×1920 H.264, 300 frames, 67,955,511 bytes, one hold. Five fresh imports took 3,005 ms median and 3,081 ms maximum. Verified duplicates took 177 ms median and 195 ms maximum. Peak importer RSS 121,744 KiB excludes FFmpeg processes. |
-| Browser reload | No matched timing for the former viewer. | Five warm Edge reloads to playable video plus the correct missing-position indicator took 153 ms median, 200 ms maximum on a 512×256, 80-frame fixture. This excludes first sample generation. |
-
-Run `npm run bench` for the generated track and lookup comparison. To compare an authorized earlier build, run `node tools/bench.mjs PATH_TO_TRUSTED_COPY_OF_lib/track.mjs` with that module’s dependencies beside it. The script dynamically imports the supplied code. It warms each implementation, alternates order, hashes results outside timing and reports the process peak. The provisional 500 ms limits are coarse regression alarms. A speedup in geometry does not measure total stitching speed.
-
-To reproduce the 4K probe, create an empty folder and generate `pano.mp4` there.
-
-```sh
-ffmpeg -f lavfi -i testsrc2=size=3840x1920:rate=30:duration=10 -an -g 15 -preset ultrafast -crf 20 -pix_fmt yuv420p -c:v libx264 -movflags +faststart pano.mp4
-node -e "require('node:fs').writeFileSync('poses.json',JSON.stringify({version:1,poses:Array.from({length:101},(_,i)=>[i/10,Math.min(i,60)/10,5,0,0])}))"
-```
-
-Use a fresh `R360_HOME` for each run. Time `ingest` from `core/store.mjs` after acquiring `lock`, call `verify` and repeat `ingest` on the same input. The browser timings are emitted by `npm run test:browser`. Use the numbers as a local cost model. Field laptop playback, variable light, thermal throttling, real lens seams and site accuracy require separate checks.
+See [processing, viewer and tracking benchmarks](processing-performance.md) for timings, reproduction steps and operator checks.

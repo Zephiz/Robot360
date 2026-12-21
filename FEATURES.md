@@ -1,6 +1,6 @@
 # Robot360 software and features
 
-**21 December 2026** · [Try the public demo](https://demo.robot360.dev/) · [Open Field](https://field.robot360.dev/) · [Setup](README.md) · [Test evidence](PROGRESS.md)
+[Try the public demo](https://demo.robot360.dev/) · [Open Field](https://field.robot360.dev/) · [Setup](README.md) · [Test evidence](PROGRESS.md)
 
 Robot360 turns a robot walk into a site inspection you can revisit. Follow the recorded route in 360°, switch to the LiDAR scan to inspect geometry, compare the same place on another date, then share the findings.
 
@@ -18,13 +18,13 @@ Robot360 turns a robot walk into a site inspection you can revisit. Follow the r
 | [Demo and feedback](#sharing-and-feedback) | Public website or private workspace | Guided demonstrations and separate visitor and team feedback |
 | [Map stitching](#partial-map-stitching) | Offline engineering tools | Experimental combinations of previously recorded maps |
 | [Wireless integration](#wireless-connections) | M20 onboard computers | Office access deployed. Direct X5 transfer tested with partial files |
-| [Mobile companion](#what-comes-next) | Proposed Flutter app | Planned. No native app is included yet |
+| [Mobile companion](VISION.md#should-we-build-a-flutter-app) | Proposed Flutter app | No native app is included yet |
 
 Wizard, Site, Viewer, Compare and Report share the desktop installation. Field runs on the M20. The public websites serve different purposes. The connection page opens the private robot address. The demo hosts selected inspection data independently of the robot.
 
 ## Desktop Wizard
 
-Use **Route capture** to document an inspection or **Map a floor** to create a map. Each workflow remembers its own session. [Desktop operating guide](docs/field.md)
+Use **Route capture** to document an inspection or **Map a floor** to create a map. Each workflow remembers its own session. [Desktop operating guide](docs/desktop.md)
 
 | Step | Features |
 | --- | --- |
@@ -81,9 +81,9 @@ Field includes waypoint editing, path import, position and heading initializatio
 
 ### Partial map stitching
 
-Offline trials used automatic registration, [RKO-SLAM](https://github.com/PRBonn/rko_slam) refinement and pose graph optimization. The team also tested trimming an unreliable tail from a derived map, combining trajectories and exporting transparent overlays. One experimental package could be activated on the M20. Its localization accuracy remains unverified.
+Offline trials used a custom initial alignment search, [RKO-SLAM](https://github.com/PRBonn/rko_slam) refinement and pose graph optimization. The team also tested trimming an unreliable tail from a derived map, combining trajectories and exporting transparent overlays. One experimental package could be activated on the M20. Its localization accuracy remains unverified.
 
-Field can display a combined preview. Adding another section does not rebuild it. Preserve the original walks for future joins. A preview image or merged cloud alone cannot be loaded for navigation.
+Field can display a combined preview. Adding another section does not rebuild it. Preserve the original walks and section transforms for future joins. Reprocessing from these sources avoids repeatedly resampling a merged export. A preview image or merged cloud alone cannot be loaded for navigation.
 
 ## Wireless connections
 
@@ -102,12 +102,12 @@ The office link and direct X5 transfer share one GOS Wi-Fi adapter. Switching th
 - **Team feedback** — Two teammates use a shared Drive workspace for numbered submissions, replies and status updates. Drafts stay local. Inspection notes belong to the visit. Coordinate edits while Drive syncs.
 - **[Public demo](https://demo.robot360.dev/)** — Five published visits, a six-step tour, original X5 audio, mobile playback, measurement, linked views, date comparison, notes and printable reports. The hosting PC can be off. Demo edits stay in the browser tab. Visitor feedback goes to a separate inbox. Published media is downloadable.
 
-## What comes next
+## Ideas and open checks
 
 The longer-term goal is **schedule → navigate → capture → transfer → process → compare → inspect → report**. Operators still coordinate these steps.
 
 1. **Proposed mobile companion.** Prove an Android phone and G20 can reach the existing Field UI through a Flutter WebView, including a hotspot with no internet and mobile data enabled. Keep a manual fallback. Evaluate iPhone support later.
 2. **Field validation.** Verify cold startup, reconnection, moving recordings, full X5 transfers and supervised navigation before relying on unattended operation.
-3. **Mapping and inspection.** Explore repeatable incremental stitching, scheduled capture and automated change detection. AI defect detection, BIM integration and a hosted production workspace remain ideas.
+3. **Mapping and inspection.** Explore repeatable incremental stitching, scheduled capture and automated change detection. AI defect detection, automated BIM comparison and a hosted production workspace remain ideas.
 
 See the [product vision](VISION.md) for the proposed inspection workflow, the [roadmap](README.md#roadmap) for engineering priorities, [release notes](WHATS_NEW.md) for changes and the [engineering handoff](STARTING_PROMPT.md) for project context. Update this inventory when a capability ships or its evidence changes.
