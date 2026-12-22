@@ -83,7 +83,4 @@ With the SDK login in place, `./gradlew :app:testX5DebugUnitTest` in `android` c
 | The `x5` build | The installed app opened on a simulated Android 12 phone. A certificate chosen from its files showed the right fingerprint. The X5 clip screen opened and the Insta360 SDK loaded. No clip was opened |
 | X5 clips on a real phone, 23 December 2026, version 0.1.0 | Two clips on a OnePlus with Android 17, each stitched and saved at 3840×1920 with no heat warning. A 1.8-second 7680×3840 clip took 2.0 s. A 60-second 3840×1920 clip (409 MB) took 16.8 s, and the SDK wrote all 1,430 frames. Playback was scored smooth, but was only watched for a few seconds |
 
-**Not checked yet:**
-
-- a real robot, on office Wi-Fi and on the hotspot
-- X5 clips over a minute: playback, time, heat and battery
+**Not checked yet:** a real robot, on office Wi-Fi and on the hotspot. X5 clips over a minute have not been tried, and Hafiz decided that this is not needed.
