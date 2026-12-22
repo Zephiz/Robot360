@@ -1,5 +1,9 @@
 # What's new in Robot360
 
+## 22 Dec 2026
+
+- **Process** now matches the X5 to the robot path when the robot moves off right after the X5 starts. Such runs could be placed at the wrong moment and fail the QA report. Reprocess an affected visit to correct it.
+
 ## 21 Dec 2026
 
 - **Wizard** uses the same sign-in helper for mapping, robot cameras and file transfers. It no longer writes the robot password to a temporary command file.

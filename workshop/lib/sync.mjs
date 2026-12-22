@@ -14,7 +14,8 @@ export function fitRobot(imu, W, poses) {
   const evalD = D => {
     const x = pairs.map(p => at(p.b - D) - at(p.a - D));
     let sxy = 0, sxx = 0; pairs.forEach((p, i) => { sxy += x[i] * p.d; sxx += x[i] * x[i]; });
-    const k = sxx > 0 ? sxy / sxx : 0; let r = 0; pairs.forEach((p, i) => { r += (p.d - k * x[i]) ** 2; });
+    // the camera turns with the robot, never against it: a mirrored match (k < 0) is no match
+    const k = sxx > 0 ? Math.max(0, sxy / sxx) : 0; let r = 0; pairs.forEach((p, i) => { r += (p.d - k * x[i]) ** 2; });
     return { D, k, rms: Math.sqrt(r / pairs.length), x };
   };
   const lo = -(T[n - 1]) - 2, hi = K.at(-1).t + 2, coarse = [];
