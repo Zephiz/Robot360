@@ -3,6 +3,10 @@
 ## 22 Dec 2026
 
 - **Process** now matches the X5 to the robot path when the robot moves off right after the X5 starts. Such runs could be placed at the wrong moment and fail the QA report. Reprocess an affected visit to correct it.
+- **360 → 8K still** now always replaces the paused video frame, also on a PC that draws slowly and when you save the 360 frame while the still is loading.
+- **Robot's camera** shows a rear-only recording without an empty front box above it, and **Display** has its on/off switch. With two cameras, "no footage at this moment" appears on the camera it is about.
+- **Notes → CSV** links open the note in its own visit instead of the site page.
+- A copied viewer keeps running when FFmpeg is missing and shows paused frames from the video. Previewing a second session opens that session instead of the first one.
 
 ## 21 Dec 2026
 
