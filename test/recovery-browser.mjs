@@ -130,6 +130,7 @@ try {
     await page.waitForFunction(() => document.querySelector('#dsVid').readyState >= 2)
     await page.close()
 
+    await earlyFrame(url)
     await quickRoutes(url)
   })
   assert.deepEqual(errors, [])
@@ -184,5 +185,41 @@ async function quickRoutes(url) {
     ],
     'each side keeps the track of the visit it shows',
   )
+  await page.close()
+}
+
+// A busy phone's browser can announce the new picture before it may be copied, and then only say that the seek ended.
+async function earlyFrame(url) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
+  page.setDefaultTimeout(10000)
+  page.on('pageerror', (e) => errors.push(e.message))
+  await page.addInitScript(() => {
+    const landed = new WeakSet()
+    const waiting = new WeakMap()
+    const state = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'readyState')
+    Object.defineProperty(HTMLMediaElement.prototype, 'readyState', {
+      get() {
+        return landed.has(this) ? state.get.call(this) : Math.min(1, state.get.call(this))
+      },
+    })
+    // It came during the seek too, when there was nothing to copy.
+    addEventListener('loadeddata', (e) => e.stopImmediatePropagation(), true)
+    HTMLVideoElement.prototype.requestVideoFrameCallback = function (call) {
+      waiting.set(this, call)
+    }
+    addEventListener(
+      'seeked',
+      ({ target }) => {
+        const call = waiting.get(target)
+        waiting.delete(target)
+        call?.(performance.now(), { mediaTime: target.currentTime })
+        landed.add(target)
+      },
+      true,
+    )
+  })
+  await page.route('**/still?*', (route) => route.abort())
+  await page.goto(url + '/compare.html?run=Second&stop=1')
+  await page.waitForFunction(() => window.__compare?.panes.every((p) => p.ready))
   await page.close()
 }
