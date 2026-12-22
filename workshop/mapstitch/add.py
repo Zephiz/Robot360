@@ -7,11 +7,13 @@ from scipy.spatial import cKDTree
 
 from .match import Plan, gps_heading, locate
 from .objects import find_gone
-from .solve import RANGE, Patch, at, inner_links, link, miss, solve
+from .solve import RANGE, Patch, at, expected_error, inner_links, link, miss, solve
 from .store import Section, compose
 from .walk import StitchError, apply, read_grid, thin
 
 SPREAD = 8.0  # metres between two places that count as separate
+NEAR = 8.0  # metres around the robot that decide whether a piece lies on the map
+AGREE = (0.15, 1.5)  # a match farther than this from the solution, in metres or degrees, was wrong
 
 
 def expected_heading(sections, walk):
@@ -37,6 +39,18 @@ def map_links(targets, patches, pieces, overlap, reach):
             if found:
                 out.append(dict(found, piece=index, centre=centre.copy(), section=name))
     return out
+
+
+def on_map(sections, walk, pieces):
+    """Which pieces lie mostly on ground the map already covers, so they should match it."""
+    points = np.vstack([section.points[section.kept] for section in sections])[:, :2]
+    known, out = {tuple(cell) for cell in np.unique(np.floor(points).astype(int), axis=0)}, []
+    for index, centre in enumerate(walk.centres):
+        own = walk.piece_cloud(index) - centre
+        own = apply(pieces[index], own[np.linalg.norm(own[:, :2], axis=1) < NEAR])[:, :2]
+        cells = np.unique(np.floor(own).astype(int), axis=0)
+        out.append(len(cells) > 0 and np.mean([tuple(cell) in known for cell in cells]) > 0.5)
+    return np.array(out)
 
 
 def split_places(links, pieces):
@@ -84,6 +98,10 @@ def verdict(report):
         doubt.append('Another place on the map looks similar.')
     if (report['clashing_walls'] or 0) > 0.25:
         bad.append('Too many walls of the walk stand in open floor on the map.')
+    if report['matched_share'] < 0.1:
+        bad.append('Almost none of the walk that lies on the map matches it.')
+    elif report['matched_share'] < 0.3:
+        doubt.append('Only a small part of the walk that lies on the map matches it.')
     if report['match_gap_cm'] is None or report['match_gap_cm'] > 8:
         bad.append('The matches disagree with each other.')
     if report['hidden_match_cm'] is not None and report['hidden_match_cm'] > 10:
@@ -94,6 +112,8 @@ def verdict(report):
         doubt.append('The walk meets the map in only one place, so its far end can swing.')
     elif report['hidden_place_cm'] is None or report['hidden_place_cm'] > 30:
         doubt.append('The two places where it meets the map do not confirm each other.')
+    if report['expected_error_cm'] is None or report['expected_error_cm'] > 30:
+        doubt.append('Part of the walk is so far from a match that its position is uncertain.')
     if report['largest_bend_deg'] > 1.5 or report['largest_stretch_cm'] > 8:
         doubt.append('The walk had to bend more than usual.')
     return ('not joined' if bad else 'weak' if doubt else 'good'), bad + doubt
@@ -125,7 +145,17 @@ def fit(sections, walk, guess=None, say=print):
         if not links:
             break
         pieces = solve(walk, start, inner, links, up)
+    # The solver already ignores a match that contradicts the others. Drop it, so that it does not count as proof.
+    found = len(links)
+    while links:
+        far = miss(pieces, links)
+        agree = [item for item, (distance, angle) in zip(links, far) if distance < AGREE[0] and angle < AGREE[1]]
+        if len(agree) == len(links):
+            break
+        links = agree
+        pieces = solve(walk, start, inner, links, up) if links else start
     report = dict(best_score=best, next_score=rival, clashing_walls=None if clash is None else round(clash, 2), used_gps_heading=heading is not None, matched_pieces=0, pieces=len(centres),
+                  pieces_on_map=0, matched_share=0.0, dropped_matches=found - len(links), expected_error_cm=None,
                   place_spread_m=0.0, match_gap_cm=None, hidden_match_cm=None, hidden_place_cm=None,
                   largest_bend_deg=0.0, largest_stretch_cm=0.0)
     if links:
@@ -140,8 +170,11 @@ def fit(sections, walk, guess=None, say=print):
             step = np.linalg.inv(pieces[i]) @ pieces[i + 1]
             bends.append(np.degrees(np.arccos(np.clip((np.trace(step[:3, :3]) - 1) / 2, -1, 1))))
             stretches.append(100 * np.linalg.norm(step[:3, 3] - (centres[i + 1] - centres[i])))
+        matched, covered = {k['piece'] for k in links}, on_map(sections, walk, pieces)
         report.update(
-            matched_pieces=len(first | second) if second else len({k['piece'] for k in links}), links=len(links),
+            matched_pieces=len(matched), links=len(links), pieces_on_map=int(covered.sum()),
+            matched_share=round(len(matched) / max(len(matched | set(np.flatnonzero(covered).tolist())), 1), 2),
+            expected_error_cm=round(float(100 * expected_error(walk, pieces, inner, links, up).max()), 1),
             matched_sections=sorted({k['section'] for k in links}), place_spread_m=round(spread, 1),
             match_gap_cm=middle(miss(pieces, links)), hidden_match_cm=middle(some), hidden_match_worst_cm=middle(some, 90),
             hidden_place_cm=middle(ends), largest_bend_deg=round(float(max(bends)), 2), largest_stretch_cm=round(float(max(stretches)), 1),

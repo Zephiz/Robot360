@@ -10,7 +10,7 @@ import numpy as np
 
 from .add import fit, gone_objects
 from .store import CombinedMap, Section
-from .walk import StitchError
+from .walk import StitchError, sha256
 
 
 def new(args):
@@ -57,7 +57,7 @@ def add(args):
         np.save(folder / f'{name}.npy', index)
         box = old.points[index]
         removed.append(dict(
-            id=name, section=old.name, seen_gone_by=walk.name, points=len(index), restored=False,
+            id=name, sha256=sha256(folder / f'{name}.npy'), section=old.name, seen_gone_by=walk.name, points=len(index), restored=False,
             centre=box.mean(0).round(2).tolist(), size=np.ptp(box, axis=0).round(2).tolist(),
         ))
         print(f'  {name}: removed an object {" x ".join(f"{v:.1f}" for v in np.ptp(box, axis=0))} m at '
@@ -77,7 +77,8 @@ def lines(report):
     for reason in report['reasons']:
         print(f'  {reason}')
     for key, label in (
-        ('matched_pieces', 'pieces of the walk match the map'), ('place_spread_m', 'm between the farthest matches'),
+        ('matched_pieces', f'of the {report["pieces_on_map"]} pieces on the map match it ({report["pieces"]} in the whole walk)'),
+        ('expected_error_cm', 'cm possible error at the least certain part of the walk'), ('place_spread_m', 'm between the farthest matches'),
         ('match_gap_cm', 'cm typical gap at the matches'), ('hidden_match_cm', 'cm typical error on hidden matches'),
         ('hidden_place_cm', 'cm typical error with one whole place hidden'),
     ):
