@@ -597,3 +597,15 @@ test('HTTPS /routes API enforces pairing, origin, body limit and autonomous run 
   assert.ok(Date.now() - replaced.json.takenOver < 5000)
   assert.equal('takenOver' in (await send('/status')).json, false)
 })
+
+test('a robot that stops answering never counts as stopped', async (t) => {
+  const server = net.createServer((socket) => socket.resume().on('error', () => {}))
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const client = createNavClient({ host: '127.0.0.1', port: server.address().port })
+  t.after(() => {
+    client.close()
+    server.close()
+  })
+  assert.deepEqual(await client.cancelTask(50), { ok: false, timedOut: true })
+  assert.deepEqual(await client.softStop(50), { ok: false })
+})
