@@ -1,0 +1,6 @@
+[Unit]
+Description=Robot360 Field from the office Wi-Fi
+
+[Socket]
+ListenStream=192.168.77.10:8388
+FreeBind=yes

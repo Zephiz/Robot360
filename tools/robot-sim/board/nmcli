@@ -1,0 +1,78 @@
+#!/usr/bin/python3
+"""Stands in for NetworkManager's nmcli on GOS, with one Wi-Fi adapter: the office Wi-Fi or the X5's, never both.
+
+Leaving the office Wi-Fi really takes the office network down here, so SSH and Field over the office stop as well.
+"""
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, '/opt/robot-sim')
+import x5link  # noqa: E402
+
+OFFICE = '00000000-0000-4000-8000-000000000001'  # made up
+FILE = Path('/run/robot-sim/wifi.json')
+CAMERA = '192.168.42.1/32'
+
+
+def ip(*args):
+    return subprocess.run(['ip', *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout.decode()
+
+
+def office(state):
+    name = Path('/run/robot-sim/office-interface').read_text().strip()
+    ip('link', 'set', name, state)
+
+
+def on_air(now):
+    return now['wifi'] and not now['asleep'] and now['settings']['reach']
+
+
+def main():
+    args = sys.argv[1:]
+    while args and args[0] in ('-w', '-g'):
+        args = args[2:]
+    state = json.loads(FILE.read_text()) if FILE.exists() else {'on': OFFICE, 'profiles': {}}
+    now = x5link.call()
+    ssid = now['name'] + '.OSC'
+    if args[:2] == ['device', 'show']:
+        print(state['on'])
+    elif args[:3] == ['device', 'wifi', 'rescan']:
+        time.sleep(1)
+    elif args[:3] == ['device', 'wifi', 'list']:
+        print('Office' + ('\n' + ssid if on_air(now) else ''))
+    elif args[:2] == ['connection', 'load']:
+        lines = dict(row.split('=', 1) for row in Path(args[2]).read_text().splitlines() if '=' in row)
+        state['profiles'][lines['uuid']] = lines
+    elif args[:3] == ['connection', 'up', 'uuid']:
+        time.sleep(2)
+        if args[3] == OFFICE:
+            if not now['settings']['office_returns']:
+                sys.exit(4)
+            ip('address', 'del', CAMERA, 'dev', 'lo')
+            office('up')
+        else:
+            profile = state['profiles'].get(args[3])
+            if not profile:
+                sys.exit(10)
+            office('down')
+            state['on'] = ''
+            FILE.write_text(json.dumps(state))
+            if profile['ssid'] != ssid or profile['psk'] != 'simulated-only' or not on_air(now):
+                sys.exit(4)
+            ip('address', 'add', CAMERA, 'dev', 'lo')
+        state['on'] = args[3]
+    elif args[:3] == ['connection', 'delete', 'uuid']:
+        if not state['profiles'].pop(args[3], None):
+            sys.exit(10)
+        ip('address', 'del', CAMERA, 'dev', 'lo')
+        if state['on'] == args[3]:
+            state['on'] = ''
+    else:
+        sys.exit('Not simulated: ' + ' '.join(args))
+    FILE.write_text(json.dumps(state))
+
+
+main()

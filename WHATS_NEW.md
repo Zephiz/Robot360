@@ -12,6 +12,7 @@
 - **Process** no longer loses track of the robot's direction when a visit is cut a second time. Such a visit could fail the QA report.
 - **Add a section** no longer says **Good** when only a small part of a long walk matches the map. It also shows how far off the least certain part of the walk could be. Matches that contradict the others no longer count.
 - **Add a section** now works after an interrupted save. It also notices any changed or missing stored file, and will not switch to a damaged earlier revision.
+- **Robot simulator.cmd** in the top folder starts a pretend M20 on a PC with Docker Desktop. The real installer and Field run on it, with mapping, routes, cameras, the X5 and switchable faults. See [the guide](tools/robot-sim/README.md).
 
 ## 22 Dec 2026
 

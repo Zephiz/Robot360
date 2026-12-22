@@ -1,0 +1,3 @@
+#!/bin/sh
+# Stands in for lsusb on GOS: the TP-Link Wi-Fi and Bluetooth adapter.
+case "$*" in '' | '-d 0bda:c820') echo 'Bus 007 Device 002: ID 0bda:c820 Realtek Semiconductor Corp. 802.11ac NIC' ;; *) exit 1 ;; esac
