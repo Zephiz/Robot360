@@ -2,6 +2,9 @@
 
 ## 22 Dec 2026
 
+- **Offline report** now includes every comment and larger pictures, and marks each finding with the visit and video time it came from. A picture saved with an earlier visit is found again. If one is missing, the page names the issue instead of showing an error code.
+- **Share** says that a link opens the whole site, not only the current view, and tells you when the other link is still on. Reopen it after changing Wi-Fi to get a link that works on the new network.
+- **Outside this network** opens the exact moment after the password page, and always uses the access and password you chose last. People with edit access can add comments in the 360 view.
 - **Add a section** joins a new walk to a map you already accepted, from the command line on a PC. The accepted map does not move, unclear matches are refused, and you can go back to any earlier revision. The result is for review only. See [the guide](docs/map-sections.md).
 - **Install Field on robot.cmd** in the top folder updates Field on the robot and installs the X5 helper with a double-click. It backs up the current version first and asks for the robot password. It installed Field and the X5 helper on the team's M20.
 - **Field** now warns about a tracking jump over 5 m instead of blocking the map. You can load it and set the robot's position. Starting a route shows the warning and asks you to accept it. Needs a Field update on the robot.

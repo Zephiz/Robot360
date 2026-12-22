@@ -40,7 +40,7 @@ import {
 } from '../lib/site.mjs'
 import { APP, codeVersion, feedbackApi, feedbackDir } from '../viewer-template/feedback-store.mjs'
 import { json, sendFile } from '../viewer-template/http.mjs'
-import { portable, withNav } from './report-page.mjs'
+import { notReady, portable, withNav } from './report-page.mjs'
 import { HERE, TEMPLATE, bodyJson, html, inside } from './respond.mjs'
 import { mobileVideo, runRoutes } from './run-routes.mjs'
 import { sharing } from './sharing.mjs'
@@ -374,9 +374,15 @@ async function handle(req, res, visitor = null) {
       if (!run) return html(res, 404, 'Unknown run')
       const page = renderReport(state.site, loadIssues(state.dir), m[1], {
         evidence: state.evidence(run),
+        complete: url.searchParams.has('offline'),
       })
       if (url.searchParams.has('offline')) {
-        const report = await portable(page, m[1], { state, extract })
+        let report
+        try {
+          report = await portable(page, m[1], { state, extract })
+        } catch (e) {
+          return html(res, 500, notReady(m[1], e))
+        }
         res.setHeader('Content-Disposition', 'attachment; filename="' + m[1] + '-report.html"')
         return html(res, 200, report)
       }
