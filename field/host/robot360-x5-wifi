@@ -1,0 +1,202 @@
+#!/usr/bin/python3 -I
+"""Reads the X5's battery and card space over the camera's own Wi-Fi. Runs as root on GOS.
+
+The X5 gives these only over Wi-Fi, and GOS has one Wi-Fi adapter that also carries the office connection. So this
+leaves the office Wi-Fi only once the camera's network is in range, asks the camera twice and goes back. A system
+timer also goes back if this program dies halfway. It takes no arguments and changes nothing on the camera.
+"""
+import fcntl
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+CONFIG = Path('/etc/robot360-x5-wifi.json')
+ADAPTER = ('0bda', 'c820')  # TP-Link Archer T2UB Nano
+PROFILE = Path('/run/NetworkManager/system-connections/robot360-x5.nmconnection')
+UUID = '6f1b0a52-6c0e-4c0c-9d53-0f8d6a5b7e35'
+TIMER = 'robot360-x5-wifi-back'
+CAMERA = 'http://192.168.42.1'
+LOOK_S = 30  # for the camera's network, while still on the office Wi-Fi
+BACK_S = 90  # after this the timer returns to the office Wi-Fi in any case
+GO_BACK = 'nmcli -w 15 connection delete uuid "$1"; [ -z "$2" ] || nmcli -w 30 connection up uuid "$2"'
+
+
+class Problem(Exception):
+    pass
+
+
+def run(*args, seconds=45):
+    try:
+        r = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           timeout=seconds)
+        return r.returncode == 0, r.stdout.decode('utf-8', 'replace').strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return False, ''
+
+
+def settings(text):
+    try:
+        found = json.loads(text)
+        ssid, password = found['ssid'], found['password']
+        if re.fullmatch(r'X5 [A-Z0-9]{6}\.OSC', ssid) and re.fullmatch(r'[!-~]{8,63}', password):
+            return ssid, password
+    except (ValueError, KeyError, TypeError):
+        pass
+    raise Problem('Check the X5 Wi-Fi name and password in the private configuration.')
+
+
+def adapter(root=Path('/sys/class/net')):
+    found = []
+    for item in sorted(root.iterdir()):
+        usb = (item / 'device').resolve().parent
+        try:
+            ident = tuple((usb / f).read_text().strip() for f in ('idVendor', 'idProduct'))
+        except OSError:
+            continue
+        if ident == ADAPTER:
+            found.append(item.name)
+    if len(found) != 1:
+        raise Problem('The Wi-Fi adapter was not found on this computer.')
+    return found[0]
+
+
+def profile(ssid, password, device):
+    # A backslash starts an escape in this file format.
+    return f"""[connection]
+id=robot360-x5
+uuid={UUID}
+type=wifi
+interface-name={device}
+autoconnect=false
+
+[wifi]
+mode=infrastructure
+ssid={ssid}
+
+[wifi-security]
+key-mgmt=wpa-psk
+psk={password.replace(chr(92), chr(92) * 2)}
+
+[ipv4]
+method=auto
+never-default=true
+ignore-auto-dns=true
+
+[ipv6]
+method=ignore
+"""
+
+
+def current(device):
+    ok, uuid = run('nmcli', '-g', 'GENERAL.CON-UUID', 'device', 'show', device)
+    if not ok:
+        raise Problem('The Wi-Fi adapter did not answer.')
+    return uuid if re.fullmatch(r'[0-9a-f-]{36}', uuid) and uuid != UUID else ''
+
+
+def in_range(ssid, device, wait=LOOK_S, pause=time.sleep):
+    until = time.monotonic() + wait
+    while True:
+        run('nmcli', 'device', 'wifi', 'rescan', 'ifname', device, 'ssid', ssid)
+        pause(3)
+        _, seen = run('nmcli', '-g', 'SSID', 'device', 'wifi', 'list', 'ifname', device)
+        if ssid in seen.splitlines():
+            return True
+        if time.monotonic() > until:
+            return False
+
+
+def ask(path, body):
+    request = urllib.request.Request(CAMERA + path, json.dumps(body).encode(), {
+        'Content-Type': 'application/json;charset=utf-8', 'Accept': 'application/json', 'X-XSRF-Protected': '1'})
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=8) as answer:
+        return json.loads(answer.read(65536))
+
+
+def number(value):
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0 else None
+
+
+def details(ask=ask, pause=time.sleep):
+    for left in (2, 1, 0):
+        try:
+            state = ask('/osc/state', {})['state']
+            break
+        except (OSError, ValueError, KeyError, TypeError):
+            if not left:
+                raise Problem('The X5 did not answer over its Wi-Fi.')
+            pause(2)
+    level = number(state.get('batteryLevel'))
+    out = {'battery': round(level * 100) if level is not None and level <= 1 else None,
+           'card': str(state.get('_cardState') or '')[:40], 'free': None, 'total': None}
+    try:
+        space = ask('/osc/commands/execute', {'name': 'camera.getOptions', 'parameters': {
+            'optionNames': ['remainingSpace', 'totalSpace']}})['results']['options']
+        # The X5 counts in KB
+        out['free'], out['total'] = (v and v * 1024 for v in (number(space.get('remainingSpace')),
+                                                              number(space.get('totalSpace'))))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass  # the battery is still worth showing
+    return out
+
+
+def visit(ssid, password, device, read=details):
+    """Joins the camera's Wi-Fi, reads it and returns to the connection from before."""
+    before = current(device)
+    if not in_range(ssid, device):
+        raise Problem("The X5's Wi-Fi was not found. The robot stayed on its own Wi-Fi.")
+    ok, _ = run('systemd-run', '--quiet', '--collect', '--unit=' + TIMER, f'--on-active={BACK_S}',
+                '/bin/sh', '-c', GO_BACK, 'sh', UUID, before)
+    if not ok:
+        raise Problem('An earlier X5 check is still ending. Try again in a minute.')
+    try:
+        old = os.umask(0o077)
+        try:
+            PROFILE.parent.mkdir(parents=True, exist_ok=True)
+            PROFILE.write_text(profile(ssid, password, device))
+        finally:
+            os.umask(old)
+        if not run('nmcli', 'connection', 'load', str(PROFILE))[0]:
+            raise Problem("The X5's Wi-Fi could not be set up.")
+        if not run('nmcli', '-w', '30', 'connection', 'up', 'uuid', UUID, 'ifname', device)[0]:
+            raise Problem("The robot could not join the X5's Wi-Fi.")
+        out = read()
+    finally:
+        run('nmcli', '-w', '15', 'connection', 'delete', 'uuid', UUID)
+        PROFILE.unlink() if PROFILE.exists() else None
+        back = not before or run('nmcli', '-w', '30', 'connection', 'up', 'uuid', before)[0]
+        # Without the office Wi-Fi the timer stays and tries once more.
+        if back:
+            run('systemctl', 'stop', TIMER + '.timer')
+    return dict(out, back=back)
+
+
+def main():
+    if len(sys.argv) != 1:
+        raise Problem('This program takes no arguments.')
+    os.environ.clear()
+    os.environ.update(PATH='/usr/sbin:/usr/bin:/sbin:/bin', LANG='C.UTF-8')
+    with open('/run/robot360-x5-wifi.lock', 'w') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise Problem('The X5 is already being checked.')
+        try:
+            text = CONFIG.read_text()
+        except OSError:
+            raise Problem('The X5 Wi-Fi is not set up on this robot.')
+        ssid, password = settings(text)
+        print(json.dumps(visit(ssid, password, adapter())))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Problem as e:
+        print(e)
+        sys.exit(1)

@@ -360,7 +360,7 @@ test('route runner blocks unsafe maps, lost localization, conflicts, and recover
       { op: 'apply', id: 'maps/' + goodEnv.name, key: 'k', version: '1', confirmed: true },
       () => true,
     ),
-    /Stop the active route/i,
+    /Stop the active run/i,
   )
 
   await runner.settled()

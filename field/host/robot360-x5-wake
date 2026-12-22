@@ -1,0 +1,117 @@
+#!/usr/bin/python3 -I
+"""Wakes the team's X5 from Bluetooth standby. Runs as root on the computer with the Bluetooth adapter (GOS).
+
+Sends one timed advertisement in the public format of the camera's GPS remote, then checks that it has ended.
+It takes no arguments. It never pairs, connects or records, and it leaves other advertisements alone.
+"""
+import fcntl
+import json
+import os
+import pty
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+CONFIG = Path('/etc/robot360-x5.json')
+ADAPTER = ('0bda', 'c820')  # TP-Link Archer T2UB Nano
+INSTANCE = '1'
+SECONDS = 20
+REMOTE = b'Insta360 GPS Remote'
+
+
+def need(ok, message):
+    if not ok:
+        print(message)
+        sys.exit(1)
+
+
+def camera_id(name):
+    found = re.fullmatch(r'X5 ([A-Z0-9]{6})', name if isinstance(name, str) else '')
+    need(found, 'Check the X5 name in the private configuration.')
+    return found.group(1).encode('ascii')
+
+
+def packets(ident):
+    advert = (bytes.fromhex('020105' '1BFF4C000215' '094F52424954' '09FF0F00') + ident
+              + bytes.fromhex('00000000E401'))
+    answer = bytes.fromhex('03198001') + bytes([len(REMOTE) + 1, 0x09]) + REMOTE
+    return advert, answer
+
+
+def controller(root=Path('/sys/class/bluetooth')):
+    found = []
+    for item in sorted(root.glob('hci*')):
+        if not re.fullmatch(r'hci\d+', item.name):
+            continue
+        usb = (item / 'device').resolve().parent
+        try:
+            ident = tuple((usb / f).read_text().strip() for f in ('idVendor', 'idProduct'))
+        except OSError:
+            continue
+        if ident == ADAPTER:
+            found.append(item.name[3:])
+    need(len(found) == 1, 'The Bluetooth adapter was not found on this computer.')
+    return found[0]
+
+
+def btmgmt(index, *args):
+    # btmgmt can quit before it has an answer when its input is not a terminal.
+    ours, theirs = pty.openpty()
+    try:
+        r = subprocess.run(['/usr/bin/btmgmt', '--index', index, *args], stdin=theirs,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10)
+        return r.returncode == 0, r.stdout.decode('utf-8', 'replace')
+    except (OSError, subprocess.TimeoutExpired):
+        return False, ''
+    finally:
+        os.close(ours)
+        os.close(theirs)
+
+
+def advertising(index):
+    ok, text = btmgmt(index, 'advinfo')
+    count = re.search(r'Instances list with (\d+)', text)
+    return int(count.group(1)) if ok and count else None
+
+
+def wake(index, ident, pause=time.sleep):
+    active = advertising(index)
+    need(active is not None, 'The Bluetooth adapter did not answer.')
+    need(active == 0, 'The Bluetooth adapter is already sending something else. Try again in a minute.')
+    advert, answer = packets(ident)
+    ok, _ = btmgmt(index, 'add-adv', '-c', '-t', str(SECONDS), '-d', advert.hex(), '-s', answer.hex(),
+                   INSTANCE)
+    # Without a clear answer the signal may still be on the air, so the check below runs either way.
+    pause(SECONDS if ok else 1)
+    for _ in range(10):
+        if advertising(index) == 0:
+            break
+        pause(1)
+    else:
+        # The adapter was free before, so this instance is ours.
+        btmgmt(index, 'rm-adv', INSTANCE)
+        need(advertising(index) == 0, 'The wake signal did not end. Check the Bluetooth adapter.')
+    need(ok, 'The wake signal could not be sent.')
+
+
+def main():
+    need(len(sys.argv) == 1, 'This program takes no arguments.')
+    os.environ.clear()
+    os.environ.update(PATH='/usr/sbin:/usr/bin:/sbin:/bin', LANG='C.UTF-8', TERM='dumb')
+    with open('/run/robot360-x5-wake.lock', 'w') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            need(False, 'A wake signal is already being sent.')
+        try:
+            name = json.loads(CONFIG.read_text())['name']
+        except (OSError, ValueError, KeyError, TypeError):
+            need(False, 'Cannot read the private X5 configuration.')
+        wake(controller(), camera_id(name))
+    print('sent')
+
+
+if __name__ == '__main__':
+    main()

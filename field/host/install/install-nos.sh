@@ -44,6 +44,7 @@ cat > "$CONF/x5.json.new" <<'JSON'
 {
   "name": "Bluetooth",
   "canWake": true,
+  "canRead": true,
   "command": [
     "/usr/bin/ssh", "-T", "-i", "/var/lib/robot360-field/.ssh/x5_helper",
     "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=yes",

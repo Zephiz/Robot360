@@ -39,12 +39,36 @@ The timestamp distinguishes repeated captures. Each map stays independent. Field
 
 Use up to 24 letters, digits, spaces or hyphens per field, starting with a letter or digit. The combined map prefix has a 49-character limit including separators. Check it before starting and choose **Edit walk details** to make changes. **New walk** clears the section.
 
+## Capture
+
+Open **Capture** to record while you drive with the controller, or to pick a route. Field does not move the robot during a capture without a route.
+
+- **Start:** Choose **No route. I drive the robot.** and tick what to record: X5, path, front camera and rear camera. The screen shows the free space on the robot. Once there are earlier recordings, it also estimates the recording time left. Picking a route opens the route's own screen, where you confirm before the robot moves.
+- **One recorder fails:** Without a route, the others keep going and the screen names the one that failed. With a route, the robot stays still. If a recorder stops later, the screen turns it red and the run keeps the times of the gap.
+- **Mark location:** Saves the time and the robot's position with one tap. Add a description now or later under **Run details**. **View run** can jump to each mark. Marks are not yet carried over to the 360 viewer.
+- **Stop, continue, finish:** **Continue** records into the same run, also after a Field restart. **Finish** closes it.
+- **Wake X5:** Wakes the camera from standby, which can take over a minute. Starting a recording also wakes it. **Bluetooth Wakeup** must be on in the X5 settings.
+- **Check battery:** Reads the X5's battery and card space over the camera's Wi-Fi, as the Wizard does. Field over the office Wi-Fi drops out for up to about a minute. To avoid that, open Field on the robot hotspot or another of the robot's own addresses. It works only while nothing is recording. So far it has only run in simulation.
+- **X5:** Field starts and stops the X5 and shows its recording state. The clip stays on the X5 card, and the run saves its file name and start time. Field never stops a clip it did not start. If contact is lost, the X5 may keep recording. The run says so, and Field asks again when you continue, finish or start the next run.
+
+### Connect the X5 to Field
+
+The helper is installed on the team's M20. On 22 December 2026 it woke the X5 in 36.7 s, started and stopped a 10-second clip and got its file name. Recording from the **Capture** screen, range while walking and long standby are still to be tested.
+
+The Bluetooth adapter is on GOS and Field runs on NOS. Field starts a small helper on GOS over the robot's internal network, with an SSH key that can start nothing else. The helper uses the Wizard's [x5ble.py](../workshop/lib/x5ble.py) and can also wake a sleeping X5 or read its battery and card space over Wi-Fi. A private file on NOS turns it on. [Install and test steps](host/X5.md)
+
+Without this file Field hides the X5. The same file can later name a program that uses a USB cable. The X5 accepts one Bluetooth device at a time, so close the Insta360 phone app first. Field only contacts the X5 from the Capture, start and Continue screens and while it records. Its settings, files and a live 360 picture are not part of this yet.
+
 ## Autonomous onboard routes
 
 Open **Routes** in the bottom bar (available in both live and `--practice` simulation modes) to build and run autonomous waypoint routes directly on the M20 navigation host (`10.21.31.106`).
 
 - **Create, localize or import routes:** Tap **+ New route**, then tap directly on the floor plan to place ordered waypoints (`Pass`, `Stop`, `Stop 3s`, `Stop 5s`, `Charge`), or choose **Import path** to simplify a saved map walk or recorded track into clean straight-line waypoints. Both **New/Edit route** and the **Start route** screen display live localization status and let you tap **Localize robot** (Tap 1 = robot position, Tap 2 = facing direction) or **Localize at #1** to send M20 `2101/1` location initialization directly from the phone browser. Routes are saved per map under `~/.robot360-field/routes/*.json`.
 - **Onboard execution survives disconnect:** Pressing **Start route** (with explicit confirmation) runs the waypoint loop inside `robot360-field` on the navigation host over local TCP (`FIELD_ROBOT_HOST`, default `10.21.31.103`, port `FIELD_ROBOT_PORT`, default `30001`, using Lynx M20 Development Guide V1.3.1 commands `1007/2` pose, `1101/5` Navigation Mode, `1003/1` waypoint navigation, `1004/1` cancel and `2/22` soft E-stop). Closing the browser or losing Wi-Fi does not send a stop command. The onboard runner can continue. Physical navigation still needs supervised validation.
+- **Record with the route:** The start screen lists the path and the configured cameras, all ticked. Field starts them first and waits for camera pictures before the robot moves. They stop when the route ends or you stop it. If one cannot start, the robot stays still and the screen says why. Untick it to go without it.
+- **Runs:** Each time through a route is saved as one run in `~/.robot360-field/runs/<id>.json`. It keeps the route as it was at the start, every point reached and the files of each part. **Routes → Runs** lists them. **End run** or **Clear** only takes a run off the main Routes screen.
+- **View a run:** **View run** opens as soon as the robot stops. It plays the map, the path the robot walked and the robot cameras together. Tap a point to jump to the moment the robot reached it. Clips appear once their files are closed. Browsers with H.265 play a repacked copy. Others need a conversion on the robot, which can take minutes for a long clip and shows its progress. These copies use up to 4 GiB in a hidden `.playback` folder beside the camera clips. The originals stay unchanged. The 360 video is not part of this view.
+- **Continue a stopped run:** After a stop, a failed point or a Field restart, choose **Continue**. Field takes the leg between the last finished point and the next one, returns to the nearest place on that leg and carries on in order. A point whose wait was cut short is visited again for the full wait. A warning appears when the robot is more than 1.5 m from that leg, when the run is from another day or after a Soft E-stop. The robot moves only after you confirm. The same map must be active and the position known. **Start again** makes a new run.
 - **Safety interlocks:** Field refuses to start a route unless the route matches the active map, the operator has accepted any tracking-jump warning (`> 5 m`) on the confirmation screen, mapping is idle, and live localization reports `Location === 0`. While a route is active, **Start mapping** and **Load map** are blocked, and one-tap **Stop route** (`1004/1`) and **Soft E-stop** (`2/22` `MotionParam=2`) remain visible. If `robot360-field` restarts mid-run, any leftover running journal is marked `interrupted` — Field never auto-resumes robot motion on boot.
 - **No sudoers change required:** Because `robot360-field` communicates with the motion host over standard TCP (`10.21.31.103:30001`), deploying Routes to an existing M20 Field installation only requires updating the application files under `/opt/robot360-field` (plus `workshop/lib/robotproto.mjs` and `workshop/lib/navlog.mjs`) and restarting `robot360-field`. Always keep the physical controller E-stop ready during supervised live trials.
 
@@ -94,7 +118,7 @@ On a laptop on the office Wi-Fi with the `m20-gos` and `m20-nos` shortcuts, doub
 4. It backs up the current version to `/var/backups/field-before-install-…` and installs the new one. If the new one does not answer, the old one goes back by itself. The window shows the command to go back later.
 5. On GOS it installs the X5 helper, wakes the X5 and records about 10 seconds as a test.
 
-Run it with `--copy-only` to copy and check the files without installing anything. The full install has not run on the M20 yet.
+Run it with `--copy-only` to copy and check the files without installing anything. The full install ran on the team's M20 on 22 December 2026.
 
 ## Installed M20 service
 
@@ -149,4 +173,4 @@ If the team takes up the [native companion proposal](../VISION.md#should-we-buil
 
 ## Development checks
 
-From the full repository, run `node --test test/field.test.mjs test/field-routes.test.mjs test/mapping.test.mjs` with OpenSSL available, then `node test/field-browser.mjs` with Playwright and Edge on Windows. No hardware required. Transfer the Field runtime files as a set. Include all top-level `field/*.js` modules alongside the server modules, HTML and CSS. The server reads each listed asset on startup. Include this guide, the practice launcher, `workshop/capture/mapping.mjs`, `workshop/lib/bag.mjs`, `workshop/lib/robotproto.mjs` and `workshop/lib/navlog.mjs` when preparing a transfer. Never include credentials, the private configuration directory or the shared workspace.
+From the full repository, run `node --test test/field.test.mjs test/field-routes.test.mjs test/field-runs.test.mjs test/mapping.test.mjs` with OpenSSL available, then `node test/field-browser.mjs` and `node test/field-view-browser.mjs` with Playwright and Edge on Windows. No hardware required. Transfer the Field runtime files as a set. Include all top-level `field/*.js` modules alongside the server modules, HTML and CSS. The server reads each listed asset on startup. Include this guide, the practice launcher, `workshop/capture/mapping.mjs`, `workshop/lib/bag.mjs`, `workshop/lib/robotproto.mjs` and `workshop/lib/navlog.mjs` when preparing a transfer. Never include credentials, the private configuration directory or the shared workspace.

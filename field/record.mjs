@@ -1,7 +1,7 @@
 import { spawn, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { existsSync, readFileSync } from 'node:fs'
-import { statfs, stat, rename, readFile, unlink } from 'node:fs/promises'
+import { statfs, stat, rename, readFile, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
 import { roots, FieldError } from './storage.mjs'
@@ -50,6 +50,12 @@ export function robotLogin(password) {
     })
     p.on('close', (code) => resolve(prompted && code === 0))
   })
+}
+
+// FFmpeg names the robot clock time of the first frame once, when it opens the stream.
+export function firstFrame(log) {
+  const seconds = Number(/\bstart: (\d{10}\.\d+)/.exec(log)?.[1])
+  return seconds ? Math.round(seconds * 1000) : 0
 }
 
 async function property(unit, key) {
@@ -104,8 +110,10 @@ export function recorder(config) {
       '/usr/bin/ffmpeg',
       [
         '-nostdin',
+        '-hide_banner',
+        '-nostats',
         '-loglevel',
-        'error',
+        'info',
         '-stimeout',
         '5000000',
         '-rtsp_transport',
@@ -139,9 +147,13 @@ export function recorder(config) {
         '-y',
         live(name),
       ],
-      { stdio: 'ignore' },
+      { stdio: ['ignore', 'ignore', 'pipe'] },
     )
     r.child = child
+    let log = ''
+    child.stderr.on('data', (data) => {
+      if (log.length < 16384) log += data
+    })
     await new Promise((done) => {
       child.once('error', done)
       child.once('close', done)
@@ -153,6 +165,9 @@ export function recorder(config) {
     if (size > 1024) {
       await rename(file + '.part', file)
       r.saved++
+      // Lines the video up with the path. The video itself only counts from its first frame.
+      const start = firstFrame(log)
+      if (start) await writeFile(file.replace(/\.mkv$/, '.start'), String(start)).catch(() => {})
     } else if (size === 0) await unlink(file + '.part').catch(() => {})
   }
   async function loop(name, r) {
@@ -186,46 +201,58 @@ export function recorder(config) {
     }
   }, 2000)
   timer.unref()
-  async function operate(op, choice, mapping) {
-    if (op === 'start' || op === 'stop') return hostAction(op)
-    if (op === 'cameraStart') {
-      if (feeds.size) throw new FieldError('Cameras are already recording.')
-      const names = choice === 'both' ? ['front', 'rear'] : [choice]
-      if (names.some((name) => !configured.includes(name)))
-        throw new FieldError('Camera is not configured.')
-      if (!mapping && (await property('mapping.service', 'ActiveState')) !== 'inactive')
-        throw new FieldError('Finish mapping first.')
-      if (names.some((n) => existsSync('/home/user/robot360_cams/' + n + '.run')))
-        throw new FieldError('Wizard recording is active.')
-      const space = await statfs(roots.cameras)
-      if (space.bavail * space.bsize < 1024 ** 3) throw new FieldError('Less than 1 GiB free.')
-      last = ''
-      const epoch = Date.now()
-      for (const name of names) {
-        const r = { epoch, part: 0, saved: 0, stop: false }
-        feeds.set(name, r)
-        r.done = loop(name, r)
-      }
-      return 'Connecting to cameras. Check for fresh frames.'
+  async function startCameras(names, mapping) {
+    if (feeds.size) throw new FieldError('Cameras are already recording.')
+    if (names.some((name) => !configured.includes(name)))
+      throw new FieldError('Camera is not configured.')
+    if (!mapping && (await property('mapping.service', 'ActiveState')) !== 'inactive')
+      throw new FieldError('Finish mapping first.')
+    if (names.some((n) => existsSync('/home/user/robot360_cams/' + n + '.run')))
+      throw new FieldError('Wizard recording is active.')
+    const space = await statfs(roots.cameras)
+    if (space.bavail * space.bsize < 1024 ** 3) throw new FieldError('Less than 1 GiB free.')
+    last = ''
+    const epoch = Date.now()
+    for (const name of names) {
+      const r = { epoch, part: 0, saved: 0, stop: false }
+      feeds.set(name, r)
+      r.done = loop(name, r)
     }
-    if (op !== 'cameraStop' || !feeds.size) throw new FieldError('No camera recording to stop.')
-    const rows = [...feeds.values()]
+    return epoch
+  }
+  // With an epoch, only that recording stops. A later one started by hand keeps running.
+  async function stopCameras(epoch) {
+    const rows = [...feeds.values()].filter((r) => epoch === undefined || r.epoch === epoch)
     for (const r of rows) {
       r.stop = true
       r.child?.kill('SIGINT')
     }
     await Promise.all(rows.map((r) => r.done))
+    return rows
+  }
+  async function operate(op, choice, mapping) {
+    if (op === 'start' || op === 'stop') return hostAction(op)
+    if (op === 'cameraStart') {
+      await startCameras(choice === 'both' ? ['front', 'rear'] : [choice], mapping)
+      return 'Connecting to cameras. Check for fresh frames.'
+    }
+    if (op !== 'cameraStop' || !feeds.size) throw new FieldError('No camera recording to stop.')
+    const rows = await stopCameras()
     return rows.every((r) => r.saved)
       ? 'Camera files closed. Review them in Files.'
       : 'Check Files. At least one camera produced no complete clip.'
   }
   return {
+    configured,
     status,
     operate,
+    startCameras,
+    stopCameras,
     live(name) {
       if (!feeds.has(name)) throw new FieldError('No camera preview.')
       return live(name)
     },
+    feeds: () => [...feeds].map(([name, r]) => ({ name, epoch: r.epoch })),
     busy: () => feeds.size > 0,
     tracking: () => existsSync('/run/systemd/transient/robot360-path.service'),
   }
