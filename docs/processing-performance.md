@@ -6,7 +6,7 @@ Run **Process** as usual. The terminal identifies the longest stage. Open **QA r
 
 The session's `work/performance.json` also covers report creation and any Site rebuild. It lists the frame and point counts, raw file sizes, verification results and timed operations. Each encode, decode and publish operation is part of its parent stage. Adding it to the stage time would count it twice. Elapsed time includes waiting for external tools. CPU time and peak resident memory cover the Node process only. These figures do not measure the GPU, FFmpeg memory or SDK CPU usage.
 
-Stitch alone writes `work/performance-stitch.json`. A caught error writes a separate file with the suffix `-failed.json`. Waiting for a Studio export and recutting after clock correction use `-waiting.json` and `-recut.json`. These files describe the latest attempt of each kind. A forced termination may leave no new report. Check the start time and QA verdict. Completing processing does not guarantee passing QA.
+Stitch alone writes `work/performance-stitch.json`. A caught error writes a separate file with the suffix `-failed.json`. Waiting for a Studio export uses `-waiting.json`. These files describe the latest attempt of each kind. A forced termination may leave no new report. Check the start time and QA verdict. Completing processing does not guarantee passing QA.
 
 For raw imports, `node app.mjs stage FOLDER` prints source hashing, copy, destination verification, total time, bytes reused and bytes written. Copy throughput includes time spent comparing existing blocks. The standalone `import` command prints total time on stderr. Neither changes the transfer checks.
 
@@ -74,6 +74,22 @@ node tools/compare-sessions.mjs "OLD_SESSION" "NEW_SESSION"
 
 The command reads track data without executing it, checks master frame offset, size and rate, and compares the remaining files under `viewer/data` and `viewer/media` with streaming SHA-256. These include the map, point cloud, videos, previews, saved per-run annotations, snapshots and measurements. Any missing, added or changed file produces a nonzero exit. A different encoding can change a file hash even when the video looks identical. Site-wide issues and snapshots, browser-only notes, raw recordings, report formatting and absolute installation paths are outside this comparison.
 
+## Where the time goes
+
+One real walk on the gaming PC (Ryzen 7 7800X3D and RTX 4070 SUPER, 150.8 s recorded, 87.3 s route, 23 Dec 2026). Each figure is one run, so read small differences as noise.
+
+| Stage | Before | Now |
+|---|---:|---:|
+| Stitch at 4K and decode it | 57.9 s | 53.5 s |
+| 4K playback copy | 99.1 s, made twice | 18.0 s |
+| Movement and body tracking | 59.6 s, done twice | 16.1 s |
+| Front and rear camera copies | 21.6 s | 19.3 s |
+| Camera position | 61.7 s | 8.7 s |
+| Heading check and edge alignment | 51.7 s | 5.1 s |
+| Whole run | 361 s | 125 s |
+
+The clocks are measured on small streams first, so the route is cut once. The graphics card encodes the 4K copy. On 20 seconds of a real walk it took 3.5 s where the processor took 10.7 s, at 47.0 and 45.6 MB and a VMAF score of 97.3 and 96.5. Without an NVIDIA card, or if it fails, the processor makes the copy. Heading checks, body tracking and the camera fit run on all cores, a few frames at a time, so their memory does not grow with the length of the walk.
+
 ## Repeat the synthetic checks
 
 ```sh
@@ -88,7 +104,7 @@ To compare tracking against the prior implementation, pass the path to a trusted
 | Decode and verify previews from a 3-second 3840 × 1920, 30 fps clip | 579 ms | 330 ms |
 | Track 180 generated 960 × 120 gray frames, including file reads | 4,445 ms | 2,961 ms |
 
-Both preview paths decoded all video frames and checked all JPEGs. The bytes matched. Both tracking paths produced identical results. The matcher uses the same shifts and upper median as before. Byte histograms replace per-pixel sorting. The raw reader uses blocks of at most 8 MiB at production sizes. The histogram and result arrays use additional memory. A 20-minute, 30 fps body band still needs about 4.15 GB of disk space. Multiple sequential passes trade disk reads for lower peak memory. Long visits and the licensed stitcher still need measurements on the operator PCs.
+Both preview paths decoded all video frames and checked all JPEGs. The bytes matched. Both tracking paths produced identical results. The matcher uses the same shifts and upper median as before. Byte histograms replace per-pixel sorting. The raw reader uses blocks of at most 8 MiB at production sizes. The histogram and result arrays use additional memory. A 20-minute, 30 fps body band still needs about 4.15 GB of disk space. It is in the temp folder and is deleted after use. Multiple sequential passes trade disk reads for lower peak memory. Long visits and the licensed stitcher still need measurements on the operator PCs.
 
 ## Synthetic viewer results
 

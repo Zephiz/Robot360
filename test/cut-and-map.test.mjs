@@ -35,12 +35,12 @@ function world(t, { linked = true } = {}) {
       rows: rowsOf(map, c0, n).flatMap(([x, y, h, f]) => [Math.round(x * 100), Math.round(y * 100), Math.round(h * 10), f]), events: [], cut: { c0, c1: c0 + n, from: c0 / FPS },
       map: { w: 9, h: 9, res: 0.1, origin: [0, 0], png: 'data/map.png' }, camera: camera(map), cloudInfo: { map, grid: 0.03 } }) + ';')
     processed = { viewer: 'viewer', inputs: { map: '/maps/' + map, insv: 'VID_1.insv' }, sync: { export_frame_offset: 0 } }
-    writeFileSync(join(sess, 'session.json'), JSON.stringify({ ...cfg, processed, inputs: { map: '/maps/' + map } }))
+    writeFileSync(join(sess, 'session.json'), JSON.stringify({ ...cfg, processed, inputs: {} })) // as the Wizard writes it: no map name
   }
   // as main() in process-session.mjs: moveSavedFrames, keepFindings, writeViewer, saveFindings
   const process = (map, c0, n, { stopBeforeTrack = false } = {}) => {
     const report = remapFrames({ id: 'v', viewer, siteDir, processed }, { base: c0, Ef: 0, frames: n, fps: FPS, rows: rowsOf(map, c0, n), camera: camera(map), map, insv: 'VID_1.insv' })
-    const save = keepFindings({ viewer, cfg, check: (...a) => checks.push(a) }, { cloudInfo: { map }, camera: camera(map) }, dirs.mapsDir)
+    const save = keepFindings({ id: 'v', viewer, cfg, check: (...a) => checks.push(a) }, { cloudInfo: { map }, camera: camera(map) }, dirs.mapsDir, dirs.sitesDir)
     if (stopBeforeTrack) return report
     write(map, c0, n); save()
     return report

@@ -13,6 +13,10 @@
 - **Add a section** no longer says **Good** when only a small part of a long walk matches the map. It also shows how far off the least certain part of the walk could be. Matches that contradict the others no longer count.
 - **Add a section** now works after an interrupted save. It also notices any changed or missing stored file, and will not switch to a damaged earlier revision.
 - **Robot simulator.cmd** in the top folder starts a pretend M20 on a PC with Docker Desktop. The real installer and Field run on it, with mapping, routes, cameras, the X5 and switchable faults. See [the guide](tools/robot-sim/README.md).
+- **Process** joins a walk that the X5 saved in several files. The camera starts a new file about every 30 minutes. Copy all of them into the visit's `x5` folder. The view keeps facing the same way from one file to the next, and a stopped run continues with the files it had already stitched.
+- **Process** is about three times as fast on the team's gaming PC. A visit that took 6 minutes takes 2. It makes the 4K copy once instead of twice and uses the graphics card for it.
+- **Process** follows the X5's real frame rate. On long recordings the robot's position ran up to a quarter of a second off for every 30 minutes. It also corrects a robot clock that slowly drifts from the camera's on walks over 15 minutes.
+- **Process** no longer keeps large temporary picture files in the visit, so Google Drive has several gigabytes less to upload for a long visit. Processing an older visit again removes them there too.
 
 ## 22 Dec 2026
 

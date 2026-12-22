@@ -1,15 +1,16 @@
 // Stage 10: where the X5 sits on the robot and which way it looks in each frame, both fitted to the lidar map.
 import { existsSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { calibrate, floorCeil, readPcd, smoothYaw, voxel, yawOffsets } from '../lib/calib.mjs'
-import { EDGE_MIN_SHARP, edgeAlignSummary, edgeOverlay, edgeYaw } from '../lib/edgealign.mjs'
+import { calibrate, floorCeil, readPcd, smoothYaw, voxel } from '../lib/calib.mjs'
+import { EDGE_MIN_SHARP, edgeAlignSummary, edgeOverlay } from '../lib/edgealign.mjs'
 import { readCloudBin } from '../lib/edges.mjs'
 import { MOUNT_FILE, MOUNT_SEED } from '../lib/paths.mjs'
+import { inPool } from '../lib/pool.mjs'
 import { steadyCameraDirection } from '../lib/track.mjs'
 import {
   ffBuffer,
   fileSig,
-  grayFrames,
+  keyFrames,
   log,
   progress,
   readJson,
@@ -19,9 +20,23 @@ import {
 } from '../lib/util.mjs'
 import { VERSION, fmtT } from './run.mjs'
 
+// The playback copy has a key frame every 15 frames, and only those are decoded for the two checks below.
+const STEP = 15
+async function* checkFrames(pano, w, h, N, extra) {
+  let f = 0
+  for await (const gray of keyFrames(pano, w, h)) {
+    if (f < N) yield { f, gray, ...extra(f) }
+    f += STEP
+  }
+  if (f / STEP !== Math.ceil(N / STEP))
+    throw new Error(
+      `The playback copy has ${f / STEP} key frames, expected ${Math.ceil(N / STEP)}. Retry with --redo transcode.`,
+    )
+}
+
 const DEFAULT_MOUNT = { cz: 0.6, dfwd: 0, dleft: 0 }
 
-export function fitCamera(
+export async function fitCamera(
   run,
   { map, fit, track, heading, sm, pano, tcKey, bodyKey, N, fps, Ef, G },
 ) {
@@ -88,7 +103,7 @@ export function fitCamera(
         r: { x: track.rows[f][0], y: track.rows[f][1], h: heading[f], fwd: sm[f] },
       }
     })
-    const c = calibrate({
+    const c = await calibrate({
       cloud: voxel(pcd.xyz, 0.04),
       frames,
       floorZ: fc.floorZ,
@@ -158,35 +173,17 @@ export function fitCamera(
     log('  heading check already done')
   } else {
     const t0 = Date.now(),
-      STEP = 15,
-      FS = 1024 * 512
-    const buf = ffBuffer([
-      '-i',
-      pano,
-      '-vf',
-      `select='not(mod(n\\,${STEP}))',scale=1024:512:flags=area,format=gray`,
-      '-fps_mode',
-      'passthrough',
-      '-f',
-      'rawvideo',
-    ])
-    const frames = []
-    for (let j = 0; j * FS < buf.length && j * STEP < N; j++) {
-      const f = j * STEP
-      frames.push({
-        f,
-        gray: buf.subarray(j * FS, (j + 1) * FS),
+      { cz, dfwd, dleft, dyaw } = cal,
+      { floorZ, ceilZ } = fc
+    const found = await inPool(
+      'heading',
+      { cloud: voxel(pcd.xyz, 0.04), floorZ, ceilZ, q: { cz, dfwd, dleft, dyaw }, maxDeg: 8 },
+      checkFrames(pano, 1024, 512, N, (f) => ({
         r: { x: track.rows[f][0], y: track.rows[f][1], h: heading[f], fwd: sm[f] },
-      })
-    }
-    yawS = yawOffsets({
-      cloud: voxel(pcd.xyz, 0.04),
-      frames,
-      floorZ: fc.floorZ,
-      ceilZ: fc.ceilZ,
-      q: { cz: cal.cz, dfwd: cal.dfwd, dleft: cal.dleft, dyaw: cal.dyaw },
-      maxDeg: 8,
-    }).map((s) => ({
+      })),
+      (n) => progress('heading check', n / Math.ceil(N / STEP)),
+    )
+    yawS = found.map((s) => ({
       ...s,
       deg: +s.deg.toFixed(2),
       gain: +s.gain.toFixed(3),
@@ -194,7 +191,7 @@ export function fitCamera(
     }))
     writeJson(yawFile, yawS)
     steps.mark('yawfix', yawKey)
-    log(`  heading check: ${frames.length} frames in ${((Date.now() - t0) / 1000).toFixed(0)} s`)
+    log(`  heading check: ${yawS.length} frames in ${((Date.now() - t0) / 1000).toFixed(0)} s`)
   }
   const yf = smoothYaw(yawS, N, fps)
   let yss = 0,
@@ -247,7 +244,6 @@ export async function alignToEdges(
   const alignFile = join(work, 'edgealign.json')
   if (existsSync(edgesOut)) {
     const alignKey = `${VERSION}|${yawKey}|${fileSig(edgesOut)}|${N}|steady${sd.smoothed ? 1 : 0}`,
-      STEP = 15,
       AW = 2048,
       AH = 1024
     const camOf = (f) => {
@@ -270,27 +266,13 @@ export async function alignToEdges(
       const t0 = Date.now(),
         lines = readJson(edgesOut).lines,
         ci = readCloudBin(cloudOut),
-        cloudM = new Float32Array(ci.length),
-        samples = []
+        cloudM = new Float32Array(ci.length)
       for (let i = 0; i < ci.length; i++) cloudM[i] = ci[i] / 100
-      await grayFrames(
-        pano,
-        AW,
-        AH,
-        (g, n) => {
-          if (n % STEP || n >= N) return
-          samples.push(
-            ...edgeYaw({
-              lines,
-              cloud: cloudM,
-              frames: [{ f: n, gray: g, cam: camOf(n) }],
-              W: AW,
-              H: AH,
-              maxDeg: 4,
-            }),
-          )
-        },
-        { total: N / fps, label: 'edge alignment', fps: fpsStr },
+      const samples = await inPool(
+        'edges',
+        { lines, cloud: cloudM, W: AW, H: AH, maxDeg: 4 },
+        checkFrames(pano, AW, AH, N, (f) => ({ cam: camOf(f) })),
+        (n) => progress('edge alignment', n / Math.ceil(N / STEP)),
       )
       ea = {
         samples: samples.map((s) => ({
