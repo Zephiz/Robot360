@@ -74,3 +74,12 @@ Use **Feedback → Team feedback** for private examples. Include the revision, s
 ## Phase 1 route timing and evidence
 
 The exact route cut is implemented. Verify it against physical landmarks using a copy of an authorized raw session. Run `node app.mjs plan PATH` and follow [From raw recordings](docs/desktop.md#from-raw-recordings). Confirm pose alignment at two known landmarks, stop frames and the last point before any field cutover.
+
+Checked on copies of real visits on 23 December 2026, on one Windows PC:
+
+- A route visit that had failed its QA report was processed again and is usable with warnings. Against the edges of its lidar map, the pictures are within about 0.1 s over the whole route. The old failed version could not be placed at all for the first two thirds.
+- Two older visits were cut again at another start. Their issue and measurement inside the new cut open on exactly the same picture. The ones outside it are named in the QA report. Without the change they would open 2 to 5 seconds away.
+- The paused full-size still matches the video frame at the start, a turn and the end on three visits.
+- Stop numbers stay the same, and a stop at either end of an exact cut counts as reached.
+
+Still open: a measured landmark on site, a person confirming the start and end places, and opening a re-cut visit on both PCs. Design measurements beside a BIM model store a frame without naming the visit, so they do not move with a new cut.

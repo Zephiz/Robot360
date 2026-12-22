@@ -387,6 +387,21 @@ export async function exportStart(run, { inp, pi, pe, fps, fpsStr, motRaw, cut }
   return { Ef, E, expMotion, lrvMotion }
 }
 
+// Tracking starts from one picture. When that one is a poor example (after a cut it can be the last frame, on the move),
+// the match settles on the floor and hardly any robot pixels are left. Two other pictures get a try then.
+export function trackBody(refF, N, track) {
+  const weak = (b) => b.stablePixels < 0.05 * b.of
+  let best = track(refF)
+  for (const ref of [N >> 1, 0]) {
+    if (!weak(best)) break
+    if (ref === refF) continue
+    log(`  only ${best.stablePixels} robot pixels found: trying again from picture ${ref}`)
+    const next = track(ref)
+    if (next.stablePixels > best.stablePixels) best = next
+  }
+  return best
+}
+
 // The robot body at the bottom of the picture gives the robot's direction per frame and, against the gyro, the
 // remaining clock offset G.
 export function bodyDirection(run, { imu, W, gb_, fit, bandRaw, tcKey, N, fps, E }) {
@@ -397,7 +412,7 @@ export function bodyDirection(run, { imu, W, gb_, fit, bandRaw, tcKey, N, fps, E
     Math.min(N - 1, Math.round(((gb_.still[0] + gb_.still[1]) / 2 - E) * fps)),
   )
   const bodyFile = join(work, 'bodyshift.json'),
-    bodyKey = `${VERSION}|${tcKey}|${refF}`
+    bodyKey = `${VERSION}|${tcKey}|${refF}|refs2`
   let body
   if (done('body', bodyKey, [bodyFile])) {
     audit.reuse('body')
@@ -405,7 +420,9 @@ export function bodyDirection(run, { imu, W, gb_, fit, bandRaw, tcKey, N, fps, E
     log('  already done')
   } else {
     const t0 = Date.now()
-    body = trackFile(bandRaw, 960, 120, refF, (f) => progress('tracking the robot body', f))
+    body = trackBody(refF, N, (ref) =>
+      trackFile(bandRaw, 960, 120, ref, (f) => progress('tracking the robot body', f)),
+    )
     writeJson(bodyFile, body)
     steps.mark('body', bodyKey)
     log(`  took ${((Date.now() - t0) / 60000).toFixed(1)} min`)

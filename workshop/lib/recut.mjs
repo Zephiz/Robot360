@@ -16,6 +16,8 @@ export const MOVED_M = 0.1 // the camera's place at a saved moment changed by mo
 export const MOVED_DEG = 1
 
 const round3 = (v) => Math.round(v * 1000) / 1000
+// Export start in frames. The same export measures 0 one time and 1 the next, so a frame or two is not a real start.
+const startOf = (Ef) => (Math.abs(Ef || 0) > 2 ? Ef : 0)
 const isFrame = (v) => Number.isInteger(v)
 const isAway = (item) => isFrame(item?.cutAway?.x5) && item.cutAway.shown === item.frame
 
@@ -94,8 +96,10 @@ function moveList(items, move, { old: last, next }, name, report) {
           report.shifted.push(`${label} (${m.toFixed(2)} m, ${deg.toFixed(1)} deg)`)
       }
     }
-    // A picture-only note has no place of its own. Its robot position follows the track.
-    const at = moved && !outside && item.robot && item.anchor !== 'world' && next.rows[item.frame]
+    // A picture-only note has no place of its own. Its robot position follows the track, but only on the same map: the
+    // note still names the old one.
+    const at =
+      last && moved && !outside && item.robot && item.anchor !== 'world' && next.rows[item.frame]
     return at
       ? {
           ...item,
@@ -106,10 +110,17 @@ function moveList(items, move, { old: last, next }, name, report) {
 }
 
 // Call just before the new track replaces the old one: the old track says what the saved numbers mean.
-// next: { base (cut start + export start), frames, fps, rows ([x m, y m, heading deg, robot-forward deg]),
+// next: { base (cut start), Ef (export start), frames, fps, rows ([x m, y m, heading deg, robot-forward deg]),
 // camera (its fitted place on the robot), map, insv }
 export function remapFrames({ id, viewer, siteDir = null, processed = null }, next) {
-  const report = { from: null, to: next.base, moved: 0, outside: [], shifted: [], skipped: null }
+  const report = {
+    from: null,
+    to: next.base + startOf(next.Ef),
+    moved: 0,
+    outside: [],
+    shifted: [],
+    skipped: null,
+  }
   const data = join(viewer, 'data'),
     trackFile = join(data, 'track.js')
   if (!existsSync(trackFile)) return report
@@ -130,7 +141,9 @@ export function remapFrames({ id, viewer, siteDir = null, processed = null }, ne
   if (!docs.some((d) => lists(d).some((l) => l.items.some((it) => own(d.pick, it))))) return report
 
   const tour = readTour(trackFile)
-  report.from = (tour.cut?.c0 ?? 0) + (processed?.sync?.export_frame_offset ?? 0)
+  // Before 13 December the cutter wrote the first frame twice, so those videos have one frame more than their cut.
+  const twice = tour.cut && tour.frames === tour.cut.c1 - tour.cut.c0 + 1 ? 1 : 0
+  report.from = (tour.cut?.c0 ?? 0) - twice + startOf(processed?.sync?.export_frame_offset)
   const before = processed?.inputs?.insv,
     name = (f) => basename(String(f).replace(/\\/g, '/'))
   if (before && next.insv && name(before) !== name(next.insv))
@@ -139,7 +152,7 @@ export function remapFrames({ id, viewer, siteDir = null, processed = null }, ne
     report.skipped = `the frame rate changed from ${tour.fps} to ${next.fps}`
   if (report.skipped) return report
 
-  const move = { from: report.from, to: next.base, frames: next.frames, fps: next.fps }
+  const move = { from: report.from, to: report.to, frames: next.frames, fps: next.fps }
   const old =
     tour.cloudInfo?.map === next.map ? { rows: savedRows(tour), camera: tour.camera } : null
   for (const d of docs) {

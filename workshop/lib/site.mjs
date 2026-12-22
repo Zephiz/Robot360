@@ -74,6 +74,15 @@ export function findStops(T) {
   }
   return stops.sort((a, b) => a.frame - b.frame);
 }
+// A video cut to the route starts on arrival at point 1 and ends on arrival at the last point, so the robot never holds
+// still there. Those two frames count as reaching a stop the route already has. They never make a new stop.
+export function cutEnds(T) {
+  if (!T.cut) return [];
+  return [0, T.frames - 1].map(f => {
+    const [x, y, h] = [0, 1, 2].map(k => T.rows[4 * f + k]), t = +(f / T.fps).toFixed(3);
+    return { frame: f, t, from: t, to: t, x: x / 100, y: y / 100, heading: h / 10 };
+  });
+}
 // nearest frame of a tour to a map position; -1 if the run never came within maxDist
 export function nearestFrame(T, px, py, maxDist = Infinity) {
   const R = T.rows; let best = -1, bd = maxDist;
@@ -151,6 +160,13 @@ export function buildSite(siteId, { sessionsDir = undefined, sitesDir = undefine
       if (rs.tp == null && s.tp != null) rs.tp = s.tp;
       used.add(rs.n);
       matched.push({ n: rs.n, frame: s.frame, t: s.t, from: s.from, to: s.to, x: s.x, y: s.y, heading: s.heading, d: +Math.hypot(rs.x - s.x, rs.y - s.y).toFixed(3) });
+    }
+    for (const e of cutEnds(r.T)) {
+      let rs = null, bd = STOP_MATCH_M;
+      for (const q of Rt.stops) { const d = Math.hypot(q.x - e.x, q.y - e.y); if (!used.has(q.n) && d <= bd) { bd = d; rs = q; } }
+      if (!rs) continue;
+      used.add(rs.n);
+      matched.push({ n: rs.n, ...e, d: +bd.toFixed(3) });
     }
     r.stops = matched.sort((a, b) => a.n - b.n);
   }

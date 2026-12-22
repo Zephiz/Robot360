@@ -37,7 +37,8 @@ export function moveSavedFrames(run, r) {
   const report = remapFrames(
     { id, viewer, siteDir: cfg.site ? join(SITES, cfg.site) : null, processed: cfg.processed },
     {
-      base: (r.cut ? r.cut.c0 : 0) + r.Ef,
+      base: r.cut ? r.cut.c0 : 0,
+      Ef: r.Ef,
       frames: r.N,
       fps: r.fps,
       rows: r.track.rows.map(([x, y], i) => [x, y, r.heading[i], r.fwd[i]]),
