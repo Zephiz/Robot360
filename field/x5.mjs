@@ -17,6 +17,12 @@ const NO_CONTACT =
 const NOTHING_READ = { battery: null, card: '', free: null, total: null, clips: null, at: 0 }
 const finite = (n) => (Number.isFinite(n) ? n : null)
 
+// The X5 closes its file every 29 min 59 s and goes on in a new one, but names only one file when it stops.
+// Five seconds of slack, because Field's times include the command's own delay.
+const FILE_MS = (29 * 60 + 54) * 1000
+export const inSeveralFiles = ({ startedAt, sentAt, stoppedAt }) =>
+  stoppedAt - (startedAt || sentAt) > FILE_MS
+
 export function x5Camera(
   link,
   {

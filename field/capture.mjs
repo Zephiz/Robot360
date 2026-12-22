@@ -5,6 +5,7 @@ import { readdir, readFile, stat, statfs } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { FieldError, roots } from './storage.mjs'
+import { inSeveralFiles } from './x5.mjs'
 
 const CAMERAS = ['front', 'rear']
 const NAMES = { path: 'path', front: 'front camera', rear: 'rear camera', x5: 'X5' }
@@ -67,6 +68,7 @@ function x5File({ x5: clip }, now) {
   // A list from before the clip ended says nothing about it
   const listed = clips && clip.file && clip.stoppedAt && at > clip.stoppedAt
   const found = listed && clips.find((c) => c.name === clip.file)
+  const several = inSeveralFiles(clip)
   return {
     kind: 'x5',
     name: clip.file || 'X5 clip',
@@ -75,7 +77,9 @@ function x5File({ x5: clip }, now) {
     end: clip.stoppedAt,
     note: clip.early
       ? 'The X5 had already stopped by itself, so Field does not know the clip name. Look for it under X5 clips.'
-      : '',
+      : several
+        ? 'The X5 starts a new file every 30 minutes, and Field knows the name of only one. Look for the others under X5 clips.'
+        : '',
     state: !clip.stoppedAt
       ? now?.recording
         ? 'recording'
@@ -83,7 +87,9 @@ function x5File({ x5: clip }, now) {
       : !listed
         ? 'oncamera'
         : found?.bytes
-          ? 'oncard'
+          ? several
+            ? 'oncamera'
+            : 'oncard'
           : 'notoncard',
   }
 }

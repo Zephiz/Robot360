@@ -61,7 +61,7 @@ export function x5Clips(parent) {
             [
               clip.run
                 ? clip.run.name + (clip.run.part > 1 ? `, part ${clip.run.part}` : '')
-                : 'Not from a Field run',
+                : 'Not linked to a run',
               clip.seconds > 0 ? fmtElapsed(clip.seconds) : '',
               clip.bytes ? size(clip.bytes) : 'Empty file',
             ]

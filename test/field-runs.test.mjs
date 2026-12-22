@@ -731,6 +731,21 @@ test('clips on the X5 card belong to runs by name, and a missing clip is noticed
   assert.equal(files[0].state, 'notoncard')
 })
 
+test('an X5 recording over half an hour is not reported as one complete clip', async () => {
+  const file = 'example-x5-1.insv'
+  const clips = [{ name: file, bytes: 9, preview: 1 }]
+  const x5 = x5Camera({ ...practiceX5(), details: async () => ({ battery: 64, clips }) }, quick)
+  await x5.readDetails()
+  const look = async (minutes) => {
+    const clip = { sentAt: 1, startedAt: 1, stoppedAt: 1 + minutes * 60e3, file }
+    const files = await practiceCapture({ x5 }).inspect({ x5: clip })
+    const { parts } = runRecord({ parts: [{ n: 1, capture: { x5: clip }, files }] })
+    return [files[0].state, /every 30 minutes/.test(files[0].note), parts[0].recordings[0].complete]
+  }
+  assert.deepEqual(await look(29), ['oncard', false, true])
+  assert.deepEqual(await look(31), ['oncamera', true, false])
+})
+
 test('the run record names the X5 clip and its preview for the Wizard and the phone', () => {
   const x5 = { file: 'VID_20261222_152933_00_042.insv', startedAt: 10, stoppedAt: 90 }
   const record = runRecord({
@@ -782,18 +797,15 @@ test('the run record names the X5 clip and its preview for the Wizard and the ph
   assert.equal(front.file, '')
   assert.deepEqual(clip, {
     kind: 'x5',
-    file: x5.file,
-    preview: previewName(x5.file),
-    bytes: 0,
+    files: [{ name: x5.file, preview: previewName(x5.file), bytes: 0 }],
+    complete: true,
     start: 10,
     end: 90,
     state: 'oncamera',
   })
   assert.deepEqual(record.parts[0].gaps, [{ recorder: 'x5', from: 20, to: 30, text: 'No contact' }])
-  assert.deepEqual(
-    [record.parts[1].recordings[0].file, record.parts[1].recordings[0].preview],
-    ['', ''],
-  )
+  const unnamed = record.parts[1].recordings[0]
+  assert.deepEqual([unnamed.files, unnamed.complete], [[], false])
   assert.deepEqual(record.marks[0].pose, { x: 1, y: 2, z: 0, yaw: 0 })
 })
 

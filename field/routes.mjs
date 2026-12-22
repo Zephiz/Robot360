@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { activeMap, catalog, FieldError, mapTrace, roots, trace } from './storage.mjs'
 import { GAIT, NAV_MODE, POINT_KIND, SPEED } from './nav.mjs'
 import { captureChoice, records } from './capture.mjs'
+import { inSeveralFiles } from './x5.mjs'
 import {
   canContinue,
   isManual,
@@ -1016,7 +1017,9 @@ export function createRouteRunner({
     if (!clips?.length) return 0
     const runs = x5Runs()
     for (const { name, bytes } of clips) {
-      const { startedAt, stoppedAt } = runs.get(name)?.clip || {}
+      const clip = runs.get(name)?.clip
+      if (!clip || inSeveralFiles(clip)) continue
+      const { startedAt, stoppedAt } = clip
       const seconds = (stoppedAt - startedAt) / 1000
       if (startedAt && bytes > 0 && seconds > 30) return Math.round(bytes / seconds)
     }
@@ -1035,7 +1038,8 @@ export function createRouteRunner({
       clips:
         clips?.map((c) => {
           const { clip, ...run } = runs.get(c.name) || {}
-          const seconds = clip?.startedAt ? (clip.stoppedAt - clip.startedAt) / 1000 : 0
+          const seconds =
+            clip?.startedAt && !inSeveralFiles(clip) ? (clip.stoppedAt - clip.startedAt) / 1000 : 0
           return { ...c, seconds, run: clip ? run : null }
         }) || null,
     }

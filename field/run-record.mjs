@@ -1,3 +1,5 @@
+import { inSeveralFiles } from './x5.mjs'
+
 // The run as other programs read it: the Windows Wizard and a phone app. Within one version, fields are only
 // added and never change meaning. Times are milliseconds since 1970 by the robot's clock.
 const previewOf = (file) => {
@@ -5,13 +7,16 @@ const previewOf = (file) => {
   return start ? `LRV_${start}_01_${number}.lrv` : ''
 }
 
-// The X5's clock can be minutes off, so its clip is found by name. Without a name, `file` stays empty.
+// The X5's clock can be minutes off, so its clip is found by name. `files` holds only names the X5 gave, never a
+// guess. `complete` is false when files are missing from it: the X5 stopped by itself, is still recording, or
+// recorded long enough to start a second file.
 function recording(f, clip) {
   if (f.kind === 'path') return { kind: 'path', folder: f.name, bytes: f.bytes, state: f.state }
   const { bytes, state, start = 0, end = 0 } = f
   if (f.kind === 'x5') {
-    const file = clip?.file || ''
-    return { kind: 'x5', file, preview: previewOf(file), bytes, start, end, state }
+    const name = clip?.file
+    const files = name ? [{ name, preview: previewOf(name), bytes }] : []
+    return { kind: 'x5', files, complete: !!name && !inSeveralFiles(clip), start, end, state }
   }
   return { kind: 'camera', camera: f.camera, file: f.id ? f.name : '', bytes, start, end, state }
 }
