@@ -1,0 +1,6 @@
+[Unit]
+Description=Robot simulator: motion computer protocol and cameras
+
+[Service]
+ExecStart=/usr/bin/python3 /opt/robot-sim/aos.py
+Restart=on-failure

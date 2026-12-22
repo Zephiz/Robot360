@@ -7,10 +7,10 @@
 // project notes.
 (() => {
 'use strict';
-const V = window.__viewer, NT = window.__notes, C = window.__cloud;
-if (!V || !NT) return;
+const V = window.__viewer, SC = window.__scene, C = window.__cloud;
+if (!V || !SC) return;
 const { T, D2R, st } = V;
-const CAM = T.camera || { floorZ: -0.58, ceilZ: 2.15 };
+const { CAM } = SC;
 const RES = 0.03;
 let S = null, loading = null, from = '';   // { lines, openings, ... }
 // first use: data/edges.json if processing wrote it, else work them out from the cloud (once the cloud is loaded)
@@ -19,7 +19,8 @@ function load() {
   const file = T.edges ? fetch(T.edges).then(r => r.ok ? r.json() : null).catch(() => null) : Promise.resolve(null);
   loading = file.then(async d => {
     if (d && Array.isArray(d.lines)) { S = d; from = 'file'; }
-    else { await NT.cloudReady; if (NT.cloud && window.R360Edges) { S = window.R360Edges.build(NT.cloud, CAM); from = 'cloud'; } }
+    // no file, or one from before the edge finder was last corrected (version 2 could put a door side over the door)
+    if (!S || !(d.version >= window.R360Edges?.version)) { await SC.loadCloud(); if (SC.cloud && window.R360Edges) { S = window.R360Edges.build(SC.cloud, CAM); from = 'cloud'; } }
     if (S && V.hooks && typeof window.__measure === 'object' && window.__measure.redraw) window.__measure.redraw();
     return S;
   });
@@ -32,7 +33,7 @@ const NAME = { corner: 'wall corner', end: 'wall end', jamb: 'door side', head: 
 const PX = ev => ev && ev.pointerType && ev.pointerType !== 'mouse' ? 26 : 14;
 function rayAt(x, y, view) {
   if (view === 'cloud') { const r = C && C.ray(x, y); return r ? { o: r.o, u: r.d } : null; }
-  const cam = NT.camAt(st.frame), [lon, lat] = NT.screenToDir(x, y), a = lon * D2R, b = lat * D2R, d = [Math.cos(b) * Math.sin(a), Math.sin(b), Math.cos(b) * Math.cos(a)];
+  const cam = SC.camAt(st.frame), [lon, lat] = SC.screenToDir(x, y), a = lon * D2R, b = lat * D2R, d = [Math.cos(b) * Math.sin(a), Math.sin(b), Math.cos(b) * Math.cos(a)];
   const s = Math.sin(cam.K), c = Math.cos(cam.K);
   return { o: [cam.x, cam.y, cam.z], u: [s * d[0] + c * d[2], -c * d[0] + s * d[2], d[1]], cam, dir: [lon, lat] };
 }
@@ -55,12 +56,12 @@ function screenDist(P, a, b, x, y) {   // distance on screen from (x, y) to the 
 // the depth of the first surface along the ray (to skip edges hidden behind it)
 function surfaceT(R, view, x, y) {
   if (view === 'cloud') { const h = C.pick(x, y); return h ? Math.hypot(h.p[0] - R.o[0], h.p[1] - R.o[1], h.p[2] - R.o[2]) : Infinity; }
-  const h = NT.raycast(R.cam, R.u); return h ? h.t : Infinity;
+  const h = SC.raycast(R.cam, R.u); return h ? h.t : Infinity;
 }
 function snap(x, y, view, ev) {
   const s = get(); if (!s) return null;
   const R = rayAt(x, y, view); if (!R) return null;
-  const P = view === 'cloud' ? p => C.project(p) : p => NT.project(p), lim = PX(ev);
+  const P = view === 'cloud' ? p => C.project(p) : p => SC.project(p), lim = PX(ev);
   const cand = [];
   for (const L of s.lines) {
     const mx = (L.a[0] + L.b[0]) / 2, my = (L.a[1] + L.b[1]) / 2;
@@ -110,8 +111,9 @@ const label = kind => { const [k, at] = kind.split('@'), n = k === 'corner' ? 'c
 let depth = null;
 function depthAt(f) {
   if (depth && depth.f === f) return depth;
-  const P = NT.cloud, cam = NT.camAt(f), W = 720, H = 360, d = new Float32Array(W * H).fill(Infinity), s = Math.sin(cam.K), c = Math.cos(cam.K);
-  for (let k = 0; k < P.length; k += 3) {
+  const P = SC.cloud, cam = SC.camAt(f), W = 720, H = 360, d = new Float32Array(W * H).fill(Infinity), s = Math.sin(cam.K), c = Math.cos(cam.K);
+  const near = SC.index.around(cam.x, cam.y, 30);
+  for (let j = 0; j < near.length; j += 2) for (let k = near[j]; k < near[j + 1]; k += 3) {
     const vx = P[k] - cam.x, vy = P[k + 1] - cam.y, vz = P[k + 2] - cam.z, r = Math.hypot(vx, vy, vz); if (r < 0.3 || r > 30) continue;
     const dx = s * vx - c * vy, dz = c * vx + s * vy, u = Math.floor((Math.atan2(dx, dz) / (2 * Math.PI) + 0.5) * W) % W, v = Math.min(H - 1, Math.floor((0.5 - Math.asin(vz / r) / Math.PI) * H)), i = v * W + u;
     if (r < d[i]) d[i] = r;
@@ -130,7 +132,7 @@ function visible360(D, p) {
 function draw(ctx, view, P, line) {
   const s = get(); if (!s) return;
   const D = view === '360' ? depthAt(st.frame) : null;
-  const R = view === 'cloud' ? (C && C.ray(innerWidth / 2, innerHeight / 2)) : null, cam = view === '360' ? NT.camAt(st.frame) : null;
+  const R = view === 'cloud' ? (C && C.ray(innerWidth / 2, innerHeight / 2)) : null, cam = view === '360' ? SC.camAt(st.frame) : null;
   const o = cam ? [cam.x, cam.y] : R ? R.o : null;
   ctx.save(); ctx.lineWidth = 1.5; ctx.setLineDash([4, 4]);
   for (const L of s.lines) {

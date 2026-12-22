@@ -1,0 +1,6 @@
+[Unit]
+Description=Robot360 Field from the office Wi-Fi, passed on to NOS
+Requires=robot360-field-office.socket
+
+[Service]
+ExecStart=/lib/systemd/systemd-socket-proxyd 10.21.31.106:8388

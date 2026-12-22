@@ -217,6 +217,12 @@ async function notesApi(req, res, url) {
     if (url.pathname === '/api/notes' && req.method === 'PUT') {
       const body = await readBody(req, 20e6); const data = JSON.parse(body.toString('utf8'));
       if (!data || !Array.isArray(data.items)) return json(res, 400, { error: 'expected {items: [...]}' });
+      if (Array.isArray(data.removed)) {   // a note this page neither has nor removed was added in another tab: keep it
+        const settled = new Set([...data.removed, ...data.items.map(n => n && n.id)]);
+        const saved = existsSync(NOTES) ? JSON.parse(readFileSync(NOTES, 'utf8')).items : [];
+        data.items.push(...(Array.isArray(saved) ? saved : []).filter(n => n && n.id && !settled.has(n.id)));
+        delete data.removed;
+      }
       if (existsSync(NOTES)) writeFileSync(NOTES.replace(/\.json$/, '.bak.json'), readFileSync(NOTES));   // keep the previous version
       const tmp = NOTES + '.tmp'; writeFileSync(tmp, JSON.stringify(data, null, 1)); renameSync(tmp, NOTES);
       return json(res, 200, { ok: true, count: data.items.length });

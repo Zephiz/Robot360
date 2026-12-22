@@ -1,0 +1,74 @@
+#!/usr/bin/python3
+"""Stands in for `ros2 bag record` on NOS. It writes a real rosbag2 database with /ODOM ten times a second.
+
+As on the robot, only root receives the positions: another account gets a bag without messages.
+"""
+import json
+import math
+import os
+import signal
+import sqlite3
+import struct
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+TYPES = {'/ODOM': 'nav_msgs/msg/Odometry', '/LIO_ODOM': 'nav_msgs/msg/Odometry', '/tf': 'tf2_msgs/msg/TFMessage',
+         '/tf_static': 'tf2_msgs/msg/TFMessage', '/local_path': 'nav_msgs/msg/Path'}
+
+
+def text(value, at):
+    """A CDR string that starts at byte `at`, with the padding before it."""
+    raw = value.encode() + b'\0'
+    return b'\0' * (-at % 4) + struct.pack('<I', len(raw)) + raw
+
+
+def odometry(t, x, y, yaw):
+    out = struct.pack('<iI', int(t), int(t % 1 * 1e9))
+    out += text('map', len(out))
+    out += text('base_link', len(out))
+    out += b'\0' * (-len(out) % 8)
+    out += struct.pack('<7d', x, y, 0, 0, 0, math.sin(yaw / 2), math.cos(yaw / 2))
+    return b'\0\1\0\0' + out + struct.pack('<78d', *[0] * 78)  # covariances and speeds
+
+
+def record(folder, topics):
+    folder.mkdir()  # like the original, refuses an existing folder
+    db = sqlite3.connect(str(folder / (folder.name + '_0.db3')), isolation_level=None)
+    db.executescript('''PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
+        CREATE TABLE topics(id INTEGER PRIMARY KEY, name TEXT NOT NULL, type TEXT NOT NULL,
+            serialization_format TEXT NOT NULL, offered_qos_profiles TEXT NOT NULL);
+        CREATE TABLE messages(id INTEGER PRIMARY KEY, topic_id INTEGER NOT NULL, timestamp INTEGER NOT NULL,
+            data BLOB NOT NULL);
+        CREATE INDEX timestamp_idx ON messages (timestamp ASC);''')
+    for i, name in enumerate(topics, 1):
+        db.execute('INSERT INTO topics VALUES (?, ?, ?, ?, ?)', (i, name, TYPES.get(name, 'drdds/msg/Unknown'), 'cdr', ''))
+    ended = []
+    for number in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(number, lambda *_: ended.append(True))
+    began, count = time.time_ns(), 0
+    odom = topics.index('/ODOM') + 1 if '/ODOM' in topics and not os.geteuid() else None
+    while not ended:
+        if odom:
+            try:
+                with urllib.request.urlopen('http://10.21.31.103:9100/', timeout=1) as answer:
+                    now = json.load(answer)
+                t = time.time()
+                db.execute('INSERT INTO messages(topic_id, timestamp, data) VALUES (?, ?, ?)',
+                           (odom, int(t * 1e9), odometry(t, now['x'], now['y'], now['yaw'])))
+                count += 1
+            except OSError:
+                pass
+        time.sleep(0.1)
+    db.close()
+    (folder / 'metadata.yaml').write_text(
+        'rosbag2_bagfile_information:\n  version: 4\n  storage_identifier: sqlite3\n  relative_file_paths:\n'
+        f'    - {folder.name}_0.db3\n  duration:\n    nanoseconds: {time.time_ns() - began}\n'
+        f'  starting_time:\n    nanoseconds_since_epoch: {began}\n  message_count: {count}\n')
+
+
+if __name__ == '__main__':
+    if sys.argv[1:4] != ['bag', 'record', '-o'] or len(sys.argv) < 6:
+        sys.exit('The pretend ros2 only knows: ros2 bag record -o FOLDER TOPIC...')
+    record(Path(sys.argv[4]), sys.argv[5:])

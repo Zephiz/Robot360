@@ -1,7 +1,24 @@
 # What's new in Robot360
 
+## 23 Dec 2026
+
+- **Notes, stops and rooms stay in place when a floor gets a new map.** Accept the alignment between the two maps and visits on both show on the same plan. The original positions are kept. Without an accepted alignment, a note shows on its picture only. Press **Refresh runs** once on each site. If its visits are on two maps that are not lined up, it stops and names them. See [the guide](docs/measuring-check.md#when-a-floor-gets-a-new-map).
+- **Measurements** made before a visit was processed on a new map are listed with their lengths under the earlier map and are not drawn on the new one.
+- **Measure** saves new lengths on a visit that already has saved ones. They were refused with "Another tab saved this run". If that happened to you, open the visit again and use **Open draft**, then **CSV**.
+- **Snap to edges** finds the side of a door at the frame. It could stop part way under the wall above the door and read the width up to 25 cm short. Measure door widths made with it again.
+- **Measure** responds faster on large point clouds.
+- **Process** now keeps notes, issues and measurements on the picture they were made on when a visit is cut again. The QA report names any that fall outside the new cut or whose place on the map changed. Close the visit's viewer first.
+- **Site** counts the first and last stop as reached when a visit's video is cut exactly to the route. They were shown as missed. Choose **Refresh runs** to update the index.
+- **Process** no longer loses track of the robot's direction when a visit is cut a second time. Such a visit could fail the QA report.
+- **Add a section** no longer says **Good** when only a small part of a long walk matches the map. It also shows how far off the least certain part of the walk could be. Matches that contradict the others no longer count.
+- **Add a section** now works after an interrupted save. It also notices any changed or missing stored file, and will not switch to a damaged earlier revision.
+- **Robot simulator.cmd** in the top folder starts a pretend M20 on a PC with Docker Desktop. The real installer and Field run on it, with mapping, routes, cameras, the X5 and switchable faults. See [the guide](tools/robot-sim/README.md).
+
 ## 22 Dec 2026
 
+- **Offline report** now includes every comment and larger pictures, and marks each finding with the visit and video time it came from. A picture saved with an earlier visit is found again. If one is missing, the page names the issue instead of showing an error code.
+- **Share** says that a link opens the whole site, not only the current view, and tells you when the other link is still on. Reopen it after changing Wi-Fi to get a link that works on the new network.
+- **Outside this network** opens the exact moment after the password page, and always uses the access and password you chose last. People with edit access can add comments in the 360 view.
 - **Add a section** joins a new walk to a map you already accepted, from the command line on a PC. The accepted map does not move, unclear matches are refused, and you can go back to any earlier revision. The result is for review only. See [the guide](docs/map-sections.md).
 - **Install Field on robot.cmd** in the top folder updates Field on the robot and installs the X5 helper with a double-click. It backs up the current version first and asks for the robot password. It installed Field and the X5 helper on the team's M20.
 - **Field** now warns about a tracking jump over 5 m instead of blocking the map. You can load it and set the robot's position. Starting a route shows the warning and asks you to accept it. Needs a Field update on the robot.
@@ -10,10 +27,17 @@
 - **Wizard** checks the recordings and map that Process will use. Missing saved inputs are flagged. An X5 preview alone can no longer count as a successful Wi-Fi download.
 - **Load map** in the Wizard now blocks stitched review exports, just as Field does. Field also checks for a review marker beyond the first page of a long alignment file.
 - **Process** now matches the X5 to the robot path when the robot moves off right after the X5 starts. Such runs could be placed at the wrong moment and fail the QA report. Reprocess an affected visit to correct it.
+- **Compare** now shows the picture of the moment you jump to. After a jump the timeline could move while the picture stayed on the old moment until you pressed Play.
+- **Compare** and **360 → Split → Another date** make one catch-up jump at a time when the second visit falls behind. On a slow PC, Another date could stand still while the main view played.
+- **360 → Split → Another date** follows the main view more closely. It used to trail by up to 25 cm. Dragging a timeline in Compare now shows pictures along the way.
 - **360 → 8K still** now always replaces the paused video frame, also on a PC that draws slowly and when you save the 360 frame while the still is loading.
 - **Robot's camera** shows a rear-only recording without an empty front box above it, and **Display** has its on/off switch. With two cameras, "no footage at this moment" appears on the camera it is about.
 - **Notes → CSV** links open the note in its own visit instead of the site page.
 - A copied viewer keeps running when FFmpeg is missing and shows paused frames from the video. Previewing a second session opens that session instead of the first one.
+- **Notes** added by someone else while you have the same visit open are no longer deleted by your next save. If a save fails, the viewer tells you to copy the text, and an edit kept in this browser is saved the next time you open the visit.
+- **360 on a phone** no longer stays on "Opening 360°…" when the smaller video fails to load. The timeline stays sharp, and the playhead stays where you click, when the date box appears.
+- **Cloud** and **Split** tell you when the point cloud or the other date could not be loaded, and you can try again without reloading the page. Changing route quickly in **Compare** no longer mixes two visits' paths. One side of **Compare** no longer stays blank now and then on a busy phone or PC.
+- **Process** removes the large temporary videos left by a run that was stopped. A full disk no longer leaves half a copy next to the old video.
 
 ## 21 Dec 2026
 
