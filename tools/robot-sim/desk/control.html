@@ -1,1 +1,195 @@
-<p>soon</p>
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>Pretend robot</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+      }
+      body {
+        font:
+          16px/1.4 system-ui,
+          sans-serif;
+        max-width: 960px;
+        margin: 0 auto;
+        padding: 16px;
+      }
+      canvas {
+        width: 100%;
+        max-width: 660px;
+        border: 1px solid #8888;
+        display: block;
+      }
+      fieldset {
+        border: 1px solid #8888;
+        margin: 12px 0;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 20px;
+      }
+      label,
+      button {
+        min-height: 40px;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      button {
+        font: inherit;
+        padding: 0 14px;
+      }
+      input[type='number'] {
+        width: 5em;
+        font: inherit;
+      }
+      #error {
+        color: #d33;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Pretend robot</h1>
+    <p>
+      Open Field over the <a href="http://localhost:8388" target="_blank">office Wi-Fi</a> or over
+      the <a href="http://localhost:8389" target="_blank">robot's hotspot</a>. The robot account
+      password is <b>robot</b>. Nothing here is connected to the real robot.
+    </p>
+    <canvas id="map" width="1320" height="840"></canvas>
+    <p id="now" role="status">Starting…</p>
+    <p id="error" role="alert"></p>
+    <form id="form">
+      <fieldset>
+        <legend>Robot</legend>
+        <label
+          >Connection to navigation
+          <select name="robot.link">
+            <option value="ok">Works</option>
+            <option value="closed">Drops</option>
+            <option value="silent">Does not answer</option>
+          </select></label
+        >
+        <label><input type="checkbox" name="robot.blocked" /> Something in the way</label>
+        <label><input type="checkbox" name="robot.map_jump" /> Next map has a tracking jump</label>
+        <label><input type="checkbox" name="robot.map_dies" /> Mapping stops by itself</label>
+        <label><input type="checkbox" name="robot.front" /> Front camera</label>
+        <label><input type="checkbox" name="robot.rear" /> Rear camera</label>
+        <label>Battery % <input type="number" name="robot.battery" min="0" max="100" /></label>
+        <label
+          >Walking speed ×<input type="number" name="robot.speed" min="0.1" max="10" step="any"
+        /></label>
+        <button type="button" data-send='{"located":false}'>Lose its position</button>
+        <button type="button" data-send='{"soft_stop":false,"located":true}'>
+          Get up and find its position
+        </button>
+        <button type="button" data-send='{"x":0,"y":0,"yaw":0}'>Carry it to the start</button>
+      </fieldset>
+      <fieldset>
+        <legend>X5</legend>
+        <label><input type="checkbox" name="x5.reach" /> In Bluetooth reach</label>
+        <label>Battery % <input type="number" name="x5.battery" min="0" max="100" /></label>
+        <label
+          >Free on card, GB <input type="number" name="x5.free" min="0" data-times="1e9" step="any"
+        /></label>
+        <label
+          >Stops by itself after, s <input type="number" name="x5.stops_after_s" min="0"
+        /></label>
+        <label
+          ><input type="checkbox" name="x5.hide_newest" /> Newest clip missing from its list</label
+        >
+        <label
+          ><input type="checkbox" name="x5.office_returns" /> Office Wi-Fi comes back
+          afterwards</label
+        >
+        <button type="button" id="sleep">Fall asleep</button>
+      </fieldset>
+      <fieldset>
+        <legend>Phone</legend>
+        <label><input type="checkbox" name="phone.online" /> Connected to the robot</label>
+      </fieldset>
+    </form>
+    <script>
+      const $ = (id) => document.getElementById(id)
+      const fields = [...document.querySelectorAll('[name]')]
+      let changed = 0
+
+      async function send(where, value) {
+        changed = Date.now()
+        const answer = await fetch('/api/' + where, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(value),
+        }).catch(() => null)
+        $('error').textContent = answer?.ok
+          ? ''
+          : 'This did not work. Is the simulator still running?'
+        await show()
+      }
+      $('form').addEventListener('submit', (e) => e.preventDefault())
+      $('form').addEventListener('change', ({ target }) => {
+        const [where, name] = target.name.split('.')
+        const value =
+          target.type === 'checkbox'
+            ? target.checked
+            : target.type === 'number'
+              ? Number(target.value) * Number(target.dataset.times || 1)
+              : target.value
+        send(where, { [name]: value })
+      })
+      for (const b of document.querySelectorAll('[data-send]'))
+        b.addEventListener('click', () => send('robot', { robot: JSON.parse(b.dataset.send) }))
+      $('sleep').addEventListener('click', () =>
+        send('x5', { camera: { asleep: true, recording: false } }),
+      )
+
+      function draw({ x, y, yaw, walls }) {
+        const c = $('map').getContext('2d')
+        const at = (a, b) => [(a + 5) * 60, (7 - b) * 60]
+        c.clearRect(0, 0, 1320, 840)
+        c.fillStyle = '#888'
+        for (const [a, b, d, e] of walls) c.fillRect(...at(a, e), (d - a) * 60, (e - b) * 60)
+        c.save()
+        c.translate(...at(x, y))
+        c.rotate(-yaw)
+        c.fillStyle = '#e07b00'
+        c.beginPath()
+        c.moveTo(30, 0)
+        c.lineTo(-20, 18)
+        c.lineTo(-20, -18)
+        c.fill()
+        c.restore()
+      }
+
+      async function show() {
+        const s = await fetch('/api/state').then(
+          (r) => r.json(),
+          () => null,
+        )
+        if (!s?.robot) return ($('now').textContent = 'The pretend robot does not answer.')
+        draw(s.robot)
+        const r = s.robot
+        $('now').textContent = [
+          r.soft_stop ? 'Emergency stop' : r.moving ? 'Walking' : 'Standing',
+          r.located ? 'position known' : 'position lost',
+          s.x5?.asleep
+            ? 'X5 asleep'
+            : s.x5?.recording
+              ? `X5 recording ${s.x5.seconds} s`
+              : 'X5 awake',
+        ].join(', ')
+        const all = { robot: r.settings, x5: s.x5?.settings || {}, phone: s.phone }
+        for (const f of fields) {
+          if (f === document.activeElement && f.type === 'number') continue
+          const [where, name] = f.name.split('.')
+          const value = all[where][name]
+          if (f.type === 'checkbox') f.checked = !!value
+          else if (value != null)
+            f.value = f.dataset.times ? +(value / f.dataset.times).toFixed(1) : value
+        }
+      }
+      setInterval(() => Date.now() - changed > 700 && show(), 500)
+      show()
+    </script>
+  </body>
+</html>

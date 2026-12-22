@@ -284,7 +284,8 @@ class Control(BaseHTTPRequestHandler):
 
     def do_GET(self):
         with lock:
-            self.answer(200, dict(robot, moving=bool(task) or robot['drive'], settings=settings))
+            self.answer(200, dict(robot, moving=bool(task) or robot['drive'], settings=settings,
+                              walls=world.WALLS))
 
     def do_POST(self):
         change = json.loads(self.rfile.read(int(self.headers['Content-Length'])))

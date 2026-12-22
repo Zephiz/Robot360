@@ -1,0 +1,496 @@
+// What a working Field must do on the robot, tried on the pretend one. Every check starts from the same calm state.
+import { setTimeout as delay } from 'node:timers/promises'
+import { HOTSPOT, on, setPhone, setRobot, setX5, state } from './lab.mjs'
+import { phone, until } from './phone.mjs'
+
+const POINTS = [
+  { x: 4, y: 0, kind: 0 },
+  { x: 4, y: 4, kind: 1, dwellSec: 1, label: 'Corner' },
+  { x: -2, y: 4, kind: 0 },
+  { x: -2, y: -4, kind: 1 },
+]
+const OK = {
+  link: 'ok',
+  blocked: false,
+  stuck_s: 20,
+  lost_s: 30,
+  battery: 80,
+  speed: 3,
+  late_ids: false,
+  front: true,
+  rear: true,
+  map_jump: false,
+  map_dies: false,
+}
+const X5_OK = {
+  reach: true,
+  battery: 76,
+  free: 80e9,
+  total: 128e9,
+  card: 'pass',
+  stops_after_s: 0,
+  hide_newest: false,
+  office_returns: true,
+  wake_s: 1,
+}
+const CALM = { x: 0, y: 0, yaw: 0, soft_stop: false, located: true, drive: false }
+
+const p = phone()
+let mapName
+
+function must(right, text) {
+  if (!right) throw new Error(text)
+}
+const same = (found, wanted, what) =>
+  must(found === wanted, `${what}: found "${found}", expected "${wanted}"`)
+async function refused(work, words) {
+  const e = await work().then(
+    () => null,
+    (error) => error,
+  )
+  must(e, `Field should have refused: ${words}`)
+  must(e.message.includes(words), `Field refused with "${e.message}", expected "${words}"`)
+}
+const robot = async () => (await state()).robot
+const still = async () => {
+  const a = await robot()
+  await delay(500)
+  const b = await robot()
+  return Math.hypot(a.x - b.x, a.y - b.y) < 0.01
+}
+
+async function calm() {
+  await setPhone(true)
+  await setRobot({ ...OK, robot: CALM })
+  await setX5({ ...X5_OK, camera: { asleep: false, recording: false, wifi: false } })
+  // Field has one signed-in device at a time. A new sign-in ends the one before.
+  let s = await p.see().catch(async () => (await p.signIn()) && p.see())
+  if (s.active) await p.routes('stop')
+  s = await p.ended()
+  if (s.run.runId) await p.routes('clear')
+  await setRobot({ robot: CALM })
+}
+
+async function route(options = {}, points = POINTS) {
+  const saved = await p.routes('save', { route: { name: 'Test loop', map: mapName, points } })
+  return p.routes('start', { id: saved.route.id, confirmed: true, ...options })
+}
+
+const all = { path: true, cameras: ['front', 'rear'] }
+
+export const checks = [
+  {
+    name: 'Sign-in works on both of the robot networks and nowhere without the password',
+    async run() {
+      for (const site of [phone(), phone(HOTSPOT)]) {
+        await refused(() => site.ask('/status'), 'Pair this device')
+        await refused(() => site.signIn('wrong'), 'Check the robot account password')
+        await site.signIn()
+        same((await site.ask('/status')).practice, false, 'Practice mode')
+      }
+    },
+  },
+  {
+    name: 'Mapping makes a new map and loads it',
+    async run() {
+      const before = (await p.maps()).length
+      const name = await p.map('Test office')
+      const maps = await p.maps()
+      same(maps.length, before + 1, 'Number of maps')
+      same(maps.find((m) => m.active)?.name, name, 'Loaded map')
+      mapName = name
+    },
+  },
+  {
+    name: 'A tracking jump in a map shows a warning that must be accepted',
+    async run() {
+      const good = mapName
+      await setRobot({ map_jump: true })
+      mapName = await p.map('Jumped')
+      await setRobot({ map_jump: false, robot: CALM })
+      const { mapWarning } = await p.ask('/routes?op=overview')
+      must(mapWarning, 'Field showed no warning for a map with a tracking jump')
+      await refused(() => route(), 'Review the map warning')
+      const old = (await p.maps()).find((m) => m.name === good)
+      await p.library('apply', { id: old.id, key: old.key, stamp: old.stamp })
+      same((await p.maps()).find((m) => m.active).name, good, 'Loaded map')
+      mapName = good
+      return mapWarning
+    },
+  },
+  {
+    name: 'Mapping that ends by itself is not reported as a finished map',
+    async run() {
+      await setRobot({ map_dies: true })
+      if ((await p.ask('/status')).phase === 'finished') await p.act('new')
+      await p.act('connect', { site: 'Ends early', floor: '', section: '' })
+      await p.phase('connected')
+      await p.act('start')
+      await until('mapping starts', async () => (await p.ask('/status')).phase !== 'connected')
+      await delay(8000)
+      await setRobot({ map_dies: false })
+      let s = await p.ask('/status')
+      if (s.phase === 'building') {
+        await p.act('stop')
+        s = await until(
+          'the stop is settled',
+          async () => {
+            const now = await p.ask('/status')
+            return !now.busy && now
+          },
+          90,
+        )
+      }
+      const said = `Field says ${s.phase}${s.problem ? ': ' + s.problem : ''}`
+      const last = (await p.maps()).some((m) => m.name === s.result)
+      if (s.phase === 'uncertain') await p.act('release')
+      await until('Field is ready for the next map', async () => !(await p.ask('/status')).busy)
+      must(s.phase !== 'finished' || last, said + ', but there is no such map')
+      const active = (await p.maps()).find((m) => m.active)
+      if (active?.name !== mapName) {
+        const old = (await p.maps()).find((m) => m.name === mapName)
+        await p.library('apply', { id: old.id, key: old.key, stamp: old.stamp })
+      }
+      return said
+    },
+  },
+  {
+    name: 'A route reaches every point and saves the path and both cameras',
+    async run() {
+      await route({ record: all })
+      const s = await p.ended(90)
+      same(s.run.status, 'completed', 'Route')
+      same(s.run.done, POINTS.length, 'Points reached')
+      const { files } = s.run.parts[0]
+      same(files.map((f) => f.state).join(), 'saved,saved,saved', 'Recordings')
+      const at = await robot()
+      must(Math.hypot(at.x + 2, at.y + 4) < 0.2, `The robot ended at ${at.x}, ${at.y}`)
+      const view = await p.ask('/routes?op=view&id=' + s.run.runId)
+      must(view, 'The run cannot be viewed')
+      const clip = files.find((f) => f.camera === 'front')
+      const query = `/routes?op=video&format=h264&id=${encodeURIComponent(clip.id)}`
+      await until(
+        'the clip is ready',
+        async () =>
+          (await p.ask(query.replace('op=video', 'op=clip'))).state === 'ready' ||
+          (await p.ask(query.replace('op=video', 'op=clip'))).ready,
+        60,
+      )
+      const video = Buffer.from(await (await p.ask(query, null, { raw: true })).arrayBuffer())
+      same(video.subarray(4, 8).toString(), 'ftyp', 'Video')
+      return `${s.run.elapsedSec} s, clip ${Math.round(video.length / 1024)} KB`
+    },
+  },
+  {
+    name: 'Stop halfway stops the robot, saves the files, and Continue finishes the route',
+    async run() {
+      await route({ record: all })
+      await p.reached(2)
+      await delay(400)
+      const s = await p.routes('stop')
+      same(s.run.status, 'stopped', 'Route')
+      must(await still(), 'The robot still moves after Stop')
+      const { run } = await p.ended()
+      same(run.parts[0].files.map((f) => f.state).join(), 'saved,saved,saved', 'Recordings')
+      must(run.canContinue, 'Continue is not offered')
+      const id = run.runId
+      await p.ask('/routes?op=resume&id=' + id)
+      await p.routes('continue', {
+        id,
+        confirmed: true,
+        acceptOffRoute: true,
+        record: { path: true },
+      })
+      const last = await p.ended(90)
+      same(last.run.status, 'completed', 'Continued route')
+      same(last.run.parts.length, 2, 'Parts')
+      const detail = await p.ask('/routes?op=run&id=' + id)
+      const visits = (detail.run || detail).visits.map((v) => v.index)
+      same([...new Set(visits)].join(), '0,1,2,3', 'Points visited')
+    },
+  },
+  {
+    name: 'The phone loses its connection and the robot finishes the route',
+    async run() {
+      await route()
+      await p.reached(1)
+      await setPhone(false)
+      const lost = await p.see().then(
+        () => false,
+        () => true,
+      )
+      must(lost, 'The phone was still connected')
+      await until(
+        'the robot reaches the last point',
+        async () => {
+          const at = await robot()
+          return Math.hypot(at.x + 2, at.y + 4) < 0.1
+        },
+        60,
+      )
+      await setPhone(true)
+      same((await p.ended()).run.status, 'completed', 'Route')
+    },
+  },
+  {
+    name: 'The robot drops the navigation connection: Field ends the run and says why',
+    async run() {
+      await route()
+      await p.reached(1)
+      await setRobot({ link: 'closed', speed: 0.3 })
+      const { run } = await p.ended(20)
+      same(run.status, 'failed', 'Route')
+      const moves = !(await still())
+      await setRobot({ link: 'ok' })
+      await p.routes('stop')
+      must(await still(), 'The robot still moves after Stop')
+      return `"${run.lastError}"${moves ? ' The robot itself walked on until Stop was pressed again.' : ''}`
+    },
+  },
+  ...['stop', 'estop'].map((op) => ({
+    name: `The robot stops answering: ${op === 'stop' ? 'Stop' : 'Emergency stop'} does not claim that the robot stopped`,
+    async run() {
+      await route()
+      await p.reached(1)
+      await setRobot({ link: 'silent', speed: 0.3 })
+      await delay(300)
+      const { run } = await p.routes(op)
+      const moves = !(await still())
+      await setRobot({ link: 'ok' })
+      await p.routes('stop')
+      const said = [run.status, run.lastError, run.log.at(-1).text].filter(Boolean).join(', ')
+      must(moves, 'The pretend robot should have gone on walking')
+      must(
+        run.status !== 'stopped' || run.lastError,
+        `Field said "${said}" while the robot was still walking`,
+      )
+      return said
+    },
+  })),
+  {
+    name: 'Field restarts during a route: the run is marked and nothing starts by itself',
+    async run() {
+      await route({ record: { path: true } })
+      await p.reached(1)
+      await on('nos', 'systemctl restart robot360-field')
+      await until(
+        'Field answers',
+        () =>
+          p.ask('/status').then(
+            () => true,
+            (e) => e.status === 401,
+          ),
+        30,
+      )
+      await p.signIn()
+      const { run } = await p.ended(30)
+      same(run.status, 'interrupted', 'Route')
+      await until('the robot has reached its point', still, 30)
+      const at = await robot()
+      await delay(1500)
+      const later = await robot()
+      must(Math.hypot(at.x - later.x, at.y - later.y) < 0.01, 'The robot moved on by itself')
+      must(run.canContinue, 'Continue is not offered')
+      // The path recorder goes on until the operator continues or finishes the run
+      await p.routes('clear')
+      const detail = await p.ask('/routes?op=run&id=' + run.runId)
+      same((detail.run || detail).parts[0].files[0]?.state, 'saved', 'Path recording')
+    },
+  },
+  {
+    name: 'An obstacle ends the route with a reason',
+    async run() {
+      await setRobot({ stuck_s: 2 })
+      await route()
+      await p.reached(1)
+      await setRobot({ blocked: true })
+      const { run } = await p.ended(20)
+      same(run.status, 'failed', 'Route')
+      must(run.canContinue, 'Continue is not offered')
+      return run.lastError
+    },
+  },
+  {
+    name: 'Emergency stop stops the robot, and the next start says why it cannot move',
+    async run() {
+      await route()
+      await p.reached(1)
+      const { run } = await p.routes('estop')
+      same(run.status, 'stopped', 'Route')
+      must((await robot()).soft_stop, 'The robot is not in emergency stop')
+      must(await still(), 'The robot still moves')
+      await p.ended()
+      await route()
+      const next = await p.ended()
+      same(next.run.status, 'failed', 'Next route')
+      return next.run.lastError
+    },
+  },
+  {
+    name: 'A lost position stops the route, blocks a new one, and Set position brings it back',
+    async run() {
+      await setRobot({ lost_s: 2 })
+      await route()
+      await p.reached(1)
+      await setRobot({ robot: { located: false } })
+      const { run } = await p.ended(20)
+      same(run.status, 'failed', 'Route')
+      await refused(() => route(), 'localization is lost')
+      const { x, y, yaw } = await robot()
+      await p.routes('localize', { x: x + 0.3, y, yaw })
+      await until('the robot knows its position', async () => (await robot()).located, 15)
+      await route()
+      await p.reached(1)
+      await p.routes('stop')
+      return run.lastError
+    },
+  },
+  {
+    name: 'Arrival messages with a new number still count',
+    async run() {
+      await setRobot({ late_ids: true })
+      await route({}, POINTS.slice(0, 2))
+      same((await p.ended()).run.status, 'completed', 'Route')
+    },
+  },
+  {
+    name: 'A robot camera without pictures keeps the robot where it is',
+    async run() {
+      await setRobot({ rear: false })
+      await route({ record: all })
+      const { run } = await p.ended(40)
+      same(run.status, 'failed', 'Route')
+      must(Math.hypot((await robot()).x, (await robot()).y) < 0.01, 'The robot moved')
+      return run.lastError
+    },
+  },
+  {
+    name: 'Low robot battery stops the start with a reason',
+    async run() {
+      await setRobot({ battery: 10 })
+      await route()
+      const { run } = await p.ended()
+      same(run.status, 'failed', 'Route')
+      return run.lastError
+    },
+  },
+  {
+    name: 'The X5 wakes up, records the route and gives the name of its clip',
+    needs: 'x5',
+    async run() {
+      await setX5({ camera: { asleep: true } })
+      await route({ record: { x5: true } })
+      await p.reached(1, 120)
+      must((await state()).x5.recording, 'The X5 is not recording')
+      await p.routes('mark')
+      const { run } = await p.ended(90)
+      same(run.status, 'completed', 'Route')
+      same(run.marks.length, 1, 'Marks')
+      const clip = run.parts[0].files.find((f) => f.kind === 'x5')
+      const { x5 } = await state()
+      must(!x5.recording, 'The X5 still records')
+      same(clip.name, x5.clips.at(-1), 'Clip')
+    },
+  },
+  {
+    name: 'The X5 stops by itself during a run and Field shows it',
+    needs: 'x5',
+    async run() {
+      await setX5({ stops_after_s: 5 })
+      await p.routes('manual', { name: 'X5 test', record: { x5: true } })
+      const s = await until(
+        'Field notices',
+        async () => {
+          const now = await p.see()
+          const gap = now.run.parts[0].gaps.find((g) => g.id === 'x5')
+          return gap && now
+        },
+        60,
+      )
+      await p.routes('stop')
+      await p.ended(60)
+      return s.run.parts[0].gaps[0].text
+    },
+  },
+  {
+    name: 'The X5 goes out of reach: Field says that it may still be recording',
+    needs: 'x5',
+    async run() {
+      await p.routes('manual', { name: 'X5 far', record: { x5: true } })
+      await until('it records', async () => (await p.see()).run.status === 'running', 60)
+      await setX5({ reach: false })
+      await until(
+        'Field notices',
+        async () => (await p.see()).run.parts[0].gaps.some((g) => g.id === 'x5'),
+        90,
+      )
+      const { run } = await p.routes('stop')
+      const end = await p.ended(120)
+      const clip = end.run.parts[0].files.find((f) => f.kind === 'x5')
+      same(clip.state, 'unconfirmed', 'X5 clip')
+      must((await state()).x5.recording, 'The pretend X5 should have gone on recording')
+      return end.run.parts[0].problem || run.lastError
+    },
+  },
+  {
+    name: 'Battery and card of the X5 are read over its Wi-Fi, and the office Wi-Fi comes back',
+    needs: 'details',
+    async run() {
+      await setX5({ battery: 41, free: 3e9 })
+      await p.routes('readX5')
+      // The office way is gone while GOS is on the camera's Wi-Fi. Look through the hotspot, as a phone would.
+      const near = phone(HOTSPOT)
+      await near.signIn()
+      const read = await until(
+        'the reading is there',
+        async () => {
+          const { recorders } = await near.ask('/routes?op=recorders')
+          return !recorders.x5.reading && recorders.x5.details
+        },
+        150,
+      )
+      await p.signIn()
+      same(read.problem, '', 'Problem')
+      same(read.battery, 41, 'Battery')
+      must(Math.abs(read.free - 3e9) < 1e6, `Free space ${read.free}`)
+    },
+  },
+]
+
+// Which X5 functions this Field has on this robot
+async function functions() {
+  const { recorders } = await p.ask('/routes?op=recorders')
+  return { x5: !!recorders?.x5, details: !!recorders?.x5?.canRead }
+}
+
+export async function check(names, say = console.log) {
+  await p.signIn()
+  const has = await functions()
+  mapName = (await p.maps()).find((m) => m.active)?.name
+  const wanted = checks.filter(
+    (c) => !names?.length || names.some((n) => c.name.toLowerCase().includes(n.toLowerCase())),
+  )
+  const results = []
+  for (const c of wanted) {
+    if (c.needs && !has[c.needs]) {
+      say(`-  ${c.name}\n     Not in this version of Field`)
+      continue
+    }
+    const began = Date.now()
+    let result
+    try {
+      await calm()
+      if (!mapName && !/Sign-in|Mapping makes/.test(c.name)) mapName = await p.map('Test office')
+      result = { name: c.name, ok: true, text: (await c.run()) || '' }
+    } catch (e) {
+      result = { name: c.name, ok: false, text: e.message }
+    }
+    result.seconds = Math.round((Date.now() - began) / 1000)
+    results.push(result)
+    say(
+      `${result.ok ? '✓' : '✗'}  ${c.name} (${result.seconds} s)${result.text ? '\n     ' + result.text : ''}`,
+    )
+  }
+  await calm().catch(() => {})
+  return results
+}

@@ -46,7 +46,10 @@ function field(address) {
 async function board(name, change) {
   const body = change && JSON.stringify(change)
   // The X5 answers its state to an empty change
-  const options = { method: body || name === 'x5' ? 'POST' : 'GET', body: body || (name === 'x5' ? '{}' : undefined) }
+  const options = {
+    method: body || name === 'x5' ? 'POST' : 'GET',
+    body: body || (name === 'x5' ? '{}' : undefined),
+  }
   const answer = await fetch(BOARDS[name], { ...options, signal: AbortSignal.timeout(3000) })
   return { status: answer.status, value: await answer.json() }
 }
@@ -56,14 +59,23 @@ async function control(req, res) {
     res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(value))
   try {
     if (req.method === 'GET' && req.url === '/')
-      return res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(readFileSync(PAGE))
+      return res
+        .writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+        .end(readFileSync(PAGE))
     const name = req.url.slice('/api/'.length)
     if (req.method === 'GET' && name === 'state') {
-      const [robot, x5] = await Promise.all(['robot', 'x5'].map((b) => board(b).then((r) => r.value).catch(() => null)))
+      const [robot, x5] = await Promise.all(
+        ['robot', 'x5'].map((b) =>
+          board(b)
+            .then((r) => r.value)
+            .catch(() => null),
+        ),
+      )
       return send(200, { robot, x5, phone })
     }
     // Another website open in the same browser must not reach this.
-    if (req.method !== 'POST' || req.headers['content-type'] !== 'application/json') return send(404, {})
+    if (req.method !== 'POST' || req.headers['content-type'] !== 'application/json')
+      return send(404, {})
     let text = ''
     for await (const chunk of req) text += chunk
     const change = JSON.parse(text)
