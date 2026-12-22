@@ -1,7 +1,8 @@
 #!/usr/bin/python3 -I
 """The X5 helper on the computer with the Bluetooth adapter (GOS). Field starts it over SSH.
 
-One JSON request per line in, one JSON answer per line out, as in x5ble.py. It adds `wake` for a sleeping camera.
+One JSON request per line in, one JSON answer per line out, as in x5ble.py. It adds `wake` for a sleeping camera and
+`details` for the battery and card space, which the X5 gives only over its Wi-Fi.
 When Field closes the connection the Bluetooth link ends too. A recording on the X5 goes on.
 """
 import asyncio
@@ -12,6 +13,7 @@ from pathlib import Path
 HOME = Path('/opt/robot360-x5')
 CONFIG = Path('/etc/robot360-x5.json')
 WAKE = ('/usr/bin/sudo', '-n', '/usr/local/sbin/robot360-x5-wake')
+WIFI = ('/usr/bin/sudo', '-n', '/usr/local/sbin/robot360-x5-wifi')
 TRIES = 3
 
 sys.path[:0] = [str(HOME), str(HOME / 'lib')]
@@ -20,6 +22,8 @@ import x5ble  # noqa: E402
 
 class RobotX5(x5ble.X5):
     async def op(self, op, **kw):
+        if op == 'details':
+            return await self.details()
         if op != 'wake':
             return await super().op(op, **kw)
         # Only an answer to a status request proves that the camera is awake and ready.
@@ -27,9 +31,9 @@ class RobotX5(x5ble.X5):
             return dict(await super().op('status'), woke=False)
         except Exception:
             await self.disconnect()
-        problem = await self.signal()
-        if problem:
-            return {'ok': False, 'error': problem}
+        sent, text = await self.program(WAKE)
+        if not sent:
+            return {'ok': False, 'error': text or 'The wake signal could not be sent.'}
         for left in reversed(range(TRIES)):
             try:
                 return dict(await super().op('status'), woke=True)
@@ -39,11 +43,30 @@ class RobotX5(x5ble.X5):
                     return {'ok': False, 'error': 'The X5 did not wake up. Check that Bluetooth Wakeup is on in its '
                                                   'settings, or press its power button.'}
 
-    async def signal(self):
-        p = await asyncio.create_subprocess_exec(*WAKE, stdin=asyncio.subprocess.DEVNULL,
+    async def details(self):
+        now = await super().op('status')
+        if not now.get('ok'):
+            return now
+        if now['recording'] is not False:
+            return {'ok': False, 'error': 'The battery and card can only be read while the X5 is not recording.'}
+        # The camera keeps its Wi-Fi on while the Bluetooth link is open.
+        await super().op('wifi-on')
+        try:
+            done, text = await self.program(WIFI)
+        finally:
+            try:
+                await super().op('wifi-off')
+            except Exception:
+                pass  # it also turns off by itself
+        if not done:
+            return {'ok': False, 'error': text or 'The battery and card could not be read.'}
+        return dict(json.loads(text), ok=True, recording=False)
+
+    async def program(self, command):
+        p = await asyncio.create_subprocess_exec(*command, stdin=asyncio.subprocess.DEVNULL,
                                                  stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
         out, _ = await p.communicate()
-        return '' if p.returncode == 0 else out.decode('utf-8', 'replace').strip() or 'The wake signal could not be sent.'
+        return p.returncode == 0, out.decode('utf-8', 'replace').strip()
 
 
 if __name__ == '__main__':

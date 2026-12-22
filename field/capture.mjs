@@ -76,7 +76,7 @@ function x5File({ x5: clip }, now) {
 
 function watchX5(x5) {
   const now = x5?.snapshot(true)
-  const battery = ` · battery ${now?.battery == null ? 'unknown' : now.battery + '%'}`
+  const battery = now?.battery == null ? '' : ` · battery ${now.battery}%`
   return {
     id: 'x5',
     ok: now?.contact ? now.recording !== false : now?.contact === null ? null : false,
@@ -88,10 +88,15 @@ function watchX5(x5) {
   }
 }
 
-// Field answers at once and shows the progress. The camera can take over a minute.
+// Field answers at once and shows the progress. Both can take over a minute.
 function wakeX5(x5) {
   if (!x5) throw new FieldError('The X5 is not set up on this robot.')
   x5.wake().catch(() => {})
+  return x5.snapshot()
+}
+function readX5(x5) {
+  if (!x5) throw new FieldError('The X5 is not set up on this robot.')
+  x5.readDetails()
   return x5.snapshot()
 }
 
@@ -251,7 +256,15 @@ export function fieldCapture({
     if (handles.x5) files.push(x5File(handles, x5?.snapshot()))
     return files
   }
-  return { options, start, stop, watch, inspect, wakeX5: () => wakeX5(x5) }
+  return {
+    options,
+    start,
+    stop,
+    watch,
+    inspect,
+    wakeX5: () => wakeX5(x5),
+    readX5: () => readX5(x5),
+  }
 }
 
 // Practice mode writes nothing. The names say so.
@@ -275,6 +288,7 @@ export function practiceCapture({ fail = () => [], x5 = null } = {}) {
       return [...problems, ...(await startAll(choice.x5 ? [x5Job(x5, handles, save, signal)] : []))]
     },
     wakeX5: () => wakeX5(x5),
+    readX5: () => readX5(x5),
     async stop(handles) {
       open.delete(handles.practice)
       return stopX5(x5, handles).then(

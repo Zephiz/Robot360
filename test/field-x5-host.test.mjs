@@ -132,11 +132,13 @@ import asyncio
 sys.path[:0] = [${JSON.stringify(dir)}, ${JSON.stringify(join(root, 'workshop/lib'))}]
 loader.exec_module(m)
 m.WAKE = ${JSON.stringify(wake)}
+m.WIFI = ('/bin/echo', '{"battery": 64, "card": "pass", "free": 5, "total": 9, "back": false}')
 asyncio.run(m.x5ble.serve('X5 ABC123', m.RobotX5))`
     const open = (...wake) => {
       const link = helperLink({
         command: ['python3', '-I', '-u', '-c', start(wake)],
         canWake: true,
+        canRead: true,
       })
       t.after(() => link.close())
       return x5Camera(link, { staleMs: 0, settleMs: 0 })
@@ -150,7 +152,98 @@ asyncio.run(m.x5ble.serve('X5 ABC123', m.RobotX5))`
     await assert.rejects(x5.check(), /not found over Bluetooth/)
     // Start wakes the camera first
     await x5.start(() => {})
+    await x5.readDetails()
+    assert.match(x5.snapshot().details.problem, /not recording/)
     assert.deepEqual([x5.snapshot().recording, x5.snapshot().battery], [true, 76])
     assert.equal((await x5.stop()).file, 'VID_20261222_141500_00_007.insv')
+    await x5.readDetails()
+    assert.equal(x5.snapshot().details.battery, 64)
+    assert.match(x5.snapshot().details.problem, /did not get back on the office Wi-Fi/)
   },
 )
+
+test('the X5 is read over its Wi-Fi and the office connection always comes back', { skip }, (t) => {
+  const dir = folder(t)
+  for (const [name, vendor, product] of [
+    ['eth0', '1234', 'abcd'],
+    ['wlan0', '0bda', 'c820'],
+  ]) {
+    mkdirSync(join(dir, 'usb', name, 'interface'), { recursive: true })
+    mkdirSync(join(dir, 'net', name), { recursive: true })
+    writeFileSync(join(dir, 'usb', name, 'idVendor'), vendor + '\n')
+    writeFileSync(join(dir, 'usb', name, 'idProduct'), product + '\n')
+  }
+  const code = `${load('robot360-x5-wifi')}
+import json, os
+from pathlib import Path
+loader.exec_module(m)
+base = Path(${JSON.stringify(dir)})
+for name in ('eth0', 'wlan0'):
+    os.symlink(base / 'usb' / name / 'interface', base / 'net' / name / 'device')
+m.PROFILE = base / 'run' / 'x5.nmconnection'
+m.time.sleep = lambda s: None
+OFFICE, SSID = '11111111-2222-3333-4444-555555555555', 'X5 ABC123.OSC'
+def ask(path, body):
+    if path == '/osc/state': return {'state': {'batteryLevel': 0.64, '_cardState': 'pass'}}
+    return {'results': {'options': {'remainingSpace': 1000, 'totalSpace': 2000}}}
+def silent(path, body): raise OSError()
+def scene(before=OFFICE, near=True, joins=True, busy=False, returns=True, ask=ask):
+    state = dict(on=before, timer=busy, left=False, saved='')
+    def run(*args, seconds=45):
+        if args[0] == 'systemd-run':
+            if state['timer']: return False, ''
+            state['timer'] = True; return True, ''
+        if args[0] == 'systemctl': state['timer'] = False; return True, ''
+        if 'GENERAL.CON-UUID' in args: return True, state['on']
+        if 'list' in args: return True, 'Office' + (chr(10) + SSID if near else '')
+        if 'load' in args:
+            state['saved'] = m.PROFILE.read_text(); state['mode'] = oct(m.PROFILE.stat().st_mode & 0o777)
+        if 'delete' in args: state['on'] = ''
+        if 'up' in args:
+            target = args[args.index('uuid') + 1]
+            assert state['timer'], 'left without the safety timer'
+            if target == m.UUID:
+                state['left'] = True
+                if not joins: return False, ''
+            elif not returns: return False, ''
+            state['on'] = target
+        return True, ''
+    m.run = run
+    try: out = m.visit(SSID, 'pass word'.replace(' ', chr(92)), 'wlan0', lambda: m.details(ask))
+    except m.Problem as e: out = str(e)
+    return dict(out=out, on=state['on'], timer=state['timer'], left=state['left'], file=m.PROFILE.exists(),
+                mode=state.get('mode'), escaped='psk=pass' + chr(92) * 2 + 'word' in state['saved'])
+m.LOOK_S = 0
+def refused(text):
+    try: m.settings(text); return False
+    except m.Problem: return True
+real_in_range = m.in_range
+m.in_range = lambda ssid, device: real_in_range(ssid, device, 0, lambda s: None)
+print(json.dumps(dict(device=m.adapter(base / 'net'), good=scene(), field=scene(before=''), far=scene(near=False),
+    nojoin=scene(joins=False), silent=scene(ask=silent), busy=scene(busy=True), stuck=scene(returns=False),
+    bad=[refused('{}'), refused(json.dumps(dict(ssid=SSID + chr(10), password='12345678'))),
+         refused(json.dumps(dict(ssid=SSID, password='1234567' + chr(10) + 'x')))])))`
+  const r = spawnSync('python3', ['-I', '-c', code], { encoding: 'utf8' })
+  assert.equal(r.status, 0, r.stderr)
+  const out = JSON.parse(r.stdout)
+  const office = '11111111-2222-3333-4444-555555555555'
+  const read = { battery: 64, card: 'pass', free: 1024000, total: 2048000 }
+  assert.equal(out.device, 'wlan0')
+  const { good, field, far, nojoin, silent, busy, stuck } = out
+  assert.deepEqual(good.out, { ...read, back: true })
+  assert.deepEqual([good.mode, good.escaped], ['0o600', true])
+  assert.deepEqual(field.out, { ...read, back: true })
+  // The office connection is left only for a camera in range
+  assert.match(far.out, /was not found/)
+  assert.equal(far.left, false)
+  assert.match(nojoin.out, /could not join/)
+  assert.match(silent.out, /did not answer/)
+  assert.match(busy.out, /still ending/)
+  assert.equal(busy.left, false)
+  for (const s of [good, far, nojoin, silent, busy]) assert.equal(s.on, office)
+  for (const s of [good, field, nojoin, silent]) assert.equal(s.timer, false)
+  for (const s of Object.values(out).filter((s) => s.out)) assert.equal(s.file, false)
+  // Not back yet: Field says so and the timer stays to try again
+  assert.deepEqual([stuck.out.back, stuck.timer], [false, true])
+  assert.deepEqual(out.bad, [true, true, true])
+})

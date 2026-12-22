@@ -195,7 +195,7 @@ class X5:
                 self.pending.pop(self.seq, None)
                 raise RuntimeError(f"The X5 did not answer command 0x{code:02X} over Bluetooth within {timeout:.0f} s")
 
-    # None where Bluetooth hides it. BlueZ 5.53 on the M20's GOS takes this service for itself and shows no value.
+    # None on the X5s tried so far (8 and 22 Dec): they give the battery only over their Wi-Fi
     async def battery(self):
         try: return int((await self.client.read_gatt_char(BATTERY))[0])
         except Exception: return None

@@ -31,14 +31,28 @@ const when = (t) => new Date(t).toLocaleString([], { dateStyle: 'medium', timeSt
 function x5Text(x5) {
   if (x5.waking) return 'Waking up. This can take over a minute.'
   if (x5.contact === null) return 'Checking…'
+  if (x5.reading)
+    return 'Reading battery and card. Over the office Wi-Fi, Field drops out for up to a minute.'
   if (!x5.contact) return x5.problem || 'No contact'
+  if (x5.recording) return 'Already recording. Stop it on the camera first.'
+  const { details } = x5
+  if (details?.problem && details.battery === null) return details.problem
+  const battery = x5.battery ?? details?.battery ?? null
+  if (battery === null && !details && x5.canRead)
+    return 'Connected. Check battery drops the office Wi-Fi for up to a minute.'
   return [
-    x5.battery === null ? 'Connected · battery unknown' : `Battery ${x5.battery}%`,
-    x5.recording ? 'Already recording. Stop it on the camera first.' : '',
+    battery === null ? 'Connected · battery unknown' : `Battery ${battery}%`,
+    details?.free == null ? '' : cardText(details),
+    details?.card && details.card !== 'pass' ? `card: ${details.card}` : '',
+    details ? `read at ${hourMinute(details.at)}` : '',
+    details?.problem,
   ]
     .filter(Boolean)
     .join(' · ')
 }
+const cardText = ({ free, total }) =>
+  Math.round(free / 1e9) + (total ? ` of ${Math.round(total / 1e9)}` : '') + ' GB free'
+const hourMinute = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
 // Free space on the robot. The time comes from earlier recordings, so it is left out until there are some.
 function spaceText(recorders, choice) {
@@ -65,16 +79,21 @@ export function recordChoice(recorders, previous) {
   ]
   const ticks = new Map()
   const camera = el('small')
-  const wake = button('Wake X5', async (event) => {
-    event.preventDefault() // the button sits inside the X5 label
-    try {
-      const { x5 } = await postRouteApi({ op: 'wakeX5' })
-      update({ ...recorders, x5 })
-    } catch (e) {
-      error(e)
-    }
-  })
-  wake.hidden = true
+  const askX5 = (text, op) => {
+    const b = button(text, async (event) => {
+      event.preventDefault() // the button sits inside the X5 label
+      try {
+        const { x5 } = await postRouteApi({ op })
+        update({ ...recorders, x5 })
+      } catch (e) {
+        error(e)
+      }
+    })
+    b.hidden = true
+    return b
+  }
+  const wake = askX5('Wake X5', 'wakeX5')
+  const read = askX5('Check battery', 'readX5')
   const space = el('p')
   box.append(el('legend', items.length ? 'Record' : 'No recorders available'))
   for (const [id, text] of items) {
@@ -87,7 +106,7 @@ export function recordChoice(recorders, previous) {
     const words = el('span', text)
     if (id === 'x5') words.append(camera)
     label.append(tick, words)
-    if (id === 'x5') label.append(wake)
+    if (id === 'x5') label.append(wake, read)
     box.append(label)
   }
   box.append(space)
@@ -101,7 +120,8 @@ export function recordChoice(recorders, previous) {
     if (now) recorders = now
     const x5 = recorders?.x5
     if (x5) camera.textContent = x5Text(x5)
-    wake.hidden = !x5?.canWake || x5.waking || x5.contact !== false
+    wake.hidden = !x5?.canWake || x5.waking || x5.reading || x5.contact !== false
+    read.hidden = !x5?.canRead || x5.reading || !x5.contact || x5.recording !== false
     space.textContent = spaceText(recorders, value())
     space.hidden = !space.textContent
   }

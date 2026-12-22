@@ -322,6 +322,7 @@ export function serveField({
           }
           if (op === 'manual') return send(200, await routeService.startManual(body))
           if (op === 'wakeX5') return send(200, routeService.wakeX5())
+          if (op === 'readX5') return send(200, routeService.readX5())
           if (op === 'mark') return send(200, await routeService.mark())
           if (op === 'describeMark')
             return send(200, routeService.describeMark(body.id, body.mark, body.note))

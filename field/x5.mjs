@@ -3,7 +3,9 @@
 //   status() -> { recording: true | false | null, battery: percent or null }
 //   start()
 //   stop() -> { file: name on the camera, or '' }
-// and, where the link can do it, wake() for a sleeping camera, which answers like status().
+// and, where the link can do it,
+//   wake() for a sleeping camera, which answers like status()
+//   details() -> { battery, card, free, total } for a camera that gives these only over its Wi-Fi (bytes)
 import { spawn } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { FieldError } from './storage.mjs'
@@ -13,12 +15,14 @@ const NO_CONTACT =
 
 export function x5Camera(
   link,
-  { staleMs = 8000, answerMs = 45000, wakeMs = 120000, settleMs = 500 } = {},
+  { staleMs = 8000, answerMs = 45000, wakeMs = 120000, detailsMs = 200000, settleMs = 500 } = {},
 ) {
   let last = { contact: null, recording: null, battery: null, checkedAt: 0, problem: '' }
   let tail = Promise.resolve()
   let checking = null
   let waking = null
+  let reading = null
+  let details = null
 
   // The camera takes one command at a time. A command without an answer must not block Stop for good.
   function ask(command, limit = answerMs) {
@@ -65,11 +69,41 @@ export function x5Camera(
   // Answers at once with the last known state. With `refresh`, the camera is asked again in the background.
   // The X5 takes one Bluetooth device at a time, so Field only asks while a screen or a recording needs it.
   function snapshot(refresh = false) {
-    if (refresh && !checking && !waking && Date.now() - last.checkedAt > staleMs)
+    if (refresh && !checking && !waking && !reading && Date.now() - last.checkedAt > staleMs)
       checking = check()
         .catch(() => {})
         .finally(() => (checking = null))
-    return { ...last, link: link.name, waking: !!waking, canWake: !!link.wake }
+    return {
+      ...last,
+      link: link.name,
+      waking: !!waking,
+      canWake: !!link.wake,
+      reading: !!reading,
+      canRead: !!link.details,
+      details,
+    }
+  }
+
+  // Battery and card space, kept with the time they were read. Can take a minute or two.
+  function readDetails() {
+    if (!link.details) throw new FieldError('This X5 link cannot read the battery and card.')
+    return (reading ||= ask(link.details, detailsMs)
+      .then(
+        ({ battery, card, free, total, back }) =>
+          (details = {
+            battery: Number.isFinite(battery) ? battery : null,
+            card: typeof card === 'string' ? card : '',
+            free: Number.isFinite(free) ? free : null,
+            total: Number.isFinite(total) ? total : null,
+            at: Date.now(),
+            problem: back === false ? 'The robot did not get back on the office Wi-Fi.' : '',
+          }),
+      )
+      .catch((e) => {
+        const problem = e instanceof FieldError ? e.message : NO_CONTACT
+        details = { battery: null, card: '', free: null, total: null, at: Date.now(), problem }
+      })
+      .finally(() => (reading = null)))
   }
 
   // Can take over a minute. A camera that is already awake answers at once.
@@ -112,7 +146,7 @@ export function x5Camera(
     }
   }
 
-  return { snapshot, check, wake, start, stop, close: () => link.close?.() }
+  return { snapshot, check, wake, readDetails, start, stop, close: () => link.close?.() }
 }
 
 // A helper program that reads one JSON request per line and answers with one JSON line, as workshop/lib/x5ble.py
@@ -121,8 +155,10 @@ export function helperLink({
   command,
   name = 'Bluetooth',
   canWake = false,
+  canRead = false,
   answerMs = 40000,
   wakeMs = 110000,
+  detailsMs = 190000,
 }) {
   let child = null
   let next = 1
@@ -180,6 +216,7 @@ export function helperLink({
     name,
     status: () => ask('status', { again: true }),
     ...(canWake ? { wake: () => ask('wake', { limit: wakeMs }) } : {}),
+    ...(canRead ? { details: () => ask('details', { limit: detailsMs }) } : {}),
     start: () => ask('start'),
     stop: () => ask('stop'),
     close: () => child?.kill(),
@@ -187,7 +224,7 @@ export function helperLink({
 }
 
 // Stands in for the camera in practice mode and in tests.
-export function practiceX5({ battery = 98 } = {}) {
+export function practiceX5({ battery = 98, details = null } = {}) {
   let recording = false
   let count = 0
   let reach = true
@@ -204,6 +241,14 @@ export function practiceX5({ battery = 98 } = {}) {
       asleep = false
       return answer({ recording, battery })
     },
+    ...(details
+      ? {
+          async details() {
+            await delay(300)
+            return answer(details)
+          },
+        }
+      : {}),
     async start() {
       answer()
       recording = true

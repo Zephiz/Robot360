@@ -141,16 +141,19 @@ const nav = practice
       port: process.env.FIELD_ROBOT_PORT ? Number(process.env.FIELD_ROBOT_PORT) : undefined,
     })
 const recording = practice ? null : recorder(config)
+// Like the real camera, which gives its battery and card space only on request
+const PRACTICE_DETAILS = { battery: 98, card: 'pass', free: 84e9, total: 128e9 }
 // The private file names the helper program that has the camera link. Without it, Field works without the X5.
 function liveX5() {
   const file = join(config, 'x5.json')
   if (!existsSync(file)) return null
-  const { command, name, canWake } = JSON.parse(readFileSync(file, 'utf8'))
+  const { command, name, canWake, canRead } = JSON.parse(readFileSync(file, 'utf8'))
   if (!Array.isArray(command) || !command.length || command.some((c) => typeof c !== 'string'))
     throw new Error('Check the X5 helper command in the private configuration.')
-  return x5Camera(helperLink({ command, name, canWake: canWake === true }))
+  const can = { canWake: canWake === true, canRead: canRead === true }
+  return x5Camera(helperLink({ command, name, ...can }))
 }
-const x5 = practice ? x5Camera(practiceX5()) : liveX5()
+const x5 = practice ? x5Camera(practiceX5({ battery: null, details: PRACTICE_DETAILS })) : liveX5()
 const routes = createRouteRunner({
   configDir: practice ? null : config,
   nav,

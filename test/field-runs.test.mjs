@@ -615,12 +615,12 @@ test('a route does not start the robot while the X5 is busy, and never stops a c
   assert.equal((await link.status()).recording, true)
 })
 
-test('a camera without a battery reading says so and still records', async () => {
+test('a camera without a battery reading still records', async () => {
   const capture = practiceCapture({ x5: x5Camera(practiceX5({ battery: null }), quick) })
   const handles = {}
   assert.deepEqual(await capture.start({ x5: true, cameras: [] }, handles, () => {}), [])
   const [row] = await capture.watch({ x5: true, cameras: [] }, handles)
-  assert.deepEqual([row.ok, row.text], [true, 'Recording · battery unknown'])
+  assert.deepEqual([row.ok, row.text], [true, 'Recording'])
 })
 
 test('the helper link speaks to the Bluetooth program and survives its end', async (t) => {
@@ -660,6 +660,31 @@ test('the helper link speaks to the Bluetooth program and survives its end', asy
   await assert.rejects(missing.check(), /No contact with the X5/)
   const silent = x5Camera({ name: 'Silent', status: () => new Promise(() => {}) }, { answerMs: 20 })
   await assert.rejects(silent.check(), /did not answer/)
+})
+
+test('battery and card space are read on request, with their time, and never during a run', async (t) => {
+  const link = practiceX5({
+    battery: null,
+    details: { battery: 64, card: 'pass', free: 5, total: 9 },
+  })
+  const x5 = x5Camera(link, quick)
+  const e = env(t, { points: line, capture: practiceCapture({ x5 }) })
+  await x5.check()
+  assert.equal(e.runner.readX5().x5.reading, true)
+  await until(() => !x5.snapshot().reading, 'the reading')
+  const { at, ...details } = x5.snapshot().details
+  assert.deepEqual(details, { battery: 64, card: 'pass', free: 5, total: 9, problem: '' })
+  assert.ok(Date.now() - at < 5000)
+  link.set({ reach: false })
+  await x5.readDetails()
+  assert.match(x5.snapshot().details.problem, /No contact with the X5/)
+  assert.equal(x5.snapshot().details.battery, null)
+  link.set({ reach: true })
+  await e.runner.startManual({ record: { x5: true } })
+  assert.throws(() => e.runner.readX5(), /before a run or after it/)
+  await until(() => e.runner.statusSnapshot().run.status === 'running', 'recording')
+  await e.runner.stopRoute()
+  await e.runner.settled()
 })
 
 test('Stop does not wait for a camera that is still waking up', async (t) => {

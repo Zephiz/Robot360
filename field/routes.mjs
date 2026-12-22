@@ -1107,6 +1107,12 @@ export function createRouteRunner({
       if (!capture) throw new FieldError('Recording is not set up on this robot.')
       return { x5: capture.wakeX5() }
     },
+    readX5() {
+      if (!capture) throw new FieldError('Recording is not set up on this robot.')
+      if (launching || active() || saving)
+        throw new FieldError('Read the X5 battery and card before a run or after it.')
+      return { x5: capture.readX5() }
+    },
     previewContinue,
     listRuns: () => store.list().map(summary),
     viewRun,

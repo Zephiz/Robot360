@@ -14,7 +14,10 @@ import { practiceX5, x5Camera } from '../field/x5.mjs'
 const store = { read: () => null, write: () => {} }
 const field = createField({ connect: practiceDriver, practice: true, store })
 const nav = practiceNavClient({ speedMps: 2.4, tickMs: 60 })
-const x5Link = practiceX5()
+const x5Link = practiceX5({
+  battery: null,
+  details: { battery: 98, card: 'pass', free: 84e9, total: 128e9 },
+})
 const routes = createRouteRunner({
   practice: true,
   nav,
@@ -296,7 +299,9 @@ try {
     await page.locator('#captureButton').click()
     await click('Wake X5')
     assert.ok(await page.getByLabel('X5 360° camera').isChecked())
-    await page.getByText('Battery 98%').waitFor()
+    await page.getByText('drops the office Wi-Fi').waitFor()
+    await click('Check battery')
+    await page.getByText('Battery 98% · 84 of 128 GB free').waitFor()
     await snap('new')
     await page
       .getByLabel('Route', { exact: true })
@@ -307,7 +312,7 @@ try {
     await page.getByLabel('Name (optional)').fill('Level 3 check')
     await page.getByLabel('Rear camera').uncheck()
     await click('Start recording')
-    await page.getByText('Recording · battery 98%').waitFor()
+    await page.locator('.recorders .on').getByText('Recording', { exact: true }).last().waitFor()
     assert.equal(await page.locator('.recorders .on').count(), 3)
     await nav.initLocation({ x: 1, y: 0.5, yaw: 1 })
     await page.waitForTimeout(1200)
@@ -320,7 +325,7 @@ try {
     await page.locator('.recorders .off').getByText('No contact').waitFor()
     await snap('live')
     x5Link.set({ reach: true })
-    await page.getByText('Recording · battery 98%').waitFor()
+    await page.locator('.recorders .on').getByText('Recording', { exact: true }).last().waitFor()
     await click('Stop recording')
     await page.getByText('Stopped', { exact: true }).waitFor()
     // The screen follows until the recordings are closed
@@ -329,7 +334,7 @@ try {
     await click('Continue')
     await page.getByText('Field records into the same run').waitFor()
     await click('Continue recording')
-    await page.getByText('Recording · battery 98%').waitFor()
+    await page.locator('.recorders .on').getByText('Recording', { exact: true }).last().waitFor()
     await click('Stop recording')
     await page.getByText('Stopped', { exact: true }).waitFor()
     await click('Run details')

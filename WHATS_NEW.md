@@ -2,7 +2,7 @@
 
 ## 22 Dec 2026
 
-- **Field → Capture** records the path, the robot cameras and the X5 together while you drive with the controller. If one recorder fails, the screen names it and the others keep going. The screens were tested in simulation only. **Wake X5** wakes the camera from standby. The X5 also needs a helper on the robot, which woke, started and stopped a real X5. The X5 battery shows as unknown for now.
+- **Field → Capture** records the path, the robot cameras and the X5 together while you drive with the controller. If one recorder fails, the screen names it and the others keep going. The screens were tested in simulation only. **Wake X5** wakes the camera from standby. The X5 also needs a helper on the robot, which woke, started and stopped a real X5. **Check battery** reads the X5's battery and card space and briefly drops the office Wi-Fi. It has only run in simulation.
 - **Field → Mark location** saves the time and the robot's position with one tap during a run. Add a description then or later, and jump to it in **View run**.
 - **Field → Routes** can record the path and robot cameras with a route. They start before the robot moves and stop with it.
 - **Field → Routes → View run** plays the map, the walked path and the robot cameras together right after the robot stops. Tap a point to jump to it.
