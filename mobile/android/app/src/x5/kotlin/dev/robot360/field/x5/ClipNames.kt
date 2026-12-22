@@ -13,6 +13,9 @@ fun cardName(name: String): String {
     return if (kind.equals("LRV", ignoreCase = true)) "LRV_$id.lrv" else "VID_$id.insv"
 }
 
+/** False for files such as photos or apps, so they are not copied for nothing. */
+fun isClip(name: String) = name.endsWith(".insv", ignoreCase = true) || name.endsWith(".lrv", ignoreCase = true)
+
 /**
  * The SDK treats LRV_ files as companions of a full recording and won't open one alone.
  * A preview holds the same two-lens picture and lens data, so on its own it is offered as the recording.

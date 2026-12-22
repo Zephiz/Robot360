@@ -22,6 +22,9 @@ class Clips(private val context: Context) {
 
     fun openPicked(uris: List<Uri>): WorkWrapper {
         val files = uris.map { it to describe(it) }
+        require(files.any { isClip(it.second.name) }) {
+            "This is not an X5 clip. Pick a file whose name starts with VID_ and has .insv in it."
+        }
         opened = files.map { it.second.name }
         val needed = files.sumOf { it.second.size }
         clear()

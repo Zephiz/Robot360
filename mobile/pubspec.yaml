@@ -1,7 +1,7 @@
 name: robot360_field
 description: Robot360 Field on a phone. Shows the robot, its maps and its runs, and opens X5 clips.
 publish_to: 'none'
-version: 0.1.1+2
+version: 0.1.2+3
 
 environment:
   sdk: ^3.14.4

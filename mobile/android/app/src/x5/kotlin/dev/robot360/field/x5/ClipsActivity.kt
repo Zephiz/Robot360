@@ -70,6 +70,7 @@ class ClipsActivity : AppCompatActivity() {
         }
         findViewById<Button>(R.id.pick).setOnClickListener { picker.launch(arrayOf("*/*")) }
         findViewById<Button>(R.id.share).setOnClickListener { shareReport() }
+        findViewById<ImageView>(R.id.frame).setOnClickListener { work?.let(::play) }
         exportButton.setOnClickListener { if (exporting) stopExport() else startExport() }
         listOf(seamFix, steady, usePreview).forEach { box -> box.setOnClickListener { work?.let(::play) } }
         intent.getStringArrayExtra("names")?.takeIf { it.isNotEmpty() }?.let { show("Pick ${it.joinToString()} from the X5 card.") }
@@ -115,6 +116,7 @@ class ClipsActivity : AppCompatActivity() {
         if (exporting) return show("Stop the export first.")
         closePlayer()
         findViewById<ImageView>(R.id.frame).isVisible = false
+        results.remove("Playback")
         val start = SystemClock.elapsedRealtime()
         show("Opening in 360…")
         lifecycleScope.launch {
@@ -179,6 +181,8 @@ class ClipsActivity : AppCompatActivity() {
         // The SDK compares how fast it decodes with how fast the clip plays. Its guide calls 0.65 and above smooth.
         override fun onPlayingFluencyResult(fluentFactor: Double, srcTime: Double, detectTime: Double) = runOnUiThread {
             if (player !== owner) return@runOnUiThread
+            // Short clips loop before the SDK can measure most rounds. Keep the last real result.
+            if (fluentFactor < 0 && "Playback" in results) return@runOnUiThread
             val verdict = when {
                 fluentFactor < 0 -> "could not be measured"
                 fluentFactor >= 0.65 -> "smooth"
@@ -278,7 +282,7 @@ class ClipsActivity : AppCompatActivity() {
                 if (check.frame == null) return@onSuccess fail("The exported video could not be read back", null)
                 findViewById<ImageView>(R.id.frame).apply { setImageBitmap(check.frame); isVisible = true }
                 val sameSize = check.width == size.width && check.height == size.width / 2
-                show("Saved in Movies/Robot360. This is its middle frame." +
+                show("Saved in Movies/Robot360. This is its middle frame. Tap it to look around again." +
                     if (sameSize) "" else " It came out as ${check.width}×${check.height}, not $size.")
             }.onFailure { fail("The exported video could not be checked", it) }
         }

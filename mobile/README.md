@@ -4,14 +4,14 @@ An Android app that shows the robot, its maps and its runs, and opens X5 clips i
 
 **It only reads.** The app cannot start, stop, move or delete anything on the robot. The only two requests that change something are signing in and signing out. A test checks this against the real Field server. Keep the controller in hand: there is no stop button.
 
-This is a first test version. It has not run against a real robot yet. See [what has been checked](#what-has-been-checked).
+This is a test version. It has opened and stitched one short X5 clip on a real phone. It has not run against a real robot yet. See [what has been checked](#what-has-been-checked).
 
 ## What it does
 
 - **Robot:** the active map with the robot's position, the run or mapping going on, the recorders and the X5 as Field last saw it.
 - **Maps:** the saved maps with floor plan, walked path and Field's warnings.
 - **Runs:** each run with its route, walked path, recordings and marked locations. Needs a Field version that keeps runs.
-- **X5 clips:** pick an `.insv` file from the card or the phone, look around in 360, stitch it and save it in `Movies/Robot360`. This works without the robot. It needs the [x5 build](#build).
+- **X5 clips:** pick an `.insv` file from the card or the phone, also one that Android renamed while downloading, look around in 360, stitch it and save it in `Movies/Robot360`. This works without the robot. It needs the [x5 build](#build).
 - **Sample data:** every robot screen with made-up data and no connection.
 
 When the robot stops answering, the app says how old the last answer is and hides the position. It never shows an old state as the present one.
@@ -81,8 +81,9 @@ With the SDK login in place, `./gradlew :app:testX5DebugUnitTest` in `android` c
 | The installed app on a simulated Android 11 phone with Wi-Fi and mobile data on | Signed in to the real Field server with made-up data. It refused to sign in without Wi-Fi. When Wi-Fi dropped, it said so, hid the position and sent nothing over mobile data. It carried on when Wi-Fi came back |
 | The `plain` build | From a clean clone with no SDK login |
 | The `x5` build | The installed app opened on a simulated Android 12 phone. A certificate chosen from its files showed the right fingerprint. The X5 clip screen opened and the Insta360 SDK loaded. No clip was opened |
+| X5 clips on a real phone, 23 December 2026, version 0.1.0 | One 1.8-second 7680×3840 clip on a OnePlus with Android 17. The first 360 picture came after 1.2 s. It stitched and saved at 3840×1920 in 2.0 s, and the saved file read back at that size. The phone stayed cool |
 
 **Not checked yet:**
 
-- a real phone and a real robot, on office Wi-Fi and on the hotspot
-- opening, stitching and saving an X5 clip in this app. The clip screen comes from the test app that did this on a real phone.
+- a real robot, on office Wi-Fi and on the hotspot
+- longer X5 clips: playback, time, heat and battery. The 1.8-second clip is too short to judge these

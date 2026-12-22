@@ -26,6 +26,14 @@ class ClipNamesTest {
     }
 
     @Test
+    fun `only camera files count as clips`() {
+        assertEquals(true, isClip(cardName("VID_20260102_030405_00_001.insv.3gpp")))
+        assertEquals(true, isClip("LRV_20260102_030405_01_001.lrv"))
+        assertEquals(false, isClip("some-app.apk"))
+        assertEquals(false, isClip("VID_20260102_030405_00_001.mp4"))
+    }
+
+    @Test
     fun `a preview alone is offered as the recording`() {
         assertEquals("VID_20260102_030405_00_001.insv", asMainRecording("LRV_20260102_030405_01_001.lrv"))
     }
