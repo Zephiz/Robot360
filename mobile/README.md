@@ -4,7 +4,7 @@ An Android app that shows the robot, its maps and its runs, and opens X5 clips i
 
 **It only reads.** The app cannot start, stop, move or delete anything on the robot. The only two requests that change something are signing in and signing out. A test checks this against the real Field server. Keep the controller in hand: there is no stop button.
 
-This is a test version. It has opened and stitched one short X5 clip on a real phone. It has not run against a real robot yet. See [what has been checked](#what-has-been-checked).
+This is a test version. It has opened and stitched two short X5 clips on a real phone. It has not run against a real robot yet. See [what has been checked](#what-has-been-checked).
 
 ## What it does
 
@@ -81,9 +81,9 @@ With the SDK login in place, `./gradlew :app:testX5DebugUnitTest` in `android` c
 | The installed app on a simulated Android 11 phone with Wi-Fi and mobile data on | Signed in to the real Field server with made-up data. It refused to sign in without Wi-Fi. When Wi-Fi dropped, it said so, hid the position and sent nothing over mobile data. It carried on when Wi-Fi came back |
 | The `plain` build | From a clean clone with no SDK login |
 | The `x5` build | The installed app opened on a simulated Android 12 phone. A certificate chosen from its files showed the right fingerprint. The X5 clip screen opened and the Insta360 SDK loaded. No clip was opened |
-| X5 clips on a real phone, 23 December 2026, version 0.1.0 | One 1.8-second 7680×3840 clip on a OnePlus with Android 17. The first 360 picture came after 1.2 s. It stitched and saved at 3840×1920 in 2.0 s, and the saved file read back at that size. The phone stayed cool |
+| X5 clips on a real phone, 23 December 2026, version 0.1.0 | Two clips on a OnePlus with Android 17, each stitched and saved at 3840×1920 with no heat warning. A 1.8-second 7680×3840 clip took 2.0 s. A 60-second 3840×1920 clip (409 MB) took 16.8 s, and the SDK wrote all 1,430 frames. Playback was scored smooth, but was only watched for a few seconds |
 
 **Not checked yet:**
 
 - a real robot, on office Wi-Fi and on the hotspot
-- longer X5 clips: playback, time, heat and battery. The 1.8-second clip is too short to judge these
+- longer 7680×3840 clips and clips over a minute: playback, time, heat and battery
