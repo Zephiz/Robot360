@@ -181,6 +181,7 @@ const checks = [
   },
   {
     name: 'A route reaches every point and saves the path and both cameras',
+    needs: 'runs',
     async run() {
       await route({ record: all })
       const s = await p.ended(90)
@@ -208,6 +209,7 @@ const checks = [
   },
   {
     name: 'Stop halfway stops the robot, saves the files, and Continue finishes the route',
+    needs: 'runs',
     async run() {
       await route({ record: all })
       await p.reached(2)
@@ -236,6 +238,7 @@ const checks = [
   },
   {
     name: 'The phone loses its connection and the robot finishes the route',
+    needs: 'runs',
     async run() {
       await route()
       await p.reached(1)
@@ -259,6 +262,7 @@ const checks = [
   },
   {
     name: 'The robot drops the navigation connection: Field ends the run and says why',
+    needs: 'runs',
     async run() {
       await route()
       await p.reached(1)
@@ -274,6 +278,7 @@ const checks = [
   },
   ...['stop', 'estop'].map((op) => ({
     name: `The robot stops answering: ${op === 'stop' ? 'Stop' : 'Emergency stop'} does not claim that the robot stopped`,
+    needs: 'runs',
     async run() {
       await route()
       await p.reached(1)
@@ -294,6 +299,7 @@ const checks = [
   })),
   {
     name: 'Field restarts during a route: the run is marked and nothing starts by itself',
+    needs: 'runs',
     async run() {
       await route({ record: { path: true } })
       await p.reached(1)
@@ -324,6 +330,7 @@ const checks = [
   },
   {
     name: 'An obstacle ends the route with a reason',
+    needs: 'runs',
     async run() {
       await setRobot({ stuck_s: 2 })
       await route()
@@ -337,6 +344,7 @@ const checks = [
   },
   {
     name: 'Emergency stop stops the robot, and the next start says why it cannot move',
+    needs: 'runs',
     async run() {
       await route()
       await p.reached(1)
@@ -353,6 +361,7 @@ const checks = [
   },
   {
     name: 'A lost position stops the route, blocks a new one, and Set position brings it back',
+    needs: 'runs',
     async run() {
       await setRobot({ lost_s: 2 })
       await route()
@@ -372,6 +381,7 @@ const checks = [
   },
   {
     name: 'Arrival messages with a new number still count',
+    needs: 'runs',
     async run() {
       await setRobot({ late_ids: true })
       await route({}, POINTS.slice(0, 2))
@@ -380,6 +390,7 @@ const checks = [
   },
   {
     name: 'A robot camera without pictures keeps the robot where it is',
+    needs: 'runs',
     async run() {
       await setRobot({ rear: false })
       await route({ record: all })
@@ -391,6 +402,7 @@ const checks = [
   },
   {
     name: 'Low robot battery stops the start with a reason',
+    needs: 'runs',
     async run() {
       await setRobot({ battery: 10 })
       await route()
@@ -528,8 +540,9 @@ checks.push(
 
 // Which X5 functions this Field has on this robot
 async function functions() {
-  const { recorders } = await p.ask('/routes?op=recorders')
-  return { x5: !!recorders?.x5, details: !!recorders?.x5?.canRead }
+  // Before the X5 helper, Field had no recordings with a route, no Continue and no list of recorders
+  const { recorders } = await p.ask('/routes?op=recorders').catch(() => ({}))
+  return { runs: !!recorders, x5: !!recorders?.x5, details: !!recorders?.x5?.canRead }
 }
 
 export async function check(names, say = console.log) {

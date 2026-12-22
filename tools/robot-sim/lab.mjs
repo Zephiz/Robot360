@@ -63,18 +63,18 @@ export async function commitOf(version) {
     // Includes changes to files that Git knows, not new files
     return (await git(['stash', 'create'], { allowFailure: true })).text || find('HEAD')
   }
+  const fetched = async (ref) =>
+    !(await git(['fetch', '--quiet', 'origin', ref], { allowFailure: true })).code
+  if (version === 'newest' && (await fetched(NEW_FIELD))) return find('FETCH_HEAD')
   if (version === 'newest' || version === 'main') {
-    const branch = version === 'main' ? 'main' : NEW_FIELD
-    await git(['fetch', '--quiet', 'origin', branch])
+    await git(['fetch', '--quiet', 'origin', 'main'])
     return find('FETCH_HEAD')
   }
   const ref = version === 'today' ? ON_ROBOT : version
-  let commit = await find(ref)
-  if (!commit) {
-    await git(['fetch', '--quiet', 'origin', 'main'])
-    await git(['fetch', '--quiet', 'origin', NEW_FIELD])
-    commit = await find(ref)
-  }
+  // GitHub keeps the commits of a pull request, also after its branch is gone
+  const commit =
+    (await find(ref)) ||
+    ((await fetched('main')) && (await fetched('pull/42/head')) && (await find(ref)))
   if (!commit) throw new Stop(`There is no version called ${version}.`)
   return commit
 }

@@ -23,6 +23,11 @@ jobs:
     # The robot's computers are ARM and so is this runner, so the same programs run as on the robot.
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        # Field from this branch, and the Field that the robot runs today, put on by the real installer
+        field: [here, today]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -31,5 +36,4 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
-      # Field from this branch, prepared and installed on the pretend robot, then every check
-      - run: node tools/robot-sim/sim.mjs all here
+      - run: node tools/robot-sim/sim.mjs all ${{ matrix.field }}
