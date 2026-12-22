@@ -16,6 +16,18 @@ On each PC, Robot360 automatically looks for the shared workspace across Google 
 - **Outside this network** offers **View only** with an optional password or **Can edit notes** with a required password of at least four characters. Editing also permits changes to measurements. Choose **Share outside this network** to start the temporary link. Keep the host awake and use **Stop sharing outside** to revoke it. Stop Wi-Fi access separately.
 - Outside sharing uses cloudflared. Robot360 checks `R360_HOME/tools`, then PATH, then downloads it from Cloudflare’s GitHub releases if needed. Only share approved material. Anyone with an unprotected link can view the site and reports. View-only guests cannot open team feedback. Guests who can edit notes can. No guest page can launch capture or administer the host. After you stop sharing, pages and files already loaded or downloaded stay on the other device. A note typed on the phone after that point is not saved here. To check sharing on real devices, follow the [sharing checks](sharing-checks.md).
 
+## Collect a Field run
+
+A run recorded with Field can become one Wizard session. Create a session for it, open **Collect the files** and choose **Recorded with Field?**. The Wizard lists the runs on the robot. Pick one with **Collect this run**, then press **Collect the files**.
+
+- The run's own record names every file, so the session gets its map, every path recording, the robot cameras and the X5 clips, and nothing from another run. A continued run stays one session.
+- The robot keeps its copies, because Field shows them under **Runs**. Remove them in Field when you no longer need them.
+- A run that can still be continued can be collected now. Collect again after it continues to add the new files.
+- The X5 [starts a new file every 29 minutes 59 seconds](https://onlinemanual.insta360.com/x6/en-us/operating-tutorials/storage/segmented-recording-qa) and names only one when it stops. Collect finds the others on the card by their file number and start time. It warns when it cannot find them all. Check the card yourself in that case.
+- A recorder that failed during the run is named in the warnings. Collect continues with the rest.
+
+Stitching and processing a recording made of several files is not finished yet. This has only been tested against a simulated robot and card.
+
 ## Session file checks
 
 The Wizard and Process use the same rules to find maps, cameras, path recordings and exports. A path in `session.json` under `inputs` takes precedence. If it is missing, **Collect** pauses and asks. Restore the file or correct the path and choose **Check again**, or choose **Collect everything else**. The missing file is never replaced by another one, and Process still needs it or a corrected path. Relative paths start in the session folder. Absolute paths must work on the PC doing the processing.

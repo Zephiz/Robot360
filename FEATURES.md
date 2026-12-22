@@ -31,7 +31,7 @@ Use **Route capture** to document an inspection or **Map a floor** to create a m
 | Prepare | Select the site, floor and route. Create or resume a session. Check robot connectivity, X5 availability, storage and camera timing. |
 | Capture | Coordinate X5 recording, front and rear robot cameras and trajectory logging. Run the route from the controller. |
 | Map | Start and stop LiDAR mapping, verify the result, collect the map and check the library save. This workflow needs no video recording. |
-| Collect | List today's files, transfer robot and camera data, verify copies and protect the last copy during cleanup. The Windows workflow can switch Wi-Fi for camera access. |
+| Collect | List today's files, transfer robot and camera data, verify copies and protect the last copy during cleanup. The Windows workflow can switch Wi-Fi for camera access. A run recorded with Field arrives as one session, including X5 recordings split into several files. That part is tested in simulation only. |
 | Process | Stitch X5 video, prepare 4K playback, stills, previews and point clouds, then align the recording with the robot trajectory. |
 | Check | Review QA warnings, first and last frames, timing, missed stops, decode checks and processing times. |
 | Maintain | Choose the shared working folder, recover sessions, check device status, read **What's new**, **Update & restart** or **Quit**. |

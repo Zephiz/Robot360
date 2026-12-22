@@ -32,7 +32,7 @@ export function x5Camera(
     detailsMs = 220000,
     settleMs = 500,
     // Keeps the last reading, so the clip list survives a Field restart
-    keep = { read: () => null, write: () => {} },
+    keep = { read: () => null, write: (_data) => {} },
   } = {},
 ) {
   let last = { contact: null, recording: null, battery: null, checkedAt: 0, problem: '' }

@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { readFileSync, writeFileSync, existsSync, readdirSync, statSync, mkdirSync, appendFileSync, unlinkSync, rmSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, readdirSync, statSync, mkdirSync, appendFileSync, unlinkSync, renameSync, rmSync } from 'node:fs';
 import { join, dirname, basename, resolve, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
@@ -14,6 +14,7 @@ import { toolsOf, x5Conf, robotConf, robotConfMissing } from '../lib/setup.mjs';
 import { sqliteSupport } from '../lib/bag.mjs';
 import { startNavLog, navText, summarise as navSummary } from '../lib/navlog.mjs';
 import { robotPrintScript, parseRobotPrints, x5Copy, robotCopy, sessionCopy, sessionNeeds } from '../lib/freshguard.mjs';
+import { FIELD_USER, completeX5, fieldFiles, fieldMissing, keepFound, listScript, mapOf, parseRuns, readScript, remotePath, sessionRun, splitWarnings } from './field-run.mjs';
 import { readJson, safeList, gb, freeSync, spaceRows, checkFiles, lastResult, folderStatus as inspectFolders } from './session-files.mjs';
 import {
   device, unavailable, wlanSsid, ble, cams, ssh, hostOf, protocolHostOf,
@@ -77,6 +78,7 @@ function listSessions() {
       const dir = join(SESSIONS, d.name), meta = readJson(join(dir, 'session.json')) || {};
       const robot = join(dir, 'robot'), files = existsSync(robot) ? readdirSync(robot) : [];
       return { name: d.name, dir, title: meta.name || d.name, site: meta.site, floor: meta.floor, route: meta.route,
+        field: meta.run?.field ? { id: meta.run.field.id, name: meta.run.field.record.run.name } : null,
         created: meta.created || new Date(statSync(dir).mtimeMs).toISOString(),
         mapping: meta.run?.mapping ? (meta.run.mapping.name || 'unfinished') : null,
         viewer: existsSync(join(dir, 'viewer', 'data', 'track.js')), poseLogs: files.filter(f => /^pose_log.*\.jsonl$/.test(f)), maps: files.filter(f => existsSync(join(robot, f)) && statSync(join(robot, f)).isDirectory()) };
@@ -292,12 +294,17 @@ const fmtTime = ms => new Date(ms).toLocaleTimeString('en-GB', { hour12: false }
 // copy (one job at a time); robot copies are tried at most once a minute so an unplugged laptop doesn't stall the page.
 // Originals are only READ: the X5 card and Downloads keep their files.
 const lastRobotTry = new Map();
+// Sessions whose split X5 recordings were looked up on the card since the Wizard started
+const cardSeen = new Set();
+const recordedX5 = run => run.field.record.parts.some(p => p.recordings.some(r => r.kind === 'x5'));
 // X5 original over the camera's Wi-Fi (when the wizard started the X5 that way): the laptop stays on the X5 Wi-Fi for the
 // whole download (~30 s per GB, 7 Dec), so this runs only after everything from the robot is in.
+// One name or several. For a recording that is split into several files, `onCard` sees the whole card and returns the names.
 function x5WifiDownload(dir, name, opts = {}) {
+  const { onCard } = opts;
   const dest = join(dir, 'x5'); mkdirSync(dest, { recursive: true });
-  const lrvName = previewName(name);
-  const j = { state: 'copying', what: 'x5', session: basename(dir), stage: 'Waking X5 Wi-Fi over Bluetooth…', files: [name, lrvName], done: 0, total: 0, started: Date.now(), out: 'over the X5 Wi-Fi (the laptop is off the robot Wi-Fi until this ends)\n' };
+  let names = [name].flat();
+  const j = { state: 'copying', what: 'x5', session: basename(dir), stage: 'Waking X5 Wi-Fi over Bluetooth…', files: names.flatMap(n => [n, previewName(n)]), done: 0, total: 0, started: Date.now(), out: 'over the X5 Wi-Fi (the laptop is off the robot Wi-Fi until this ends)\n' };
   job = j;
   const setStage = (text) => {
     if (!text) return;
@@ -309,9 +316,11 @@ function x5WifiDownload(dir, name, opts = {}) {
     setStage('Listing X5 card…');
     const all = await osc.listAll();
     const find = n => all.find(e => e.name?.toLowerCase() === n.toLowerCase());
-    const original = find(name);
-    if (!original) throw new Error(`${name} is not on the X5 card`);
-    const want = [original, find(lrvName)].filter(Boolean);
+    if (onCard) names = onCard(all.map(e => e.name)).filter(n => !existsSync(join(dest, n)));
+    const absent = names.filter(n => !find(n));
+    if (absent.length && absent.length === names.length) throw new Error(`${absent.join(', ')} is not on the X5 card`);
+    const want = names.flatMap(n => [find(n), find(previewName(n))]).filter(Boolean);
+    j.files = want.map(e => e.name);
     j.total = want.reduce((s, e) => s + e.size, 0);
     let before = 0;
     for (const e of want) {
@@ -323,8 +332,63 @@ function x5WifiDownload(dir, name, opts = {}) {
       const r = await osc.download(e.fileUrl, to, { onProgress: (n) => { j.done = before + n; } });   // checks bytes against Content-Length
       before += r.bytes; j.done = before; j.out += `${e.name}: ${gb(r.bytes)} in ${Math.round(r.secs)} s, size matches\n`;
     }
+    if (absent.length) throw new Error(`${absent.join(', ')} is not on the X5 card`);
   }, { waitMs: 5000, ...opts, onStage: setStage }).then(r => { j.state = 'done'; j.stage = 'Download complete'; j.out += `MATCH - download complete.\n${r.log.join('\n')}`; })
     .catch(e => { j.state = 'failed'; j.stage = 'Download failed'; j.out += `FAILED: ${e.message}${e.log ? '\n' + e.log.join('\n') : ''}`; });
+}
+
+// ---------- a run recorded with Field (capture/field-run.mjs) ----------
+async function readField(script) {
+  if (!device) return unavailable();
+  const r = await device.mappingConnection()(script, { elevated: true, timeoutMs: 60000 });
+  if (r.code !== 0) throw new Error(await reach() ? 'Field\'s runs could not be read on the robot. Is Field installed there?' : 'Robot not reachable. Join the robot Wi-Fi and try again.');
+  return r.out;
+}
+function setFieldRun(dir, record) {
+  const run = readJson(join(dir, 'session.json'))?.run || {}, next = sessionRun(record);
+  return setRun(dir, { ...next, x5Files: keepFound(next.x5Files, run.x5Files) });
+}
+async function copyRobotFolder(robot, remote, files, bytes) {
+  const scp = await device.download(remote, robot);
+  const local = join(robot, basename(remote)), [ln, lb] = existsSync(local) ? walk(local) : [0, 0];
+  const ok = scp.code === 0 && ln === files && lb === bytes && ln > 0;
+  return { ok, out: `On-board recording: ${remote}\nRobot:  ${files} files, ${bytes} bytes\nLaptop: ${ln} files, ${lb} bytes  (${local})\n${ok ? 'MATCH - copy complete.' : 'MISMATCH or error - press Copy again.'}\n${scp.out}` };
+}
+async function fieldPath(dir, folder) {
+  const remote = remotePath('tracks', folder);
+  const r = await ssh(`cd ${remote} && echo "SIZE $(find . -type f | wc -l) $(find . -type f -printf '%s\\n' | awk '{s+=$1} END {print s+0}')"`);
+  const m = r.out.match(/^SIZE (\d+) (\d+)/m);
+  if (!m) return { ok: false, out: `${folder} was not found on the robot.` };
+  return copyRobotFolder(join(dir, 'robot'), remote, +m[1], +m[2]);
+}
+// Field's cameras are readable by Field only. The robot keeps them: Field shows them in its own runs.
+async function fieldCamera(dir, { camera, name, start }) {
+  const remote = remotePath('cameras', name), dest = join(dir, { front: 'frontcam', rear: 'rearcam' }[camera]), local = join(dest, name), part = local + '.part';
+  const m = (await readField(`SU -u ${FIELD_USER} bash -c 'echo "FILE $(stat -c %s ${remote}) $(md5sum < ${remote})"'`)).match(/^FILE (\d+) ([0-9a-f]{32})/m);
+  if (!m) return { ok: false, why: 'not found on the robot' };
+  mkdirSync(dest, { recursive: true });
+  await device.fetchAs(FIELD_USER, remote, part);
+  const checked = await cams.addCopied(dir, { name, bytes: +m[1], md5: m[2], first: start ? start / 1000 : null }, part);
+  if (checked.ok) renameSync(part, local); else unlinkSync(part);
+  return checked;
+}
+async function collectField(dir, missing, report) {
+  const { paths, cameras } = fieldFiles((readJson(join(dir, 'session.json'))).run.field.record);
+  for (const folder of paths.filter(f => missing.bag.includes(f))) {
+    const r = await fieldPath(dir, folder);
+    report(r.ok ? `${folder}: path recording copied, sizes match.` : `${folder}: not copied. ${r.out.split('\n')[0]}`);
+  }
+  for (const c of cameras.filter(c => missing[c.camera === 'front' ? 'frontcam' : 'rearcam'].includes(c.name))) {
+    report(`Copying ${c.name}…`);
+    const r = await fieldCamera(dir, c).catch(e => ({ ok: false, why: e.message }));
+    report(r.ok ? `${c.name}: copied and verified. The robot keeps its copy.` : `${c.name}: not copied, ${r.why}`);
+  }
+}
+// Every file of the run's X5 recordings, now that the card can be read
+function completeFromCard(dir, names) {
+  const { x5Files } = readJson(join(dir, 'session.json')).run, next = completeX5(x5Files, names);
+  setRun(dir, { x5Files: next });
+  return next.map(c => c.name);
 }
 
 // One pass at a time (controller INFLIGHT). Status can show the current search while a copy is awaiting I/O.
@@ -347,7 +411,9 @@ async function collect(dir, robot, progress, skipMissing = false) {
   }
   function snapshot(status) {
     if (status.rows.some((row, i) => row.need && row.ok !== fs.rows[i]?.ok)) describe(status);
-    return { ok: true, window: { from: w.from, to: w.to, known: w.known }, log, status, job: jobView() };
+    const latest = (readJson(join(dir, 'session.json')) || {}).run || {};
+    const warnings = latest.field ? [...fieldFiles(latest.field.record).warnings, ...splitWarnings(latest.x5Files)] : [];
+    return { ok: true, window: { from: w.from, to: w.to, known: w.known }, log, status, job: jobView(), warnings };
   }
   report('Checking the session folder…');
   const fs = folderStatus(dir), w = runWindow(dir);
@@ -359,17 +425,24 @@ async function collect(dir, robot, progress, skipMissing = false) {
   const left = new Set(fs.unresolved);
   if (left.size) report('Collecting everything else.');
   const robotLeft = status => status.robotMissing.filter(key => !left.has(key));
-  const now = Date.now(), run = (readJson(join(dir, 'session.json')) || {}).run || {};
+  const now = Date.now();
+  let run = (readJson(join(dir, 'session.json')) || {}).run || {};
   const mapping = isMapping(dir);
   const retryMs = 60000 - (now - (lastRobotTry.get(sess) || 0));
   const copying = job && job.state === 'copying';
   if (copying) report(job.session === sess ? job.stage || 'Copy in progress…' : 'Waiting for another session to finish copying.');
-  const fromRobot = robotLeft(fs), needsRobot = fromRobot.length > 0;
+  const fromRobot = robotLeft(fs), needsRobot = fromRobot.length > 0 || run.field?.finished === false;
   const camsMissing = fromRobot.includes('frontcam') || fromRobot.includes('rearcam');
   if (robot && needsRobot && !copying && retryMs > 0) report(`Waiting to retry the robot in ${Math.ceil(retryMs / 1000)} s.`);
   const tryRobot = robot && needsRobot && !copying && retryMs <= 0;
   if (tryRobot) {
     lastRobotTry.set(sess, now);
+    if (run.field && !run.field.finished) {
+      // It may have been continued since it was chosen here
+      const [record] = await readField(readScript(run.field.id)).then(parseRuns).catch(() => []);
+      if (record) run = setFieldRun(dir, record);
+      if (!run.field.finished) report('This Field run is not finished. Anything recorded later is added when you collect again.');
+    }
     if (fromRobot.includes('map')) {
       report('Looking for the map on the robot and copying it if available…');
       const r = await actions.copyMap({ session: sess });
@@ -384,7 +457,8 @@ async function collect(dir, robot, progress, skipMissing = false) {
     }
     return snapshot(folderStatus(dir));
   }
-  if (tryRobot) {
+  if (tryRobot && run.field) await collectField(dir, fieldMissing(dir, run), report);
+  else if (tryRobot) {
     if (!fs.has.bag && fromRobot.includes('bag')) {
       report('Looking for the on-board recording and copying it if available…');
       const r = await actions.bagCopy({ session: sess });
@@ -405,7 +479,26 @@ async function collect(dir, robot, progress, skipMissing = false) {
   //    falls in the run (X5 recording starts just after the on-board recording; 3 min slack before for clock
   //    differences). Several in the window: the longest one.
   //    Started over Wi-Fi and no card in: download it over the X5 Wi-Fi once everything from the robot is in.
-  if (!fs.has.insv && !left.has('insv') && !busy) {
+  // A Field run can have several, and the card shows the rest of a recording that was split.
+  const split = run.x5Files?.some(c => !c.complete);
+  if (run.field && run.x5Files.length && !left.has('insv') && !busy) {
+    let want = fieldMissing(dir, run).x5;
+    if (want.length || (split && !cardSeen.has(sess))) {
+      report('Searching the X5 card for this run…');
+      const { found } = await actions.findX5();
+      if (split && found.some(f => run.x5Files.some(c => c.name === f.name))) {
+        const all = completeFromCard(dir, found.map(f => f.name));
+        cardSeen.add(sess);
+        want = all.filter(n => !existsSync(join(dir, 'x5', n)));
+      }
+      const pick = found.find(f => want.includes(f.name));
+      if (pick) { await actions.copyIn({ session: sess, what: 'x5', path: pick.path }); report(`X5: copying ${pick.name}${pick.lrv ? ' + ' + pick.lrv : ''}`); }
+      else if (want.length && robot && robotDone) {
+        x5WifiDownload(dir, want, { onCard: split ? names => { cardSeen.add(sess); return completeFromCard(dir, names); } : null });
+        report(`X5: downloading ${want.join(', ')} over the X5 Wi-Fi`);
+      } else if (want.length) report(`X5: ${want.join(', ')} downloads over the X5 Wi-Fi once the robot files are in (or put the X5 card in a card reader)`);
+    }
+  } else if (!fs.has.insv && !left.has('insv') && !busy && !(run.field && !recordedX5(run))) {
     report('Searching the X5 card for this run…');
     const x = await actions.findX5(), pick = pickX5Clip(x.found, w, run.x5File);
     if (pick) { report('Found on X5 card: ' + pick.name); await actions.copyIn({ session: sess, what: 'x5', path: pick.path }); report(`X5: copying ${pick.name}${pick.lrv ? ' + ' + pick.lrv : ''} (recorded ${fmtTime(nameTime(pick.name))})`); }
@@ -591,7 +684,12 @@ export const actions = {
       const done = await ssh(MAP_FILES.map(file => 'test -s ' + MAPS + '/' + name + '/' + file).join(' && ') + ' && echo DONE');
       if (!/^DONE$/m.test(done.out)) return { ok: false, out: `${name} is not finished yet (no grid or point cloud): stop mapping first (sudo drmap stop_mapping)` };
       a = { ok: true, name };
-    } else a = await actions.activeMap();
+    } else {
+      const { field } = readJson(join(dir, 'session.json'))?.run || {};
+      const name = field && mapOf(field.record);
+      if (field && !name) return { ok: false, out: 'No map was loaded during the Field run.' };
+      a = field ? { ok: true, name } : await actions.activeMap();
+    }
     if (!a.ok || !SAFE_NAME.test(a.name)) return { ok: false, out: 'Could not read the active map name.\n' + a.out };
     const remote = `${MAPS}/${a.name}`;
     const cnt = await ssh(`find ${remote} -type f -printf '%s\\n' | awk '{s+=$1} END {print NR, s}'`);
@@ -600,7 +698,7 @@ export const actions = {
     const [ln, lb] = existsSync(local) ? walk(local) : [0, 0];
     const [rn, rb] = (cnt.out.trim().split(/\s+/).map(Number));
     const ok = scp.code === 0 && ln === rn && lb === rb && ln > 0;
-    const out = `${isMapping(dir) ? 'New map' : 'Active map'}: ${a.name}\nRobot:  ${rn} files, ${rb} bytes\nLaptop: ${ln} files, ${lb} bytes  (${local})\n` +
+    const out = `${isMapping(dir) ? 'New map' : 'Map'}: ${a.name}\nRobot:  ${rn} files, ${rb} bytes\nLaptop: ${ln} files, ${lb} bytes  (${local})\n` +
       `${ok ? 'MATCH - copy complete.' : 'MISMATCH or error - press Copy again.'}\n${scp.out}`;
     return { ok, name: a.name, local, out };
   },
@@ -761,10 +859,27 @@ export const actions = {
     const st = await ssh(bagScript('last'), 40000);
     const m = st.out.match(/^LAST (\S+) (\d+) (\d+)/m);
     if (!m || !SAFE_NAME.test(basename(m[1]))) return { ok: false, out: 'No finished on-board recording found.\n' + st.out };
-    const scp = await device.download(m[1], robot);
-    const local = join(robot, basename(m[1])), [ln, lb] = existsSync(local) ? walk(local) : [0, 0];
-    const ok = scp.code === 0 && ln === +m[2] && lb === +m[3] && ln > 0;
-    return { ok, out: `On-board recording: ${m[1]}\nRobot:  ${m[2]} files, ${m[3]} bytes\nLaptop: ${ln} files, ${lb} bytes  (${local})\n${ok ? 'MATCH - copy complete.' : 'MISMATCH or error - press Copy again.'}\n${scp.out}` };
+    return copyRobotFolder(robot, m[1], +m[2], +m[3]);
+  },
+
+  // ---- a run recorded with Field: its own record on the robot names every file, so the session gets exactly those ----
+  async fieldRuns() {
+    const runs = parseRuns(await readField(listScript()));
+    const used = new Map(allSessions().map(s => [readJson(join(s.dir, 'session.json'))?.run?.field?.id, s.name]));
+    return { ok: true, runs: runs.filter(r => r.parts.length).map(record => {
+      const { run, parts, marks } = record, { x5, warnings } = fieldFiles(record);
+      return { ...run, parts: parts.length, marks: marks.length, x5: x5.length, seconds: Math.round(parts.reduce((t, p) => t + Math.max(0, (p.endedAt || p.startedAt) - p.startedAt), 0) / 1000), warnings, session: used.get(run.id) || null };
+    }) };
+  },
+  async useFieldRun({ session, id }) {
+    const dir = sessionDir(session), run = readJson(join(dir, 'session.json'))?.run || {};
+    if (isMapping(dir)) throw new Error('A mapping session has no Field run. Use a route session.');
+    if (run.bagDir || run.camsT || run.x5Started) throw new Error('The Wizard already recorded a run in this session. Make a new session for the Field run.');
+    if (run.field && run.field.id !== id) throw new Error('This session already holds another Field run. Make a new session for this one.');
+    const [record] = parseRuns(await readField(readScript(id)));
+    if (!record) throw new Error('This run could not be read from the robot.');
+    setFieldRun(dir, record);
+    return { ok: true, warnings: fieldFiles(record).warnings };
   },
 
   // ---- after the run: fill x5\ frontcam\ export\ (originals are only READ and copied, never moved or changed) ----

@@ -863,6 +863,7 @@ test('the run record names the X5 clip and its preview for the Wizard and the ph
     floor: '',
     map: 'm',
     status: 'stopped',
+    finished: false,
     startedAt: 5,
     endedAt: 95,
   })

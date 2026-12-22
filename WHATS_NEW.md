@@ -28,6 +28,7 @@
 - **Field → Routes** can record the path and robot cameras with a route. They start before the robot moves and stop with it.
 - **Field → Routes → View run** plays the map, the walked path and the robot cameras together right after the robot stops. Tap a point to jump to it.
 - **Field → Routes → Continue** finishes a stopped route from where it left off. **Runs** lists each run with the points reached and its recordings. Tested in simulation only. Needs a Field update on the robot.
+- **Collect** can take a run recorded with Field. Choose **Recorded with Field?** in the Collect step, and its map, paths, robot cameras and X5 clips arrive as one session. The robot keeps its copies. An X5 recording over 30 minutes is split into several files. Collect looks for all of them on the card and warns when one is missing. Tested in simulation only. Needs a Field update on the robot.
 - **Collect** copies the X5 clip by the file name saved when the X5 stopped. A wrong clock on the X5 no longer matters for those runs.
 - **Field** now warns about a tracking jump over 5 m instead of blocking the map. You can load it and set the robot's position. Starting a route shows the warning and asks you to accept it. Needs a Field update on the robot.
 - **Collect** now asks what to do when a file path set for a session is missing. Fix the path and check again, or collect everything else now.
