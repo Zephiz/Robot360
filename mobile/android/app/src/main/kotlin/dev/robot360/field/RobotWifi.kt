@@ -46,7 +46,7 @@ class RobotWifi(context: Context, private val onLost: () -> Unit) {
                 main.post {
                     if (callback !== this || network != bound) return@post
                     bound = null
-                    manager.bindProcessToNetwork(null)
+                    // Stay off mobile data. onAvailable takes over when Wi-Fi is back.
                     this@RobotWifi.onLost()
                 }
             }

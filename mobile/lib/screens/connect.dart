@@ -90,7 +90,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
   }
 
   Future<void> _signIn() async {
-    final address = _address.text.trim();
+    final address = plainAddress(_address.text);
     final certificate = _certificate;
     final missing = !isRobotAddress(address)
         ? 'Enter the robot’s private address, such as $_hotspot.'

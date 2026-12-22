@@ -9,6 +9,11 @@ import 'source.dart';
 
 const fieldPort = 8388;
 
+/// The address alone, when someone pastes Field's link from the browser.
+String plainAddress(String text) =>
+    RegExp('^https://(.*?)(:$fieldPort)?(/.*)?\$').firstMatch(text.trim())?[1] ??
+    text.trim().replaceFirst(RegExp(':$fieldPort\$'), '');
+
 /// Private IPv4 addresses only, like Field's own connection page.
 bool isRobotAddress(String text) {
   final parts = text.split('.');

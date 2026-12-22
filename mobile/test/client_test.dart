@@ -40,6 +40,19 @@ void main() {
     );
   });
 
+  test('a link pasted from the browser gives the address', () {
+    for (final text in [
+      '10.21.41.1',
+      ' 10.21.41.1:8388 ',
+      'https://10.21.41.1:8388/',
+      'https://10.21.41.1',
+    ]) {
+      expect(plainAddress(text), '10.21.41.1', reason: text);
+    }
+    expect(isRobotAddress(plainAddress('https://example.com:8388/')), false);
+    expect(isRobotAddress(plainAddress('10.21.41.1:443')), false);
+  });
+
   group('against the real Field server', () {
     late TestRobot robot;
     setUpAll(() async => robot = await TestRobot.start());
