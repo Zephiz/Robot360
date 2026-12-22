@@ -2,6 +2,9 @@
 
 ## 23 Dec 2026
 
+- **Share → Phone or tablet** is now view only. Choose **Can edit notes** to allow changes. That makes a new QR code and ends the previous link.
+- **Feedback** on a shared link can be sent, but the team's feedback can no longer be read, changed or deleted there.
+- **Share → Outside this network → Can edit notes** now needs a password of at least 8 characters.
 - **Notes, stops and rooms stay in place when a floor gets a new map.** Accept the alignment between the two maps and visits on both show on the same plan. The original positions are kept. Without an accepted alignment, a note shows on its picture only. Press **Refresh runs** once on each site. If its visits are on two maps that are not lined up, it stops and names them. See [the guide](docs/measuring-check.md#when-a-floor-gets-a-new-map).
 - **Measurements** made before a visit was processed on a new map are listed with their lengths under the earlier map and are not drawn on the new one.
 - **Measure** saves new lengths on a visit that already has saved ones. They were refused with "Another tab saved this run". If that happened to you, open the visit again and use **Open draft**, then **CSV**.

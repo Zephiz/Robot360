@@ -134,6 +134,7 @@ async function api(req, res, url, visitor) {
     await feedbackApi(req, res, url, {
       dir: FEEDBACK,
       server: () => ({ app: 'site viewer', site: state.id, code: CODE }),
+      guest: visitor?.device,
     })
   )
     return
@@ -170,7 +171,7 @@ async function api(req, res, url, visitor) {
     if (body.action !== 'stop' && workspaceMissing())
       return json(res, 503, { error: 'Reconnect the shared folder before sharing.' })
     try {
-      return json(res, 200, outside ? await share.outside(body) : await share.phone(body.action))
+      return json(res, 200, outside ? await share.outside(body) : await share.phone(body.action, body.edit))
     } catch (e) {
       return json(res, 400, { error: e.message })
     }
@@ -359,9 +360,15 @@ async function handle(req, res, visitor = null) {
           error: 'Shared folder unavailable. Check Drive sync and reopen Wizard.',
         })
     }
-    if (visitor && !visitor.edit && (p === '/feedback.js' || p.endsWith('/feedback.js'))) {
-      res.writeHead(200, { 'Content-Type': 'text/javascript', 'Cache-Control': 'no-store' })
-      return res.end('window.__robot360Guest=true;')
+    if (visitor && (p === '/feedback.js' || p.endsWith('/feedback.js'))) {
+      res.writeHead(200, {
+        'Content-Type': 'text/javascript; charset=utf-8',
+        'Cache-Control': 'no-store',
+      })
+      const flags = `window.__robot360ViewOnly=${!visitor.edit};window.__robot360Guest=${visitor.feedback ? "'send'" : true};`
+      return res.end(
+        flags + (visitor.feedback ? readFileSync(join(TEMPLATE, 'feedback.js'), 'utf8') : ''),
+      )
     }
     if (p.startsWith('/api/')) return await api(req, res, url, visitor)
     let m = /^\/run\/([^/]+)\/?(.*)$/.exec(p)

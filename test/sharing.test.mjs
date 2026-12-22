@@ -96,8 +96,8 @@ async function site(t) {
     assert.ok(res.ok, path + ' ' + res.status)
     return res.json()
   }
-  const joinPhone = async () => {
-    const link = new URL((await send('/api/share', { action: 'start' })).urls[0])
+  const joinPhone = async (edit) => {
+    const link = new URL((await send('/api/share', { action: 'start', edit })).urls[0])
     const res = await ask(link.origin, '/run/First/' + link.search)
     assert.equal(res.status, 303)
     return { link, cookie: res.headers['set-cookie'][0].split(';')[0] }
@@ -147,6 +147,65 @@ test('stopping a share ends that link, and a new one does not revive it', async 
   assert.equal((await ask(again.link.origin, '/' + link.search)).status, 401)
 })
 
+test('a phone link is view only until editing is allowed, and changing that ends the old link', async (t) => {
+  const { url, send, joinPhone } = await site(t)
+  await send('/run/First/api/notes', { items: [note({ id: 'n1', num: 1, notes: 'Kept' })] }, 'PUT')
+  const save = ({ link, cookie }) =>
+    ask(link.origin, '/run/First/api/notes', {
+      method: 'PUT',
+      headers: { cookie, origin: link.origin },
+      body: '{"items":[]}',
+    })
+  const viewer = await joinPhone()
+  const refused = await save(viewer)
+  assert.equal(refused.status, 403)
+  assert.match(JSON.parse(refused.text).error, /view only/)
+  assert.equal((await (await fetch(url + '/run/First/api/notes')).json()).items.length, 1)
+
+  const editor = await joinPhone(true)
+  assert.equal((await save(editor)).status, 200)
+  await assert.rejects(save(viewer))
+  // Reopening Share keeps the link that is running.
+  assert.equal((await joinPhone()).link.href, editor.link.href)
+  await joinPhone(false)
+  await assert.rejects(save(editor))
+  await send('/api/share', { action: 'stop' })
+  assert.equal((await save(await joinPhone())).status, 403)
+
+  const outside = await send('/api/outside', { action: 'start', edit: true, password: '1234567' })
+  assert.equal(outside.phase, 'error')
+  assert.match(outside.error, /8 characters/)
+})
+
+test('a guest can send feedback but not read, change or delete what the team sent', async (t) => {
+  const { url, root, send, joinPhone } = await site(t)
+  const team = await send('/api/feedback', { note: 'Team only', kind: 'idea' })
+  const image = 'data:image/jpeg;base64,' + picture.toString('base64')
+  await send('/api/feedback/kept', { image, info: { caption: 'Unsent on the PC' } })
+  for (const edit of [false, true]) {
+    const { link, cookie } = await joinPhone(edit)
+    const as = (method, path, body) =>
+      ask(link.origin, path, {
+        method,
+        headers: { cookie, origin: link.origin, 'cf-connecting-ip': '127.0.0.1' },
+        body: body && JSON.stringify(body),
+      })
+    for (const [method, path] of [
+      ['GET', '/api/feedback'],
+      ['GET', '/api/feedback/' + team.id + '.jpg'],
+      ['PUT', '/api/feedback/' + team.id],
+      ['DELETE', '/api/feedback/' + team.id],
+    ])
+      assert.equal((await as(method, path, method === 'PUT' && { note: 'x' })).status, 403, path)
+    const sent = await as('POST', '/api/feedback', { note: 'From a guest', kind: 'idea' })
+    assert.equal(sent.status, 200)
+    assert.ok(!sent.text.includes(JSON.stringify(root).slice(1, -1)), 'no folder on this computer')
+    assert.deepEqual(JSON.parse((await as('GET', '/api/feedback/kept')).text).kept, [])
+  }
+  const { items } = await (await fetch(url + '/api/feedback')).json()
+  assert.deepEqual(items.map((i) => i.note).sort(), ['From a guest', 'From a guest', 'Team only'])
+})
+
 test('an offline report carries every comment and picture, with the visit each came from', async (t) => {
   const { root, url, send, joinPhone } = await site(t)
   const put = await fetch(url + '/run/First/api/snapshot/n1.jpg', { method: 'PUT', body: picture })
@@ -160,7 +219,7 @@ test('an offline report carries every comment and picture, with the visit each c
   await send('/run/First/api/notes', { items }, 'PUT')
 
   // Someone with an edit link can comment from the 360 view as well as from Site.
-  const { link, cookie } = await joinPhone()
+  const { link, cookie } = await joinPhone(true)
   const comment = {
     method: 'POST',
     headers: { cookie, origin: link.origin },

@@ -299,8 +299,9 @@ const brief = it => ({ id: it.id, number: it.number, numberSuffix: it.numberSuff
 //   GET  /api/feedback/kept       this device's kept snips;  GET /api/feedback/kept/<k>.jpg  one of them
 //   POST /api/feedback/kept       keep one { image, info: { page, where, link, caption } };  DELETE /api/feedback/kept[/<k>]
 //   PATCH /api/feedback/kept/<k>  its caption { caption }
+// guest: the device key of someone on a shared link. They can send and keep their own snips, nothing else.
 // dir: () => folder, or null when there is no data folder (the reply says so and nothing is written)
-export async function feedbackApi(req, res, url, { dir, server = {}, noDir = '' }) {
+export async function feedbackApi(req, res, url, { dir, server = {}, noDir = '', guest = '' }) {
   const p = url.pathname;
   if (p !== '/api/feedback' && !p.startsWith('/api/feedback/')) return false;
   const json = (code, obj) => sendJson(res, code, obj);
@@ -309,7 +310,7 @@ export async function feedbackApi(req, res, url, { dir, server = {}, noDir = '' 
     // snips kept with + wait in this PC's temp folder, so keeping one works before a data folder is set (
     // "Not kept" in a wizard still asking for its data folder); only sending and reading notes need the data folder
     if (p === '/api/feedback/kept' || p.startsWith('/api/feedback/kept/')) {
-      const key = deviceKey(req), k = /^\/api\/feedback\/kept\/(k\d+)(\.jpg)?$/.exec(p);
+      const key = guest || deviceKey(req), k = /^\/api\/feedback\/kept\/(k\d+)(\.jpg)?$/.exec(p);
       if (p === '/api/feedback/kept' && req.method === 'GET') return json(200, { kept: listKept(key), max: MAX_ATTACH }), true;   // with each snip's context: it goes with the note
       if (p === '/api/feedback/kept' && req.method === 'POST') { const sv = typeof server === 'function' ? server() : server; return json(200, { ok: true, kept: addKept(key, JSON.parse((await readBody(req, 4e6)).toString('utf8') || '{}'), sv && sv.code) }), true; }
       if (req.method === 'PATCH' && k && !k[2]) return json(200, { ok: true, kept: captionKept(key, k[1], (JSON.parse((await readBody(req, 1e4)).toString('utf8') || '{}')).caption) }), true;
@@ -327,8 +328,9 @@ export async function feedbackApi(req, res, url, { dir, server = {}, noDir = '' 
       const s = typeof server === 'function' ? server() : server;
       const it = saveFeedback(D, body, { ...s, client: String(req.socket.remoteAddress || '').replace(/^::ffff:/, ''), userAgent: str(req.headers['user-agent'], 300) });
       console.log(`Feedback saved: ${it.id}${it.note ? ' - ' + it.note.split('\n')[0].slice(0, 70) : ''}`);
-      return json(200, { ok: true, id: it.id, number: it.number, folder: D }), true;
+      return json(200, { ok: true, id: it.id, number: it.number, ...(guest ? {} : { folder: D }) }), true;
     }
+    if (guest) return json(403, { error: 'Team feedback opens on the computer that shares this link.' }), true;
     if (p === '/api/feedback' && req.method === 'GET') {
       const items = listFeedback(D).map(brief);
       return json(200, { folder: D, items, statuses: STATUSES }), true;

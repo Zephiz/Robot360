@@ -1695,8 +1695,9 @@ try {
       await guest.waitForSelector('#focus .on')
       await guest.waitForSelector('#fbBtn')
       assert.ok((await guest.request.get(new URL('/run/First/thumb?s=4', phone).href)).ok())
-      assert.equal((await guest.request.get(new URL('/api/feedback', phone).href)).status(), 200)
+      assert.equal((await (await guest.request.get(new URL('/api/share', phone).href)).json()).edit, false)
       for (const path of [
+        '/api/feedback',
         '/wizard.html',
         '/api/station',
         '/api/capture/status',
@@ -1713,6 +1714,33 @@ try {
     } finally {
       await guest.close()
     }
+    // Allowing editing makes another link. The view-only one stops.
+    await page.getByRole('radio', { name: 'Can edit notes' }).check()
+    await visible('text=The previous link has stopped')
+    const editLink = await phoneLink.inputValue()
+    assert.notEqual(editLink, phone)
+    const editor = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    try {
+      await assert.rejects(editor.request.get(phone))
+      await editor.goto(editLink)
+      assert.equal((await (await editor.request.get(new URL('/api/share', editLink).href)).json()).edit, true)
+      // A guest writes and sends feedback. The team's list is not offered.
+      const sent = editor.waitForResponse((r) => r.url().endsWith('/api/feedback') && r.request().method() === 'POST')
+      await editor.waitForSelector('#fbBtn')
+      await editor.evaluate(() => window.R360Feedback.start())
+      await editor.waitForSelector('.fb-ov')
+      assert.equal(await editor.locator('.fb-ov').getByRole('button', { name: /Team feedback/ }).count(), 0)
+      await editor.locator('.fb-ov').locator('.fb-plain').click()
+      await editor.locator('.fb-card textarea').fill('Made-up guest remark')
+      await editor.locator('.fb-send').click()
+      assert.deepEqual(Object.keys(await (await sent).json()).sort(), ['id', 'number', 'ok'])
+      await editor.getByText('Sent to the team.').waitFor()
+      assert.equal(await editor.locator('.fb-card').getByText('Team feedback').filter({ visible: true }).count(), 0)
+      await shot(editor, 'guest-feedback')
+    } finally {
+      await editor.close()
+    }
+    await shot(page, 'site-share-edit')
     await page.getByText('Stop phone sharing', { exact: true }).click()
     await visible('text=Show QR code')
     await page.click('#shareDialog [data-outside]')
@@ -1722,8 +1750,11 @@ try {
     await page.getByRole('radio', { name: 'Can edit notes' }).check()
     const required = page.getByLabel('Password (required)')
     assert.equal(await required.inputValue(), 'example')
-    await required.fill('')
-    assert.equal(await required.evaluate((input) => input.checkValidity()), false)
+    for (const short of ['', '1234567']) {
+      await required.fill('')
+      await required.pressSequentially(short)
+      assert.equal(await required.evaluate((input) => input.checkValidity()), false)
+    }
     assert.equal(await required.evaluate((input) => input.offsetWidth === input.parentElement.clientWidth), true)
     await shot(page, 'outside-access')
     await page.click('#shareDialog [data-phone]')

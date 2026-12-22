@@ -1080,7 +1080,7 @@ async function flush(keepalive = false) {
   } catch (e) {
     console.warn('save failed', e); storage = 'browser';
     try { localStorage.setItem(LS_NOTES, JSON.stringify({ ...doc, storage })); } catch { }
-    toast('Could not save. New notes are only in this browser: copy their text before you close this page.', 8000); refreshList();
+    toast(window.__robot360ViewOnly ? 'This link is view only, so your note is not saved. Ask for a link that can edit notes.' : 'Could not save. New notes are only in this browser: copy their text before you close this page.', 8000); refreshList();
   }
 }
 addEventListener('pagehide', () => { if (pending) flush(true); });
