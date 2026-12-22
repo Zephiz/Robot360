@@ -227,9 +227,13 @@ export function openSite(id) {
   // An issue picture: the site's copy, else the one the run saved with its note (Feedback a932: after the 13 Dec move
   // the site's snapshots folder held only the newest picture, and the list showed empty boxes).
   function snapFile(r, name) {
-    const own = join(SNAPS, name),
-      run = r ? join(r.viewer, 'data', 'snapshots', name) : null
-    return !existsSync(own) && run && existsSync(run) ? run : own
+    // An issue seen on a later visit keeps the picture saved by the visit that raised it.
+    const own = join(SNAPS, name)
+    if (existsSync(own)) return own
+    const saved = [...(r ? [r] : []), ...runs.values()]
+      .map((run) => join(run.viewer, 'data', 'snapshots', name))
+      .find((file) => existsSync(file))
+    return saved || own
   }
 
   return {

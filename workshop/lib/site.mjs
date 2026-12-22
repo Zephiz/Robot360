@@ -367,7 +367,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const fmtDur = s => `${Math.floor(Math.round(s) / 60)} min ${String(Math.round(s) % 60).padStart(2, '0')} s`;
 const fmtT = s => { const m = Math.floor(s / 60); return `${m}:${(s - 60 * m).toFixed(1).padStart(4, '0')}`; };
 const SEV = ['Low', 'Minor', 'Moderate', 'High', 'Critical'];
-export function renderReport(site, doc, runId, { base = '/', evidence = null } = {}) {
+export function renderReport(site, doc, runId, { base = '/', evidence = null, complete = false } = {}) {
   const R = runOf(site, runId); if (!R) return null;
   const F = site.floors.find(f => f.id === R.floor), Rt = F.routes.find(x => x.id === R.route);
   const rows = doc.items.map(it => ({ it, v: issueInRun(site, it, R) })).filter(x => x.v);
@@ -375,10 +375,14 @@ export function renderReport(site, doc, runId, { base = '/', evidence = null } =
   const fresh = rows.filter(x => x.v.state === 'new' && !isMeas(x.it)), closed = rows.filter(x => x.v.closedHere && x.v.state !== 'new' && !isMeas(x.it));
   const open = rows.filter(x => x.v.state !== 'new' && !x.v.closedBefore && !x.v.closedHere && !isMeas(x.it)), meas = rows.filter(x => isMeas(x.it) && x.v.state === 'new');
   const prev = site.runs.filter(r => r.floor === R.floor && r.route === R.route && r.start < R.start).at(-1);
-  const thumb = it => it.snapshot && !String(it.snapshot).startsWith('data:image') ? `<img class="th" src="${base}run/${esc(R.id)}/${esc(it.snapshot)}" alt="">` : '<div class="th none">no picture</div>';
+  const picture = it => { const s = String(it.snapshot || ''); return !s.startsWith('data:') ? s && `${base}run/${esc(R.id)}/${esc(s)}` : /^data:image\/(?:jpeg|png|webp);base64,[\w+/=]+$/.test(s) ? s : ''; };
+  // which visit and moment the picture shows: a carried-over issue keeps the picture from the visit that raised it
+  const taken = it => { const first = runOf(site, it.firstRun), t = it.t == null ? NaN : Number(it.t); return `<div class="dim taken">${esc([first && first.label, Number.isFinite(t) ? 'video ' + fmtT(t) : ''].filter(Boolean).join(' · '))}</div>`; };
+  const thumb = it => (picture(it) ? `<img class="th" src="${picture(it)}" alt="">` : '<div class="th none">no picture</div>') + taken(it);
+  const said = c => `${esc(c.by)}: ${esc(c.text)}`;
   const issueRow = ({ it, v }, extra) => {
-    const cmts = Array.isArray(it.comments) ? it.comments : [], shown = cmts.slice(-3);
-    const cmtHtml = cmts.length ? `<div class="dim">${cmts.length > 3 ? `+${cmts.length - 3} earlier comment${cmts.length - 3 === 1 ? '' : 's'} · ` : ''}${shown.map(c => `${esc(c.by)}: ${esc(c.text)}`).join(' · ')}</div>` : '';
+    const cmts = Array.isArray(it.comments) ? it.comments : [], shown = complete ? cmts : cmts.slice(-3), early = cmts.length - shown.length;
+    const cmtHtml = cmts.length ? `<div class="dim">${early ? `+${early} earlier comment${early === 1 ? '' : 's'} · ` : ''}${shown.map(said).join(complete ? '<br>' : ' · ')}</div>` : '';
     return `<tr><td>${thumb(it)}</td><td><a href="${base}run/${esc(R.id)}/#note=${it.num}">#${it.num}</a></td><td>${esc(it.category)}<div class="dim">${esc(SEV[(it.severity || 1) - 1] || '')}</div></td>
     <td>${esc(it.notes || '')}${it.author ? `<div class="dim">noted by ${esc(it.author)}</div>` : ''}${cmtHtml}</td>${extra(it, v)}</tr>`;
   };
@@ -407,7 +411,7 @@ export function renderReport(site, doc, runId, { base = '/', evidence = null } =
  tr.miss td { color: #b3261e; } .state { font-weight: 600; } .warn { color: #b3261e; } a { color: #0b62c4; text-decoration: none; } a:hover { text-decoration: underline; }
  .bar { display: flex; gap: 8px; margin: 14px 0 0; flex-wrap: wrap; } .bar a { font-size: 12px; display: inline-flex; align-items: center; height: 30px; padding: 0 12px; border: 1px solid #dde1e8; border-radius: 8px; color: #1b1f27; text-decoration: none; } .bar a:hover { background: #f3f5f8; }
  table.iss td:first-child, table.iss th:first-child { width: 136px; padding-left: 0; } table.iss td:nth-child(2) { width: 40px; } .stops td:first-child, .stops th:first-child { width: 48px; } .stops td:last-child { width: 136px; }
- .foot { margin-top: 32px; padding-top: 12px; border-top: 1px solid #e8ebf0; }
+${complete ? ' @media print, (min-width: 641px) { .th { width: 240px; height: 135px; } .none { line-height: 135px; } table.iss td:first-child, table.iss th:first-child { width: 256px; } .stops td:last-child { width: 256px; } }\n' : ''} .foot { margin-top: 32px; padding-top: 12px; border-top: 1px solid #e8ebf0; }
  @media (max-width: 640px) { body { margin: 16px auto; padding: 0 14px; } .tiles { grid-template-columns: repeat(2, 1fr); } .facts td:first-child { width: 120px; } .th { width: 88px; height: 50px; } td, th { padding: 6px 4px; } }
  @media print { .bar { display: none; } body { margin: 0 auto; padding: 0; } a { color: inherit; text-decoration: none; } h2 { break-after: avoid; } tr, .tile { break-inside: avoid; } }
 </style></head><body>

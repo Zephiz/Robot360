@@ -29,6 +29,7 @@ export function viewerRoute(path, method, edit) {
   const run = /^\/run\/[\w.-]+(?:\/(.*))?$/.exec(path)
   if (!run) return false
   const rest = run[1] || ''
+  if (edit && method === 'POST' && /^api\/notes\/[\w-]{1,64}\/comment$/.test(rest)) return true
   if (/^api\/(?:notes|measurements|camera|rooms|snapshot\/[\w-]+\.jpg)$/.test(rest)) return true
   return (
     read &&
@@ -38,9 +39,20 @@ export function viewerRoute(path, method, edit) {
   )
 }
 
-export function sharing(handle, title, loopback = process.env.R360_SHARE_TEST === '1') {
+const loopback = process.env.R360_SHARE_TEST === '1'
+const addresses = () =>
+  loopback
+    ? ['127.0.0.1']
+    : Object.values(networkInterfaces())
+        .flat()
+        .filter((n) => n && n.family === 'IPv4' && !n.internal && !n.address.startsWith('169.254.'))
+        .map((n) => n.address)
+
+export function sharing(handle, title, findAddresses = addresses) {
   let lan,
     opening,
+    hosts = [],
+    linkTo = (_host) => '',
     urls = []
   const status = () => ({ lan: !!urls.length, urls, outside: outsideStatus() })
   const guest = (req, res, edit = false, scheme = 'https') => {
@@ -64,14 +76,7 @@ export function sharing(handle, title, loopback = process.env.R360_SHARE_TEST ==
     return handle(req, res, { edit })
   }
   async function startLan() {
-    const hosts = loopback
-      ? ['127.0.0.1']
-      : Object.values(networkInterfaces())
-          .flat()
-          .filter(
-            (n) => n && n.family === 'IPv4' && !n.internal && !n.address.startsWith('169.254.'),
-          )
-          .map((n) => n.address)
+    hosts = findAddresses()
     if (!hosts.length) throw new Error('Connect this computer to Wi-Fi and try again.')
     const key = randomBytes(18).toString('base64url')
     const cookie = 'r360guest=' + key
@@ -110,7 +115,8 @@ export function sharing(handle, title, loopback = process.env.R360_SHARE_TEST ==
     if (!bound || typeof bound === 'string') throw new Error('No phone sharing port available.')
     port = bound.port
     lan = server
-    urls = hosts.map((host) => 'http://' + host + ':' + port + '/?join=' + key)
+    linkTo = (host) => 'http://' + host + ':' + port + '/?join=' + key
+    urls = hosts.map(linkTo)
   }
   async function phone(action) {
     if (action === 'start') {
@@ -118,6 +124,14 @@ export function sharing(handle, title, loopback = process.env.R360_SHARE_TEST ==
         await (opening ??= startLan().finally(() => {
           opening = null
         }))
+      else {
+        // This PC may have joined another network since. Show links that work now, with the same key.
+        const now = findAddresses()
+        if (now.length) {
+          hosts = now
+          urls = hosts.map(linkTo)
+        }
+      }
     } else if (action === 'stop') {
       await opening
       lan?.close()
