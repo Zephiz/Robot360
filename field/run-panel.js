@@ -246,7 +246,14 @@ export function runBanner(info, { parent, onOpenRoute, onRefresh, onLive }) {
       ),
     )
   if (run.canContinue && !isManual(run))
-    card.append(el('p', `Stopped before finishing point ${run.done + 1}.`))
+    card.append(
+      el(
+        'p',
+        run.unconfirmed
+          ? `Point ${run.done + 1} is not finished.`
+          : `Stopped before finishing point ${run.done + 1}.`,
+      ),
+    )
   if (run.lastError) card.append(el('p', run.lastError, 'caution'))
   if (info.unsaved)
     card.append(
@@ -281,7 +288,7 @@ export function runBanner(info, { parent, onOpenRoute, onRefresh, onLive }) {
     if (onOpenRoute && run.routeId)
       actions.append(button('Live map', () => onOpenRoute(run.routeId)))
   } else {
-    if (run.unconfirmed) actions.append(act('Stop again', 'stop', 'danger', 'Stopping…'))
+    if (run.unconfirmed) card.append(line(act('Stop again', 'stop', 'danger', 'Stopping…')))
     if (run.canContinue)
       actions.append(button('Continue', () => continueRun(run.runId, parent), ''))
     if (onOpenRoute && run.routeId)
