@@ -2,6 +2,7 @@
 
 ## 22 Dec 2026
 
+- **Phone app**: a first Android test version shows the robot, its maps and its runs, and opens X5 clips in 360 to stitch and save on the phone. It cannot start, stop or move anything. It has not been used with a real robot yet. See [the guide](mobile/README.md).
 - **Add a section** joins a new walk to a map you already accepted, from the command line on a PC. The accepted map does not move, unclear matches are refused, and you can go back to any earlier revision. The result is for review only. See [the guide](docs/map-sections.md).
 - **Install Field on robot.cmd** in the top folder updates Field on the robot and installs the X5 helper with a double-click. It backs up the current version first and asks for the robot password. It installed Field and the X5 helper on the team's M20.
 - **Field** now warns about a tracking jump over 5 m instead of blocking the map. You can load it and set the robot's position. Starting a route shows the warning and asks you to accept it. Needs a Field update on the robot.
