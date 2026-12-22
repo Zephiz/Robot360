@@ -262,11 +262,16 @@ void main(){
     notice.textContent = `Loading ${r.label}…`; notice.classList.remove('hidden');
     let t = trackCache.get(r.id);
     if (!t) {
-      t = await fetch(`/api/track?run=${encodeURIComponent(r.id)}`).then(x => x.json());
-      trackCache.set(r.id, t);
+      t = await fetch(`/api/track?run=${encodeURIComponent(r.id)}`).then(x => x.ok ? x.json() : null).catch(() => null);
+      if (t) trackCache.set(r.id, t);
     }
     if (!on || rightRun?.id !== r.id) return;
     trk = t;
+    if (!t) {
+      vid.removeAttribute('src'); vid.load(); dirty = true;
+      notice.textContent = `Could not load ${r.label}. Choose another date, or close and open the split to try again.`;
+      return;
+    }
     const lf = V.st.frame;
     const m = matchPass(trk, V.fx(lf), V.fy(lf), -1);
     rf = m.frame; rDist = m.d; lastLeftF = lf;

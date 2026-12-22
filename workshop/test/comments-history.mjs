@@ -67,6 +67,11 @@ try {
   const beforeLen = imp.history.length;
   applyNotesFromRun(site, doc, R, { items: [{ ...imp, updated: '2026-12-08T10:06:00.000Z', title: undefined }, raised] });
   check('applyNotesFromRun ignores phantom empty diffs', imp.history.length === beforeLen);
+  // a page opened before someone else added a note does not delete it; a page that says it removed one does
+  applyNotesFromRun(site, doc, R, { items: [imp], removed: [] });
+  check('a note the page never saw is kept', doc.items.some(x => x.id === 'n_new'));
+  const out = applyNotesFromRun(site, doc, R, { items: [imp], removed: ['n_new'] });
+  check('a note the page removed is deleted', out.removed.join() === 'n_new' && !doc.items.some(x => x.id === 'n_new'));
 
   // 4. renderReport includes escaped comments and caps at 3 latest
   addComment(imp, { run: R.id, by: 'Test2', text: '<script>alert(1)</script>' });
