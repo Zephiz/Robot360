@@ -281,7 +281,11 @@ test('Process sets measurements of the earlier map aside, and brings them back w
       check: (...c) => checks.push(c),
     }
   const process = (map) => {
-    const save = keepFindings(run, { cloudInfo: { map }, camera: { floorZ: FRAME[map].dz } }, f.mapsDir)
+    const save = keepFindings(
+      run,
+      { cloudInfo: { map }, camera: { floorZ: FRAME[map].dz } },
+      f.mapsDir,
+    )
     f.visit('first', map, '2026-01-02') // the new track
     save()
     return [read(join(data, 'measurements.json')), read(join(data, 'annotations.json')).items[0]]
