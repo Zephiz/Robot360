@@ -64,6 +64,17 @@ test('the robot body is followed through bright and dark rooms and found again a
   assert.ok(stablePixels > of * 0.3 && stablePixels < of * 0.8, `${stablePixels} of ${of} pixels belong to the robot`)
 })
 
+test('a reference picture that is all one shade does not stall the tracker', async t => {
+  const path = join(scratch(t), 'band.gray'), W = 240, H = 60, N = 300, frames = Buffer.alloc(W * H * N, 16)
+  for (let f = 15, o = f * W * H; f < N; f++) for (let y = 0; y < H; y++) for (let x = 0; x < W; x++, o++) {
+    const a = ((x - f / 5) / W) * 2 * Math.PI
+    frames[o] = 110 + 40 * Math.sin(2 * a) + 25 * Math.sin(6 * a + y / 9) + 12 * Math.sin(a + 1)
+  }
+  writeFileSync(path, frames)
+  const { deg } = await trackFile(path, W, H, 5)
+  for (let f = 90; f < N; f += 30) assert.ok(Math.abs(deg[f] - deg[60] - ((f - 60) / 5 / W) * 360) < 1, `frame ${f}: ${deg[f]}`)
+})
+
 test('motion reads across blocks and rejects truncated frames', t => {
   const path = join(scratch(t), 'motion.gray'), size = 192 * 96, n = 500
   const frames = Buffer.alloc(size * n)

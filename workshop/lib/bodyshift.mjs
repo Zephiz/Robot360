@@ -175,7 +175,7 @@ function findBody(file, W, H, REF, N) {
         const g = weight[r + c]; if (!g) continue;
         const v = f[r + (c + s >= w ? c + s - w : c + s)]; sf += g * v; sff += g * v * v; stf += g * v * (T[r + c] - mt);
       }
-      scores[s] = stf / Math.sqrt(vt * Math.max(1e-9, sff - sf * sf / sw));
+      scores[s] = stf / Math.sqrt(Math.max(1e-9, vt) * Math.max(1e-9, sff - sf * sf / sw)); // an even picture matches nowhere
     }
     return scores;
   };
