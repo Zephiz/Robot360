@@ -39,6 +39,10 @@ try {
     const e = tryIt(() => replaceFile(src, dest, O)); reset();
     check('other drive, swap refused', `old file: ${read(dest)}; new one beside it: ${read(dest + '.new')}`, e && read(dest) === 'old' && read(dest + '.new') === 'new' && /waits beside it/.test(e.message)); }
 
+  { const { src, dest } = setup('full'); fail('renameSync', 1, 'EXDEV', a => a === src);
+    fs.copyFileSync = (a, b) => { writeFileSync(b, 'n'); throw busy('ENOSPC'); }; const e = tryIt(() => replaceFile(src, dest, O)); reset();
+    check('other drive, disk full', `old file: ${read(dest)}; "${e && e.message}"`, e && e.code === 'ENOSPC' && read(dest) === 'old' && read(src) === 'new' && !existsSync(dest + '.new') && /old one is still there/.test(e.message)); }
+
   const dirs = name => { const d = join(tmp, name), s = join(d, 'thumbs.tmp'), v = join(d, 'thumbs'); mkdirSync(s, { recursive: true }); mkdirSync(v, { recursive: true });
     for (const i of [1, 2, 3]) { writeFileSync(join(v, `${i}.jpg`), 'old'); writeFileSync(join(s, `${i}.jpg`), 'new'); } return { s, v }; };
   const all = v => existsSync(v) ? readdirSync(v).map(f => read(join(v, f))).join(',') : '(missing)';
@@ -51,6 +55,10 @@ try {
 
   { const { s, v } = dirs('i'); fail('renameSync', 99, 'EPERM', a => a === v + '.new'); const e = tryIt(() => replaceDir(s, v, O)); reset();
     check('folder swap refused: put back', `${all(v)}; "${e && e.message.slice(0, 80)}..."`, e && all(v) === 'old,old,old' && !existsSync(v + '.old')); }
+
+  { const { s, v } = dirs('j'); fail('renameSync', 1, 'EXDEV', a => a === s);
+    fs.cpSync = (a, b) => { mkdirSync(b); writeFileSync(join(b, '1.jpg'), 'n'); throw busy('ENOSPC'); }; const e = tryIt(() => replaceDir(s, v, O)); reset();
+    check('folder, disk full', `${all(v)}; "${e && e.message.slice(0, 80)}..."`, e && e.code === 'ENOSPC' && all(v) === 'old,old,old' && all(s) === 'new,new,new' && !existsSync(v + '.new')); }
 } finally { reset(); rmSync(tmp, { recursive: true, force: true }); }
 const fails = results.filter(r => !r).length;
 console.log(`\n${fails ? `${fails} of ${results.length} checks FAILED` : `all ${results.length} checks passed`}`);

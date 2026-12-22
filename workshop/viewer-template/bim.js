@@ -9,10 +9,10 @@
 // uses it. Files: data/bim/model.json + model.bin (lib/bim.mjs), api/bim/align and api/bim/measurements (serve.mjs).
 (() => {
 'use strict';
-const V = window.__viewer, NT = window.__notes, C = window.__cloud;
+const V = window.__viewer, NT = window.__notes, SC = window.__scene, C = window.__cloud;
 if (!V || !V.hooks || !NT) return;
 const { T, D2R, hooks, st, pv, fx, fy, N } = V;
-const CAM = T.camera || { cz: 0.615, dfwd: 0.1, dleft: -0.04, floorZ: -0.58, ceilZ: 2.15 };
+const { CAM } = SC;
 const $ = id => document.getElementById(id);
 const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -197,7 +197,7 @@ function viewMatrix(cam, lon, pitch, fov, W, H) {
 }
 function paneView() {
   const W = cv.clientWidth || 1, H = cv.clientHeight || 1, lon = V.viewLon() + (view.locked ? 0 : view.daz), pitch = clamp(st.pitch + (view.locked ? 0 : view.dpitch), -85, 85);
-  return viewMatrix(NT.camAt(st.frame), lon, pitch, st.fov, W, H);
+  return viewMatrix(SC.camAt(st.frame), lon, pitch, st.fov, W, H);
 }
 const project = (VW, p) => { const m = VW.M, x = m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12], y = m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13], w = m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15]; return w > 0.05 ? [(x / w + 1) / 2 * VW.W, (1 - y / w) / 2 * VW.H, w] : null; };
 
@@ -263,7 +263,7 @@ function drawLabels(VW) {
 function drawPano() {
   const dpr = sizeCanvas(pov), ctx = pov.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, pov.clientWidth, pov.clientHeight);
   if (!M || !A || !view.on || (C && C.on) || !meas.items.length && !measuring) return;
-  drawMeasOn(ctx, p => NT.project(p));
+  drawMeasOn(ctx, p => SC.project(p));
 }
 
 // ---------------- picking: a screen point on the model pane -> element and point (model local) ----------------

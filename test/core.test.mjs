@@ -10,7 +10,7 @@ import { viewerRoute } from '../workshop/site-viewer/sharing.mjs'
 import assert from 'node:assert/strict'
 import { mkdtemp, writeFile, readFile, mkdir, readdir, rm, truncate, open } from 'node:fs/promises'
 import { spawnSync } from 'node:child_process'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { randomUUID } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
@@ -523,24 +523,21 @@ test('guest links keep operator controls private even with edit access', async (
   assert.equal(await fetch(url, { headers }).then((r) => r.text()), 'edit')
 })
 
-test('workshop/process-session.mjs imports replaceFile/replaceDir and has no undefined identifiers', async () => {
-  const file = resolve('workshop/process-session.mjs')
-  const source = await readFile(file, 'utf8')
-  assert.match(
-    source,
-    /import\s*\{[^}]*\breplaceFile\b[^}]*\breplaceDir\b[^}]*\}\s*from\s*['"]\.\/lib\/safemove\.mjs['"]/,
-  )
-  for (const [, block, spec] of source.matchAll(
-    /^import\s+\{([^}]+)\}\s+from\s+['"]([^'"]+)['"]/gm,
-  )) {
-    const names = block
-      .split(',')
-      .map((s) => s.trim().split(/\s+as\s+/)[0].trim())
-      .filter(Boolean)
-    const target = spec.startsWith('.') ? pathToFileURL(resolve('workshop', spec)).href : spec
-    const mod = await import(target)
-    for (const name of names) {
-      assert.ok(name in mod, `${spec} must export ${name}`)
+test('Process and its stages import only names that exist and have no undefined identifiers', async () => {
+  const stages = (await readdir(resolve('workshop/process'))).map((name) => 'workshop/process/' + name)
+  const files = ['workshop/process-session.mjs', ...stages].map((name) => resolve(name))
+  for (const file of files) {
+    const source = await readFile(file, 'utf8')
+    for (const [, block, spec] of source.matchAll(
+      /^import\s+\{([^}]+)\}\s+from\s+['"]([^'"]+)['"]/gm,
+    )) {
+      const names = block
+        .split(',')
+        .map((s) => s.trim().split(/\s+as\s+/)[0].trim())
+        .filter(Boolean)
+      const target = spec.startsWith('.') ? pathToFileURL(resolve(dirname(file), spec)).href : spec
+      const mod = await import(target)
+      for (const name of names) assert.ok(name in mod, `${spec} must export ${name}`)
     }
   }
   const eslint = new ESLint({
@@ -552,9 +549,9 @@ test('workshop/process-session.mjs imports replaceFile/replaceDir and has no und
       },
     ],
   })
-  const [result] = await eslint.lintFiles([file])
+  const results = await eslint.lintFiles(files)
   assert.deepEqual(
-    result.messages.map((m) => `${m.line}:${m.column} ${m.ruleId}: ${m.message}`),
+    results.flatMap((r) => r.messages.map((m) => `${r.filePath}:${m.line} ${m.ruleId}: ${m.message}`)),
     [],
   )
 })
