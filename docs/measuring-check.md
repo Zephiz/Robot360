@@ -25,7 +25,9 @@ Every map has its own origin and direction, so a position only means something t
 | --- | --- | --- |
 | Notes | Shown at the same place in the building. The card names the earlier map. | Shown on the picture they were made on. |
 | Stops, rooms and the design model | Shown at the same place. | A new visit is left out of the site, with the reason and the command to run. |
-| Measurements in a visit processed again on the new map | Listed with their lengths under the earlier map. Not drawn. | The same. |
+| Measurements in a visit processed again on the new map | Drawn dashed at the same place in 360, the cloud and the floor plan, and listed under the earlier map. | Listed with their lengths and the reason they are not drawn. Clicking one goes to the moment it was measured. |
+
+An older measurement always shows the length that was measured on its own map, with that map's tape correction. Lining maps up only turns and shifts it, so the length does not change. What can be slightly off is its place: the list says how closely the two maps match, often a few centimetres, and an end can sit that far from the wall. If something was moved or rebuilt since, the line shows how it was. Measure again to get today's length. Older measurements cannot be moved or deleted on the new map. The CSV gives their positions on the earlier map.
 
 The floor keeps the plan it started with while a visit still uses that map. Moving a pin on the new map stores the new position with the new map's name, and the note's history keeps the old one. Processing a visit on its first map again restores its original positions and measurements.
 

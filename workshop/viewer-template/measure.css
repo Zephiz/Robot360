@@ -110,6 +110,7 @@ body.phone .ms-toast { max-width: calc(100vw - 24px); }
 #printSheet .ts-blank { display: flex; gap: 10mm; font-size: 11pt; margin-top: 4mm; }
 #printSheet .ts-line { margin: 2px 0 4px; }
 
+.ms-earlier .ms-num { color: #ffb066; }
 .ms-origin { color: #ffcd90; padding: 3px 10px 5px; font: 12px/1.4 "Segoe UI",sans-serif; }
 
 /* ---- side-by-side 360 + point cloud / inline 360 vs 360 split view (cloudview.js & run-panel.js) ---- */

@@ -27,7 +27,13 @@ export function keepFindings(
   const known = [cfg.site, cfg.floor, from, to].every((v) => SAFE.test(v || ''))
   const align = known ? alignFor(maps, cfg.site, cfg.floor, from, to) : null
   const dz = camera.floorZ - before.camera?.floorZ
-  const link = align && { ...align, dz: Number.isFinite(dz) ? dz : 0 }
+  const link = align && {
+    theta: align.theta,
+    tx: align.tx,
+    ty: align.ty,
+    dz: Number.isFinite(dz) ? dz : 0,
+    rms: align.rms,
+  }
   const files = []
   const out = settleFindings(viewer, from, to, link, (file, doc) => files.push([file, doc]))
   if (!files.length) return () => {}
@@ -36,11 +42,14 @@ export function keepFindings(
       ? `${out.notes} pinned note(s) moved with the accepted alignment.`
       : `${out.notes} pinned note(s) now show on their picture only, because the two maps are not lined up.`
     : ''
+  const lengths = out.measurements
+    ? `${out.measurements} measurement(s) keep their length. ${link ? 'They are drawn at the same place on this map, marked as from the earlier one.' : 'They are listed under the earlier map and not drawn, because the two maps are not lined up.'} `
+    : ''
   check(
     'Findings from the earlier map',
     link || !out.notes ? 'info' : 'warn',
     `${from} → ${to}`,
-    `${out.measurements ? out.measurements + ' measurement(s) keep their length and are listed under the earlier map. ' : ''}${notes} The original positions are kept.`,
+    `${lengths}${notes} The original positions are kept.`,
   )
   return () => {
     for (const [file, doc] of files) writeJsonAtomic(file, doc, { backup: true })

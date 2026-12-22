@@ -228,7 +228,7 @@ sizeTl(); updateHud(); requestAnimationFrame(loop);
 // hooks for tests and scripted demos: page coordinates of a moment on the floor plan / timeline
 const mapXY = t => { const i = clampF(Math.round(t * FPS)), r = mapCv.getBoundingClientRect(), [sx, sy] = mapPxToScreen(msx(fx(i)), msy(fy(i))); return { x: r.left + sx, y: r.top + sy }; };
 const timelineXY = t => { const r = tl.getBoundingClientRect(); return { x: r.left + tlX(t), y: r.top + tl.clientHeight / 2 + 4 }; };
-window.__viewer = { canSaveData: !!opening?.mobile, savingData, setDataSaver, playbackStats, firstPicture, frameReady, get drawnFrame() { return drawnFrame; }, get seekId() { return seekId; }, resolveSpot, nearbyFrames, st, pv, ctrl, rearV, seekTime, setMode, setSteady, steadyTrack, setSpeed, mapXY, timelineXY, get stillAvail() { return stillAvail; }, get stillTexFrame() { return stillTexFrame; }, viewLon, viewMapHeading,
+window.__viewer = { canSaveData: !!opening?.mobile, mapLinks: opening?.maps || null, savingData, setDataSaver, playbackStats, firstPicture, frameReady, get drawnFrame() { return drawnFrame; }, get seekId() { return seekId; }, resolveSpot, nearbyFrames, st, pv, ctrl, rearV, seekTime, setMode, setSteady, steadyTrack, setSpeed, mapXY, timelineXY, get stillAvail() { return stillAvail; }, get stillTexFrame() { return stillTexFrame; }, viewLon, viewMapHeading,
   // used by notes.js
   T, N, FPS, D2R, fx, fy, fh, ffwd, fmt, wrap180, clampF, hooks, cv, mapCv, tl, msx, msy, tlX, kfs, nearestKf,
   get mScale() { return mScale; }, get occRaw() { return occRaw; }, get crop() { return crop; },

@@ -21,6 +21,8 @@
 // The precision is shown next to every number: the web cloud is on a 3 cm grid and comes from the mapping run, so it is
 // not a survey; data/cloud_full.las has every point for CloudCompare.
 // serve.mjs saves measurements to data/measurements.json (browser storage if there is no server).
+//  - Measurements made before the visit was processed on another map (doc.earlier) are drawn dashed, at their place on
+//    this map, once the two maps are lined up. They can be selected and jumped to, not moved or deleted.
 (() => {
 'use strict';
 const V = window.__viewer, NT = window.__notes, SC = window.__scene, C = window.__cloud;
@@ -35,7 +37,7 @@ const r3 = v => Math.round(v * 1000) / 1000;
 const LS = 'robot360.measurements.v1' + (T.id ? ':' + T.id : '');
 const OPT_LS = 'robot360.measure.opts';
 const SHOW_NEAR = 9;   // m: in the 360 view, measurements farther than this from the camera are not drawn (unless selected)
-const COL = '#ffe14d', COL_SEL = '#4fb3ff', COL_LOCK = '#6ef0c8';
+const COL = '#ffe14d', COL_SEL = '#4fb3ff', COL_LOCK = '#6ef0c8', COL_OLD = '#ffb066';
 const mapped = (() => { if (!INFO.mapped) return null; const d = new Date(INFO.mapped); return isNaN(d) ? INFO.mapped : d.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); })();
 const SOURCE = mapped ? `Point cloud from the ${mapped} mapping run` : INFO.from ? `Point cloud from ${INFO.from}` : 'Point cloud from the robot\'s map';
 
@@ -160,7 +162,23 @@ const dist = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
 const scaleOf = c => c && c.on && Number.isFinite(c.scale) ? c.scale : 1, K = () => scaleOf(doc.calib);
 const earlier = () => (doc.earlier || []).filter(e => e.items.length);
 const rawParts = (a, b) => ({ d: dist(a, b), h: Math.hypot(b[0] - a[0], b[1] - a[1]), v: Math.abs(b[2] - a[2]) });
-const parts = (a, b) => { const p = rawParts(a, b), k = K(); return k === 1 ? p : { d: p.d * k, h: p.h * k, v: p.v * k }; };
+const scaled = (p, k) => k === 1 ? p : { d: p.d * k, h: p.h * k, v: p.v * k };
+const parts = (a, b) => scaled(rawParts(a, b), K());
+// ---- measurements from an earlier map ----
+// Their saved ends stay as they are in doc.earlier. Here they get their place on this map, for drawing only. The length
+// always comes from the saved ends: lining maps up turns and shifts them, it cannot make a length better or worse.
+// The site knows the newest accepted alignments; a viewer on its own has the one Process stored (lib/mapframe.mjs).
+const linkOf = e => { const M = V.mapLinks; return (M && M.on === (T.cloudInfo && T.cloudInfo.map) && M.links[e.map]) || e.link || null; };
+const placeOn = (L, p) => { const c = Math.cos(L.theta * D2R), s = Math.sin(L.theta * D2R); return [c * p[0] - s * p[1] + L.tx, s * p[0] + c * p[1] + L.ty, p[2] + (L.dz || 0)]; };
+let oldOf = null, oldItems = [];
+function placed() {
+  if (doc.earlier !== oldOf) {
+    oldOf = doc.earlier;
+    oldItems = earlier().flatMap(e => { const L = linkOf(e); return L ? e.items.map(m => ({ ...m, a: placeOn(L, m.a), b: placeOn(L, m.b), was: m, map: e.map, k: scaleOf(e.calib) })) : []; });
+  }
+  return oldItems;
+}
+const partsOf = m => m.was ? scaled(rawParts(m.was.a, m.was.b), m.k) : parts(m.a, m.b);
 const cm = m => `${Math.round(m * 100)} cm`;
 const fmtLen = m => m < 1 ? cm(m) : `${m.toFixed(2)} m`;
 const errAB = (ea, eb) => Math.max(GRID, Math.hypot(ea, eb));   // the two ends' errors are independent
@@ -376,8 +394,8 @@ function label(ctx, S, lines, color, below = false, box = labelBox(ctx, S, lines
 }
 const nameOf = m => `#${m.num}${m.label ? ' ' + m.label : ''}`;
 // selected (or hovered): the whole story; the others: just the number and the distance
-const labelLines = (m, full) => { const p = parts(m.a, m.b);
-  return full ? [`${nameOf(m)}: ${fmtLen(p.d)} ${plusMinus(m)}`, `across ${fmtLen(p.h)} · up/down ${fmtLen(p.v)}${m.lock ? ' · ' + m.lock : ''}`] : [`${nameOf(m)} · ${fmtLen(p.d)}`]; };
+const labelLines = (m, full) => { const p = partsOf(m);
+  return full ? [`${nameOf(m)}: ${fmtLen(p.d)} ${plusMinus(m)}`, `${m.was ? 'from the earlier map · ' : ''}across ${fmtLen(p.h)} · up/down ${fmtLen(p.v)}${m.lock ? ' · ' + m.lock : ''}`] : [`${nameOf(m)} · ${fmtLen(p.d)}${m.was ? ' · earlier map' : ''}`]; };
 // a sloping measurement, selected: its across and up/down parts as a dashed right angle (the corner under the higher end)
 function legsOf(m) {
   const p = parts(m.a, m.b); if (p.v < 0.08 || p.h < 0.08) return null;
@@ -387,25 +405,25 @@ function legsOf(m) {
 // one view's drawing of all measurements: P(world) -> screen or null, line(a, b) -> screen polyline or null
 function drawAll(ctx, view, P, line) {
   const cam = view === '360' ? SC.camAt(st.frame) : null;
-  const order = doc.items.filter(m => shownIn(m, view, cam)).sort((p, q) => (p.id === selected) - (q.id === selected));   // the selected one on top
+  const order = [...placed(), ...doc.items].filter(m => shownIn(m, view, cam)).sort((p, q) => (p.id === selected) - (q.id === selected));   // the selected one on top
   const g = drag && drag.view === view ? drag : !drag && hoverGrab && hoverGrab.view === view && !(mode && mode.a) ? hoverGrab : null;
   const labels = [];
   for (const m of order) {
-    const sel = m.id === selected, color = sel ? COL_SEL : COL, pts = line(m.a, m.b); if (!pts) continue;
-    poly(ctx, pts, color, sel ? 3 : 2.5);
+    const sel = m.id === selected, color = sel ? COL_SEL : m.was ? COL_OLD : COL, pts = line(m.a, m.b); if (!pts) continue;
+    poly(ctx, pts, color, sel ? 3 : 2.5, m.was ? [9, 6] : null);
     const L = sel && legsOf(m);
     if (L) { const l1 = line(L[0], L[1]), l2 = line(L[1], L[2]); if (l1) poly(ctx, l1, color, 1.5, [5, 4]); if (l2) poly(ctx, l2, color, 1.5, [5, 4]); }
     const A = P(m.a), B = P(m.b); if (A) dot(ctx, A, color, sel ? 6 : 5); if (B) dot(ctx, B, color, sel ? 6 : 5);
     const Mp = P(midOf(m)), M = Mp || pts[pts.length >> 1];
-    if (sel && Mp) midMark(ctx, M, color, 5);
+    if (sel && Mp && !m.was) midMark(ctx, M, color, 5);   // it can be grabbed
     // the label only where its middle is on screen (labels of lines running off screen piled up at the edges)
     const W = ctx.canvas.clientWidth || innerWidth, H = ctx.canvas.clientHeight || innerHeight, inView = Mp && Mp[0] > 30 && Mp[0] < W - 30 && Mp[1] > 30 && Mp[1] < H - 30;
     const full = sel || !!(g && g.m === m);
-    if (inView && !(drag && drag.m === m && drag.moved)) labels.push({ M, lines: labelLines(m, full), color, first: full });
+    if (inView && !(drag && drag.m === m && drag.moved)) labels.push({ M, lines: labelLines(m, full), color, first: full, old: !!m.was });
   }
-  // labels: the selected / hovered one first, then the others where they do not cover one already drawn
+  // labels: the selected / hovered one first, then the others (an earlier map's last) where they do not cover one already drawn
   const taken = [], hit = (a, b) => a.x < b.x + b.w + 3 && b.x < a.x + a.w + 3 && a.y < b.y + b.h + 3 && b.y < a.y + a.h + 3;
-  for (const L of [...labels.filter(l => l.first), ...labels.filter(l => !l.first)]) {
+  for (const L of [...labels.filter(l => l.first), ...labels.filter(l => !l.first && !l.old), ...labels.filter(l => !l.first && l.old)]) {
     const box = labelBox(ctx, L.M, L.lines);
     if (!L.first && taken.some(t => hit(t, box))) continue;
     taken.push(label(ctx, L.M, L.lines, L.color, false, box));
@@ -480,15 +498,16 @@ if (C) {
   };
   C.busy = () => !!mode || !!hoverGrab;
   C.grab = ev => grabStart(ev, 'cloud');
-  C.beforeToggle = toCloud => { carry = selected && onScreen(byId(selected), toCloud ? '360' : 'cloud') && !(toCloud === false && C.view === 'robot') ? selected : null; };
+  C.beforeToggle = toCloud => { carry = selected && onScreen(findAny(selected), toCloud ? '360' : 'cloud') && !(toCloud === false && C.view === 'robot') ? selected : null; };
   C.onToggle = () => {
     hoverPt = null; hoverGrab = null; paintBar(); draw360();
-    const m = carry && byId(carry); carry = null;
+    const m = carry && findAny(carry); carry = null;
     if (m) jump(m);   // the selected measurement stays in view in the other mode
   };
 }
 let carry = null;
-const byId = id => doc.items.find(m => m.id === id) || null;
+const byId = id => doc.items.find(m => m.id === id) || null;   // one that can be changed
+const findAny = id => byId(id) || placed().find(m => m.id === id) || null;
 const sameGrab = (a, b) => (!a && !b) || (a && b && a.m === b.m && a.part === b.part);
 function onScreen(m, view) {
   if (!m) return false;
@@ -500,17 +519,18 @@ function onScreen(m, view) {
 const prevMap = hooks.afterMap;
 hooks.afterMap = ctx => {
   if (prevMap) prevMap(ctx);
-  const sel = byId(selected);
-  for (const m of doc.items) {
+  const sel = findAny(selected);
+  for (const m of [...placed(), ...doc.items]) {
     if (!showAll && m.id !== selected) continue;
     if (m.id === selected) continue;
     const A = [V.msx(m.a[0]), V.msy(m.a[1])], B = [V.msx(m.b[0]), V.msy(m.b[1])];
-    seg2(ctx, A, B, COL, 1.8); dot(ctx, A, COL, 2.5); dot(ctx, B, COL, 2.5);
+    const c = m.was ? COL_OLD : COL;
+    poly(ctx, [A, B], c, 1.8, m.was ? [5, 4] : null); dot(ctx, A, c, 2.5); dot(ctx, B, c, 2.5);
   }
   if (sel) {   // the selected one on top, with its middle (it can be grabbed) and its distance
     const A = [V.msx(sel.a[0]), V.msy(sel.a[1])], B = [V.msx(sel.b[0]), V.msy(sel.b[1])], M = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2];
-    seg2(ctx, A, B, COL_SEL, 2.2); dot(ctx, A, COL_SEL, 3.2); dot(ctx, B, COL_SEL, 3.2); midMark(ctx, M, COL_SEL, 3.5);
-    if (!(drag && drag.view === 'plan')) chip(ctx, M, `#${sel.num} ${fmtLen(parts(sel.a, sel.b).d)}`);
+    poly(ctx, [A, B], COL_SEL, 2.2, sel.was ? [5, 4] : null); dot(ctx, A, COL_SEL, 3.2); dot(ctx, B, COL_SEL, 3.2); if (!sel.was) midMark(ctx, M, COL_SEL, 3.5);
+    if (!(drag && drag.view === 'plan')) chip(ctx, M, `#${sel.num} ${fmtLen(partsOf(sel).d)}`);
   }
   if (drag && drag.view === 'plan') {   // what is being dragged: a ring on it and the live numbers
     const m = drag.m, P = drag.part === 'mid' ? midOf(m) : m[drag.part], S = [V.msx(P[0]), V.msy(P[1])], p = parts(m.a, m.b), s = drag.snap;
@@ -571,24 +591,25 @@ function grabOn(ms, S, reach, ends, line, lineOk = () => true) {
   }
   return best;
 }
-function grabPlan(ev) {
+function grabPlan(ev, from = doc.items) {
   if (!showAll && !selected) return null;
   const r = V.mapCv.getBoundingClientRect();
   const S = V.screenToMapPx ? V.screenToMapPx(ev.clientX - r.left, ev.clientY - r.top) : [ev.clientX - r.left, ev.clientY - r.top];
   const P = p => [V.msx(p[0]), V.msy(p[1])];
-  const ms = doc.items.filter(m => showAll || m.id === selected), mouse = ev.pointerType === 'mouse';
+  const ms = from.filter(m => showAll || m.id === selected), mouse = ev.pointerType === 'mouse';
   // the line only near its middle (its middle third, or 14 px around the middle of a short one), and for a finger only
   // on the selected one: the rest of the line stays free for the path under it, panning and pinching
   const middle = (m, S, [A, B]) => (mouse || m.id === selected) && (Math.abs(toSeg(S, A, B).t - 0.5) <= 1 / 6 || Math.hypot(S[0] - (A[0] + B[0]) / 2, S[1] - (A[1] + B[1]) / 2) <= 14);
   return grabOn(ms, S, mouse ? 8 : 16, m => ({ a: P(m.a), b: P(m.b) }), m => [P(m.a), P(m.b)], middle);
 }
 function endAt(ev) { const g = grabPlan(ev); return g && g.part !== 'mid' ? { m: g.m, end: g.part } : null; }   // kept for older checks
-// in the 360 view or the cloud: mouse, any drawn one; finger, the selected one (any = true: a tap that selects)
+// in the 360 view or the cloud: mouse, any drawn one; finger, the selected one (any = true: a tap that selects, also one
+// from an earlier map, which cannot be moved)
 function grab3d(ev, view, any) {
   if (view === 'cloud' ? !cloudOn() : cloudFull()) return null;
   const cam = view === '360' ? SC.camAt(st.frame) : null, P = projIn(view), line = view === 'cloud' ? m => segOnCloud(m.a, m.b) : m => segOn360(m.a, m.b);
   const r = view === 'cloud' ? C.canvas.getBoundingClientRect() : { left: 0, top: 0 };
-  const ms = doc.items.filter(m => shownIn(m, view, cam) && (any || ev.pointerType === 'mouse' || m.id === selected));
+  const ms = (any ? [...doc.items, ...placed()] : doc.items).filter(m => shownIn(m, view, cam) && (any || ev.pointerType === 'mouse' || m.id === selected));
   return grabOn(ms, [ev.clientX - r.left, ev.clientY - r.top], ev.pointerType === 'mouse' ? 9 : 20, m => ({ a: P(m.a), b: P(m.b) }), line);
 }
 const grab360 = (ev, any) => grab3d(ev, '360', any), grabCloud = (ev, any) => grab3d(ev, 'cloud', any);
@@ -598,7 +619,12 @@ hooks.mapGrab = (ev, peek) => {
   // also while measuring (D): the plan takes no measuring clicks, so a measurement there can still be picked and moved
   const busy = NT.drawing || (window.__rooms && window.__rooms.mode);
   const h = busy || drag ? null : grabPlan(ev);
-  if (!h) return prevGrab ? prevGrab(ev, peek) : null;
+  if (!h) {
+    const old = busy || drag ? null : grabPlan(ev, placed());
+    if (!old) return prevGrab ? prevGrab(ev, peek) : null;
+    if (peek) return `${nameOf(old.m)}, ${fmtLen(partsOf(old.m).d)}: from the earlier map. Click to show it.`;
+    return { move() { }, end(e, done) { if (done && Math.hypot(e.clientX - ev.clientX, e.clientY - ev.clientY) < 8) jump(old.m); } };
+  }
   const { m, part } = h, name = `#${m.num} ${m.label ? m.label + ', ' : ''}${fmtLen(parts(m.a, m.b).d)}`;
   if (peek) return part === 'mid' ? `${name}: drag the middle to move the whole measurement (flat, heights kept)`
     : `${name}: drag this end to move it (flat, height kept; drag it in the 360 view or the cloud to put it on another surface)`;
@@ -759,7 +785,7 @@ function jump(m) {
 }
 // the cloud orbits the measurement: seen square-on from the side the robot passed, a little from above, all of it in view
 function frameInCloud(m) {
-  const mid = midOf(m), p = parts(m.a, m.b), cam = SC.camAt(m.frame);
+  const mid = midOf(m), p = partsOf(m), cam = SC.camAt(m.frame);
   let side = [cam.x - mid[0], cam.y - mid[1]];
   if (p.h > 0.3) {   // square-on to the line, on the camera's side
     const n = [-(m.b[1] - m.a[1]) / p.h, (m.b[0] - m.a[0]) / p.h]; side = n[0] * side[0] + n[1] * side[1] >= 0 ? n : [-n[0], -n[1]];
@@ -773,7 +799,7 @@ function frameInCloud(m) {
 
 // ---------------- list ----------------
 function refreshList() {
-  headT.textContent = `Measurements (${doc.items.length})`;
+  headT.textContent = `Measurements (${doc.items.length + earlier().reduce((n, e) => n + e.items.length, 0)})`;
   bShow.textContent = showAll ? 'Show: all' : 'Show: selected'; paintClear();
   bNew.classList.toggle('on', !!mode);
   list.innerHTML = '';
@@ -805,19 +831,32 @@ function refreshList() {
     row.onclick = () => jump(m);
     list.append(row);
   }
-  // measured before this visit was processed on another map (lib/mapframe.mjs): the lengths hold, the ends would land in
-  // the wrong place here, so they are listed and never drawn
+  // measured before this visit was processed on another map (lib/mapframe.mjs)
   for (const e of earlier()) {
-    list.append(mk('div', 'ms-origin', `Measured on the earlier map ${e.map}. Not drawn on this one.`));
-    for (const m of e.items) { const top = mk('div', 'ms-top'), row = mk('div', 'ms-item ms-earlier'); top.append(mk('span', 'ms-num', '#' + m.num), mk('b', 'ms-d', fmtLen(dist(m.a, m.b) * scaleOf(e.calib))), mk('span', 'ms-pm', plusMinus(m)), mk('span', 'ms-name', m.label || '')); row.append(top); list.append(row); }
+    const L = linkOf(e), off = L && L.rms ? ` The two maps match to about ${Math.max(1, Math.round(L.rms * 100))} cm, so an end can sit that far from the wall here.` : '';
+    list.append(mk('div', 'ms-origin', L
+      ? `From the earlier map ${e.map}. Drawn dashed at the same place on this map. Each length is the one measured then.${off}`
+      : `From the earlier map ${e.map}. Not drawn, because that map is not lined up with this one. The lengths still hold. To draw them: in Wizard, Map a floor, line the two maps up and accept, then Refresh runs on the site.`));
+    for (const q of e.items) {
+      const m = L ? placed().find(o => o.was === q) : { ...q, was: q, k: scaleOf(e.calib) }, sel = L && m.id === selected, p = partsOf(m);
+      const row = mk('div', 'ms-item ms-earlier' + (sel ? ' sel' : '')), top = mk('div', 'ms-top');
+      top.append(mk('span', 'ms-num', '#' + m.num), mk('b', 'ms-d', fmtLen(p.d)), mk('span', 'ms-pm', plusMinus(m)), mk('span', 'ms-name', m.label || ''));
+      row.append(top, mk('div', sel ? 'ms-det' : 'ms-det ms-det1', sel ? detText(m) : `across ${fmtLen(p.h)} · up/down ${fmtLen(p.v)}${tapeText(m)}`));
+      row.dataset.id = m.id; row.tabIndex = 0;
+      row.title = L && cloudOn() ? 'Show in the cloud' : `Jump to ${fmt(m.frame / FPS)}`;
+      // without a place on this map, still the moment it was measured at
+      row.onclick = () => { if (L) jump(m); else { pv.pause(); V.seekFrame(m.frame); } };
+      row.onkeydown = ev => { if (['Enter', ' '].includes(ev.key)) { ev.preventDefault(); ev.stopPropagation(); row.onclick(); } };
+      list.append(row);
+    }
   }
 }
 // the tape length typed in the tape check (tapecheck.js) and how far the viewer is off from it
-const offCm = m => Math.round((parts(m.a, m.b).d - m.tape_m) * 1000) / 10;
+const offCm = m => Math.round((partsOf(m).d - m.tape_m) * 1000) / 10;
 const tapeText = m => Number.isFinite(m.tape_m) ? ` · tape ${fmtLen(m.tape_m)}, viewer ${offCm(m) > 0 ? '+' : offCm(m) < 0 ? '−' : '±'}${Math.abs(offCm(m)).toFixed(1)} cm` : '';
 const howMade = m => m.view === 'cloud' ? 'measured on the cloud' : m.view === 'both' ? 'measured on the 360 view and the cloud' : `measured on the 360 view at ${fmt(m.frame / FPS)}`;
 function detText(m) {
-  const p = parts(m.a, m.b);
+  const p = partsOf(m);
   return `across ${fmtLen(p.h)} · up/down ${fmtLen(p.v)} · ends ${above(m.a).toFixed(2)} m and ${above(m.b).toFixed(2)} m above the floor · ${howMade(m)}` +
     (m.lock ? ` · ${m.lock}` : '') + tapeText(m) +
     (m.srcA === 'plane' || m.srcB === 'plane' ? ' · one end on the floor/ceiling height, not on lidar points' : '') +
@@ -936,7 +975,7 @@ addEventListener('pagehide',()=>{ clearTimeout(saveTimer); flush(true); });
 
 window.__measure = { get doc() { return doc; }, get mode() { return mode; }, get storage() { return storage; }, get selected() { return selected; }, get dragging() { return !!drag; }, get drag() { return drag; },
   get opts() { return opts; }, setLock(v) { opts.lock = v; saveOpts(); paintBar(); }, setSnap(v) { opts.snap = !!v; saveOpts(); paintBar(); }, get hover() { return hoverPt; },
-  start, stop, clickAt, jump, select: id => select(byId(id)), remove: id => remove(byId(id)), clearAll, undo, get undoDepth() { return undoStack.length; },
-  hit360, hitCloud, pickPoint, parts, rawParts, resetEnds, hitDir, heightDir, fmtLen, errOf, howMade, remember, toast, save, refreshList, redraw, byId, setDoc(d) { doc = d; }, endAt, grabPlan, grab360, grabCloud, heightAt, vertAt, wallAt, onSameWall, grazes, frameInCloud };
+  start, stop, clickAt, jump, select: id => select(findAny(id)), remove: id => remove(byId(id)), clearAll, undo, get undoDepth() { return undoStack.length; },
+  hit360, hitCloud, pickPoint, parts, rawParts, partsOf, get placed() { return placed(); }, resetEnds, hitDir, heightDir, fmtLen, errOf, howMade, remember, toast, save, refreshList, redraw, byId, setDoc(d) { doc = d; }, endAt, grabPlan, grab360, grabCloud, heightAt, vertAt, wallAt, onSameWall, grazes, frameInCloud };
 load();
 })();

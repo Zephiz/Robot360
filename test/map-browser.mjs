@@ -1,5 +1,6 @@
 // A floor that is mapped again, in the browser: a crack noted on the first map is on the crack in the next visit's
-// picture, lengths survive processing on the new map, and a visit's own new lengths are saved. Made-up building, maps
+// picture, lengths survive processing on the new map and are drawn where they were measured, and a visit's own new
+// lengths are saved. Made-up building, maps
 // and visits (test/building.mjs). Pictures of each step go to R360_SHOTS when it is set.
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
@@ -211,7 +212,7 @@ try {
     await site.close()
   })
 
-  // the first visit processed again on the new map: its lengths are listed and not drawn
+  // the first visit processed again on the new map: its lengths are drawn where they were measured
   const viewer = join(sessions, 'first', 'viewer'),
     before = readFileSync(join(viewer, 'data', 'track.js'))
   const fresh = await visit(join(root, 'again'), {
@@ -225,6 +226,9 @@ try {
     H: 1024,
     hold: 10,
   })
+  const mfile = join(viewer, 'data', 'measurements.json'),
+    read = () => JSON.parse(readFileSync(mfile, 'utf8')),
+    original = read().items
   const finish = keepFindings(
     { id: 'first', viewer, cfg: { site: 'demo', floor: 'L1' }, check: () => {} },
     fresh.tour,
@@ -239,15 +243,74 @@ try {
   writeFileSync(info, readFileSync(info, 'utf8').replaceAll(A, B))
   await withServer(place, 'app.mjs', ['--site', 'demo'], async (url) => {
     const page = await open(url, 'first')
-    assert.equal(
-      await page.evaluate(() => window.__measure.doc.items.length),
-      0,
-      'nothing drawn at the old place',
-    )
+    const placed = () =>
+      page.evaluate(() =>
+        window.__measure.placed.map((m) => ({
+          ...{ num: m.num, a: m.a, b: m.b },
+          length: window.__measure.partsOf(m).d,
+        })),
+      )
+    const truth = [
+      [
+        [8, 2.55, 1.2],
+        [8, 3.45, 1.2],
+      ],
+      [
+        [4.5, 0, 1.2],
+        [4.5, 6, 1.2],
+      ],
+    ]
+    assert.equal(await page.evaluate(() => window.__measure.doc.items.length), 0)
+    const drawn = await placed()
+    assert.equal(drawn.length, 2)
+    drawn.forEach((m, k) => {
+      for (const [end, spot] of [
+        [m.a, truth[k][0]],
+        [m.b, truth[k][1]],
+      ]) {
+        const off = Math.hypot(...onMap(B, spot).map((v, i) => v - end[i]))
+        assert.ok(off < 0.08, `#${m.num} is drawn ${(off * 100).toFixed(1)} cm off`)
+      }
+      const was = Math.hypot(...original[k].a.map((v, i) => v - original[k].b[i]))
+      assert.ok(Math.abs(m.length - was) < 1e-9, 'the length is the one measured then')
+    })
     await page.locator('#msPanel').waitFor()
     const text = await page.locator('#msPanel').innerText()
-    assert.match(text, /earlier map/i)
+    assert.match(text, /From the earlier map demo-L1-20260101-090000\. Drawn dashed/)
+    assert.match(text, /match to about 3 cm/)
     assert.match(text, /\b(89|90) cm\b[^]*\b(5\.99|6\.0\d) m\b/, text)
+    // it can be selected in the picture, and neither moved nor deleted
+    const middle = await face(page, onMap(B, [8, 3, 1.2]), 15)
+    await page.waitForFunction(() => window.__viewer.frameReady())
+    await page.mouse.move(middle[0], middle[1])
+    await page.mouse.down()
+    await page.mouse.up()
+    assert.equal(await page.evaluate(() => window.__measure.selected), original[0].id)
+    await shot(page, '4-door-from-earlier-map')
+    await page.mouse.down()
+    await page.mouse.move(middle[0] + 60, middle[1] + 40, { steps: 4 })
+    await page.mouse.up()
+    await page.keyboard.press('Delete')
+    assert.deepEqual(await placed(), drawn)
+    await page.locator('.ms-earlier').nth(1).click()
+    assert.equal(await page.evaluate(() => window.__measure.selected), original[1].id)
+    // a new length saved beside them leaves the old ones as they were stored
+    await page.evaluate(() => window.__edges.load().then(() => null))
+    assert.equal(
+      await saved(page, 'measurements', () =>
+        measure(page, onMap(B, [4.5, 0, 1.6]), onMap(B, [4.5, 6, 1.6]), 5),
+      ),
+      200,
+    )
+    assert.deepEqual([read().items.length, read().items[0].num], [1, 3])
+    assert.equal(read().earlier[0].map, A)
+    assert.deepEqual(read().earlier[0].items, original)
+    await page.evaluate(() => window.__cloud.show(true))
+    await page.waitForFunction(() => window.__cloud.on)
+    await page.locator('.ms-earlier').first().click()
+    await page.waitForTimeout(shots ? 1500 : 0)
+    await shot(page, '5-cloud')
+    await page.evaluate(() => window.__cloud.show(false))
     const pin = await face(page, onMap(B, CRACK), 5)
     assert.ok((await redAt(page, pin)) > 20)
     const world = await page.evaluate(
@@ -257,8 +320,45 @@ try {
       Math.hypot(...world.map((v, i) => v - onMap(B, CRACK)[i])) < 0.08,
       'the note moved with the visit',
     )
-    await shot(page, '4-first-visit-processed-on-new-map')
+    await shot(page, '6-first-visit-processed-on-new-map')
+    // Process ends by building the site again, and no visit is left on the earlier map then
+    const built = await page.evaluate(() =>
+      fetch('/api/build', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      }).then((r) => r.status),
+    )
+    assert.equal(built, 200)
     await page.close()
+
+    // the site's alignment is enough, and so is the one Process stored; without either they are listed, with the reason
+    const doc = read(),
+      { link } = doc.earlier[0]
+    for (const change of [{ link: undefined }, { link, map: 'elsewhere' }]) {
+      Object.assign(doc.earlier[0], change)
+      writeFileSync(mfile, JSON.stringify(doc))
+      const one = await open(url, 'first')
+      const ends = await one.evaluate(() => window.__measure.placed.map((m) => m.a))
+      assert.equal(ends.length, 2)
+      drawn.forEach((m, k) =>
+        assert.ok(Math.hypot(...m.a.map((v, i) => v - ends[k][i])) < 0.005, `${ends[k]}`),
+      )
+      await one.close()
+    }
+    delete doc.earlier[0].link
+    writeFileSync(mfile, JSON.stringify(doc))
+    const apart = await open(url, 'first')
+    assert.equal(await apart.evaluate(() => window.__measure.placed.length), 0)
+    await apart.locator('#msPanel').waitFor()
+    assert.match(
+      await apart.locator('#msPanel').innerText(),
+      /elsewhere\. Not drawn, because that map is not lined up[^]*(89|90) cm/,
+    )
+    await apart.locator('.ms-earlier').first().click()
+    assert.equal(await apart.evaluate(() => window.__viewer.st.frame), original[0].frame)
+    await shot(apart, '7-not-lined-up')
+    await apart.close()
   })
   assert.deepEqual(errors, [])
   console.log('Maps browser check passed.')

@@ -6,6 +6,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { command } from '../../core/media.mjs'
 import { mobilePath } from '../lib/mobile-video.mjs'
+import { linksTo } from '../lib/mapframe.mjs'
 import { fitReport } from '../lib/qa.mjs'
 import {
   addComment,
@@ -13,6 +14,7 @@ import {
   applyNotesFromRun,
   applyRoomsFromRun,
   loadIssues,
+  mapOfRun,
   notesForRun,
   placementForRun,
   roomsForRun,
@@ -45,15 +47,20 @@ export function runRoutes({ state, extract }) {
     }
     if (rest === '' || rest === 'index.html') {
       // Resolve date links against this run's actual stops before the first media request.
-      // Only emit numbers and known local paths in the inline script.
+      // Only emit numbers, map names and known local paths in the inline script.
+      const on = mapOfRun(r.R, r.T),
+        floor = state.site.floors.find((f) => f.id === r.R.floor)
       const opening = {
+        maps: on ? { on, links: linksTo(floor, on) } : null, // where an earlier map's measurements go on this one
         mobile: mobileVideo(r) ? 'media/pano_mobile.mp4' : null,
         video: r.T.video === 'media/pano_4k.mp4' ? r.T.video : null,
         thumbs: r.T.thumbs?.dir === 'data/thumbs',
         stops: r.R.stops.map((q) => [Number(q.x), Number(q.y), Number(q.frame)]),
       }
       const page = readFileSync(join(TEMPLATE, 'index.html'), 'utf8')
-        .replace('/* site opening */ null', () => JSON.stringify(opening))
+        .replace('/* site opening */ null', () =>
+          JSON.stringify(opening).replaceAll('<', '\\u003c'),
+        )
         .replace(/<script src="([a-z0-9_-]+\.js)"><\/script>/g, (_, file) =>
           CORE.has(file) ? inline(file) : `<script src="/_tpl/${file}"></script>`,
         )

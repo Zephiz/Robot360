@@ -19,7 +19,7 @@ import {
   routeStops,
   spotOnRun,
 } from '../workshop/lib/site.mjs'
-import { chain, invert, movePoint } from '../workshop/lib/mapframe.mjs'
+import { chain, invert, linksTo, movePoint, settleMeasurements } from '../workshop/lib/mapframe.mjs'
 import { alignFor } from '../workshop/lib/maplib.mjs'
 import { keepFindings } from '../workshop/process/findings.mjs'
 
@@ -297,19 +297,45 @@ test('Process sets measurements of the earlier map aside, and brings them back w
   let [m, n] = process(B)
   assert.deepEqual(m.items, [])
   assert.equal(m.calib, undefined, 'a tape correction belongs to its map')
-  assert.deepEqual(m.earlier, [{ map: A, calib: measurements.calib, items: measurements.items }])
+  const { link, ...kept } = m.earlier[0]
+  assert.deepEqual(kept, { map: A, calib: measurements.calib, items: measurements.items })
+  close(movePoint(link, [3, 0, 0]), movePoint(between(A, B), [3, 0, 0]), 0.002, 'where to draw it')
+  assert.equal(link.rms, 0.03)
   close(n.world.c, movePoint(FRAME[B], SPOT), 0.002, 'note')
   assert.match(checks[0][3], /moved with the accepted alignment/)
   ;[m, n] = process(C)
   assert.equal(checks[1][1], 'warn')
   assert.equal(n.anchor, 'moment')
   assert.equal(m.earlier.length, 1)
+  assert.equal(m.earlier[0].link, undefined, 'no alignment, so no place on this map')
+  assert.deepEqual(m.earlier[0].items, measurements.items)
   ;[m, n] = process(A)
   assert.deepEqual([m.items, m.calib, m.earlier], [measurements.items, measurements.calib, []])
   assert.deepEqual(n.world, crack(A).world)
   assert.equal(n.was, undefined)
   process(A)
   assert.equal(checks.length, 3, 'the same map again changes nothing')
+})
+
+test('measurements of an earlier map get their place when the maps are lined up later, or in two steps', (t) => {
+  const f = floor(t),
+    p = [3, 1, 0.4]
+  f.visit('first', A, '2026-01-02')
+  f.visit('second', B, '2026-02-02')
+  f.accept()
+  assert.deepEqual(linksTo(f.build().floors[0], B), {})
+  f.accept([B, A])
+  const { [A]: link, ...others } = linksTo(f.build().floors[0], B)
+  assert.deepEqual(others, {})
+  assert.equal(link.rms, 0.03)
+  close(movePoint(link, p), movePoint(between(A, B), p), 0.002, 'after a refresh')
+
+  const items = [{ id: 'm1', num: 1, a: p, b: [0, 0, 0] }]
+  let doc = settleMeasurements({ version: 1, items }, A, B, { ...between(A, B), rms: 0.03 })
+  doc = settleMeasurements(doc, B, C, { ...between(B, C), rms: 0.04 })
+  assert.deepEqual(doc.earlier[0].items, items)
+  close(movePoint(doc.earlier[0].link, p), movePoint(between(A, C), p), 1e-9, 'two maps later')
+  assert.equal(doc.earlier[0].link.rms, 0.05)
 })
 
 // What a site saved before anything named its map looks like: every name is null or missing.
