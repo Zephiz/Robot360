@@ -21,6 +21,8 @@ import { practiceNavClient } from '../field/nav.mjs'
 import { createRouteRunner } from '../field/routes.mjs'
 import { fieldCapture, practiceCapture } from '../field/capture.mjs'
 import { helperLink, practiceX5, x5Camera } from '../field/x5.mjs'
+import { runRecord } from '../field/run-record.mjs'
+import { previewName } from '../workshop/lib/session-inputs.mjs'
 import { poseAt, timeline } from '../field/run-time.js'
 import { clipPlayer } from '../field/clips.mjs'
 import { firstFrame } from '../field/record.mjs'
@@ -727,6 +729,72 @@ test('clips on the X5 card belong to runs by name, and a missing clip is noticed
     x5: { sentAt: 1, startedAt: 1, stoppedAt: 2, file: 'example-x5-1.insv' },
   })
   assert.equal(files[0].state, 'notoncard')
+})
+
+test('the run record names the X5 clip and its preview for the Wizard and the phone', () => {
+  const x5 = { file: 'VID_20261222_152933_00_042.insv', startedAt: 10, stoppedAt: 90 }
+  const record = runRecord({
+    runId: 'r',
+    routeName: 'Roof',
+    kind: 'manual',
+    map: 'm',
+    status: 'stopped',
+    startedAt: 5,
+    endedAt: 95,
+    secret: 'stays on the robot',
+    parts: [
+      {
+        n: 1,
+        startedAt: 5,
+        endedAt: 95,
+        capture: { x5 },
+        gaps: [{ id: 'x5', from: 20, to: 30, text: 'No contact' }],
+        files: [
+          { kind: 'path', name: 'track-1', bytes: 7, state: 'saved' },
+          { kind: 'camera', camera: 'front', name: 'front camera', bytes: 0, state: 'missing' },
+          { kind: 'x5', name: x5.file, bytes: 0, start: 10, end: 90, state: 'oncamera' },
+        ],
+      },
+      // The X5 stopped by itself, so nobody knows the name
+      {
+        n: 2,
+        startedAt: 100,
+        capture: { x5: { file: '' } },
+        files: [{ kind: 'x5', name: 'X5 clip', bytes: 0, start: 100, end: 0, state: 'oncamera' }],
+      },
+    ],
+    marks: [{ id: 'a', t: 50, part: 1, note: 'Leak', pose: { x: 1, y: 2, z: 0, yaw: 0, loc: 0 } }],
+  })
+  assert.deepEqual([record.format, record.version], ['robot360-run', 1])
+  assert.deepEqual(record.run, {
+    id: 'r',
+    name: 'Roof',
+    kind: 'manual',
+    site: '',
+    floor: '',
+    map: 'm',
+    status: 'stopped',
+    startedAt: 5,
+    endedAt: 95,
+  })
+  const [path, front, clip] = record.parts[0].recordings
+  assert.equal(path.folder, 'track-1')
+  assert.equal(front.file, '')
+  assert.deepEqual(clip, {
+    kind: 'x5',
+    file: x5.file,
+    preview: previewName(x5.file),
+    bytes: 0,
+    start: 10,
+    end: 90,
+    state: 'oncamera',
+  })
+  assert.deepEqual(record.parts[0].gaps, [{ recorder: 'x5', from: 20, to: 30, text: 'No contact' }])
+  assert.deepEqual(
+    [record.parts[1].recordings[0].file, record.parts[1].recordings[0].preview],
+    ['', ''],
+  )
+  assert.deepEqual(record.marks[0].pose, { x: 1, y: 2, z: 0, yaw: 0 })
 })
 
 test('Stop does not wait for a camera that is still waking up', async (t) => {

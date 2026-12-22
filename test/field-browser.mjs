@@ -331,10 +331,15 @@ try {
     await page.locator('.recorders .off').getByText('No contact').waitFor()
     await page
       .getByRole('alert')
-      .getByText(/X5 360° camera: no contact.*others are still/)
+      .getByText(/X5 360° camera, .*: No contact.*others are still recording\.$/)
       .waitFor()
     await snap('live')
-    x5Link.set({ reach: true })
+    x5Link.set({ reach: true, recording: false })
+    await page
+      .getByRole('alert')
+      .getByText(/Stopped by itself.*stop and choose Continue/)
+      .waitFor()
+    x5Link.set({ recording: true })
     await page
       .locator('.recorders .on')
       .getByText(/^Recording · \d\d:\d\d$/)

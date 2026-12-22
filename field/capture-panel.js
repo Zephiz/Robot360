@@ -175,15 +175,19 @@ export function liveRun(openRoute) {
       const text = lost
         .map(({ id, text: what }) => {
           const from = gaps.findLast((g) => g.id === id && !g.to)?.from
-          const since = from ? ` since ${new Date(from).toLocaleTimeString()}` : ''
-          return `${RECORDER[id]}: ${what.replace(/\.$/, '').toLowerCase()}${since}.`
+          const since = from ? `, ${new Date(from).toLocaleTimeString()}` : ''
+          return `${RECORDER[id]}${since}: ${what.replace(/\.$/, '')}.`
         })
         .join(' ')
       const ids = lost.map((r) => r.id).join()
       if (ids && ids !== alerted) navigator.vibrate?.([300, 150, 300])
       alerted = ids
-      const advice = lost.length < now.live.length ? ' The others are still recording.' : ''
-      const message = text && `${text}${advice} To record it again, stop and choose Continue.`
+      const others = lost.length < now.live.length ? ' The others are still recording.' : ''
+      // Without contact the recorder may be fine, so a restart is not the first thing to try.
+      const restart = lost.some((r) => !/^No contact/.test(r.text))
+        ? ' To record it again, stop and choose Continue.'
+        : ''
+      const message = text && text + others + restart
       if (alert.textContent !== message) alert.textContent = message
       alert.hidden = !message
     }
