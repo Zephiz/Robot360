@@ -24,10 +24,12 @@ Every map has its own origin and direction, so a position only means something t
 | Item | With an accepted alignment | Without one |
 | --- | --- | --- |
 | Notes | Shown at the same place in the building. The card names the earlier map. | Shown on the picture they were made on. |
-| Stops, rooms and the design model | Shown at the same place. | The visit is left out of the site, with the reason and the command to run. |
+| Stops, rooms and the design model | Shown at the same place. | A new visit is left out of the site, with the reason and the command to run. |
 | Measurements in a visit processed again on the new map | Listed with their lengths under the earlier map. Not drawn. | The same. |
 
 The floor keeps the plan it started with while a visit still uses that map. Moving a pin on the new map stores the new position with the new map's name, and the note's history keeps the old one. Processing a visit on its first map again restores its original positions and measurements.
+
+**Sites made before December 2026** did not record which map each visit used. The first **Refresh runs** adds the names from the processed visits. If such a site has visits on two maps that are not lined up, the refresh stops, changes nothing and names the visits and both maps. Line the maps up and refresh again. Until then the site opens as it did before, with those visits drawn in the wrong place on the plan.
 
 The alignment turns and shifts the floor plan and corrects the floor height. It does not correct a tilted or bent map. **Compare** still needs two visits on the same map.
 

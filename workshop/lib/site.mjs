@@ -8,6 +8,7 @@
 // Every issue, stop and room names the map its position was measured on (lib/mapframe.mjs). A floor mapped again keeps
 // its older findings where they were: they are moved into another map only while they are read.
 // Building is idempotent: a scheduled run can call it after processing.
+import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, existsSync, readdirSync, mkdirSync, copyFileSync, renameSync } from 'node:fs';
 import { join, basename, dirname, isAbsolute } from 'node:path';
 import { chain, linkBetween, moveNote, movePoint, SAME } from './mapframe.mjs';
@@ -117,9 +118,47 @@ export function listSites(sessionsDir, sitesDir) {
   if (existsSync(sitesDir)) for (const d of readdirSync(sitesDir)) if (existsSync(join(sitesDir, d, 'site.json'))) ids.add(d);
   return [...ids].sort();
 }
-const mapId = (sess, T) => sess.map || (sess.inputs && sess.inputs.map ? basename(String(sess.inputs.map).replace(/[\\/]+$/, '')) : null) || (T && T.mapId) || null;
-// The map a processed run sits on. Process can move a run to another map before the site is built again.
-export const mapOfRun = (R, T) => R.cloudMap && T?.cloudInfo?.map && T.cloudInfo.map !== R.cloudMap ? T.cloudInfo.map : R.map;
+const folder = p => p ? basename(String(p).replace(/[\\/]+$/, '')) : null;
+// The map a processed run sits on: the one its track was made on. session.json seldom names it (the Wizard leaves
+// "inputs" empty), and a map typed there only counts once the run is processed on it.
+export const trackMap = (T, sess = null) => T?.cloudInfo?.map || folder(sess?.processed?.inputs?.map);
+// The name in session.json, which is also the floor's id when a session names no floor. Those ids must not change.
+const mapId = (sess, T) => sess.map || folder(sess.inputs?.map) || (T && T.mapId) || null;
+// Process can move a run to another map before the site is built again.
+export const mapOfRun = (R, T) => trackMap(T) || R.map;
+// Sites built before runs, stops and rooms named their map: the map their run was on. `runs` are the runs as they are
+// now. A run that Process moved since then was named just before it moved (nameRunMap).
+function nameMaps(old, runs) {
+  const mapOf = id => (old.runs || []).find(q => q.id === id)?.map || runs.find(q => q.id === id)?.map || null;
+  for (const F of old.floors || []) {
+    F.map ||= mapOf(F.planRun);
+    for (const q of (F.routes || []).flatMap(x => x.stops || [])) q.map ||= mapOf(q.firstRun) || F.map;
+    for (const q of F.rooms || []) q.map ||= F.map;
+  }
+  return mapOf;
+}
+// Run id is about to move to another map: what the site saved from it without a map name belongs to `map`.
+export function nameRunMap(dir, id, map, floorZ = null) {
+  const f = join(dir, 'site.json'), old = readJson(f, null); let n = 0;
+  const name = q => { if (!q.map) { q.map = map; n++; } };
+  if (old) {
+    (old.runs || []).filter(q => q.id === id).forEach(name);
+    const R = (old.runs || []).find(q => q.id === id);
+    for (const F of old.floors || []) {
+      if (F.planRun === id) name(F);
+      // its floor height too: once the run has moved, no track of this map may be left to read it from
+      if (F.id === R?.floor && !F.maps?.[map]) { F.maps = { ...F.maps, [map]: { floorZ, link: F.map === map ? SAME : null } }; n++; }
+      (F.routes || []).flatMap(x => x.stops || []).filter(q => q.firstRun === id).forEach(name);
+    }
+    if (n) writeJsonAtomic(f, old, { backup: true });
+  }
+  if (!existsSync(join(dir, 'issues.json'))) return;
+  const doc = loadIssues(dir); n = 0;
+  doc.items.filter(q => q.firstRun === id).forEach(name);
+  if (n) writeJsonAtomic(join(dir, 'issues.json'), doc, { backup: true });
+}
+// The same map under two folder names: the same plan picture in the same place.
+const planKey = r => { try { const { res, origin, w, h, png } = r.T.map; return JSON.stringify([res, origin, w, h]) + createHash('sha256').update(readFileSync(join(r.viewer, png))).digest('hex'); } catch { return null; } };
 const floorOf = (site, id) => (site.floors || []).find(f => f.id === id);
 // Every map this floor has used, with its link to the floor's own map: accepted alignments from the map library, else
 // what the last build knew (a copied site comes without the library). A map with no link has link null.
@@ -129,16 +168,20 @@ function floorMaps(root, siteId, F, o, runs) {
     const T = runs.find(r => r.map === name)?.T;
     maps[name] = { floorZ: T?.camera?.floorZ ?? o.maps?.[name]?.floorZ ?? null, link: null };
   }
-  const own = maps[F.map]?.floorZ;
+  const own = maps[F.map]?.floorZ, plan = name => { const r = runs.find(q => q.map === name); return r && planKey(r); };
+  const samePlan = name => { const k = plan(name); return !!k && k === plan(F.map); };
   for (const [name, m] of Object.entries(maps)) {
     const a = [siteId, F.id].every(v => SAFE.test(v)) ? alignFor(root, siteId, F.id, name, F.map) : null;
     if (name === F.map) m.link = SAME;
+    else if (samePlan(name)) m.link = SAME;
     else if (a) Object.assign(m, { link: { theta: a.theta, tx: a.tx, ty: a.ty, dz: Number.isFinite(own) && Number.isFinite(m.floorZ) ? +(own - m.floorZ).toFixed(3) : 0 }, rms: a.rms, ...(a.via.length ? { via: a.via } : {}) });
     else { m.link = linkBetween(o, name, F.map); if (m.link && Number.isFinite(o.maps?.[name]?.rms)) m.rms = o.maps[name].rms; }
   }
   return maps;
 }
 export const floorName = id => /^L(-?\d+)$/i.test(id) ? `Level ${id.slice(1)}` : /^G$/i.test(id) ? 'Ground floor' : id;
+
+const lineUp = (site, floor, from, to) => `In Wizard, Map a floor, line the two maps up and accept the result (or run node workshop/maps.mjs align ${site} ${floor} --from ${from} --to ${to})`;
 
 // ---------------------------------------------------------------- build
 export function buildSite(siteId, { sessionsDir = undefined, sitesDir = undefined, mapsDir = join(dirname(sitesDir), 'maps'), log = console.log } = {}) {
@@ -157,10 +200,11 @@ export function buildSite(siteId, { sessionsDir = undefined, sitesDir = undefine
     const s0 = indexed || runStart(sess, sdir);
     const start = !indexed && s0 && T.cut?.from ? addSeconds(s0, T.cut.from) : s0;
     if (!start) { site.skipped.push({ id, reason: 'no start time (session.json "start" or the X5 file name)' }); continue; }
-    const map = mapId(sess, T), floor = sess.floor || map || 'main';
+    const named = mapId(sess, T), map = trackMap(T, sess) || named, floor = sess.floor || named || 'main';
     runs.push({ id, dir: sdir, viewer, T, start, map, floor, route: sess.route || 'main', sess });
   }
   runs.sort((a, b) => a.start.localeCompare(b.start) || a.id.localeCompare(b.id));
+  const mapWas = nameMaps(old, runs);
   // floors: each floor has one map its plan is drawn on, the same one from build to build. Runs on another map of the
   // floor join it once the two maps are lined up and accepted.
   for (const r of runs) {
@@ -171,10 +215,10 @@ export function buildSite(siteId, { sessionsDir = undefined, sitesDir = undefine
         rooms: (o.rooms || []).map(q => ({ map: o.map, ...q })) };   // rooms: named areas drawn in the viewer
       F.maps = floorMaps(mapsDir, siteId, F, o, here);
       if (o.map && !linkBetween(F, o.map, F.map) && ((o.rooms || []).length || (o.routes || []).some(x => x.stops?.length)))
-        throw new Error(`Floor ${F.id} was on map ${o.map} and its visits are now on ${F.map}. In Wizard, Map a floor, line the two maps up and accept the result (or run node workshop/maps.mjs align ${siteId} ${F.id} --from ${o.map} --to ${F.map}), then refresh. Nothing was changed.`);
+        throw new Error(`Floor ${F.id} was on map ${o.map} and its visits are now on ${F.map}. ${lineUp(siteId, F.id, o.map, F.map)}, then refresh. Nothing was changed.`);
       F._old = o; site.floors.push(F);
     }
-    if (!linkBetween(F, r.map, F.map)) { site.skipped.push({ id: r.id, reason: `ran on map ${r.map}, but floor ${F.id} uses ${F.map}. In Wizard, Map a floor, line the two maps up and accept the result (or run node workshop/maps.mjs align ${siteId} ${F.id} --from ${r.map} --to ${F.map}), then refresh` }); r.skip = true; continue; }
+    if (!linkBetween(F, r.map, F.map)) { site.skipped.push({ id: r.id, map: r.map, reason: `ran on map ${r.map}, but the plan of floor ${F.id} is map ${F.map}. ${lineUp(siteId, F.id, r.map, F.map)}, then refresh` }); r.skip = true; continue; }
     let Rt = F.routes.find(x => x.id === r.route);
     if (!Rt) { const o = (F._old.routes || []).find(x => x.id === r.route) || {}; Rt = { id: r.route, name: o.name || r.route, stops: (o.stops || []).map(s => ({ map: F._old.map, ...s })) }; F.routes.push(Rt); }
     // match this run's stops to the route's stops: task point number first, else nearest within STOP_MATCH_M
@@ -205,7 +249,7 @@ export function buildSite(siteId, { sessionsDir = undefined, sitesDir = undefine
     const F = site.floors.find(f => f.id === r.floor), Rt = F.routes.find(x => x.id === r.route), P = r.sess.processed || {};
     const vj = readJson(join(r.viewer, 'data', 'viewer.json'), {});
     site.runs.push({ id: r.id, label: runLabel(r.start), start: r.start, end: addSeconds(r.start, r.T.duration), duration: +r.T.duration.toFixed(1),
-      title: r.T.title, kind: r.T.kind || 'Mapping', floor: r.floor, route: r.route, map: r.map, cloudMap: r.T.cloudInfo?.map || null,
+      title: r.T.title, kind: r.T.kind || 'Mapping', floor: r.floor, route: r.route, map: r.map,
       verdict: P.verdict || null, report: P.report || null, master: !!stillSource(r.viewer, vj, r.T).master,
       stops: r.stops, stopsReached: r.stops.length, stopsTotal: Rt.stops.length });
   }
@@ -219,9 +263,11 @@ export function buildSite(siteId, { sessionsDir = undefined, sitesDir = undefine
   }
   if (old.name) site.name = old.name;
   const removed = (old.runs || []).filter(before => !site.runs.some(run => run.id === before.id));
-  if (removed.length) throw new Error('Local runs are missing or incompatible. Restore them before refreshing: ' + removed.map(run => run.id + (site.skipped.find(q => q.id === run.id) ? ' (' + site.skipped.find(q => q.id === run.id).reason + ')' : '')).join(', '));
+  const why = removed.map(run => ({ id: run.id, ...site.skipped.find(q => q.id === run.id) })), apart = why.find(q => q.map);
+  if (apart) throw new Error(`The site was not refreshed and nothing was changed. ${why.filter(q => q.map).map(q => q.id).join(', ')}: recorded on another map than the plan of the floor. ${apart.id} ${apart.reason}.`);
+  if (removed.length) throw new Error('Local runs are missing or incompatible. Restore them before refreshing: ' + why.map(q => q.id + (q.reason ? ` (${q.reason})` : '')).join(', '));
   writeJsonAtomic(join(dir, 'site.json'), site, { backup: true });
-  const imp = importNotes(dir, site, kept, old.runs || []);
+  const imp = importNotes(dir, site, kept, mapWas);
   log(`Site ${siteId}: ${site.runs.length} run${site.runs.length === 1 ? '' : 's'} on ${site.floors.length} floor${site.floors.length === 1 ? '' : 's'}` +
     (site.skipped.length ? `, ${site.skipped.length} skipped` : '') + (imp ? `, ${imp} note${imp === 1 ? '' : 's'} imported as issues` : ''));
   for (const F of site.floors) for (const Rt of F.routes) log(`  ${F.name} / ${Rt.name}: ${Rt.stops.length} stops; runs ${site.runs.filter(r => r.floor === F.id && r.route === Rt.id).map(r => `${r.label} (${r.stopsReached}/${r.stopsTotal})`).join(', ')}`);
@@ -231,10 +277,10 @@ export function buildSite(siteId, { sessionsDir = undefined, sitesDir = undefine
 
 // The run's existing notes (viewer/data/annotations.json) become site issues the first time a build sees them.
 // Keeps id, num (unless taken), times and authors. A note deleted from the site later is not imported again.
-function importNotes(dir, site, runs, before) {
+function importNotes(dir, site, runs, mapWas) {
   const file = join(dir, 'issues.json'), doc = loadIssues(dir); let n = 0, named = 0;
   // issues saved before positions named their map: the map their run was on at the last build, which is still known here
-  for (const it of doc.items) if (!it.map) { const R = before.find(q => q.id === it.firstRun) || site.runs.find(q => q.id === it.firstRun); if (R?.map) { it.map = R.map; named++; } }
+  for (const it of doc.items) if (!it.map) { const map = mapWas(it.firstRun); if (map) { it.map = map; named++; } }
   doc.imported = doc.imported || {};
   for (const r of runs) {
     const src = join(r.viewer, 'data', 'annotations.json'), a = readJson(src, null);
