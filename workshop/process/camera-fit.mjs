@@ -1,7 +1,7 @@
 // Stage 10: where the X5 sits on the robot and which way it looks in each frame, both fitted to the lidar map.
 import { existsSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { calibrate, floorCeil, readPcd, smoothYaw, voxel } from '../lib/calib.mjs'
+import { calibrate, floorCeil, readPcd, smoothYaw, spreadOut, voxel } from '../lib/calib.mjs'
 import { EDGE_MIN_SHARP, edgeAlignSummary, edgeOverlay } from '../lib/edgealign.mjs'
 import { readCloudBin } from '../lib/edges.mjs'
 import { MOUNT_FILE, MOUNT_SEED } from '../lib/paths.mjs'
@@ -62,7 +62,7 @@ export async function fitCamera(
       ? readJson(MOUNT_SEED)
       : DEFAULT_MOUNT
   const calFile = join(work, 'calib.json'),
-    calKey = `${VERSION}|${tcKey}|${fileSig(map.cloud)}|${fit.D.toFixed(3)}|${Ef}|${G}|${bodyKey}|${JSON.stringify([prior.cz, prior.dfwd, prior.dleft])}`
+    calKey = `${VERSION}${N / fps > 300 ? '|places' : ''}|${tcKey}|${fileSig(map.cloud)}|${fit.D.toFixed(3)}|${Ef}|${G}|${bodyKey}|${JSON.stringify([prior.cz, prior.dfwd, prior.dleft])}`
   let cal
   if (done('calib', calKey, [calFile])) {
     audit.reuse('calib')
@@ -74,9 +74,12 @@ export async function fitCamera(
         (Math.abs(heading[Math.min(N - 1, i + 15)] - heading[Math.max(0, i - 15)]) * fps) / 30
     const kt0 = track.keyframes[0].t + 2,
       kt1 = track.keyframes.at(-1).t - 1,
-      picks = []
-    for (let j = 0; j < 12; j++) {
-      const tc = kt0 + ((kt1 - kt0) * (j + 0.5)) / 12
+      // over 5 minutes: a look every 2 s, of which the 24 most different places are used
+      long = kt1 - kt0 > 300,
+      looks = long ? Math.floor((kt1 - kt0) / 2) : 12
+    let picks = []
+    for (let j = 0; j < looks; j++) {
+      const tc = kt0 + ((kt1 - kt0) * (j + 0.5)) / looks
       let best = null
       for (let dt = -1.5; dt <= 1.5; dt += 0.1) {
         const f = Math.round((tc + dt) * fps)
@@ -84,6 +87,11 @@ export async function fitCamera(
       }
       if (best && !picks.some((p) => Math.abs(p.f - best.f) < fps)) picks.push(best)
     }
+    if (long)
+      picks = spreadOut(
+        picks.map(({ f }) => ({ f, x: track.rows[f][0], y: track.rows[f][1], h: heading[f] })),
+        24,
+      )
     const frames = picks.map(({ f }, i) => {
       progress('reading frames', (i + 1) / picks.length)
       return {
@@ -143,7 +151,7 @@ export async function fitCamera(
     'Camera direction fit',
     ys.ratio >= 1.5 ? 'ok' : ys.ratio >= 1.2 ? 'warn' : 'fail',
     `best direction ${ys.ratio.toFixed(1)}x clearer than the next (${wrap180(ys.secondYaw - ys.yaw).toFixed(0)} deg away)`,
-    'Lidar edges rendered from the camera position compared with edges in 12 frames, all the way round. Red lines in the pictures should sit on the real edges.',
+    'Lidar edges rendered from the camera position compared with edges in 12 to 24 frames, all the way round. Red lines in the pictures should sit on the real edges.',
   )
   const hOk = camHeight > 0.6 && camHeight < 2.0
   check(

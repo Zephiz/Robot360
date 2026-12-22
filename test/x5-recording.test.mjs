@@ -12,6 +12,7 @@ import {
   turnBetween,
 } from '../workshop/lib/x5-recording.mjs'
 import { smoothShift } from '../workshop/lib/bodyshift.mjs'
+import { spreadOut } from '../workshop/lib/calib.mjs'
 import { routeParts, spell } from '../workshop/process/parts.mjs'
 import { clockDrift, fitRobot } from '../workshop/lib/sync.mjs'
 import { turnPart } from '../workshop/viewer-template/preview.mjs'
@@ -213,4 +214,20 @@ test('a turn made while the camera was off stays sudden in the tracked direction
   const deg = Array(20).fill(1),
     out = smoothShift({ deg, ncc: Array(20).fill(1), jumps: [{ f: 8, deg: 167 }] })
   assert.deepEqual([out[7], out[8], out[19]], [1, 168, 168])
+})
+
+test('the camera is measured all over a long walk, not where the robot waited', () => {
+  // half an hour in one spot, then a short loop
+  const views = Array.from({ length: 1000 }, (_, i) => {
+    const a = i < 900 ? 0 : ((i - 900) / 100) * 2 * Math.PI
+    return { f: i * 48, x: 5 * Math.cos(a), y: 5 * Math.sin(a), h: (a * 180) / Math.PI }
+  })
+  const picks = spreadOut(views, 24)
+  assert.equal(new Set(picks.map((p) => p.f)).size, 24)
+  assert.ok(picks.filter((p) => p.f < 900 * 48).length <= 1)
+  assert.deepEqual(
+    picks,
+    [...picks].sort((a, b) => a.f - b.f),
+  )
+  assert.equal(spreadOut(views.slice(0, 5), 24).length, 5)
 })
