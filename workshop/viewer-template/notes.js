@@ -1247,7 +1247,7 @@ function exportCsv() {
     rows.push([cell(n.num), cell(n.category, 1), cell(n.status), cell(n.severity), cell(SEV[n.severity - 1]), cell(n.notes, 1), cell(n.author, 1), cell(n.assignee, 1), cell(n.due), cell(roomName(n), 1), cell(localTime(n.created)), cell(localTime(n.updated)),
       cell(fmt(n.t)), cell(n.t.toFixed(2)), cell(n.frame), cell((n.t + T.robotOffset).toFixed(2)), cell(w ? 'building' : 'moment only'), cell(w ? surfaceText(n) : ''),
       cell(w ? w.c[0] : ''), cell(w ? w.c[1] : ''), cell(w ? w.c[2] : ''), cell(n.robot.x), cell(n.robot.y), cell(n.robot.heading),
-      cell(n.snapshot && !n.snapshot.startsWith('data:') ? n.snapshot.replace(/\//g, '\\') : ''), cell(`${location.origin}/#note=${n.num}`),
+      cell(n.snapshot && !n.snapshot.startsWith('data:') ? n.snapshot.replace(/\//g, '\\') : ''), cell(`${location.origin}${location.pathname}#note=${n.num}`),
       cell(cmts.length), cell(cmtText, 1), cell(hist.length)].join(','));
   }
   const a = document.createElement('a');

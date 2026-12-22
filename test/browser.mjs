@@ -411,6 +411,37 @@ try {
     await checkHover()
     assert.equal((await fetch(url + '/api/notes')).status, 200)
   })
+  // The camera panel follows the recordings a visit has. The rear one here starts 2 s into the panorama.
+  for (const rear of [null, 'media/rear.mp4']) {
+    const run = await fixture(join(root, 'cameras'), rear ? 'Rear' : 'None')
+    await copyFile(run.media, join(run.dir, 'viewer/media/rear.mp4'))
+    await writeFile(join(run.dir, 'viewer/data/viewer.json'), JSON.stringify({ width: 512, height: 256, fps: 10, master: 'media/pano_4k.mp4' }))
+    await writeFile(join(run.dir, 'viewer/data/track.js'), 'window.TOUR = ' + JSON.stringify({ ...run.t, rear, rearOffset: rear ? -2 : null }) + ';')
+    await advanced('workshop/viewer-template/serve.mjs', ['--session', run.dir], async (url) => {
+      await page.goto(url)
+      await page.waitForFunction(() => window.__viewer?.frameReady() && window.__tools)
+      assert.equal(await page.locator('#camPanel').isVisible(), !!rear)
+      assert.equal(await page.locator('#ctrlBox').isVisible(), false, 'no empty front camera box')
+      await page.click('#dispBtn')
+      assert.equal(await page.locator('.tl-disp').getByText("Robot's camera (C)").isVisible(), !!rear)
+      await page.click('#dispBtn')
+      if (!rear) return
+      await page.locator('#rearNote').getByText('no rear-camera footage at this moment').waitFor()
+      await page.evaluate(() => window.__viewer.seekFrame(40))
+      await page.waitForFunction(() => document.querySelector('#rearNote').textContent === '' &&
+        Math.abs(window.__viewer.rearV.currentTime - 2) < 0.1)
+      await shot(page, 'viewer-rear-only')
+      // A PC that draws slowly must still replace the paused video frame with the full-size export.
+      await page.evaluate(() => {
+        const frame = window.requestAnimationFrame.bind(window)
+        window.requestAnimationFrame = (draw) => setTimeout(() => frame(draw), 700)
+      })
+      const still = page.waitForResponse((r) => r.url().endsWith('/still?f=60') && r.ok())
+      await page.evaluate(() => window.__viewer.seekFrame(60))
+      await still
+      await page.waitForFunction(() => document.querySelector('#badge').textContent === '256p still', null, { polling: 100 })
+    })
+  }
   await advanced('app.mjs', ['--site', 'training'], async (url, terminal) => {
     // Keep video blocked until we see the selected visit's prepared thumbnail.
     const opening = await browser.newPage()
@@ -974,6 +1005,10 @@ try {
     const visibleShape = (id) =>
       window.__notes?.shown.some((s) => s.n.id === id && s.g.kind === 'shape')
     await page.waitForFunction(visibleShape, id)
+    const exported = page.waitForEvent('download')
+    await page.evaluate(() => window.__notes.exportCsv())
+    const csv = await readFile(await (await exported).path(), 'utf8')
+    assert.match(csv, /http:\/\/127\.0\.0\.1:\d+\/run\/[^/]+\/#note=1\b/, 'the spreadsheet links open this run')
     await page.reload()
     await page.waitForFunction(() => window.__notes?.storage === 'file')
     await page.evaluate(

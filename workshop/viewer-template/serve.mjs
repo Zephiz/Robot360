@@ -65,25 +65,35 @@ mkdirSync(CACHE, { recursive: true });
 // Standalone visits can be edited in place. Always read the current file.
 const sendFile = (req, res, file, type) => streamFile(req, res, file, type, 'no-cache', false);
 
-let job = null; // only the latest still request is decoded; a newer one cancels the older
+let job = null; // only the latest frame is decoded; another frame cancels it, the same frame asked again shares it
 function still(req, res, f) {
   if (!MASTER) { res.writeHead(404); return res.end('8K export not found'); }
   const out = join(CACHE, `f_${f}.jpg`);
   if (existsSync(out)) return sendFile(req, res, out, 'image/jpeg');
-  if (job) { job.proc.kill(); job = null; }
-  const tmp = out + '.part.jpg';
+  if (job && job.f !== f) { job.proc.kill(); job = null; }
+  const me = job ??= decodeStill(f, out);
+  me.waiting.set(res, req);
+  res.on('close', () => {
+    if (!me.waiting.delete(res) || me.waiting.size) return;
+    me.proc.kill(); if (job === me) job = null;   // nobody waits for this frame any more
+  });
+}
+function decodeStill(f, out) {
+  const tmp = out + '.part.jpg', waiting = new Map();   // response -> its request
   const ss = Math.max(0, (f + F0 - 0.3) * FRAME_DUR).toFixed(4);
   const proc = spawn('ffmpeg', ['-v', 'error', '-y', '-ss', ss, '-i', MASTER, '-frames:v', '1',
     '-vf', 'scale=in_color_matrix=bt709:out_color_matrix=bt601:in_range=full:out_range=full,format=yuvj420p', '-q:v', '3', tmp], { windowsHide: true });
-  const me = { proc }; job = me;
-  let done = false;
-  req.on('close', () => { if (!done && job === me) { proc.kill(); job = null; } });
+  const me = { f, proc, waiting };
+  proc.stderr.resume();
+  proc.on('error', e => console.log(`Full-size paused frames need ffmpeg: ${e.message}`));   // 'close' follows and answers
   proc.on('close', code => {
-    done = true; if (job === me) job = null;
-    if (code !== 0 || !existsSync(tmp)) { if (!res.headersSent) { res.writeHead(500); res.end('decode failed'); } return; }
+    if (job === me) job = null;
+    const all = [...waiting]; waiting.clear();
+    if (code !== 0 || !existsSync(tmp)) { for (const [res] of all) { res.writeHead(500); res.end('decode failed'); } return; }
     try { renameSync(tmp, out); } catch { /* another request finished first */ }
-    prune(); sendFile(req, res, existsSync(out) ? out : tmp, 'image/jpeg');
+    prune(); for (const [res, req] of all) sendFile(req, res, existsSync(out) ? out : tmp, 'image/jpeg');
   });
+  return me;
 }
 // floor-plan hover preview for sessions processed before data/thumbs existed: one 768 x 384 frame per second of the
 // 4K video, made on demand (at most 2 ffmpeg at once) and kept in the stills cache
@@ -291,7 +301,7 @@ const server = http.createServer((req, res) => {
   }
   if (url.pathname === '/viewer/id') {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-    return res.end(JSON.stringify({ app: APP, root: ROOT, title: TITLE }));
+    return res.end(JSON.stringify({ app: APP, root: ROOT, data: DATA, title: TITLE }));
   }
   if (url.pathname === '/site') return openSite(req, res);
   if (url.pathname === '/thumb') return thumb(req, res, Math.max(0, Number(url.searchParams.get('s')) || 0));
@@ -314,7 +324,7 @@ let port = PORT;
 server.on('error', async err => {
   if (err.code !== 'EADDRINUSE') throw err;
   const url = `http://127.0.0.1:${port}/`;
-  let same = false; try { const r = await fetch(url + 'viewer/id'); if (r.ok) { const j = await r.json(); same = j.app === APP && j.root === ROOT; } } catch { }
+  let same = false; try { const r = await fetch(url + 'viewer/id'); if (r.ok) { const j = await r.json(); same = j.app === APP && j.root === ROOT && (j.data || j.root) === DATA; } } catch { }
   if (same) { console.log(`This viewer is already running at ${url} - opening it.`); openUrl(url); setTimeout(() => process.exit(0), 1500); return; }
   if (port >= PORT + 9) { console.log(`Ports ${PORT}-${port} are all in use - close another viewer and try again.`); setTimeout(() => process.exit(1), 4000); return; }
   port++; server.listen(port, HOST);   // another session's viewer has this port: use the next one

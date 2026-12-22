@@ -342,7 +342,7 @@ syncPathSub();
 dm.append(mk('div', 'tl-sep'));
 const planChk = chkIn(dm, 'Floor plan (M)', 'Show or hide the floor plan', st.mapOn, v => { if (v !== st.mapOn) V.toggleMap(); });
 const camChk = chkIn(dm, "Robot's camera (C)", "Show or hide the robot's camera", st.camOn, v => { if (v !== st.camOn) V.toggleCam(); });
-if (!T.controller) camChk.parentElement.classList.add('hidden');
+if (!T.controller && !T.rear) camChk.parentElement.classList.add('hidden');
 dm.onopen = () => { planChk.checked = st.mapOn; camChk.checked = st.camOn; };
 
 applyBright(bright.b);
