@@ -21,6 +21,7 @@ import { getExport, stitchOnly } from './process/export.mjs'
 import { keepFindings } from './process/findings.mjs'
 import {
   describeCloud,
+  moveSavedFrames,
   rebuildSite,
   reportDone,
   writeResults,
@@ -217,6 +218,7 @@ async function main() {
     ...robot,
     ...placed,
   }
+  moveSavedFrames(run, result)
   const saveFindings = keepFindings(run, result)
   writeViewer(run, result)
   saveFindings()

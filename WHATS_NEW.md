@@ -7,6 +7,9 @@
 - **Measure** saves new lengths on a visit that already has saved ones. They were refused with "Another tab saved this run". If that happened to you, open the visit again and use **Open draft**, then **CSV**.
 - **Snap to edges** finds the side of a door at the frame. It could stop part way under the wall above the door and read the width up to 25 cm short. Measure door widths made with it again.
 - **Measure** responds faster on large point clouds.
+- **Process** now keeps notes, issues and measurements on the picture they were made on when a visit is cut again. The QA report names any that fall outside the new cut or whose place on the map changed. Close the visit's viewer first.
+- **Site** counts the first and last stop as reached when a visit's video is cut exactly to the route. They were shown as missed. Choose **Refresh runs** to update the index.
+- **Process** no longer loses track of the robot's direction when a visit is cut a second time. Such a visit could fail the QA report.
 
 ## 22 Dec 2026
 
