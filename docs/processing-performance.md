@@ -43,12 +43,27 @@ Two made-up 10-minute visits of the same route at different speeds, 3840 × 1920
 | Another date, 4K, 10 s of linked play: time the second visit spent jumping instead of playing | 10.2 s | 0 to 0.9 s |
 | Another date, 960 × 480: distance between the two places shown, median | 0.3 m | under 0.05 m |
 | Another date, 960 × 480: catch-up jumps in 10 s | 6 | 0 |
-| Compare, 4K, 10 s of linked play: catch-up jumps | 7 to 11 | 4 to 7 |
-| Compare, 4K: distance between the two places shown, median | 0.5 to 0.7 m | 0.5 m, not improved |
 
 - **Floor-plan jumps** in the 360 view: 30 of 30 drew the requested frame. Median 0.5 s and p95 0.74 s here, nearly all of it video decoding. The click handling took about 12 ms. Not changed.
 - **Panning**: floor plan, timeline and run info took about 1 ms per picture, also at the end of a 10-minute route. While a 4K video played, copying each picture took about 85 ms without a graphics card. Not changed.
-- Two 4K videos at once were too much for this machine at any setting. **Lower resolution** is the way out on such a PC.
+- Two 4K videos at once were too much for this machine at full speed. **Lower resolution** gives the speed back on such a PC.
+
+### Both videos stay together
+
+When one side can't keep up, the leading side slows down or holds its picture until the other is back beside it. The page then shows the speed really reached. The table gives the distance between the two places shown, taken from the frame numbers in the drawn pictures. "Before" is `main` at 9c0b032. Each row is one or two runs of 12 to 20 seconds on the same machine and visits as above.
+
+| Linked play | Median | 95% under | Largest | Speed reached |
+|---|---|---|---|---|
+| Compare, 4K at 1×, before | 0.48 m | 1.12 m | 1.30 m | 0.9× |
+| Compare, 4K at 1×, after | 0.05 m | 0.25 m | 0.42 m | 0.6 to 0.8× |
+| Another date, 4K at 1×, before | 0.22 m | 0.96 m | 1.13 m | not noted |
+| Another date, 4K at 1×, after | 0.02 m | 0.19 m | 0.31 m | 0.7 to 0.8× |
+| Compare, 4K at 2×, after | 0.11 m | 0.38 m | 0.56 m | 0.8× |
+| Another date, 4K at 2×, after | 0.07 m | 0.45 m | 0.48 m | 0.8× |
+| Compare, 960 × 480 at 1×, after | 0.02 m | 0.05 m | 0.17 m | 1×, no message |
+| Another date, 960 × 480 at 1×, after | 0.01 m | 0.04 m | 0.05 m | 1×, no message |
+
+A single picture still stayed on the screen for up to 0.7 s at 1× and 1.1 s at 2× on this machine at 4K.
 
 ### Checks that need a person
 
@@ -56,7 +71,7 @@ Use a copied visit on each operator PC, then a phone. Note the browser, and whet
 
 1. **Jumps.** In 360, open **ⓘ → Playback timing** and click 30 places on the floor plan. Write down **Last jump p95**. The aim is under 300 ms.
 2. **Compare pictures.** Open Compare with Linked on. Click ten places on a timeline, with something recognisable such as a door in view. Both pictures must change every time and show the same place.
-3. **Linked play.** Press Play in Compare for one minute, across a stop where one robot waited longer. Do the same in **360 → Split → Another date**. Note any freeze over a second, and any place where the two pictures don't match.
+3. **Linked play.** Press Play in Compare for one minute, across a stop where one robot waited longer. Do the same in **360 → Split → Another date**. Note any freeze over a second, any place where the two pictures don't match, and the speed in the message if one appears.
 4. **8K stills (PR 39).** Open a visit that has an 8K export. Pause at five places, one after a jump. The badge must change from **4K** to **8K still** each time and the picture must not shift.
 5. **Phone.** Repeat 2 and 3 with **Lower resolution** on, then off.
 

@@ -2,6 +2,7 @@
 
 ## 23 Dec 2026
 
+- **Compare** and **360 → Split → Another date** keep both videos at the same place while they play linked. When a computer can't play both at the chosen speed, both slow down together, and a message shows the real speed. **Lower resolution** brings the speed back up.
 - **Process** joins a walk that the X5 saved in several files. The camera starts a new file about every 30 minutes. Copy all of them into the visit's `x5` folder. The view keeps facing the same way from one file to the next, and a stopped run continues with the files it had already stitched.
 - **Process** shows a route that was stopped and continued as one run. The timeline marks each stop and how long it was, such as "Stopped for 5 min 6 s, then part 2". It needs the list of parts that Collect writes for such a route. A part without its robot path or X5 video is left out, and the QA report says so.
 - **Process** is about three times as fast on the team's gaming PC. A visit that took 6 minutes takes 2. It makes the 4K copy once instead of twice and uses the graphics card for it.

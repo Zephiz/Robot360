@@ -169,6 +169,7 @@ pv.addEventListener('pause', () => {
   if (pv.paused && pendingFrame === null) onFrame(pv.currentTime);
   $('play').textContent = '▶'; syncCtrl(); schedStill(); st.dirty = true;
 });
+pv.addEventListener('ratechange', () => syncCtrl());
 pv.addEventListener('ended', () => { $('play').textContent = '▶'; });
 function videoError() {
   if (savingData()) {

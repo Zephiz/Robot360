@@ -1201,6 +1201,25 @@ try {
       }, frame)
       assert.ok(off.every((d) => d < 0.002), `the picture belongs to frame ${frame}, ${off} of its pixels differ`)
     }
+    // A side that can't load in time holds the other one back, and the page says that it plays slower.
+    assert.ok(await page.locator('#slow').isHidden())
+    await page.evaluate(() => {
+      const c = window.__compare, [a, b] = c.panes
+      c.seekPane(a, 30)
+      c.playPane(a)
+      Object.defineProperty(b.video, 'readyState', { configurable: true, get: () => 1 })
+    })
+    await page.waitForFunction(() => window.__compare.panes[0].video.playbackRate === 0)
+    const held = await page.evaluate(() => window.__compare.panes[0].video.currentTime)
+    await page.locator('#slow', { hasText: /Playing at 0\.\d× to keep both videos together/ }).waitFor()
+    assert.ok(await page.evaluate((t) => window.__compare.panes[0].video.currentTime - t < 0.15, held))
+    await page.evaluate(() => { delete window.__compare.panes[1].video.readyState })
+    await page.waitForFunction(() => window.__compare.panes[0].video.playbackRate > 0)
+    await page.click('#lockBtn')
+    await page.waitForFunction(() => window.__compare.panes[0].video.playbackRate === 1)
+    await page.locator('#slow').waitFor({ state: 'hidden' })
+    await page.click('#lockBtn')
+    await page.evaluate(() => window.__compare.panes.forEach(window.__compare.pausePane))
     // Half-runs on a multi-floor site: Site Inspections filters by floor & route, groups strictly by calendar day,
     // puts route names in bold, hides Stops 0/0, and Compare never pairs two different half-routes.
     const halfPage = await browser.newPage({ viewport: { width: 1280, height: 800 } })

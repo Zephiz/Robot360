@@ -6,7 +6,7 @@
 (() => {
 'use strict';
 window.makeDateSplit = ({ V, say, parseRunDate, goRun, runs }) => {
-  const { SAME_SPOT_M, NEAR_SPOT_M, matchPass, newLink, linkTo, keepUp } = window.R360Link;
+  const { SAME_SPOT_M, NEAR_SPOT_M, matchPass, newLink, linkTo, keepUp, newPace, paceLeader, slowedTo } = window.R360Link;
   const $ = id => document.getElementById(id);
   const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -34,7 +34,7 @@ window.makeDateSplit = ({ V, say, parseRunDate, goRun, runs }) => {
   let gl = null, uRes = null, uYaw = null, uPitch = null, uTan = null, uReady = null, uGain = null, uGamma = null;
   let vidTex = null, vidReady = false, stillTex = null, stillFrame = -1, stillTimer = 0, stillAbort = null, maxTex = 4096;
   let lastVfc = 0, useRaf = false;
-  let link = newLink(matchPass), vidFrame = -1, seekT = 0, seekTime = 0;   // vidFrame: the frame in vidTex
+  let link = newLink(matchPass), vidFrame = -1, seekT = 0, seekTime = 0, pace = newPace(), paceFor = 1, slowT = 0;   // vidFrame: the frame in vidTex
   const trackCache = new Map();
 
   const peers = () => {
@@ -143,20 +143,11 @@ void main(){
     } else if (rDist > SAME_SPOT_M) {
       notice.textContent = `Nearest spot · ${rDist.toFixed(1)} m away`;
       notice.classList.remove('hidden');
-    } else {
+    } else if (V.pv.paused) {
       notice.classList.add('hidden');
     }
     if (!V.pv.paused && rDist <= NEAR_SPOT_M) {
-      cancelStill();
-      const next = vid.readyState >= 1 && keepUp(link, performance.now(), { shown: vid.paused ? Math.floor(vid.currentTime * trk.fps + 1e-3) : vidFrame,
-        loaded: vid.readyState >= 2, leadRate: V.pv.playbackRate, seeking: vid.seeking, seekTime });
-      if (next?.rate) {
-        vid.playbackRate = next.rate;
-        if (vid.paused && !vid.ended) vid.play().catch(() => { });
-      } else if (next) {
-        if (next.pause) vid.pause();
-        if (next.seek != null) seekVid((next.seek + 0.5) / trk.fps);
-      }
+      cancelStill();   // keepTogether plays it
     } else {
       if (!vid.paused) vid.pause();
       if (vid.readyState >= 1 && (force || Math.abs(vid.currentTime - targetT) > 0.04)) {
@@ -166,6 +157,30 @@ void main(){
       schedStill();
     }
     dirty = true;
+  }
+  // Every screen refresh while the main view plays, also while its picture is held for this one to catch up.
+  function keepTogether(now) {
+    let rate = V.speed, slow = null;
+    if (paceFor !== V.speed) { pace = newPace(); paceFor = V.speed; }
+    if (link.match && rDist <= NEAR_SPOT_M && !vid.error && vid.readyState >= 1 && !(vid.ended && rf >= trk.frames - trk.fps / 2)) {
+      const shown = vid.paused && !vid.seeking ? Math.floor(vid.currentTime * trk.fps + 1e-3) : vidFrame, loaded = vid.readyState >= 2;
+      const next = keepUp(link, now, { shown, loaded, leadRate: V.pv.playbackRate, seeking: vid.seeking, seekTime });
+      if (next?.rate) {
+        vid.playbackRate = next.rate;
+        if (vid.paused && !vid.ended) vid.play().catch(() => { });
+      } else if (next) {
+        if (next.pause) vid.pause();
+        if (next.seek != null) seekVid((next.seek + 0.5) / trk.fps);
+      }
+      rate = paceLeader(pace, now, { chosen: V.speed, behind: (rf - shown) / trk.fps, leadTime: V.st.frame / V.FPS,
+        seeking: vid.seeking, loaded });
+      slow = slowedTo(pace, V.speed);
+    }
+    if (V.pv.playbackRate !== rate) V.pv.playbackRate = rate;
+    if (rDist > SAME_SPOT_M || now - slowT < 700) return;
+    slowT = now;
+    notice.classList.toggle('hidden', slow === null);
+    if (slow !== null) notice.textContent = `Playing at ${slow}× to keep both dates together`;
   }
   function draw() {
     if (!on || !gl) return;
@@ -217,7 +232,8 @@ void main(){
         if (Math.abs(vel.pitch) <= 0.0008) vel.pitch = 0;
         dirty = true;
       }
-      if (!vid.paused && (useRaf || performance.now() - lastVfc > 250)) uploadVid();
+      if (trk && !V.pv.paused) keepTogether(performance.now());
+      if (!vid.paused && (useRaf || performance.now() - lastVfc > 1000)) uploadVid();
       if (dirty) { dirty = false; draw(); }
     }
     requestAnimationFrame(loop);
@@ -320,6 +336,7 @@ void main(){
     if (!on) return;
     stopCoast();
     on = false; mode = 'split'; cancelStill(); vid.pause();
+    if (V.pv.playbackRate !== V.speed) V.pv.playbackRate = V.speed;
     if (window.R360Video.saver) { vid.removeAttribute('src'); vid.load(); }
     document.body.classList.remove('date-split', 'date-reveal');
     for (const e of [cv, div, bClose, tagL, notice, bar]) e.classList.add('hidden');

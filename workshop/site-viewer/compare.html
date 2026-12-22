@@ -29,6 +29,7 @@
   <canvas id="cv"></canvas>
   <button id="lockBtn" class="on" title="Linked: both sides stay at the same place and look the same way in the building (L)">🔒 Linked</button>
   <div id="revealBar" hidden></div>
+  <div class="cp-slow" id="slow" role="status" hidden></div>
   <div class="pane-msg" id="msgA"></div><div class="pane-msg" id="msgB"></div>
   <div class="pane-lbl" id="lblA"></div><div class="pane-lbl" id="lblB"></div>
 </div>
@@ -73,7 +74,7 @@ const D2R = Math.PI / 180, wrap180 = a => ((a % 360) + 540) % 360 - 180, clamp =
 let toastT = 0; const toast = t => { $('toast').textContent = t; $('toast').classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => $('toast').classList.remove('on'), 2800); };
 const fmtT = s => { s = Math.max(0, s); const m = Math.floor(s / 60); return `${m}:${String(Math.floor(s - 60 * m)).padStart(2, '0')}`; };
 const Q = new URLSearchParams(location.search);
-const { SAME_SPOT_M: NOT_HERE_M, matchFrame, newLink, linkTo, placeOf, keepUp } = window.R360Link;
+const { SAME_SPOT_M: NOT_HERE_M, matchFrame, newLink, linkTo, placeOf, keepUp, newPace, paceLeader, slowedTo } = window.R360Link;
 
 // ---------------- WebGL: one canvas, two panes ----------------
 const cv = $('cv'), gl = cv.getContext('webgl2', { antialias: false });
@@ -447,7 +448,8 @@ function tick(now) {
     }
     p.hFrame = p.frame;
   });
-  if (view.locked && view.where === 'route') follow(now);
+  const slower = view.locked && view.where === 'route' ? follow(now) : null;
+  for (const [i, p] of panes.entries()) if (playing(p) && (!view.locked || i === view.leader)) setRate(p, slower ?? view.speed);
   if (panes.some(playing)) view.dirty = true;
   // a paused side away from a stop gets the full-size still after a moment when the run has a master export
   for (const p of panes) {
@@ -455,10 +457,19 @@ function tick(now) {
     if (!r || playing(p) || p.preview || p.frame < 0 || p.loading || (p.stillRun === p.run && p.stillFrame === p.frame)) { p.restT = now; continue; }
     if (r.hasMaster && now - (p.restT || now) > 700 && p.stillWanted !== p.frame) loadStill(p, p.frame);
   }
-  if (now - lastUi > 120) { lastUi = now; transport(); whereNow(); if (panes.some(playing)) labels(); }
+  if (now - lastUi > 120) { lastUi = now; showPace(now); transport(); whereNow(); if (panes.some(playing)) labels(); }
 }
 // Linked: the follower shows its own run at the leader's place. While the leader plays, the follower plays too, at a
 // rate that keeps it there (its robot may have driven faster or slower); a big gap is closed with a jump.
+// Returns the leader's own rate when the two can't keep up at the chosen speed, else nothing.
+let pace = newPace(), slowT = 0;
+const setRate = (p, rate) => { if (p.video.playbackRate !== rate) p.video.playbackRate = rate; };
+function showPace(now) {
+  const to = view.locked && playing(panes[view.leader]) ? slowedTo(pace, view.speed) : null, el = $('slow');
+  if (to !== null && !el.hidden && now - slowT < 700) return;
+  slowT = now; el.hidden = to === null;
+  if (to !== null) el.textContent = `Playing at ${to}× to keep both videos together`;
+}
 function follow(now) {
   const L = panes[view.leader], F = panes[1 - view.leader], tl = trk(L), tf = trk(F);
   if (!tl || !tf || L.frame < 0) return;
@@ -482,16 +493,17 @@ function follow(now) {
     const target = finished ? tf.frames - 1 : m.frame;
     if (F.frame !== target || (F.video.ended && !finished)) seekPane(F, target);
   } else if (playing(L)) {
-    const next = keepUp(link, now, { shown: playing(F) ? F.vFrame : F.frame, loaded: F.video.readyState >= 2, leadRate: L.video.playbackRate,
-      seeking: F.video.seeking || F.pendingSeek !== null, seekTime: F.seekTime });
-    if (!next) return;
-    if (next.rate) {
+    const seeking = F.video.seeking || F.pendingSeek !== null, loaded = F.video.readyState >= 2, shown = playing(F) || seeking ? F.vFrame : F.frame;
+    const next = keepUp(link, now, { shown, loaded, leadRate: L.video.playbackRate, seeking, seekTime: F.seekTime });
+    if (next?.rate) {
       F.video.playbackRate = next.rate;
       if (F.video.paused && !F.video.seeking && F.pendingSeek === null && !F.video.ended) F.video.play().catch(() => { });
-      return;
+    } else if (next) {
+      if (next.pause) pausePane(F);
+      if (next.seek != null) seekPane(F, next.seek);
     }
-    if (next.pause) pausePane(F);
-    if (next.seek != null) seekPane(F, next.seek);
+    return paceLeader(pace, now, { chosen: view.speed, behind: (m.frame - shown) / tf.fps, leadTime: L.frame / tl.fps,
+      seeking: F.video.seeking, loaded });
   } else {
     link.hist = [];
     if (playing(F)) pausePane(F);
@@ -774,7 +786,7 @@ function setLock(on) {
 $('mSplit').onclick = () => setMode('split'); $('mReveal').onclick = () => setMode('reveal');
 $('lockBtn').onclick = () => setLock(!view.locked);
 $('playAll').onclick = togglePlay;
-$('speed').onchange = () => { view.speed = +$('speed').value || 1; const L = panes[view.leader]; for (const p of view.locked ? [L] : panes) p.video.playbackRate = view.speed; updateUrl(); };
+$('speed').onchange = () => { view.speed = +$('speed').value || 1; pace = newPace(); const L = panes[view.leader]; for (const p of view.locked ? [L] : panes) p.video.playbackRate = view.speed; updateUrl(); };
 const lookAhead = () => {
   stopCoast();
   const L = panes[view.where === 'route' && view.locked ? view.leader : 1], t = trk(L);
