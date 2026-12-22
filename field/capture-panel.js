@@ -1,7 +1,7 @@
 import { panel, view, button, body, byId, el, line, zoomable, error } from './panel-view.js'
 import { drawMarks, drawRobot, drawRouteOverlay, drawTrack } from './route-map.js'
 import { getRouteApi, loadRouteGrid, poseSummary, postRouteApi } from './route-api.js'
-import { RECORDER, markEditor, recordChoice, runBanner, runsList } from './run-panel.js'
+import { RECORDER, markEditor, recordChoice, runBanner, runsList, unfinished } from './run-panel.js'
 import { x5Clips } from './x5-panel.js'
 
 const liveImage = (name) =>
@@ -16,7 +16,9 @@ export function captureHome(openRoute) {
     if (info.active) return liveRun(openRoute)
     const host = el('div')
     let shown = ''
+    let lastRun = info.run
     const showLast = (now) => {
+      lastRun = now.run
       const key = JSON.stringify([now.run, now.saving, now.unsaved])
       if (key === shown) return
       shown = key
@@ -46,7 +48,8 @@ export function captureHome(openRoute) {
     name.setAttribute('aria-label', name.placeholder)
     const record = recordChoice(info.recorders)
     const note = el('p')
-    const go = button('Start recording', start, '')
+    let go = button('Start recording', start, '')
+    let asked = false
     const describe = () => {
       const manual = !route.value
       name.hidden = record.box.hidden = !manual
@@ -79,6 +82,13 @@ export function captureHome(openRoute) {
           routes.find((r) => r.id === route.value),
           here,
         )
+      if (lastRun.canContinue && !asked) {
+        asked = true
+        const fresh = button('Start a new run', start)
+        go.replaceWith(...unfinished(lastRun, here), fresh)
+        go = fresh
+        return
+      }
       panel.pending = true
       go.disabled = byId('dismiss').disabled = byId('up').disabled = true
       go.textContent = 'Starting…'

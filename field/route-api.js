@@ -2,20 +2,27 @@ import { panel, gridImage } from './panel-view.js'
 import { routeGrid } from './route-map.js'
 
 const routeUrl = (op = 'overview', extra = {}) => '/routes?' + new URLSearchParams({ op, ...extra })
+// The run as the screens last read it. The robot refuses to start, continue or finish anything on an older one.
+let rev
+function remember(data) {
+  if (data.rev !== undefined) rev = data.rev
+  return data
+}
 export async function getRouteApi(op = 'overview', extra = {}) {
   const r = await fetch(routeUrl(op, extra), { cache: 'no-store', signal: panel.abort.signal })
   if (!r.ok) throw Error((await r.json()).error || 'Could not load routes.')
-  return op === 'grid' ? r : r.json()
+  return op === 'grid' ? r : remember(await r.json())
 }
 export async function postRouteApi(payload) {
   const r = await fetch('/routes', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Field': 'mapping' },
-    body: JSON.stringify(payload),
+    body: JSON.stringify({ rev, ...payload }),
   })
   const data = await r.json()
   if (!r.ok) throw Error(data.error || 'Route action failed.')
-  return data
+  if (data.rev !== undefined) window.dispatchEvent(new Event('field-run-changed'))
+  return remember(data)
 }
 export const fmtElapsed = (sec) => {
   const s = Math.max(0, Math.floor(Number(sec) || 0))

@@ -304,6 +304,19 @@ export function runBanner(info, { parent, onOpenRoute, onRefresh, onLive }) {
   return card
 }
 
+// A new run never replaces an unfinished one, but two runs for one visit are easy to start by mistake.
+export function unfinished(run, parent) {
+  if (!run?.canContinue) return []
+  return [
+    el(
+      'p',
+      `“${run.routeName}” is not finished. Continue it to keep one run, or start a new one. The unfinished run stays under Runs.`,
+      'caution',
+    ),
+    button('Continue the unfinished run', () => continueRun(run.runId, parent), ''),
+  ]
+}
+
 export function runsList(parent) {
   const here = () => runsList(parent)
   view('Runs', parent, async (token) => {

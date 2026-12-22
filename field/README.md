@@ -158,6 +158,17 @@ Before any live operation, verify all of the following on the specific robot.
 5. Open `https://<FIELD_ADDRESS>:8388/` and pair. A new pairing replaces the previous operator. Browser authorization lasts up to 12 hours. Unpair after use. In code mode, anyone who retains the pairing code can pair again. To revoke a lost code, retire the old code and initialize a replacement with Field stopped after verifying that no walk is active.
 6. With the robot stationary, test pairing, walk details and **Check connection** only. It reads the map inventory. It does not prove start and stop permissions. Agree on the manual recovery process before the first supervised mapping trial.
 
+## Continue on another device
+
+A run belongs to the robot, not to the screen that started it.
+
+- **Pick it up:** Sign in on the other device. The run that is going on, or the last unfinished one, is at the top with **Open**. The first device is signed out and says when that happened. Nothing on the robot stops.
+- **Lost connection:** An open screen stays, with a warning and the time of the robot's last answer. It carries on by itself when the connection returns. You can still tap **Stop**, but check the robot, because the tap may not arrive.
+- **One run:** Starting a new run while the last one is unfinished offers **Continue the unfinished run** first. A screen that is out of date cannot start, continue or finish a run. **Stop** is never refused.
+- **After a Field restart:** Sign in again. An interrupted run is shown as not finished.
+
+`node test/field-devices.mjs` runs this handover on a simulated robot, with and without a route. It has not been tried with a real controller and phone.
+
 ## Field operation and recovery
 
 - Keep the robot stationary until **Building map** appears. Use the existing controller for movement. If the page goes offline, stop moving and check the robot. A browser disconnect does not issue Stop. Reopening the same page reads the host session. Never infer the robot's actual state from a stale display.

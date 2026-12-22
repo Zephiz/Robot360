@@ -736,7 +736,20 @@ export function createPanel(beginSection) {
       .catch(() => {})
   }
   return {
+    openRun: () => captureHome(routeDetail),
+    offline(text) {
+      byId('panelOffline').hidden = false
+      byId('panelOffline').textContent =
+        'No connection to the robot. What you see may be out of date, and the robot carries on by itself. ' +
+        text
+    },
     update(s) {
+      if (!byId('panelOffline').hidden) {
+        byId('panelOffline').hidden = true
+        problem.hidden = true
+        // A screen that never loaded has nothing to keep
+        if (dialog.open && panel.broken) panel.here()
+      }
       if (
         panel.state?.phase !== s.phase &&
         ['starting', 'building', 'checking'].includes(s.phase)
@@ -769,6 +782,7 @@ export function createPanel(beginSection) {
     reset() {
       clean()
       dialog.close()
+      byId('panelOffline').hidden = true
       panel.state = null
       healthKey = null
       byId('health').hidden = true

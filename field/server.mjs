@@ -75,6 +75,7 @@ export function serveField({
     throw new Error('Live mode requires TLS and pairing.')
   if (practice && host !== '127.0.0.1') throw new Error('Practice is local only.')
   let token,
+    replaced = null,
     expires = 0,
     failures = 0,
     retry = 0
@@ -97,6 +98,10 @@ export function serveField({
             status: r.run.status,
             manual: r.run.kind === 'manual',
             routeName: r.run.routeName,
+            startedAt: r.run.startedAt,
+            endedAt: r.run.endedAt,
+            elapsedSec: r.run.elapsedSec,
+            canContinue: r.run.canContinue,
             currentIndex: r.run.currentIndex,
             total: r.run.total,
             pointStatus: r.run.pointStatus,
@@ -144,8 +149,12 @@ export function serveField({
       }
       const cookie = /(?:^|; *)__Host-field=([a-f0-9]+)(?:;|$)/.exec(req.headers.cookie || '')?.[1]
       const paired = () => practice || (Date.now() < expires && same(cookie, token))
+      const signIn = () =>
+        replaced && same(cookie, replaced.token)
+          ? send(401, { error: 'Another device signed in.', takenOver: replaced.at })
+          : fail(401, 'Pair this device to continue.')
       if (api && req.method === 'GET' && req.url.startsWith('/library?')) {
-        if (!paired()) return fail(401, 'Pair this device to continue.')
+        if (!paired()) return signIn()
         try {
           return await api.get(req, res, send, paired)
         } catch (e) {
@@ -162,7 +171,7 @@ export function serveField({
         req.method === 'GET' &&
         (req.url === '/routes' || req.url.startsWith('/routes?'))
       ) {
-        if (!paired()) return fail(401, 'Pair this device to continue.')
+        if (!paired()) return signIn()
         try {
           const query = new URL(req.url, 'https://field.invalid').searchParams
           const op = query.get('op') || 'overview'
@@ -170,6 +179,7 @@ export function serveField({
           if (op === 'status') {
             const info = await routeService.overview()
             return send(200, {
+              rev: info.rev,
               activeMap: info.activeMap,
               mapWarning: info.mapWarning,
               run: info.run,
@@ -183,7 +193,8 @@ export function serveField({
           if (op === 'recorders')
             return send(200, { recorders: await routeService.recorders(true) })
           if (op === 'x5clips') return send(200, await routeService.x5Clips())
-          if (op === 'runs') return send(200, { runs: routeService.listRuns() })
+          if (op === 'runs')
+            return send(200, { runs: routeService.listRuns(), rev: routeService.revision() })
           if (op === 'record')
             return send(200, runRecord((await routeService.runDetail(query.get('id'))).run))
           if (op === 'view') return send(200, await routeService.viewRun(query.get('id')))
@@ -209,7 +220,7 @@ export function serveField({
             const meta = await mapTrace(mapId, mapDirs)
             const { path } = await location(mapId + '/occ_grid.pgm', mapDirs)
             const grid = await readGrid(path)
-            if (!paired()) return fail(401, 'Pair this device to continue.')
+            if (!paired()) return signIn()
             res.setHeader('X-Grid-Resolution', String(meta.resolution))
             res.setHeader('X-Grid-Origin', meta.origin.join(','))
             return gridReply(grid, res, send)
@@ -220,12 +231,12 @@ export function serveField({
         }
       }
       if (req.url === '/status' && req.method === 'GET') {
-        if (!paired()) return fail(401, 'Pair this device to continue.')
+        if (!paired()) return signIn()
         const snapshot = await status()
-        return paired() ? send(200, snapshot) : fail(401, 'Pair this device to continue.')
+        return paired() ? send(200, snapshot) : signIn()
       }
       if (req.url === '/plan' && req.method === 'GET') {
-        if (!paired()) return fail(401, 'Pair this device to continue.')
+        if (!paired()) return signIn()
         const s = field.state()
         const active = await currentMap(s)
         const name = active || (s.phase === 'finished' && s.result)
@@ -283,6 +294,7 @@ export function serveField({
           return fail(401, login ? 'Check the robot account password.' : 'Check the pairing code.')
         }
         failures = 0
+        if (token && Date.now() < expires) replaced = { token, at: Date.now() }
         token = randomBytes(32).toString('hex')
         expires = Date.now() + 12 * 3600000
         res.setHeader(
@@ -291,7 +303,7 @@ export function serveField({
         )
         return send(200, await status())
       }
-      if (!paired()) return fail(401, 'Pair this device to continue.')
+      if (!paired()) return signIn()
       if (req.url === '/unpair') {
         token = null
         res.setHeader(
@@ -310,6 +322,16 @@ export function serveField({
       if (req.url === '/routes' && routeService) {
         try {
           const { op } = body
+          // Stop is never refused. The rest needs a screen that shows the run as it is now.
+          if (
+            ['start', 'manual', 'continue', 'clear'].includes(op) &&
+            body.rev !== undefined &&
+            body.rev !== routeService.revision()
+          )
+            return fail(
+              409,
+              'The run changed since this screen was opened. Check it and try again.',
+            )
           if (op === 'save') return send(200, { route: routeService.saveRoute(body.route) })
           if (op === 'delete') return send(200, routeService.deleteRoute(body.id))
           if (op === 'localize') return send(200, await routeService.localize(body))

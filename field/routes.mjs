@@ -424,6 +424,10 @@ export function createRouteRunner({
     return launching || ['starting', 'running', 'stopping'].includes(run.status)
   }
 
+  // Changes when a run starts, continues, stops or closes. A screen sends it back, so an old screen or a late
+  // request cannot start a second run.
+  const revision = () => [run.runId, run.parts.length, active()].join('/')
+
   async function pollPoseSafe() {
     if (!nav) return lastPose
     try {
@@ -963,6 +967,7 @@ export function createRouteRunner({
     ])
     return {
       ...(await runDetail(id)),
+      rev: revision(),
       canContinue: canContinue(record),
       plan: canContinue(record) && !isManual(record) && pose ? planRejoin(record, pose) : null,
       activeMap: mapInfo.active,
@@ -1108,6 +1113,7 @@ export function createRouteRunner({
     delete shown.route
     delete shown.visits
     return {
+      rev: revision(),
       run: shown,
       pose: lastPose,
       active: active(),
@@ -1170,6 +1176,7 @@ export function createRouteRunner({
     listRuns: () => store.list().map(summary),
     viewRun,
     runDetail,
+    revision,
     stopRoute,
     emergencyStop,
     clearHistory,

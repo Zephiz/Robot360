@@ -1,0 +1,173 @@
+// Start on one device, cut its connection, finish on another, and end with one run.
+// Live sign-in over HTTPS, with a simulated robot behind it. Run with `node test/field-devices.mjs`.
+import { chromium } from 'playwright'
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { once } from 'node:events'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { serveField } from '../field/server.mjs'
+import { createField } from '../field/session.mjs'
+import { practiceDriver } from '../field/driver.mjs'
+import { createRouteRunner } from '../field/routes.mjs'
+import { practiceNavClient } from '../field/nav.mjs'
+import { practiceCapture } from '../field/capture.mjs'
+import { practiceX5, x5Camera } from '../field/x5.mjs'
+
+const dir = mkdtempSync(join(tmpdir(), 'field-devices-'))
+const gitSsl = 'C:/Program Files/Git/usr/bin/openssl.exe'
+execFileSync(
+  process.platform === 'win32' && existsSync(gitSsl) ? gitSsl : 'openssl',
+  (
+    'req -new -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 ' +
+    '-keyout key.pem -out cert.pem -subj /CN=localhost -addext subjectAltName=IP:127.0.0.1'
+  ).split(' '),
+  { cwd: dir, windowsHide: true, stdio: 'pipe' },
+)
+const field = createField({
+  connect: practiceDriver,
+  store: { read: () => null, write: () => {} },
+})
+const routes = createRouteRunner({
+  practice: true,
+  nav: practiceNavClient({ speedMps: 1.2, tickMs: 60 }),
+  field,
+  capture: practiceCapture({ x5: x5Camera(practiceX5(), { staleMs: 300, settleMs: 50 }) }),
+  pollMs: 120,
+  watchMs: 300,
+})
+const code = 'test-only'
+const server = serveField({
+  host: '127.0.0.1',
+  port: 0,
+  field,
+  routes,
+  code,
+  mapRoot: dir,
+  tls: { key: readFileSync(join(dir, 'key.pem')), cert: readFileSync(join(dir, 'cert.pem')) },
+})
+await once(server, 'listening')
+const url = 'https://127.0.0.1:' + server.address().port
+const browser = await chromium.launch({
+  ...(process.env.BROWSER_PATH
+    ? { executablePath: process.env.BROWSER_PATH }
+    : { channel: process.platform === 'win32' ? 'msedge' : undefined }),
+})
+const errors = []
+
+async function device(width, height) {
+  const context = await browser.newContext({
+    ignoreHTTPSErrors: true,
+    viewport: { width, height },
+    isMobile: true,
+    hasTouch: true,
+  })
+  const page = await context.newPage()
+  page.setDefaultTimeout(12000)
+  page.on('pageerror', (e) => errors.push(e.message))
+  await page.goto(url)
+  return {
+    page,
+    offline: (off) => context.setOffline(off),
+    tap: (name) => page.getByRole('button', { name, exact: true }).tap(),
+    text: (text) => page.getByText(text).first().waitFor(),
+    async signIn() {
+      await page.locator('#code').fill(code)
+      await page.getByRole('button', { name: 'Pair device', exact: true }).tap()
+      await page.locator('#tools').waitFor()
+    },
+    async snap(step) {
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+      if (process.env.R360_SHOTS)
+        await page.screenshot({ path: join(tmpdir(), `field-devices-${width}-${step}.png`) })
+    },
+    close: () => context.close(),
+  }
+}
+
+try {
+  for (const withRoute of [false, true]) {
+    const controller = await device(960, 600)
+    await controller.signIn()
+    assert.equal(await controller.page.locator('#current').isVisible(), false)
+    await controller.tap('Capture')
+    if (withRoute) {
+      await controller.page
+        .getByLabel('Route', { exact: true })
+        .selectOption({ label: 'Route: Example Patrol Loop' })
+      await controller.tap('Review route')
+      await controller.tap('Start route')
+      await controller.tap('Start route now')
+      await controller.page.locator('.route-card.running').waitFor()
+    } else {
+      await controller.page.getByLabel('Name (optional)').fill('Handover check')
+      await controller.tap('Start recording')
+      await controller.page.locator('.recorders .on').first().waitFor()
+    }
+    const { runId, routeName } = routes.statusSnapshot().run
+
+    // The connection drops. The screen stays, says how old it is, and comes back by itself.
+    await controller.offline(true)
+    await controller.text(/No connection to the robot.*Last answer at .* s ago/)
+    assert.ok(await controller.page.locator('.route-card.running').isVisible())
+    await controller.snap(withRoute ? 'route-offline' : 'offline')
+    await controller.offline(false)
+    await controller.page.locator('#panelOffline').waitFor({ state: 'hidden' })
+    assert.ok(await controller.page.locator('.route-card.running').isVisible())
+    await controller.offline(true)
+
+    await controller.page.locator('#panel #dismiss').tap()
+    await controller.text(/Last answer at .*: (recording|running route) “/)
+
+    // The phone signs in and sees the run before anything else
+    const phone = await device(390, 844)
+    await phone.signIn()
+    await phone.text(withRoute ? '● Route running now' : '● Recording now')
+    assert.equal(await phone.page.locator('#currentName').textContent(), routeName)
+    assert.equal(await phone.page.locator('#setup').isVisible(), false)
+    await phone.snap(withRoute ? 'route-running' : 'running')
+    await phone.tap('Open')
+    await phone.tap(withRoute ? 'Stop route' : 'Stop recording')
+    await phone.page.locator('button:enabled').getByText('Continue', { exact: true }).waitFor()
+
+    // The controller returns: it says who took over, and stopped nothing
+    await controller.offline(false)
+    await controller.text(/Another device signed in at .* and took over/)
+    await controller.snap('taken-over')
+    await controller.close()
+
+    // An unfinished run is offered before a second one is started
+    await phone.page.locator('#panel #dismiss').tap()
+    await phone.text('Not finished')
+    await phone.tap('Open')
+    await phone.tap('Start recording')
+    await phone.text(/is not finished\. Continue it to keep one run/)
+    await phone.snap(withRoute ? 'route-unfinished' : 'unfinished')
+    assert.equal(routes.active(), false)
+    await phone.tap('Continue the unfinished run')
+    await phone.tap(withRoute ? 'Continue run' : 'Continue recording')
+    await phone.page.locator('.route-card.running').waitFor()
+    if (withRoute) await phone.text('Completed')
+    else {
+      await phone.tap('Stop recording')
+      await phone.page.locator('button:enabled').getByText('Finish', { exact: true }).tap()
+      await phone.page.locator('.route-card').waitFor({ state: 'detached' })
+    }
+    await routes.settled()
+    const runs = routes.listRuns().filter((r) => r.routeName === routeName)
+    assert.deepEqual(
+      runs.map((r) => [r.runId, r.parts, r.status]),
+      [[runId, 2, 'completed']],
+    )
+    await phone.close()
+    if (withRoute) await routes.clearHistory()
+    console.log(withRoute ? 'with a route' : 'without a route', 'handed over as one run')
+  }
+  assert.deepEqual(errors, [])
+} finally {
+  await browser.close()
+  server.close()
+  rmSync(dir, { recursive: true, force: true })
+}
+process.exit(0)
