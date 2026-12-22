@@ -50,7 +50,7 @@ Two made-up 10-minute visits of the same route at different speeds, 3840 × 1920
 
 ### Both videos stay together
 
-When one side can't keep up, the leading side slows down or holds its picture until the other is back beside it. The page then shows the speed really reached. The table gives the distance between the two places shown, taken from the frame numbers in the drawn pictures. "Before" is `main` at 9c0b032. Each row is one or two runs of 12 to 20 seconds on the same machine and visits as above.
+When one side can't keep up, the leading side slows down or holds its picture until the other is back beside it. The page then shows the speed really reached. The table gives the distance between the two places shown, taken from the frame numbers in the drawn pictures. "Before" is `main` at 9c0b032. Each row is one or two runs of 12 to 20 seconds, with the worse figure shown, on the same machine and visits as above.
 
 | Linked play | Median | 95% under | Largest | Speed reached |
 |---|---|---|---|---|
@@ -58,8 +58,8 @@ When one side can't keep up, the leading side slows down or holds its picture un
 | Compare, 4K at 1×, after | 0.05 m | 0.25 m | 0.42 m | 0.6 to 0.8× |
 | Another date, 4K at 1×, before | 0.22 m | 0.96 m | 1.13 m | not noted |
 | Another date, 4K at 1×, after | 0.02 m | 0.19 m | 0.31 m | 0.7 to 0.8× |
-| Compare, 4K at 2×, after | 0.11 m | 0.38 m | 0.56 m | 0.8× |
-| Another date, 4K at 2×, after | 0.07 m | 0.45 m | 0.48 m | 0.8× |
+| Compare, 4K at 2×, after | 0.13 m | 0.38 m | 0.56 m | 0.7 to 0.8× |
+| Another date, 4K at 2×, after | 0.11 m | 0.54 m | 0.54 m | 0.8× |
 | Compare, 960 × 480 at 1×, after | 0.02 m | 0.05 m | 0.17 m | 1×, no message |
 | Another date, 960 × 480 at 1×, after | 0.01 m | 0.04 m | 0.05 m | 1×, no message |
 
