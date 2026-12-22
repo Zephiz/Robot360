@@ -594,3 +594,12 @@ main:has(#tools:not([hidden])) {
   padding: 6px 14px;
   flex: none;
 }
+#panelOffline:not([hidden]) {
+  position: sticky;
+  top: 72px;
+  z-index: 1;
+  padding: 12px 16px;
+  background: #fff0eb;
+  color: #8b2e1f;
+  font-size: 15px;
+}

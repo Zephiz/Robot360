@@ -573,8 +573,29 @@ test('HTTPS /routes API enforces pairing, origin, body limit and autonomous run 
   assert.equal(stopped.status, 200)
   assert.equal(stopped.json.active, false)
 
+  // A request from a screen that was read before this run cannot start another one. Stop is never refused.
+  const again = { op: 'start', id: routeId, confirmed: true }
+  const { runId } = stopped.json.run
+  const late = await send('/routes', { ...again, rev: started.json.rev }, cookie)
+  assert.equal(late.status, 409)
+  assert.match(late.json.error, /run changed/)
+  assert.equal((await send('/routes', { op: 'clear', rev: started.json.rev }, cookie)).status, 409)
+  assert.equal((await send('/routes', { op: 'stop', rev: started.json.rev }, cookie)).status, 200)
+  assert.equal((await send('/routes?op=runs', null, cookie)).json.runs[0].runId, runId)
+  const now = (await send('/routes?op=status', null, cookie)).json.rev
+  const next = await send('/routes', { ...again, rev: now }, cookie)
+  assert.equal(next.status, 200)
+  assert.equal((await send('/routes', { op: 'stop' }, cookie)).status, 200)
+
   const del = await send('/routes', { op: 'delete', id: routeId }, cookie)
   assert.equal(del.status, 200)
+
+  // The device that was replaced learns why. A stranger does not.
+  await send('/pair', { code })
+  const replaced = await send('/routes', null, cookie)
+  assert.equal(replaced.status, 401)
+  assert.ok(Date.now() - replaced.json.takenOver < 5000)
+  assert.equal('takenOver' in (await send('/status')).json, false)
 })
 
 test('a robot that stops answering never counts as stopped', async (t) => {

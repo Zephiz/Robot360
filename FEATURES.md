@@ -72,7 +72,7 @@ Open [field.robot360.dev](https://field.robot360.dev/) online once to cache the 
 - **Capture** — Record the X5, both robot cameras and the path together, with or without a route. An alert names a recorder that drops out. **X5 clips** lists the camera's card and the run each clip belongs to. Tap **Mark location** to save a spot with a description. The X5 has only been tested with a stand-in camera.
 - **Record** — Save front, rear or both robot cameras onboard. View periodic snapshots, preview completed clips and download originals. Stop recording separately from mapping. Clips recorded on the controller remain on that controller.
 - **Paths** — Log a localized path against an existing map or review poses saved during mapping. View older Wizard tracks with a map when a verified association exists.
-- **Recovery** — Reconnect to an interrupted session and check the result before retrying. A second sign-in replaces the previous operator's session.
+- **Recovery** — Reconnect to an interrupted session and check the result before retrying. A second sign-in replaces the previous operator's session, shows the current run first and stops nothing. The replaced device says so.
 
 ### Autonomous routes
 

@@ -13,6 +13,7 @@ const panel = {
   here: null,
   back: null,
   notice: '',
+  broken: false,
 }
 function el(tag, text = '', cls = '') {
   const e = document.createElement(tag)
@@ -46,6 +47,7 @@ function clean() {
   })
   body.replaceChildren()
   problem.hidden = true
+  panel.broken = false
 }
 function view(title, parent, render) {
   if (panel.pending) return
@@ -67,7 +69,9 @@ function view(title, parent, render) {
   Promise.resolve()
     .then(() => render(run))
     .catch((e) => {
-      if (run === panel.generation) error(e)
+      if (run !== panel.generation) return
+      panel.broken = true
+      error(e)
     })
     .finally(() => loading.remove())
 }

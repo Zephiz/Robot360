@@ -19,7 +19,7 @@ import {
   postRouteApi,
   routeLengthM,
 } from './route-api.js'
-import { recordChoice, runBanner, runsList } from './run-panel.js'
+import { recordChoice, runBanner, runsList, unfinished } from './run-panel.js'
 import { liveRun } from './capture-panel.js'
 
 export function routesHome() {
@@ -125,7 +125,7 @@ export function routesHome() {
   })
 }
 
-function confirmRouteStart(route, { activeMap, mapWarning, pose, recorders }, parent) {
+function confirmRouteStart(route, { activeMap, mapWarning, pose, recorders, run }, parent) {
   view('Start route', parent, () => {
     const record = recordChoice(recorders)
     const go = button(
@@ -180,6 +180,7 @@ function confirmRouteStart(route, { activeMap, mapWarning, pose, recorders }, pa
             ),
           ]
         : []),
+      ...unfinished(run, parent),
       record.box,
       go,
       button('Cancel', parent),
