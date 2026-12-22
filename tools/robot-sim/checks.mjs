@@ -577,5 +577,6 @@ export async function check(names, say = console.log) {
     )
   }
   await calm().catch(() => {})
+  await setRobot({ speed: 1 }).catch(() => {})
   return results
 }
