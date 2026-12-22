@@ -9,6 +9,7 @@
 - **Field → Routes → Continue** finishes a stopped route from where it left off. **Runs** lists each run with the points reached and its recordings. Tested in simulation only. Needs a Field update on the robot.
 - **Install Field on robot.cmd** in the top folder updates Field on the robot and installs the X5 helper with a double-click. It backs up the current version first and asks for the robot password. It installed Field and the X5 helper on the team's M20.
 - **Collect** copies the X5 clip by the file name saved when the X5 stopped. A wrong clock on the X5 no longer matters for those runs.
+- **Add a section** joins a new walk to a map you already accepted, from the command line on a PC. The accepted map does not move, unclear matches are refused, and you can go back to any earlier revision. The result is for review only. See [the guide](docs/map-sections.md).
 - **Field** now warns about a tracking jump over 5 m instead of blocking the map. You can load it and set the robot's position. Starting a route shows the warning and asks you to accept it. Needs a Field update on the robot.
 - **Collect** now asks what to do when a file path set for a session is missing. Fix the path and check again, or collect everything else now.
 - **Map a floor** saves the map that session recorded, or the one with the newest date in its name. Google Drive changing a folder's date no longer affects the choice.

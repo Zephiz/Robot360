@@ -621,6 +621,7 @@ test('a camera without a battery reading still records', async () => {
   assert.deepEqual(await capture.start({ x5: true, cameras: [] }, handles, () => {}), [])
   const [row] = await capture.watch({ x5: true, cameras: [] }, handles)
   assert.deepEqual([row.ok, row.text], [true, 'Recording'])
+  assert.ok(Date.now() - row.since < 5000)
 })
 
 test('the helper link speaks to the Bluetooth program and survives its end', async (t) => {
@@ -673,18 +674,59 @@ test('battery and card space are read on request, with their time, and never dur
   assert.equal(e.runner.readX5().x5.reading, true)
   await until(() => !x5.snapshot().reading, 'the reading')
   const { at, ...details } = x5.snapshot().details
-  assert.deepEqual(details, { battery: 64, card: 'pass', free: 5, total: 9, problem: '' })
+  assert.deepEqual(details, {
+    battery: 64,
+    card: 'pass',
+    free: 5,
+    total: 9,
+    clips: [],
+    problem: '',
+  })
   assert.ok(Date.now() - at < 5000)
   link.set({ reach: false })
   await x5.readDetails()
   assert.match(x5.snapshot().details.problem, /No contact with the X5/)
-  assert.equal(x5.snapshot().details.battery, null)
+  // The last good reading stays, with its own time
+  assert.deepEqual([x5.snapshot().details.battery, x5.snapshot().details.at], [64, at])
   link.set({ reach: true })
   await e.runner.startManual({ record: { x5: true } })
   assert.throws(() => e.runner.readX5(), /before a run or after it/)
   await until(() => e.runner.statusSnapshot().run.status === 'running', 'recording')
   await e.runner.stopRoute()
   await e.runner.settled()
+})
+
+test('clips on the X5 card belong to runs by name, and a missing clip is noticed', async (t) => {
+  const kept = []
+  const details = { battery: 64, card: 'pass', free: 5, total: 9 }
+  const link = practiceX5({ details })
+  const keep = { read: () => null, write: (d) => kept.push(d) }
+  const x5 = x5Camera(link, { ...quick, keep })
+  const e = env(t, { points: line, capture: practiceCapture({ x5 }) })
+  const { run } = await e.runner.startManual({ name: 'Roof', record: { x5: true } })
+  await until(() => e.runner.statusSnapshot().run.status === 'running', 'recording')
+  await delay(20)
+  await e.runner.stopRoute()
+  await e.runner.settled()
+  const state = async () => (await e.runner.runDetail(run.runId)).run.parts[0].files[0].state
+  // Not read yet, so Field only knows that it was recorded
+  assert.equal(await state(), 'oncamera')
+  assert.equal((await e.runner.x5Clips()).clips, null)
+  await x5.readDetails()
+  const { clips } = await e.runner.x5Clips()
+  assert.equal(clips.length, 1)
+  assert.deepEqual(clips[0].run, { runId: run.runId, name: 'Roof', part: 1 })
+  assert.equal(await state(), 'oncard')
+  assert.equal(kept.at(-1).clips[0].name, clips[0].name)
+  // The ordinary status leaves the list out
+  assert.equal('clips' in (await e.runner.recorders()).x5.details, false)
+  // The same reading without the clip
+  const bare = x5Camera({ ...link, details: async () => ({ ...details, clips: [] }) }, quick)
+  await bare.readDetails()
+  const files = await practiceCapture({ x5: bare }).inspect({
+    x5: { sentAt: 1, startedAt: 1, stoppedAt: 2, file: 'example-x5-1.insv' },
+  })
+  assert.equal(files[0].state, 'notoncard')
 })
 
 test('Stop does not wait for a camera that is still waking up', async (t) => {

@@ -137,7 +137,7 @@ export function summary(run) {
     endedAt: run.endedAt,
     parts: run.parts?.length || 0,
     files: files.length,
-    unsaved: files.filter((f) => !['saved', 'oncamera'].includes(f.state)).length,
+    unsaved: files.filter((f) => !['saved', 'oncamera', 'oncard'].includes(f.state)).length,
   }
 }
 

@@ -17,9 +17,16 @@ const FILE_STATE = {
   incomplete: 'Not closed properly',
   missing: 'No file found',
   oncamera: 'On the X5 card',
+  oncard: 'Checked on the X5 card',
+  notoncard: 'Not found on the X5 card',
   unconfirmed: 'Check the X5',
 }
-const RECORDER = { path: 'Path', front: 'Front camera', rear: 'Rear camera', x5: 'X5 360° camera' }
+export const RECORDER = {
+  path: 'Path',
+  front: 'Front camera',
+  rear: 'Rear camera',
+  x5: 'X5 360° camera',
+}
 const isManual = (run) => run.kind === 'manual'
 const runLabel = (run) =>
   isManual(run) && run.status === 'running' ? 'Recording' : runStatusLabel(run.status)
@@ -31,7 +38,7 @@ const when = (t) => new Date(t).toLocaleString([], { dateStyle: 'medium', timeSt
 // On the robot's own addresses, Field does not depend on the office Wi-Fi that the battery check interrupts.
 const onRobotNetwork = location.hostname.startsWith('10.21.')
 
-function x5Text(x5) {
+export function x5Text(x5) {
   if (x5.waking) return 'Waking up. This can take over a minute.'
   if (x5.contact === null) return 'Checking…'
   if (x5.reading)
@@ -52,15 +59,58 @@ function x5Text(x5) {
     battery === null ? 'Connected · battery unknown' : `Battery ${battery}%`,
     details?.free == null ? '' : cardText(details),
     details?.card && details.card !== 'pass' ? `card: ${details.card}` : '',
-    details ? `read at ${hourMinute(details.at)}` : '',
+    details?.at ? readAt(details) : '',
     details?.problem,
   ]
     .filter(Boolean)
     .join(' · ')
 }
+// A reading can be from yesterday, or from before the last recording
+function readAt({ at, outdated }) {
+  const today = new Date(at).toDateString() === new Date().toDateString()
+  return `read ${today ? 'at ' + hourMinute(at) : when(at)}${outdated ? ', before the last recording' : ''}`
+}
 const cardText = ({ free, total }) =>
   Math.round(free / 1e9) + (total ? ` of ${Math.round(total / 1e9)}` : '') + ' GB free'
 const hourMinute = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+
+const LOW_BATTERY = 25
+const SHORT_MINUTES = 15
+const X5_MAX_RATE = 180e6 / 8 // bytes per second at the X5's highest video quality
+const CARD_PROBLEM = {
+  noCard: 'The X5 has no card.',
+  noSpace: 'The X5 card is full.',
+  invalidFormat: 'The X5 cannot use its card. Format it on the camera.',
+  writeProtect: 'The X5 card is write-protected.',
+  otherError: 'The X5 reports a card problem.',
+}
+
+// Recording time left on the X5 card. Without an earlier recording to go by, it assumes the highest quality.
+function x5Minutes({ free, outdated }, rate) {
+  if (free === null || outdated) return null
+  return { least: !rate, minutes: Math.floor(free / (rate || X5_MAX_RATE) / 60) }
+}
+const minutesText = (n) => (n >= 120 ? Math.floor(n / 60) + ' hours' : n + ' minutes')
+
+// What could end the X5 recording early. It warns and never blocks.
+function x5Warnings(x5, rate) {
+  const { details } = x5
+  const battery = x5.battery ?? details?.battery ?? null
+  const time = details && x5Minutes(details, rate)
+  return [
+    battery !== null && battery < LOW_BATTERY ? `The X5 battery is at ${battery}%.` : '',
+    CARD_PROBLEM[details?.card] || '',
+    time && time.minutes < SHORT_MINUTES && details.card !== 'noSpace'
+      ? `The X5 card has room for ${time.least ? 'at least' : 'about'} ${time.minutes} minutes.`
+      : '',
+  ].filter(Boolean)
+}
+function x5SpaceText(x5, rate) {
+  const time = x5?.details && x5Minutes(x5.details, rate)
+  return time
+    ? `X5 card: ${time.least ? 'at least' : 'about'} ${minutesText(time.minutes)} of recording`
+    : ''
+}
 
 // Free space on the robot. The time comes from earlier recordings, so it is left out until there are some.
 function spaceText(recorders, choice) {
@@ -70,10 +120,7 @@ function spaceText(recorders, choice) {
   )
   const rate = used.reduce((sum, r) => sum + r, 0)
   const minutes = Math.floor(Math.max(0, recorders.free - SPARE) / rate / 60)
-  const time =
-    rate > 0
-      ? ` · about ${minutes >= 120 ? Math.floor(minutes / 60) + ' hours' : minutes + ' minutes'} of recording`
-      : ''
+  const time = rate > 0 ? ` · about ${minutesText(minutes)} of recording` : ''
   return `${gib(recorders.free)} free on the robot${time}`
 }
 
@@ -103,6 +150,8 @@ export function recordChoice(recorders, previous) {
   const wake = askX5('Wake X5', 'wakeX5')
   const read = askX5('Check battery', 'readX5')
   const space = el('p')
+  const card = el('p')
+  const warning = el('p', '', 'caution')
   box.append(el('legend', items.length ? 'Record' : 'No recorders available'))
   for (const [id, text] of items) {
     const label = el('label')
@@ -117,7 +166,7 @@ export function recordChoice(recorders, previous) {
     if (id === 'x5') label.append(wake, read)
     box.append(label)
   }
-  box.append(space)
+  box.append(space, card, warning)
   const on = (id) => !!ticks.get(id)?.checked
   const value = () => ({
     path: on('path'),
@@ -132,6 +181,11 @@ export function recordChoice(recorders, previous) {
     read.hidden = !x5?.canRead || x5.reading || !x5.contact || x5.recording !== false
     space.textContent = spaceText(recorders, value())
     space.hidden = !space.textContent
+    const used = x5 && on('x5')
+    card.textContent = used ? x5SpaceText(x5, recorders.rates.x5) : ''
+    card.hidden = !card.textContent
+    warning.textContent = used ? x5Warnings(x5, recorders.rates.x5).join(' ') : ''
+    warning.hidden = !warning.textContent
   }
   update(recorders)
   return { box, value, update }
@@ -172,7 +226,8 @@ export function runBanner(info, { parent, onOpenRoute, onRefresh, onLive }) {
     const rows = el('div', '', 'recorders')
     for (const r of run.live) {
       const row = el('div', '', r.ok ? 'on' : r.ok === false ? 'off' : '')
-      row.append(el('span', RECORDER[r.id]), el('strong', r.text))
+      const time = r.since && r.ok ? ' · ' + fmtElapsed((Date.now() - r.since) / 1000) : ''
+      row.append(el('span', RECORDER[r.id]), el('strong', r.text + time))
       rows.append(row)
     }
     card.append(rows)
@@ -285,7 +340,7 @@ export function runsList(parent) {
   })
 }
 
-function runDetail(id, parent) {
+export function runDetail(id, parent) {
   view('Run', parent, async (token) => {
     const info = await getRouteApi('resume', { id })
     if (token !== panel.generation) return

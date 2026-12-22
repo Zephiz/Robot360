@@ -22,6 +22,7 @@ const assets = new Map(
     ['/run-view.js', ['text/javascript', 'run-view.js']],
     ['/run-time.js', ['text/javascript', 'run-time.js']],
     ['/capture-panel.js', ['text/javascript', 'capture-panel.js']],
+    ['/x5-panel.js', ['text/javascript', 'x5-panel.js']],
     ['/run-panel.js', ['text/javascript', 'run-panel.js']],
     ['/route-map.js', ['text/javascript', 'route-map.js']],
     ['/panel.js', ['text/javascript', 'panel.js']],
@@ -180,6 +181,7 @@ export function serveField({
           }
           if (op === 'recorders')
             return send(200, { recorders: await routeService.recorders(true) })
+          if (op === 'x5clips') return send(200, await routeService.x5Clips())
           if (op === 'runs') return send(200, { runs: routeService.listRuns() })
           if (op === 'view') return send(200, await routeService.viewRun(query.get('id')))
           if (op === 'clip')

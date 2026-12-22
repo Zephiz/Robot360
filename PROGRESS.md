@@ -4,7 +4,7 @@ See the [roadmap](README.md#roadmap) for priorities and [GitHub checks](https://
 
 ## Field and device evidence
 
-**Last deployment record reviewed 21 December 2026.** The [selector](https://github.com/Zephiz/Robot360/commit/8fa331f) was published to Cloudflare. The last recorded onboard application revision was [dbb6a4d](https://github.com/Zephiz/Robot360/commit/dbb6a4d), followed by network and certificate changes. Verify installed versions before maintenance. See the [connection map](field/README.md#connection-map-and-evidence) for paths and device trust.
+**Last deployment record reviewed 23 December 2026.** The [selector](https://github.com/Zephiz/Robot360/commit/8fa331f) was published to Cloudflare. Since 22 December the M20 runs Field [d2a6df6](https://github.com/Zephiz/Robot360/commit/d2a6df6) from the branch of draft [PR 42](https://github.com/Zephiz/Robot360/pull/42), not `main`. Every installed file matched that commit. The version before it was [dbb6a4d](https://github.com/Zephiz/Robot360/commit/dbb6a4d). Later commits on that branch are not installed. Verify installed versions before maintenance. See the [connection map](field/README.md#connection-map-and-evidence) for paths and device trust.
 
 | Area | Evidence | Still open |
 | --- | --- | --- |
@@ -64,6 +64,7 @@ Use **Feedback → Team feedback** for private examples. Include the revision, s
 | Ready locally | Refuse external browser writes and competing imports | Origin, outside-link, path, lock and simultaneous request tests |
 | Ready locally | Validate raw copy, lidar, route cut and track math | File receipts, malformed PCD, LAS readback, clock zone fixture, equivalence benchmark |
 | Partly verified | Advanced viewer, measurement, site reports and IFC | Viewer and site loaded. Synthetic edge, map and comment suites passed. Verify a known physical length and an authorized IFC on the same floor. |
+| Ready locally | Add a walk to a combined map without moving it | Tests on a made-up building cover joining, refusing, duplicates, removed objects, restore and going back. Two real indoor walks joined in both directions with a typical gap of about 1 cm. A first outdoor trial was refused. Check a known length on site, and test localization, before relying on a combined map. |
 | Partly verified | Raw X5 through stitch, camera calibration, bags and QA | Processed visits and QA reports exist. Verify the paired inputs, sync confidence, coverage, drift, dropped frames and camera height before accepting the result. |
 | Field check | Freshly recorded Lynx M20 Pro and X5 session | Keep the vendor controller and existing capture workflow. Check navigation timestamps, device IDs, disconnects, recording stop acknowledgements and retrieval on the bench. |
 | Field check | Large or long runs on operator hardware | Measure a full shift, low battery, cold disk, GPU frame drops, retention and power interruption with disposable data. Keep original media. |

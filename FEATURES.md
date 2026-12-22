@@ -16,7 +16,7 @@ Robot360 turns a robot walk into a site inspection you can revisit. Follow the r
 | [Field](#field-on-the-robot) | Phone, tablet, G20 controller or laptop browser | Operate the onboard service without a laptop at the site |
 | [Routes](#autonomous-routes) | Field → Routes | Implemented and tested in simulation. Physical navigation awaits supervised validation |
 | [Demo and feedback](#sharing-and-feedback) | Public website or private workspace | Guided demonstrations and separate visitor and team feedback |
-| [Map stitching](#partial-map-stitching) | Offline engineering tools | Experimental combinations of previously recorded maps |
+| [Map stitching](#partial-map-stitching) | Offline command line tool | Add a new walk to an accepted map without moving it, with revisions and rollback. Review only |
 | [Wireless integration](#wireless-connections) | M20 onboard computers | Office access deployed. Direct X5 transfer tested with partial files |
 | [Mobile companion](VISION.md#should-we-build-a-flutter-app) | Proposed Flutter app | No native app is included yet |
 
@@ -82,6 +82,8 @@ Field includes waypoint editing, path import, position and heading initializatio
 
 ### Partial map stitching
 
+[Add a section](docs/map-sections.md) joins a new walk to an accepted map from the command line. The accepted map stays fixed and only the new walk moves. Unclear matches are refused or saved as drafts, and every earlier revision is kept. Objects that a later walk looks straight through are left out and listed. It has joined two indoor walks in both directions. In a first outdoor trial it refused the walks because too little matched. It is not connected to Field or the Wizard yet.
+
 Offline trials used a custom initial alignment search, [RKO-SLAM](https://github.com/PRBonn/rko_slam) refinement and pose graph optimization. The team also tested trimming an unreliable tail from a derived map, combining trajectories and exporting transparent overlays. One experimental package could be activated on the M20. Its localization accuracy remains unverified.
 
 Field can display a combined preview. Adding another section does not rebuild it. Preserve the original walks and section transforms for future joins. Reprocessing from these sources avoids repeatedly resampling a merged export. A preview image or merged cloud alone cannot be loaded for navigation.
@@ -111,6 +113,6 @@ The longer-term goal is **schedule → navigate → capture → transfer → pro
 
 1. **Proposed mobile companion.** Prove an Android phone and G20 can reach the existing Field UI through a Flutter WebView, including a hotspot with no internet and mobile data enabled. Keep a manual fallback. Evaluate iPhone support later.
 2. **Field validation.** Verify cold startup, reconnection, moving recordings, full X5 transfers and supervised navigation before relying on unattended operation.
-3. **Mapping and inspection.** Explore repeatable incremental stitching, scheduled capture and automated change detection. AI defect detection, automated BIM comparison and a hosted production workspace remain ideas.
+3. **Mapping and inspection.** Bring the add a section step into Field or the Wizard, and explore scheduled capture and automated change detection. AI defect detection, automated BIM comparison and a hosted production workspace remain ideas.
 
 See the [product vision](VISION.md) for the proposed inspection workflow, the [roadmap](README.md#roadmap) for engineering priorities, [release notes](WHATS_NEW.md) for changes and the [engineering handoff](STARTING_PROMPT.md) for project context. Update this inventory when a capability ships or its evidence changes.

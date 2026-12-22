@@ -246,6 +246,7 @@ export function createRouteRunner({
   let stopRequested = false
   let motion = null
   let saving = null
+  let x5Rate = { at: 0, value: 0 }
   let unsaved = false
   let live = []
   let rates = recordingRates()
@@ -990,7 +991,54 @@ export function createRouteRunner({
   // `refresh` also asks the X5 again. Only screens that start a recording need that.
   async function recorders(refresh = false) {
     const found = await capture?.options(refresh).catch(() => null)
-    return found ? { ...found, rates } : null
+    if (!found) return null
+    const { clips, ...details } = found.x5?.details || {}
+    if (details.at && details.at !== x5Rate.at) x5Rate = { at: details.at, value: rateOf(clips) }
+    // The clip list has its own request
+    const x5 = found.x5 && { ...found.x5, details: found.x5.details && details }
+    return { ...found, x5, rates: { ...rates, x5: x5Rate.value } }
+  }
+
+  // Clips that Field started, by their name on the camera
+  function x5Runs() {
+    const found = new Map()
+    for (const record of store.list())
+      for (const part of record.parts || []) {
+        const clip = part.capture?.x5
+        if (clip?.file)
+          found.set(clip.file, { runId: record.runId, name: record.routeName, part: part.n, clip })
+      }
+    return found
+  }
+
+  // Bytes per second of the latest X5 clip with a known size and length
+  function rateOf(clips) {
+    if (!clips?.length) return 0
+    const runs = x5Runs()
+    for (const { name, bytes } of clips) {
+      const { startedAt, stoppedAt } = runs.get(name)?.clip || {}
+      const seconds = (stoppedAt - startedAt) / 1000
+      if (startedAt && bytes > 0 && seconds > 30) return Math.round(bytes / seconds)
+    }
+    return 0
+  }
+
+  // What is on the X5 card, with the run each clip belongs to. Matched by name, never by the camera's clock.
+  async function x5Clips() {
+    const { x5 } = (await recorders(true)) || {}
+    if (!x5) throw new FieldError('The X5 is not set up on this robot.')
+    const { clips } = (await capture.options()).x5.details || {}
+    const runs = x5Runs()
+    return {
+      x5,
+      active: active() || !!saving,
+      clips:
+        clips?.map((c) => {
+          const { clip, ...run } = runs.get(c.name) || {}
+          const seconds = clip?.startedAt ? (clip.stoppedAt - clip.startedAt) / 1000 : 0
+          return { ...c, seconds, run: clip ? run : null }
+        }) || null,
+    }
   }
 
   async function stopRoute() {
@@ -1113,6 +1161,7 @@ export function createRouteRunner({
         throw new FieldError('Read the X5 battery and card before a run or after it.')
       return { x5: capture.readX5() }
     },
+    x5Clips,
     previewContinue,
     listRuns: () => store.list().map(summary),
     viewRun,

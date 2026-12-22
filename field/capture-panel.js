@@ -1,7 +1,8 @@
 import { panel, view, button, body, byId, el, line, zoomable, error } from './panel-view.js'
 import { drawMarks, drawRobot, drawRouteOverlay, drawTrack } from './route-map.js'
 import { getRouteApi, loadRouteGrid, poseSummary, postRouteApi } from './route-api.js'
-import { markEditor, recordChoice, runBanner, runsList } from './run-panel.js'
+import { RECORDER, markEditor, recordChoice, runBanner, runsList } from './run-panel.js'
+import { x5Clips } from './x5-panel.js'
 
 const liveImage = (name) =>
   '/library?' + new URLSearchParams({ op: 'live', id: name, start: Date.now() })
@@ -68,6 +69,7 @@ export function captureHome(openRoute) {
       go,
       button('Runs', () => runsList(here)),
     )
+    if (info.recorders?.x5) card.append(button('X5 clips', () => x5Clips(here)))
     body.append(card)
 
     async function start() {
@@ -125,7 +127,10 @@ export function liveRun(openRoute) {
     const mark = button('Mark location', addMark, 'mark-button')
     const describe = button('Add a description', null)
     describe.hidden = true
-    body.append(mark, line(last, describe), statusHost, pictures, mapHost)
+    const alert = el('p', '', 'recorder-alert')
+    alert.setAttribute('role', 'alert')
+    alert.hidden = true
+    body.append(alert, mark, line(last, describe), statusHost, pictures, mapHost)
     const grid = run.map && (await loadRouteGrid(run.map, token).catch(() => null))
     if (token !== panel.generation) return
     if (grid) zoomable(grid.canvas, mapHost)
@@ -162,9 +167,31 @@ export function liveRun(openRoute) {
       if (pose) drawRobot(grid, pose)
     }
 
+    // The operator watches the robot, not the screen, so a recorder that drops out also makes the phone vibrate.
+    let alerted = ''
+    function warn(now) {
+      const lost = now.live.filter((r) => r.ok === false)
+      const gaps = now.parts.at(-1)?.gaps || []
+      const text = lost
+        .map(({ id, text: what }) => {
+          const from = gaps.findLast((g) => g.id === id && !g.to)?.from
+          const since = from ? ` since ${new Date(from).toLocaleTimeString()}` : ''
+          return `${RECORDER[id]}: ${what.replace(/\.$/, '').toLowerCase()}${since}.`
+        })
+        .join(' ')
+      const ids = lost.map((r) => r.id).join()
+      if (ids && ids !== alerted) navigator.vibrate?.([300, 150, 300])
+      alerted = ids
+      const advice = lost.length < now.live.length ? ' The others are still recording.' : ''
+      const message = text && `${text}${advice} To record it again, stop and choose Continue.`
+      if (alert.textContent !== message) alert.textContent = message
+      alert.hidden = !message
+    }
+
     let shown = ''
     function show() {
       const { pose, run: now } = info
+      warn(now)
       const key = JSON.stringify([now, info.unsaved, pose?.loc])
       if (key !== shown) {
         shown = key

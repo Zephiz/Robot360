@@ -304,6 +304,7 @@ try {
     await page.getByText(/drops the office Wi-Fi|Battery 98%/).waitFor()
     await click('Check battery')
     await page.getByText('Battery 98% · 84 of 128 GB free').waitFor()
+    await page.getByText('X5 card: at least 62 minutes of recording').waitFor()
     await snap('new')
     await page
       .getByLabel('Route', { exact: true })
@@ -314,7 +315,10 @@ try {
     await page.getByLabel('Name (optional)').fill('Level 3 check')
     await page.getByLabel('Rear camera').uncheck()
     await click('Start recording')
-    await page.locator('.recorders .on').getByText('Recording', { exact: true }).last().waitFor()
+    await page
+      .locator('.recorders .on')
+      .getByText(/^Recording · \d\d:\d\d$/)
+      .waitFor()
     assert.equal(await page.locator('.recorders .on').count(), 3)
     await nav.initLocation({ x: 1, y: 0.5, yaw: 1 })
     await page.waitForTimeout(1200)
@@ -325,9 +329,16 @@ try {
     await page.getByText('1 marked').waitFor()
     x5Link.set({ reach: false })
     await page.locator('.recorders .off').getByText('No contact').waitFor()
+    await page
+      .getByRole('alert')
+      .getByText(/X5 360° camera: no contact.*others are still/)
+      .waitFor()
     await snap('live')
     x5Link.set({ reach: true })
-    await page.locator('.recorders .on').getByText('Recording', { exact: true }).last().waitFor()
+    await page
+      .locator('.recorders .on')
+      .getByText(/^Recording · \d\d:\d\d$/)
+      .waitFor()
     await click('Stop recording')
     await page.getByText('Stopped', { exact: true }).waitFor()
     // The screen follows until the recordings are closed
@@ -336,7 +347,10 @@ try {
     await click('Continue')
     await page.getByText('Field records into the same run').waitFor()
     await click('Continue recording')
-    await page.locator('.recorders .on').getByText('Recording', { exact: true }).last().waitFor()
+    await page
+      .locator('.recorders .on')
+      .getByText(/^Recording · \d\d:\d\d$/)
+      .waitFor()
     await click('Stop recording')
     await page.getByText('Stopped', { exact: true }).waitFor()
     await click('Run details')
@@ -351,6 +365,19 @@ try {
     await click('‹ Back')
     await click('Finish')
     await page.getByText('Stopped', { exact: true }).waitFor({ state: 'detached' })
+    await click('X5 clips')
+    await click('Read the card')
+    await page
+      .getByText(/Level 3 check, part 2/)
+      .first()
+      .waitFor()
+    await snap('clips')
+    await page
+      .getByRole('button', { name: /Level 3 check, part 2/ })
+      .first()
+      .click()
+    await page.locator('.run-file.oncard').first().waitFor()
+    assert.equal(await page.locator('.run-file.oncard').count(), 2)
     await page.close()
     console.log(width, height, 'capture without a route, X5, marks, continue and finish passed')
   }

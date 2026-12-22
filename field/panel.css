@@ -193,6 +193,17 @@ main:has(#tools:not([hidden])) {
   margin-bottom: 12px;
 }
 #health,
+#panel .recorder-alert {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin: 0 0 12px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: #b5382a;
+  color: white;
+  font-weight: 700;
+}
 #panel .caution {
   background: #feead9;
   color: #852b0e;

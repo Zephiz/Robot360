@@ -185,7 +185,11 @@ m.time.sleep = lambda s: None
 OFFICE, SSID = '11111111-2222-3333-4444-555555555555', 'X5 ABC123.OSC'
 def ask(path, body):
     if path == '/osc/state': return {'state': {'batteryLevel': 0.64, '_cardState': 'pass'}}
+    if body['name'] == 'camera.listFiles': return {'results': {'entries': CARD[body['parameters']['startPosition']:][:15]}}
     return {'results': {'options': {'remainingSpace': 1000, 'totalSpace': 2000}}}
+CARD = [dict(name=n % i, size=s) for i in range(20, 0, -1) for n, s in
+        (('VID_20261222_1500%02d_00_001.insv', 5000), ('LRV_20261222_1500%02d_01_001.lrv', 100))]
+CARD.append(dict(name='../../evil.insv', size=1))
 def silent(path, body): raise OSError()
 def scene(before=OFFICE, near=True, joins=True, busy=False, returns=True, ask=ask):
     state = dict(on=before, timer=busy, left=False, saved='')
@@ -214,13 +218,16 @@ def scene(before=OFFICE, near=True, joins=True, busy=False, returns=True, ask=as
     return dict(out=out, on=state['on'], timer=state['timer'], left=state['left'], file=m.PROFILE.exists(),
                 mode=state.get('mode'), escaped='psk=pass' + chr(92) * 2 + 'word' in state['saved'])
 m.LOOK_S = 0
+def big(path, body):
+    if body.get('name') == 'camera.getOptions': return {'results': {'options': {'remainingSpace': 1, 'totalSpace': 128e9}}}
+    return ask(path, body)
 def refused(text):
     try: m.settings(text); return False
     except m.Problem: return True
 real_in_range = m.in_range
 m.in_range = lambda ssid, device: real_in_range(ssid, device, 0, lambda s: None)
 print(json.dumps(dict(device=m.adapter(base / 'net'), good=scene(), field=scene(before=''), far=scene(near=False),
-    nojoin=scene(joins=False), silent=scene(ask=silent), busy=scene(busy=True), stuck=scene(returns=False),
+    slow=m.clips(ask, 0), bytes=m.details(big)['total'], nojoin=scene(joins=False), silent=scene(ask=silent), busy=scene(busy=True), stuck=scene(returns=False),
     bad=[refused('{}'), refused(json.dumps(dict(ssid=SSID + chr(10), password='12345678'))),
          refused(json.dumps(dict(ssid=SSID, password='1234567' + chr(10) + 'x')))])))`
   const r = spawnSync('python3', ['-I', '-c', code], { encoding: 'utf8' })
@@ -230,9 +237,19 @@ print(json.dumps(dict(device=m.adapter(base / 'net'), good=scene(), field=scene(
   const read = { battery: 64, card: 'pass', free: 1024000, total: 2048000 }
   assert.equal(out.device, 'wlan0')
   const { good, field, far, nojoin, silent, busy, stuck } = out
-  assert.deepEqual(good.out, { ...read, back: true })
+  const { clips, ...rest } = good.out
+  assert.deepEqual(rest, { ...read, back: true })
+  // All pages, newest first, each with the size of its preview file
+  assert.equal(clips.length, 20)
+  assert.deepEqual(clips[0], {
+    name: 'VID_20261222_150020_00_001.insv',
+    bytes: 5000,
+    preview: 100,
+  })
+  assert.deepEqual(out.slow, [[], false])
+  assert.equal(out.bytes, 128e9)
   assert.deepEqual([good.mode, good.escaped], ['0o600', true])
-  assert.deepEqual(field.out, { ...read, back: true })
+  assert.equal(field.out.back, true)
   // The office connection is left only for a camera in range
   assert.match(far.out, /was not found/)
   assert.equal(far.left, false)
