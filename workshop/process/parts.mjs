@@ -38,9 +38,12 @@ export function routeParts(sess, { run, inputs = {} }) {
     ),
   }))
   const parts = all.filter((p) => p.bag && p.x5.length)
-  return parts.length > 1
-    ? { parts, missing: all.filter((p) => !parts.includes(p)).map((p) => p.part) }
-    : null
+  // Choosing files by size here could put one part's video on another part's path
+  if (!parts.length)
+    throw new Error(
+      'No part of this route has both its robot path and its X5 video. Collect them and process again.',
+    )
+  return { parts, missing: all.filter((p) => !parts.includes(p)).map((p) => p.part) }
 }
 
 // Where a part's first picture is on the robot's clock, and how sure that is.

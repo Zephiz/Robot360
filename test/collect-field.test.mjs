@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { previewName } from '../workshop/lib/session-inputs.mjs'
 import { recordingFiles } from '../workshop/lib/x5-files.mjs'
+import { routeParts } from '../workshop/process/parts.mjs'
 
 const STEP = 1799
 // A clip that starts `at` seconds after 10:00:00 on the camera's clock
@@ -213,6 +214,20 @@ test(
       { part: 1, bag: TRACKS[0], cams: [CAMERA] },
       { part: 2, bag: TRACKS[1], cams: [] },
     ])
+    // Process finds every part with its own files
+    const route = routeParts(dir, JSON.parse(readFileSync(join(dir, 'session.json'), 'utf8')))
+    assert.deepEqual(route, {
+      missing: [],
+      parts: [
+        [1, long, [join(dir, 'frontcam', CAMERA)]],
+        [2, [second], []],
+      ].map(([n, clips, front]) => ({
+        part: n,
+        bag: join(dir, 'robot', TRACKS[n - 1], TRACKS[n - 1] + '_0.db3'),
+        x5: clips.map((name) => join(dir, 'x5', name)),
+        cams: { front, rear: [] },
+      })),
+    })
     const [entry] = JSON.parse(readFileSync(join(dir, 'robot', 'cams.json'), 'utf8')).files
     assert.deepEqual([entry.ok, entry.first_frame_epoch], [true, (T0 + 250) / 1000])
     assert.doesNotMatch(readFileSync(join(root, 'ssh.log'), 'utf8'), /secret|\brm\b/)

@@ -195,6 +195,14 @@ test('a stopped route keeps the parts that have both a path and a video', (t) =>
       [0, 0],
     ],
   )
+  // with one part left it still uses that part's own files, and with none it stops
+  const less = { ...run, x5Files: run.x5Files.slice(0, 2) }
+  assert.deepEqual(
+    routeParts(dir, { run: less }).parts.map((p) => p.part),
+    [1],
+  )
+  assert.deepEqual(routeParts(dir, { run: less }).missing, [2, 3])
+  assert.throws(() => routeParts(dir, { run: { ...run, x5Files: [] } }), /No part of this route/)
   // one part, or files chosen by hand: processed as before
   assert.equal(routeParts(dir, { run: { ...run, parts: run.parts.slice(0, 1) } }), null)
   assert.equal(routeParts(dir, { run, inputs: { insv: 'x' } }), null)
