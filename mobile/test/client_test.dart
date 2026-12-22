@@ -95,7 +95,9 @@ void main() {
       final first = client(), second = client();
       await first.signIn(robot.password);
       await second.signIn(robot.password);
-      await expectLater(first.state(), problem('another device', signedOut: true));
+      // Field says who took over from pull request 49 onwards.
+      final expected = Platform.environment['FIELD_SAYS_TAKEN_OVER'] == '1' ? 'took over' : 'signs in';
+      await expectLater(first.state(), problem(expected, signedOut: true));
       expect((await second.state()).activeMap, isNotEmpty);
     });
 

@@ -63,7 +63,8 @@ class FieldClient implements FieldSource {
       throw FieldProblem(reply.error ?? 'Check the robot account password.');
     }
     reply.check();
-    _session = reply.session ?? (throw const FieldProblem('The robot did not accept this sign-in.'));
+    _session =
+        reply.session ?? (throw const FieldProblem('The robot did not accept this sign-in.'));
   }
 
   @override
@@ -100,7 +101,10 @@ class FieldClient implements FieldSource {
         num.tryParse(reply.headers.value(name) ?? '') ??
         missing ??
         (throw const FieldProblem('The robot sent a floor plan without its size.'));
-    final origin = (reply.headers.value('x-grid-origin') ?? '').split(',').map(double.tryParse).toList();
+    final origin = (reply.headers.value('x-grid-origin') ?? '')
+        .split(',')
+        .map(double.tryParse)
+        .toList();
     if (origin.length < 2 || origin[0] == null || origin[1] == null) {
       throw const FieldProblem('The robot sent a floor plan without its position.');
     }
@@ -169,7 +173,9 @@ class FieldClient implements FieldSource {
         final bytes = BytesBuilder(copy: false);
         await for (final chunk in reply) {
           bytes.add(chunk);
-          if (bytes.length > _maxBytes) throw const FieldProblem('The robot sent more than expected.');
+          if (bytes.length > _maxBytes) {
+            throw const FieldProblem('The robot sent more than expected.');
+          }
         }
         return _Reply(reply.statusCode, reply.headers, bytes.takeBytes());
       }().timeout(wait);
@@ -203,20 +209,27 @@ class _Reply {
       RegExp(r'__Host-field=([a-f0-9]+)')
           .firstMatch(headers[HttpHeaders.setCookieHeader]?.join(';') ?? '')?[1];
 
-  String? get error {
+  Json? get _body {
     try {
       final body = jsonDecode(utf8.decode(bytes));
-      return body is Json && body['error'] is String ? body['error'] as String : null;
+      return body is Json ? body : null;
     } on FormatException {
       return null;
     }
   }
 
+  String? get error => _body?['error'] is String ? _body!['error'] as String : null;
+
+  /// Newer versions of Field say when another device replaced this one.
+  bool get _takenOver => _body?['takenOver'] is num;
+
   void check() {
     if (status == HttpStatus.ok) return;
     if (status == HttpStatus.unauthorized) {
-      throw const FieldProblem(
-        'You are signed out. This happens after 12 hours, or when another device signs in.',
+      throw FieldProblem(
+        _takenOver
+            ? 'Another device signed in and took over. That did not stop anything on the robot.'
+            : 'You are signed out. This happens after 12 hours, or when another device signs in.',
         signedOut: true,
       );
     }
