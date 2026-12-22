@@ -124,6 +124,23 @@ const ready = (board) => async () =>
 const archive = async (commit, ...paths) =>
   (await git(['-c', 'core.autocrlf=false', 'archive', '--format=tar', commit, ...paths])).out
 
+// Which files on the pretend robot are not exactly those of this version of Field
+export async function differences(version) {
+  const source = await archive(await commitOf(version), 'field', 'workshop')
+  await on('nos', 'rm -rf /tmp/wanted; mkdir /tmp/wanted; tar -xf - -C /tmp/wanted', {
+    input: source,
+  })
+  const found = await on(
+    'nos',
+    'cd /opt/robot360-field; diff -rq field /tmp/wanted/field; diff -rq workshop /tmp/wanted/workshop',
+    {
+      allowFailure: true,
+    },
+  )
+  // Not every file of the repository belongs on the robot
+  return found.text.split('\n').filter((line) => line && !line.startsWith('Only in /tmp/wanted'))
+}
+
 export async function start(version, say = () => {}) {
   await checkPc()
   const commit = await commitOf(version)
@@ -145,9 +162,14 @@ export async function start(version, say = () => {}) {
   await on('desk', 'cat > /tmp/field-ca.pem', { input: certificate.out })
   await waitFor('Field', async () => (await fetch(FIELD)).ok, 40)
   await laptop()
-  if (installable) await install(commit, { say })
-  return commit
+  await installed(first)
+  if (installable && (await install(version, { say })).code)
+    throw new Stop('The installer did not finish. Its own words are above.')
 }
+
+// Remembers the version, for the checks
+const installed = (commit) => on('laptop', `echo ${commit} > ~/installed`)
+export const running = async () => (await on('laptop', 'cat ~/installed')).text
 
 // The operator's laptop as the office guide sets it up, with a made-up X5 name and Wi-Fi password
 async function laptop() {
@@ -182,7 +204,7 @@ Host m20-nos
 
 // Runs the repository's real installer on the laptop. The installer itself comes from what is checked out on the PC,
 // normally main, and can differ from the Field that it installs.
-export async function install(version, { installer, say = () => {}, args = '' } = {}) {
+export async function install(version, { installer, say = () => {}, quiet = false } = {}) {
   const field = await commitOf(version)
   const from = await commitOf(installer || (version === 'here' ? 'here' : 'main'))
   // The installer takes Field from main once main has the X5 helper, and from its own branch before that.
@@ -207,10 +229,12 @@ export async function install(version, { installer, say = () => {}, args = '' } 
      git clone -q --no-local --branch installer origin.git Robot360`,
   )
   say(`Running the real installer: Field ${field.slice(0, 7)}, installer ${from.slice(0, 7)}`)
-  return on('laptop', `/opt/robot-sim/laptop-install.py ${args}`, {
+  const result = await on('laptop', '/opt/robot-sim/laptop-install.py', {
     allowFailure: true,
-    quiet: say.silent ?? false,
+    quiet,
   })
+  if (!result.code) await installed(field)
+  return result
 }
 
 async function change(name, value) {

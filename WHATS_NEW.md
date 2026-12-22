@@ -1,5 +1,9 @@
 # What's new in Robot360
 
+## 23 Dec 2026
+
+- **Robot simulator.cmd** in the top folder starts a pretend M20 on a PC with Docker Desktop. The real installer and Field run on it, with mapping, routes, cameras, the X5 and switchable faults. See [the guide](tools/robot-sim/README.md).
+
 ## 22 Dec 2026
 
 - **Add a section** joins a new walk to a map you already accepted, from the command line on a PC. The accepted map does not move, unclear matches are refused, and you can go back to any earlier revision. The result is for review only. See [the guide](docs/map-sections.md).

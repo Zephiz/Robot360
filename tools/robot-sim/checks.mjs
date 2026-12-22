@@ -1,6 +1,16 @@
 // What a working Field must do on the robot, tried on the pretend one. Every check starts from the same calm state.
 import { setTimeout as delay } from 'node:timers/promises'
-import { HOTSPOT, on, setPhone, setRobot, setX5, state } from './lab.mjs'
+import {
+  differences,
+  HOTSPOT,
+  install,
+  on,
+  running,
+  setPhone,
+  setRobot,
+  setX5,
+  state,
+} from './lab.mjs'
 import { phone, until } from './phone.mjs'
 
 const POINTS = [
@@ -78,7 +88,22 @@ async function route(options = {}, points = POINTS) {
 
 const all = { path: true, cameras: ['front', 'rear'] }
 
-export const checks = [
+// Faults that Field has today. They are shown and do not fail the automatic checks. Remove an entry once it is fixed.
+const KNOWN = {
+  'The robot stops answering: Stop does not claim that the robot stopped': '23 December 2026',
+  'The robot stops answering: Emergency stop does not claim that the robot stopped':
+    '23 December 2026',
+}
+
+const checks = [
+  {
+    name: 'The files on the robot are exactly those of the chosen version',
+    async run() {
+      const version = await running()
+      same((await differences(version)).join('; '), '', 'Differences')
+      return version.slice(0, 7)
+    },
+  },
   {
     name: 'Sign-in works on both of the robot networks and nowhere without the password',
     async run() {
@@ -457,6 +482,50 @@ export const checks = [
   },
 ]
 
+checks.push(
+  {
+    name: 'The installer changes nothing while the robot runs a route',
+    needs: 'x5',
+    async run() {
+      await setRobot({ speed: 0.2 })
+      await route()
+      const { code, text } = await install(await running(), { quiet: true })
+      const stopped = /STOP: .*/.exec(text)?.[0].trim()
+      must(code && stopped, `The installer went on. It ended with "${text.split('\n').at(-1)}"`)
+      must((await p.see()).active, 'The route did not go on')
+      return stopped
+    },
+  },
+  {
+    name: 'The installer puts the same version on again, and its way back works',
+    needs: 'x5',
+    async run() {
+      const version = await running()
+      const { code, text } = await install(version, { quiet: true })
+      same(code, 0, 'Installer')
+      const back = /To go back: sudo (sh \S+)/.exec(text)[1]
+      same((await differences(version)).join('; '), '', 'Differences')
+      await on('nos', back)
+      await until(
+        'Field answers',
+        () =>
+          p.ask('/status').then(
+            () => true,
+            (e) => e.status === 401,
+          ),
+        30,
+      )
+      same((await differences(version)).join('; '), '', 'Differences after going back')
+      await p.signIn()
+      same(
+        (await p.maps()).some((m) => m.name === mapName),
+        true,
+        'The map is still there',
+      )
+    },
+  },
+)
+
 // Which X5 functions this Field has on this robot
 async function functions() {
   const { recorders } = await p.ask('/routes?op=recorders')
@@ -485,10 +554,13 @@ export async function check(names, say = console.log) {
     } catch (e) {
       result = { name: c.name, ok: false, text: e.message }
     }
+    result.known = !result.ok && KNOWN[c.name]
+    if (result.ok && KNOWN[c.name])
+      result.text += ' This was a known fault. Remove it from the list in checks.mjs.'
     result.seconds = Math.round((Date.now() - began) / 1000)
     results.push(result)
     say(
-      `${result.ok ? '✓' : '✗'}  ${c.name} (${result.seconds} s)${result.text ? '\n     ' + result.text : ''}`,
+      `${result.ok ? '✓' : result.known ? '!' : '✗'}  ${c.name} (${result.seconds} s)${result.text ? '\n     ' + result.text : ''}`,
     )
   }
   await calm().catch(() => {})

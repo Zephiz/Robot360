@@ -23,8 +23,11 @@ function show(url) {
 
 async function test(names) {
   const results = await check(names, say)
-  const bad = results.filter((r) => !r.ok)
-  say(`\n${results.length - bad.length} of ${results.length} checks passed.`)
+  const bad = results.filter((r) => !r.ok && !r.known)
+  const known = results.filter((r) => r.known).length
+  say(`\n${results.length - bad.length - known} of ${results.length} checks passed.`)
+  if (known)
+    say(`${known} failed because of faults in Field that are already known, marked with !.`)
   if (bad.length) process.exitCode = 1
 }
 

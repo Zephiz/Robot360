@@ -4,6 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width" />
     <title>Pretend robot</title>
+    <link rel="icon" href="data:," />
     <style>
       :root {
         color-scheme: light dark;
@@ -111,7 +112,7 @@
     </form>
     <script>
       const $ = (id) => document.getElementById(id)
-      const fields = [...document.querySelectorAll('[name]')]
+      const fields = [...document.querySelectorAll('form [name]')]
       let changed = 0
 
       async function send(where, value) {

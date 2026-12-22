@@ -1,0 +1,35 @@
+name: Robot simulator
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'field/**'
+      - 'workshop/capture/**'
+      - 'workshop/lib/**'
+      - 'tools/robot-sim/**'
+      - '.github/workflows/robot-sim.yml'
+  pull_request:
+    paths:
+      - 'field/**'
+      - 'workshop/capture/**'
+      - 'workshop/lib/**'
+      - 'tools/robot-sim/**'
+      - '.github/workflows/robot-sim.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  field:
+    # The robot's computers are ARM and so is this runner, so the same programs run as on the robot.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+      # Field from this branch, prepared and installed on the pretend robot, then every check
+      - run: node tools/robot-sim/sim.mjs all here
