@@ -69,6 +69,8 @@ async function matchPart({ part, bag, clips }) {
 
 // The X5's clock runs on while the camera stays on, so it says how long after the surest part each other one started.
 function placeUnsure(found) {
+  // with one part there is nothing to place it against, and the turn match is checked later as for any run
+  if (found.length === 1 && found[0].fit) found[0].sure = true
   const best = found.filter((p) => p.sure).sort((a, b) => a.fit.rms - b.fit.rms)[0],
     clock = (p) => p.clips[0].firstFrame
   for (const [i, p] of found.entries()) {
