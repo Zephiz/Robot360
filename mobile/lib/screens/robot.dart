@@ -7,7 +7,8 @@ import '../widgets/plan_view.dart';
 
 const _running = ['starting', 'running', 'stopping'];
 
-String runStatus(String status, {bool manual = false}) => switch (status) {
+String runStatus(String status, {bool manual = false, bool stopUnclear = false}) => switch (status) {
+  _ when stopUnclear => 'Stop not confirmed',
   'starting' => 'Starting',
   'running' => manual ? 'Recording' : 'Walking the route',
   'stopping' => 'Stopping',
@@ -18,7 +19,8 @@ String runStatus(String status, {bool manual = false}) => switch (status) {
   _ => status,
 };
 
-Tone runTone(String status) => switch (status) {
+Tone runTone(String status, {bool stopUnclear = false}) => switch (status) {
+  _ when stopUnclear => Tone.bad,
   'completed' || 'running' => Tone.good,
   'failed' || 'interrupted' => Tone.bad,
   'stopped' => Tone.warn,
@@ -113,13 +115,17 @@ class _RunCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final running = _running.contains(run.status);
     return Section(
-      title: !running ? 'Last run' : (stale ? 'Run when the robot last answered' : 'Run going on now'),
+      title: run.stopUnclear
+          ? 'The robot may still be moving'
+          : !running
+          ? 'Last run'
+          : (stale ? 'Run when the robot last answered' : 'Run going on now'),
       children: [
         Fact('Name', run.name),
         Fact(
           'State',
-          runStatus(run.status, manual: run.manual),
-          tone: stale ? Tone.plain : runTone(run.status),
+          runStatus(run.status, manual: run.manual, stopUnclear: run.stopUnclear),
+          tone: stale ? Tone.plain : runTone(run.status, stopUnclear: run.stopUnclear),
         ),
         if (!run.manual && run.total > 0)
           Fact(
@@ -131,7 +137,7 @@ class _RunCard extends StatelessWidget {
         Fact('Time', lengthText(run.seconds)),
         for (final r in run.live)
           Fact(r.name, r.text, tone: r.ok == null || stale ? Tone.plain : (r.ok! ? Tone.good : Tone.bad)),
-        if (run.error.isNotEmpty) Notice(run.error),
+        if (run.error.isNotEmpty) Notice(run.error, tone: run.stopUnclear ? Tone.bad : Tone.warn),
         if (state.saving) const Notice('The robot is still saving the recordings.', tone: Tone.plain),
         if (state.unsaved)
           const Notice('This run could not be saved. Check the free space on the robot.', tone: Tone.bad),

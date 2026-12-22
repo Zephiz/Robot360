@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -24,12 +25,23 @@ class Fake extends SampleField {
   FieldProblem? problem;
   bool signedOut = false;
 
+  /// The run stopped without the robot confirming it, as newer versions of Field report.
+  String unconfirmed = '';
+
   @override
   bool get isSample => false;
   @override
   Future<RobotState> state() async {
     if (problem != null) throw problem!;
-    return super.state();
+    if (unconfirmed.isEmpty) return super.state();
+    final overview =
+        jsonDecode(await PlatformAssetBundle().loadString('assets/sample/overview.json')) as Json;
+    (overview['run'] as Json).addAll({
+      'status': 'stopped',
+      'unconfirmed': unconfirmed,
+      'lastError': unconfirmed,
+    });
+    return RobotState({'hasRoutes': true}, overview..['active'] = false);
   }
 
   @override
@@ -166,6 +178,16 @@ void main() {
     await tester.pump(const Duration(seconds: 3));
     await _settle(tester);
     expect(find.text('Connected'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a stop the robot did not confirm is not shown as stopped', (tester) async {
+    const warning = 'The robot did not confirm the stop.';
+    await _open(tester, source: Fake()..unconfirmed = warning);
+    expect(find.text('The robot may still be moving'), findsOneWidget);
+    expect(find.text('Stop not confirmed'), findsOneWidget);
+    expect(find.text(warning), findsOneWidget);
+    expect(find.text('Stopped'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 

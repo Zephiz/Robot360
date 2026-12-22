@@ -114,10 +114,14 @@ class RunNow {
       total = _int(v['total']),
       seconds = _int(v['elapsedSec']),
       error = _text(v['lastError']),
+      stopUnclear = _text(v['unconfirmed']).isNotEmpty,
       live = [for (final r in _rows(v['live'])) Recorder(_text(r['id']), r['ok'] as bool?, _text(r['text']))];
 
   final String id, name, status, error;
   final bool manual;
+
+  /// The run ended, but the robot did not confirm that it stopped. Newer versions of Field say so.
+  final bool stopUnclear;
   final int current, done, total, seconds;
   final List<Recorder> live;
 }
@@ -191,6 +195,7 @@ class RunSummary {
       name = _text(v['routeName']),
       manual = v['kind'] == 'manual',
       status = _text(v['status']),
+      stopUnclear = _text(v['unconfirmed']).isNotEmpty,
       map = _text(v['map']),
       place = [_text(v['site']), _text(v['floor'])].where((s) => s.isNotEmpty).join(' · '),
       done = _int(v['done']),
@@ -203,7 +208,7 @@ class RunSummary {
       ended = _time(v['endedAt']);
 
   final String id, name, status, map, place;
-  final bool manual;
+  final bool manual, stopUnclear;
   final int done, total, marks, files, unsaved, parts;
   final DateTime? started, ended;
 

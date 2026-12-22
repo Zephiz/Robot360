@@ -20,7 +20,7 @@ class RunsScreen extends StatelessWidget {
     const old = Empty('This robot’s version of Field does not keep runs yet.');
     if (!state.hasRoutes) return old;
     return Loader<List<RunSummary>?>(
-      key: ValueKey((state.run?.id, state.run?.status)),
+      key: ValueKey((state.run?.id, state.run?.status, state.run?.stopUnclear)),
       load: session.source.runs,
       builder: (context, runs, reload) => runs == null
           ? old
@@ -43,9 +43,9 @@ class RunsScreen extends StatelessWidget {
                         ].join(' · '),
                       ),
                       trailing: Text(
-                        runStatus(run.status, manual: run.manual),
+                        runStatus(run.status, manual: run.manual, stopUnclear: run.stopUnclear),
                         style: TextStyle(
-                          color: toneColor(context, runTone(run.status)),
+                          color: toneColor(context, runTone(run.status, stopUnclear: run.stopUnclear)),
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -119,13 +119,18 @@ class RunScreen extends StatelessWidget {
                 Section(
                   title: 'Run',
                   children: [
-                    Fact('State', runStatus(now.status, manual: now.manual), tone: runTone(now.status)),
+                    Fact(
+                      'State',
+                      runStatus(now.status, manual: now.manual, stopUnclear: now.stopUnclear),
+                      tone: runTone(now.status, stopUnclear: now.stopUnclear),
+                    ),
                     if (now.started != null) Fact('Started', dayText(now.started!)),
                     if (now.ended != null) Fact('Ended', dayText(now.ended!)),
                     if (now.map.isNotEmpty) Fact('Map', now.map),
                     if (!now.manual) Fact('Points', '${now.done} of ${now.total} reached'),
                     if (detail.parts > 1) Fact('Parts', '${detail.parts}, because it was continued'),
-                    if (detail.error.isNotEmpty) Notice(detail.error),
+                    if (detail.error.isNotEmpty)
+                      Notice(detail.error, tone: now.stopUnclear ? Tone.bad : Tone.warn),
                     if (detail.saving)
                       const Notice('The robot is still saving the recordings.', tone: Tone.plain),
                   ],

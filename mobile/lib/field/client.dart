@@ -63,8 +63,7 @@ class FieldClient implements FieldSource {
       throw FieldProblem(reply.error ?? 'Check the robot account password.');
     }
     reply.check();
-    _session =
-        reply.session ?? (throw const FieldProblem('The robot did not accept this sign-in.'));
+    _session = reply.session ?? (throw const FieldProblem('The robot did not accept this sign-in.'));
   }
 
   @override
@@ -101,10 +100,7 @@ class FieldClient implements FieldSource {
         num.tryParse(reply.headers.value(name) ?? '') ??
         missing ??
         (throw const FieldProblem('The robot sent a floor plan without its size.'));
-    final origin = (reply.headers.value('x-grid-origin') ?? '')
-        .split(',')
-        .map(double.tryParse)
-        .toList();
+    final origin = (reply.headers.value('x-grid-origin') ?? '').split(',').map(double.tryParse).toList();
     if (origin.length < 2 || origin[0] == null || origin[1] == null) {
       throw const FieldProblem('The robot sent a floor plan without its position.');
     }
