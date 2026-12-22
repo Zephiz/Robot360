@@ -31,6 +31,20 @@ def write_json(path, value):
     os.replace(temporary, path)
 
 
+def prints(folder):
+    """The SHA-256 of every file under a folder, by its path inside it."""
+    return {path.relative_to(folder).as_posix(): sha256(path) for path in sorted(folder.rglob('*')) if path.is_file()}
+
+
+def changed(folder, expected):
+    """The first expected file that is missing or different, or None."""
+    for name, value in expected.items():
+        path = folder / name
+        if not path.is_file() or sha256(path) != value:
+            return name
+    return None
+
+
 def copy_walk(source, target):
     """Copy what stitching needs, then compare every file with the original."""
     part = target.with_name(target.name + '.part')
@@ -192,7 +206,8 @@ class CombinedMap:
     def describe(self, walk, **position):
         return dict(
             name=walk.name, recorded=float(walk.times[0]), cloud_sha256=sha256(walk.folder / 'full_cloud.pcd'),
-            path_sha256=sha256(session_folder(walk.folder) / 'poses.txt'), points=len(walk.cloud), **position,
+            path_sha256=sha256(session_folder(walk.folder) / 'poses.txt'), points=len(walk.cloud), files=prints(walk.folder),
+            **position,
         )
 
     def duplicate(self, source, sections):
@@ -209,16 +224,27 @@ class CombinedMap:
         return self.folder / 'revisions' / f'{number:04d}'
 
     def recipe(self, number=None):
-        path = self.revision_folder(number or self.info['current']) / 'recipe.json'
+        number = number or self.info['current']
+        entry = next((item for item in self.info['revisions'] if item['number'] == number), None)
+        if entry is None:
+            raise StitchError(f'There is no revision {number}.' if number else 'This combined map was never finished. Start it again in a new folder.')
+        path = self.revision_folder(number) / 'recipe.json'
+        # Maps from the first version have no fingerprint of the recipe.
+        if not path.is_file() or entry.get('recipe_sha256', sha256(path)) != sha256(path):
+            raise StitchError(f'Revision {number} is damaged: recipe.json is missing or changed. Use another revision.')
         return json.loads(path.read_text(encoding='utf-8'))
 
     def load(self, number=None):
         """Return the sections and removals of a revision, checked against the originals."""
         recipe, sections = self.recipe(number), []
         for record in recipe['sections']:
-            walk = read_walk(self.folder / 'walks' / record['name'])
-            if sha256(walk.folder / 'full_cloud.pcd') != record['cloud_sha256']:
-                raise StitchError(f'The stored copy of {record["name"]} has changed. Restore it before you continue.')
+            folder = self.folder / 'walks' / record['name']
+            path = (session_folder(folder) / 'poses.txt').relative_to(folder).as_posix()
+            files = record.get('files') or {'full_cloud.pcd': record['cloud_sha256'], path: record['path_sha256']}
+            bad = changed(folder, files)
+            if bad:
+                raise StitchError(f'{bad} in the stored copy of {record["name"]} is missing or changed. Restore it before you continue.')
+            walk = read_walk(folder)
             section = Section(walk, record)
             if abs(sample(section.points) - np.array(record['placed_sample'])).max() > 0.001:
                 raise StitchError(f'{record["name"]} no longer lands on its saved position. Nothing was changed.')
@@ -235,13 +261,19 @@ class CombinedMap:
             if item['restored']:
                 continue
             section = by_name[item['section']]
-            index = np.load(self.folder / 'removals' / f'{item["id"]}.npy', allow_pickle=False)
+            name = f'{item["id"]}.npy'
+            if 'sha256' in item and changed(self.folder / 'removals', {name: item['sha256']}):
+                raise StitchError(f'removals/{name} is missing or changed. Restore it before you continue.')
+            index = np.load(self.folder / 'removals' / name, allow_pickle=False)
             section.kept[index] = False
             section.cleared = np.vstack([section.cleared, section.points[index, :2]])
 
-    def publish(self, sections, removed, summary, checks, current=True, preview=None):
+    def publish(self, sections, removed, summary, checks, current=True):
         """Write a complete new revision beside the old ones, then switch to it."""
-        number = max((r['number'] for r in self.info['revisions']), default=0) + 1
+        saved = [item['number'] for item in self.info['revisions']]
+        # A folder that map.json does not list is left from a save that was interrupted. Keep it, but never reuse its number.
+        saved += [int(path.name) for path in (self.folder / 'revisions').iterdir() if path.name.isdigit()]
+        number = max(saved, default=0) + 1
         final = self.revision_folder(number)
         part = final.with_name(final.name + '.part')
         if part.exists():
@@ -264,29 +296,32 @@ class CombinedMap:
         image, origin, shared, clash = compose(sections)
         write_grid(part, image, origin)
         checks = dict(checks, points=sum(map(len, clouds)), shared_floor_cells=shared, disagreeing_floor_cells=clash)
-        recipe = dict(
-            format=1, map=self.info['name'], revision=number, based_on=self.info['current'], created=now(), summary=summary,
-            sections=[section.record for section in sections], removed=removed, checks=checks,
-            stitched_sha256=sha256(part / 'stitched.pcd'),
-        )
-        write_json(part / 'recipe.json', recipe)
         write_json(part / 'alignment.json', dict(
             usage=MARKER, map=self.info['name'], revision=number, source_folders=[s.name for s in sections],
             points=[len(c) for c in clouds], summary=summary,
         ))
-        if preview:
-            preview(part)
+        recipe = dict(
+            format=1, map=self.info['name'], revision=number, based_on=self.info['current'], created=now(), summary=summary,
+            sections=[section.record for section in sections], removed=removed, checks=checks,
+            stitched_sha256=sha256(part / 'stitched.pcd'), files=prints(part),
+        )
+        write_json(part / 'recipe.json', recipe)
         os.replace(part, final)
-        self.info['revisions'].append(dict(number=number, created=recipe['created'], summary=summary, accepted=current))
+        self.info['revisions'].append(dict(
+            number=number, created=recipe['created'], summary=summary, accepted=current, recipe_sha256=sha256(final / 'recipe.json'),
+        ))
         if current:
             self.info['current'] = number
         write_json(self.folder / 'map.json', self.info)
         return number
 
     def use(self, number):
-        """Switch to a stored revision. Nothing is rebuilt or deleted."""
-        if number not in [r['number'] for r in self.info['revisions']]:
-            raise StitchError(f'There is no revision {number}.')
+        """Switch to a stored revision after checking its files. Nothing is rebuilt or deleted."""
+        recipe = self.recipe(number)
+        bad = changed(self.revision_folder(number), recipe.get('files') or {'stitched.pcd': recipe['stitched_sha256']})
+        if bad:
+            raise StitchError(f'Revision {number} is damaged: {bad} is missing or changed. The current map is still revision {self.info["current"]}.')
+        self.load(number)
         for item in self.info['revisions']:
             if item['number'] == number:
                 item['accepted'] = True

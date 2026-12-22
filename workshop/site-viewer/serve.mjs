@@ -34,13 +34,14 @@ import {
   listSites,
   loadIssues,
   nearestFrame,
+  spotOnRun,
   observe,
   renderReport,
   reopenIssue,
 } from '../lib/site.mjs'
 import { APP, codeVersion, feedbackApi, feedbackDir } from '../viewer-template/feedback-store.mjs'
 import { json, sendFile } from '../viewer-template/http.mjs'
-import { portable, withNav } from './report-page.mjs'
+import { notReady, portable, withNav } from './report-page.mjs'
 import { HERE, TEMPLATE, bodyJson, html, inside } from './respond.mjs'
 import { mobileVideo, runRoutes } from './run-routes.mjs'
 import { sharing } from './sharing.mjs'
@@ -274,18 +275,21 @@ async function api(req, res, url, visitor) {
       video: T.video ? `run/${r.R.id}/${T.video}` : null,
     })
   }
-  // same spot in other runs: nearest frame within 0.5 m of a map position (or a stop's frame)
+  // same spot in other runs: nearest frame within 0.5 m of a map position (or a stop's frame). from: the run whose map
+  // the position is on, when that is not the floor's own map
   if (p === '/api/spot' && M === 'GET') {
     const x = +url.searchParams.get('x'),
       y = +url.searchParams.get('y'),
       floor = url.searchParams.get('floor'),
+      from = state.runs.get(url.searchParams.get('from'))?.R || null,
       max = +url.searchParams.get('max') || SAME_SPOT_M
     return json(res, 200, {
       items: state.site.runs
         .filter((R) => R.floor === floor)
         .map((R) => {
-          const T = state.runs.get(R.id).T,
-            nf = nearestFrame(T, x, y, max)
+          const { T, R: here } = state.runs.get(R.id),
+            at = spotOnRun(state.site, here, [x, y], from),
+            nf = at ? nearestFrame(T, at[0], at[1], max) : { frame: -1, dist: null }
           return {
             run: R.id,
             frame: nf.frame,
@@ -374,9 +378,15 @@ async function handle(req, res, visitor = null) {
       if (!run) return html(res, 404, 'Unknown run')
       const page = renderReport(state.site, loadIssues(state.dir), m[1], {
         evidence: state.evidence(run),
+        complete: url.searchParams.has('offline'),
       })
       if (url.searchParams.has('offline')) {
-        const report = await portable(page, m[1], { state, extract })
+        let report
+        try {
+          report = await portable(page, m[1], { state, extract })
+        } catch (e) {
+          return html(res, 500, notReady(m[1], e))
+        }
         res.setHeader('Content-Disposition', 'attachment; filename="' + m[1] + '-report.html"')
         return html(res, 200, report)
       }

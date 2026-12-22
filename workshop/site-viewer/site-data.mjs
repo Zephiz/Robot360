@@ -3,14 +3,19 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, sep } from 'node:path'
 import { validName } from '../../core/inspections.mjs'
+import { linkBetween } from '../lib/mapframe.mjs'
 import { SESSIONS, SITES, shared } from '../lib/paths.mjs'
 import {
   buildSite,
   camAt,
   issueInRun,
+  issueOnMap,
   issueSummary,
   loadIssues,
+  mapOfRun,
   readTour,
+  roomsForRun,
+  routeStops,
   stillSource,
   writeJsonAtomic,
 } from '../lib/site.mjs'
@@ -47,7 +52,8 @@ export function openSite(id) {
         const src = stillSource(viewer, vj, T)
         for (const path of [src.master, src.video])
           if (path && !path.startsWith(dir + sep)) throw new Error('Expected video inside the run.')
-        runs.set(R.id, { R, dir, viewer, T, vj, src })
+        const map = mapOfRun(R, T)
+        runs.set(R.id, { R: map === R.map ? R : { ...R, map }, dir, viewer, T, vj, src })
       }
       indexTime = version
     } catch (error) {
@@ -85,24 +91,27 @@ export function openSite(id) {
   function evidence({ src, T, vj, viewer, R }) {
     const file = join(viewer, 'data', 'measurements.json')
     const measurements = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { items: [] }
-    const scale =
-      measurements.calib?.on && Number.isFinite(measurements.calib.scale)
-        ? measurements.calib.scale
-        : 1
-    const lengths = measurements.items
-      .filter((m) =>
-        [m.a, m.b].every((p) => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite)),
-      )
-      .map((m) => ({
-        num: m.num,
-        label: m.label,
-        frame: m.frame,
-        length: (Math.hypot(...m.a.map((x, i) => x - m.b[i])) * scale).toFixed(2),
-        error:
-          Number.isFinite(m.ea) && Number.isFinite(m.eb)
-            ? Math.round(100 * Math.max(T.cloudInfo?.grid || 0.03, Math.hypot(m.ea, m.eb)))
-            : null,
-      }))
+    // a visit processed again on another map keeps the lengths measured on the earlier one
+    const lengthsOf = ({ map, calib, items }) => {
+      const scale = calib?.on && Number.isFinite(calib.scale) ? calib.scale : 1
+      return items
+        .filter((m) =>
+          [m.a, m.b].every((p) => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite)),
+        )
+        .map((m) => ({
+          num: m.num,
+          label: m.label,
+          frame: m.frame,
+          ...(map ? { map } : {}),
+          length: (Math.hypot(...m.a.map((x, i) => x - m.b[i])) * scale).toFixed(2),
+          error:
+            Number.isFinite(m.ea) && Number.isFinite(m.eb)
+              ? Math.round(100 * Math.max(T.cloudInfo?.grid || 0.03, Math.hypot(m.ea, m.eb)))
+              : null,
+        }))
+    }
+    const { calib, items, earlier = [] } = measurements
+    const lengths = [{ calib, items }, ...earlier].flatMap(lengthsOf)
     const alignment = alignmentOf({ R, T })
     return {
       alignment,
@@ -126,6 +135,16 @@ export function openSite(id) {
       rear: !!T.rear && existsSync(join(viewer, T.rear)),
     }
   }
+  // the route's stops where this run's own plan has them, when it ran on another map than the floor's
+  function routeOnRun(R) {
+    const F = site.floors.find((f) => f.id === R.floor)
+    if (R.map === F.map) return {}
+    const Rt = F.routes.find((x) => x.id === R.route)
+    return {
+      routeStops: routeStops(F, Rt, R.map).map(({ n, x, y }) => ({ n, x, y })),
+      toPlan: linkBetween(F, R.map, F.map),
+    }
+  }
   function siteView() {
     const doc = loadIssues(SDIR)
     return {
@@ -136,6 +155,7 @@ export function openSite(id) {
         ...R,
         stops: R.stops.map((q) => ({ ...q, K: +camAt(runs.get(R.id).T, q.frame).K.toFixed(2) })),
         issues: issueSummary(site, doc.items, R),
+        ...routeOnRun(R),
         video: runs.get(R.id).T.video,
         fps: runs.get(R.id).T.fps,
         frames: runs.get(R.id).T.frames,
@@ -144,6 +164,8 @@ export function openSite(id) {
       })),
       floors: site.floors.map((F) => ({
         ...F,
+        rooms: roomsForRun(F, F),
+        routes: F.routes.map((Rt) => ({ ...Rt, stops: routeStops(F, Rt) })),
         openIssues: doc.items.filter((it) => it.floor === F.id && !it.closed).length,
       })),
     }
@@ -156,7 +178,8 @@ export function openSite(id) {
       categories: doc.categories,
       items: doc.items
         .filter((it) => !floor || it.floor === floor)
-        .map((it) => {
+        .map((saved) => {
+          const it = issueOnMap(site, saved, site.floors.find((F) => F.id === saved.floor)?.map)
           const per = site.runs
             .filter((R) => R.floor === it.floor)
             .map((R) => {
@@ -227,9 +250,13 @@ export function openSite(id) {
   // An issue picture: the site's copy, else the one the run saved with its note (Feedback a932: after the 13 Dec move
   // the site's snapshots folder held only the newest picture, and the list showed empty boxes).
   function snapFile(r, name) {
-    const own = join(SNAPS, name),
-      run = r ? join(r.viewer, 'data', 'snapshots', name) : null
-    return !existsSync(own) && run && existsSync(run) ? run : own
+    // An issue seen on a later visit keeps the picture saved by the visit that raised it.
+    const own = join(SNAPS, name)
+    if (existsSync(own)) return own
+    const saved = [...(r ? [r] : []), ...runs.values()]
+      .map((run) => join(run.viewer, 'data', 'snapshots', name))
+      .find((file) => existsSync(file))
+    return saved || own
   }
 
   return {

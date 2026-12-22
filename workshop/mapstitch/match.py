@@ -37,6 +37,7 @@ def gps_heading(poses, gps):
     """
     if gps is None:
         return None
+    gps = gps[gps[:, 0] < len(poses)]  # a trimmed walk can keep its full GPS file
     own, sky = poses[gps[:, 0].astype(int), :2, 3], gps[:, 1:3]
     if np.ptp(own, axis=0).max() < 15:
         return None

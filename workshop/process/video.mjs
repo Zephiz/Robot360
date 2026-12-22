@@ -47,6 +47,21 @@ function turnFilter(turns, from, width) {
 const turnKey = (turns) =>
   turns.length ? '|turned ' + turns.map((p) => `${p.frame}:${p.turn.toFixed(5)}`).join(',') : ''
 
+// Tracking starts from one picture. When that one is a poor example (the robot was turning, or something stood in the way),
+// the match settles on the floor and hardly any robot pixels are left. Two other pictures get a try then.
+export async function trackBody(refF, N, track) {
+  const weak = (b) => b.stablePixels < 0.05 * b.of
+  let best = await track(refF)
+  for (const ref of [N >> 1, 0]) {
+    if (!weak(best)) break
+    if (ref === refF) continue
+    log(`  only ${best.stablePixels} robot pixels found: trying again from picture ${ref}`)
+    const next = await track(ref)
+    if (next.stablePixels > best.stablePixels) best = next
+  }
+  return best
+}
+
 // Picture movement and the robot body's direction in export frames c0 to c1 (null: all of them). The raw streams are
 // 134 KB a frame, about 6 GB for 30 minutes, so they stay in the temp folder and go once they are read.
 export async function readMovement(run, { inp, pe, fps, turns, span, refOf }) {
@@ -55,7 +70,7 @@ export async function readMovement(run, { inp, pe, fps, turns, span, refOf }) {
   const held = turns.map((p) => ({ ...p, turn: p.held ?? p.turn })),
     out = join(work, 'movement.json'),
     ref = span ? `${span.c0}-${span.c1}` : 'all',
-    key = `${VERSION}|body 2|${fileSig(inp.export)}${turnKey(turns)}|${ref}|${refOf(span?.c0 || 0)}`
+    key = `${VERSION}|body 2|${fileSig(inp.export)}${turnKey(turns)}|${ref}|${refOf(span?.c0 || 0)}|refs2`
   if (done('body_movement', key, [out])) {
     audit.reuse('movement')
     log('  already done')
@@ -96,8 +111,8 @@ export async function readMovement(run, { inp, pe, fps, turns, span, refOf }) {
     if (motion.length !== frames)
       throw new Error('Inconsistent frame counts in the movement streams.')
     const body = await audit.time('body tracking', () =>
-      trackFile(bandRaw, BAND[0], BAND[1], Math.min(frames - 1, refOf(span?.c0 || 0)), (f) =>
-        progress('tracking the robot body', f),
+      trackBody(Math.min(frames - 1, refOf(span?.c0 || 0)), frames, (ref) =>
+        trackFile(bandRaw, BAND[0], BAND[1], ref, (f) => progress('tracking the robot body', f)),
       ),
     )
     body.jumps = turns

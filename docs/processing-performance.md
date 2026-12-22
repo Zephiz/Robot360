@@ -32,6 +32,34 @@ Compare the same copied visit before and after each change. Record browser, hard
 | Make 30 timeline, map and floor jumps, including rapid reversals | Final request wins every time. Aim for p95 under 300 ms from release to correct picture on local media. Count stale frames independently. |
 | Switch dates and check inspection evidence | Keep the same map rules, 3 m navigation allowance and 0.5 m Compare warning. Verify note anchors, measurements, stop IDs, camera offsets and exported pictures at the start, a turn and the end. |
 
+## Linked playback and jumps, 22 December 2026
+
+Two made-up 10-minute visits of the same route at different speeds, 3840 × 1920 at 30 fps and 42 Mbit/s. Every picture carried its own frame number, read back from the drawn texture. The machine had four CPU cores and no graphics card, so 4K shows how a PC that can't keep up behaves. A 960 × 480 copy of the same visits shows a PC that can. Each figure is from one or two 10-second runs, so read small differences as noise. "Before" is the refactored viewer without these changes.
+
+| Measurement | Before | After |
+|---|---|---|
+| Compare, 4K: jumps that left the old picture on the screen | 8 of 8 | 0 of 8 |
+| Compare on `main`, 960 × 480: the same | 5 of 12 | 0 of 12 |
+| Another date, 4K, 10 s of linked play: time the second visit spent jumping instead of playing | 10.2 s | 0 to 0.9 s |
+| Another date, 960 × 480: distance between the two places shown, median | 0.3 m | under 0.05 m |
+| Another date, 960 × 480: catch-up jumps in 10 s | 6 | 0 |
+| Compare, 4K, 10 s of linked play: catch-up jumps | 7 to 11 | 4 to 7 |
+| Compare, 4K: distance between the two places shown, median | 0.5 to 0.7 m | 0.5 m, not improved |
+
+- **Floor-plan jumps** in the 360 view: 30 of 30 drew the requested frame. Median 0.5 s and p95 0.74 s here, nearly all of it video decoding. The click handling took about 12 ms. Not changed.
+- **Panning**: floor plan, timeline and run info took about 1 ms per picture, also at the end of a 10-minute route. While a 4K video played, copying each picture took about 85 ms without a graphics card. Not changed.
+- Two 4K videos at once were too much for this machine at any setting. **Lower resolution** is the way out on such a PC.
+
+### Checks that need a person
+
+Use a copied visit on each operator PC, then a phone. Note the browser, and whether hardware acceleration is on.
+
+1. **Jumps.** In 360, open **ⓘ → Playback timing** and click 30 places on the floor plan. Write down **Last jump p95**. The aim is under 300 ms.
+2. **Compare pictures.** Open Compare with Linked on. Click ten places on a timeline, with something recognisable such as a door in view. Both pictures must change every time and show the same place.
+3. **Linked play.** Press Play in Compare for one minute, across a stop where one robot waited longer. Do the same in **360 → Split → Another date**. Note any freeze over a second, and any place where the two pictures don't match.
+4. **8K stills (PR 39).** Open a visit that has an 8K export. Pause at five places, one after a jump. The badge must change from **4K** to **8K still** each time and the picture must not shift.
+5. **Phone.** Repeat 2 and 3 with **Lower resolution** on, then off.
+
 ## Verify a reprocess
 
 Process checks the panorama, raw motion and body frame counts for full and cut runs. It verifies new videos and preview JPEGs before publishing them. A missing numbered preview causes regeneration on a normal rerun. Cached previews are checked by name and count, without rereading every image from Drive.

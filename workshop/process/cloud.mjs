@@ -27,7 +27,7 @@ export function writeCloud(run, { map, fit, track, pcd, fc, N }) {
     )
     commit(cloudOut)
     log(
-      `  viewer cloud: ${pk.data.length / 3} points within 45 m of the path, ${mb(pk.data.byteLength)}${pk.clipped ? ` (${pk.clipped} points beyond 327 m left out)` : ''}`,
+      `  viewer cloud: ${pk.data.length / 3} points within 45 m of the path, ${mb(pk.data.byteLength)}${pk.clipped ? ` (${pk.clipped} points beyond 327 m left out)` : ''}${pk.far ? `; ${((pk.far / pcd.n) * 100).toFixed(1)} % of the map lies further away and is only in the LAS export` : ''}`,
     )
     steps.mark('cloud', cloudKey)
   }
@@ -53,7 +53,7 @@ export function writeCloud(run, { map, fit, track, pcd, fc, N }) {
   // cloud with the viewer's own code (viewer-template/edges-core.js); older runs work them out in the browser
   audit.stage('Finding measurement edges')
   const edgesOut = join(viewer, 'data', 'edges.json'),
-    edgesKey = `${cloudKey}|edges2|${fc.floorZ}|${fc.ceilZ}`
+    edgesKey = `${cloudKey}|edges3|${fc.floorZ}|${fc.ceilZ}`
   if (done('edges', edgesKey, [edgesOut])) {
     audit.reuse('edges')
     log('  edges for the ruler already found')

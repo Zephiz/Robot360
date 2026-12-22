@@ -19,8 +19,10 @@ import { alignToEdges, fitCamera } from './process/camera-fit.mjs'
 import { syncCameras } from './process/cameras.mjs'
 import { writeCloud } from './process/cloud.mjs'
 import { getExport, stitchOnly } from './process/export.mjs'
+import { keepFindings } from './process/findings.mjs'
 import {
   describeCloud,
+  moveSavedFrames,
   rebuildSite,
   reportDone,
   writeResults,
@@ -273,7 +275,10 @@ async function main() {
     ...robot,
     ...placed,
   }
+  moveSavedFrames(run, result)
+  const saveFindings = keepFindings(run, result)
   writeViewer(run, result)
+  saveFindings()
   const verdict = writeResults(run, result)
   reportDone(run, verdict)
   await rebuildSite(run)

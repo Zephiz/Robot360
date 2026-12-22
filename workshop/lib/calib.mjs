@@ -25,15 +25,15 @@ export function voxel(xyz, V) {
 export function packForViewer(xyz, path, radius = 45, vox = 0.03) {
   const near = new Set(), rc = Math.ceil(radius);
   for (const [px, py] of path) { const cx = Math.floor(px), cy = Math.floor(py); for (let i = -rc; i <= rc; i++) for (let j = -rc; j <= rc; j++) if (i * i + j * j <= rc * rc) near.add(`${cx + i},${cy + j}`); }
-  const seen = new Set(), keep = []; let clipped = 0;
+  const seen = new Set(), keep = []; let clipped = 0, far = 0;
   for (let i = 0; i < xyz.length; i += 3) {
     const x = xyz[i], y = xyz[i + 1], z = xyz[i + 2];
-    if (!near.has(`${Math.floor(x)},${Math.floor(y)}`)) continue;
+    if (!near.has(`${Math.floor(x)},${Math.floor(y)}`)) { far++; continue; }
     const k = `${Math.floor(x / vox)},${Math.floor(y / vox)},${Math.floor(z / vox)}`; if (seen.has(k)) continue; seen.add(k);
     if (Math.abs(x) > 327 || Math.abs(y) > 327 || Math.abs(z) > 327) { clipped++; continue; }
     keep.push(Math.round(x * 100), Math.round(y * 100), Math.round(z * 100));
   }
-  return { data: Int16Array.from(keep), clipped };
+  return { data: Int16Array.from(keep), clipped, far };
 }
 
 const W = 1024, H = 512, R_MAX = 12;
