@@ -1,7 +1,15 @@
 // One Process run of one session: its folders, step cache, checks, timing and verified outputs.
 // Stages receive this object plus the values they need, and return what later stages use.
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, rmdirSync, rmSync, statSync, statfsSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  rmdirSync,
+  rmSync,
+  statSync,
+  statfsSync,
+} from 'node:fs'
 import { basename, join } from 'node:path'
 import { ProcessingAudit } from '../lib/performance.mjs'
 import { partDir } from '../lib/paths.mjs'
@@ -46,7 +54,8 @@ export function clearOldParts(root = partDir()) {
       const files = readdirSync(dir)
       if (files.some((f) => Date.now() - statSync(join(dir, f)).mtimeMs < 2 * 60e3)) continue
       rmSync(dir, { recursive: true, force: true })
-      if (files.length) log(`  removed what a stopped run left in the temp folder: ${files.join(', ')}`)
+      if (files.length)
+        log(`  removed what a stopped run left in the temp folder: ${files.join(', ')}`)
     } catch {} // still in use: the next run tries again
   }
 }
@@ -91,7 +100,10 @@ export function startRun(sess, { flag, opt }) {
     steps.ok(name, key, outs)
   const checks = [],
     check = (name, status, value, note) => {
-      checks.push({ name, status, value, note })
+      const made = { name, status, value, note },
+        i = checks.findIndex((c) => c.name === name)
+      if (i < 0) checks.push(made)
+      else checks[i] = made // measured again
       if (status === 'warn' || status === 'fail')
         warn(`${name}: ${value}${note ? ' - ' + note : ''}`)
     }

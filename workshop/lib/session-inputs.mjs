@@ -35,7 +35,7 @@ export function previewName(file) {
   )
 }
 
-function matchingPreview(insv, x5) {
+export function matchingPreview(insv, x5) {
   if (!insv) return null
   const stem = previewName(insv).slice(0, -4)
   for (const dir of new Set([x5, dirname(insv)])) {
@@ -94,6 +94,7 @@ export function sessionSources(sess, cfg) {
     unresolved,
     map,
     insv,
+    insvFiles: explicit.insv || null,
     lrv: choose('lrv', () => matchingPreview(insv, x5)),
     frontcam: choose('frontcam', () => listFiles(join(sess, 'frontcam'), /\.(mp4|mov|mkv)$/i)[0]),
     rearcam: choose('rearcam', () => listFiles(join(sess, 'rearcam'), /\.mkv$/i)[0]),

@@ -28,7 +28,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { sendFile as streamFile, json, readBody } from './http.mjs';
 
-import { previewFile } from './preview.mjs';
+import { previewFile, turnPart } from './preview.mjs';
 import { feedbackApi, feedbackDir, codeVersion, APP, appHome } from './feedback-store.mjs';
 
 
@@ -82,7 +82,7 @@ function decodeStill(f, out) {
   const tmp = out + '.part.jpg', waiting = new Map();   // response -> its request
   const ss = Math.max(0, (f + F0 - 0.3) * FRAME_DUR).toFixed(4);
   const proc = spawn('ffmpeg', ['-v', 'error', '-y', '-ss', ss, '-i', MASTER, '-frames:v', '1',
-    '-vf', 'scale=in_color_matrix=bt709:out_color_matrix=bt601:in_range=full:out_range=full,format=yuvj420p', '-q:v', '3', tmp], { windowsHide: true });
+    '-vf', turnPart(VIEW.masterParts, f + F0, MW) + 'scale=in_color_matrix=bt709:out_color_matrix=bt601:in_range=full:out_range=full,format=yuvj420p', '-q:v', '3', tmp], { windowsHide: true });
   const me = { f, proc, waiting };
   proc.stderr.resume();
   proc.on('error', e => console.log(`Full-size paused frames need ffmpeg: ${e.message}`));   // 'close' follows and answers
