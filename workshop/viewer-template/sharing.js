@@ -45,9 +45,11 @@
       add(
         'div',
         state.lan
-          ? 'Scan on the same Wi-Fi. Anyone with the link can view, edit notes and send feedback until you stop sharing or quit Robot360.'
-          : 'Share this site on the same Wi-Fi (view, edit notes and send feedback). The link stays active until stopped or Robot360 closes.',
+          ? 'Scan on the same Wi-Fi. It opens what you see now, and the same link gives access to every visit, floor and report of this site. Anyone with it can edit notes and send feedback until you stop sharing or quit Robot360.'
+          : 'Share this whole site on the same Wi-Fi (view, edit notes and send feedback). The link stays active until stopped or Robot360 closes.',
       )
+      if (state.outside?.phase === 'on')
+        add('div', 'The outside link is still on. Stop it under Outside this network.').className = 'share-also'
       if (state.lan) {
         const select = state.urls.length > 1 ? add('select') : null
         select?.setAttribute('aria-label', 'Network address')
