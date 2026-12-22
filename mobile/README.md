@@ -86,4 +86,4 @@ With the SDK login in place, `./gradlew :app:testX5DebugUnitTest` in `android` c
 **Not checked yet:**
 
 - a real robot, on office Wi-Fi and on the hotspot
-- longer 7680×3840 clips and clips over a minute: playback, time, heat and battery
+- X5 clips over a minute: playback, time, heat and battery
