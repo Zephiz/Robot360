@@ -85,8 +85,8 @@ export const WALK_SD = 15;
 
 // Gyro bias from a still stretch: the start if the robot stands there for 2 s (before the sync turn), else the longest
 // one anywhere in the recording, else zero. The first 5 s must never be used while the robot moves: route
-// 2026-12-14 l2-half-loop-2 turned 130 deg in them, which read as a 27 deg/s bias and matched the wrong turns
-// (52 s off). The X5's own bias is under 0.3 deg/s, so zero is the safer guess.
+// 2026-12-14 l2-half-loop-2 turned 130 deg in them, which read as a 27 deg/s bias: the match was 3.2 s off
+// and dropped the first 59 s of the robot's path. The X5's own bias is under 0.3 deg/s, so zero is the safer guess.
 export const STILL_MIN = 1;   // s, for a stretch that is not at the start
 export function gyroBias(imu, act) {
   const run = i => { let j = i; while (j + 1 < act.length && act[j + 1].sd < WALK_SD) j++; return j; };
