@@ -20,6 +20,12 @@
 - **Outside this network** opens the exact moment after the password page, and always uses the access and password you chose last. People with edit access can add comments in the 360 view.
 - **Add a section** joins a new walk to a map you already accepted, from the command line on a PC. The accepted map does not move, unclear matches are refused, and you can go back to any earlier revision. The result is for review only. See [the guide](docs/map-sections.md).
 - **Install Field on robot.cmd** in the top folder updates Field on the robot and installs the X5 helper with a double-click. It backs up the current version first and asks for the robot password. It installed Field and the X5 helper on the team's M20.
+- **Field → Capture** records the path, the robot cameras and the X5 together while you drive with the controller. If one recorder fails, the screen names it and the others keep going. The screens were tested in simulation only. **Wake X5** wakes the camera from standby. The X5 also needs a helper on the robot, which woke, started and stopped a real X5. **Check battery** reads the X5's battery and card space and briefly drops the office Wi-Fi. It has only run in simulation.
+- **Field → Mark location** saves the time and the robot's position with one tap during a run. Add a description then or later, and jump to it in **View run**.
+- **Field → Routes** can record the path and robot cameras with a route. They start before the robot moves and stop with it.
+- **Field → Routes → View run** plays the map, the walked path and the robot cameras together right after the robot stops. Tap a point to jump to it.
+- **Field → Routes → Continue** finishes a stopped route from where it left off. **Runs** lists each run with the points reached and its recordings. Tested in simulation only. Needs a Field update on the robot.
+- **Collect** copies the X5 clip by the file name saved when the X5 stopped. A wrong clock on the X5 no longer matters for those runs.
 - **Field** now warns about a tracking jump over 5 m instead of blocking the map. You can load it and set the robot's position. Starting a route shows the warning and asks you to accept it. Needs a Field update on the robot.
 - **Collect** now asks what to do when a file path set for a session is missing. Fix the path and check again, or collect everything else now.
 - **Map a floor** saves the map that session recorded, or the one with the newest date in its name. Google Drive changing a folder's date no longer affects the choice.

@@ -1,0 +1,1 @@
+robot360-x5 ALL=(root) NOPASSWD: /usr/local/sbin/robot360-x5-wake "", /usr/local/sbin/robot360-x5-wifi ""

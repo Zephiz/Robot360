@@ -147,7 +147,8 @@ async function wheels(dir) {
   }
 }
 
-function x5Name() {
+// The camera's Bluetooth name and, for its battery and card space, its Wi-Fi login
+function x5Private() {
   const root = existsSync(DATA_CONF)
     ? JSON.parse(readFileSync(DATA_CONF, 'utf8')).root
     : findWorkspaces()[0]
@@ -157,7 +158,8 @@ function x5Name() {
   const name = c.ble_name || String(c.ssid || '').replace(/\.OSC$/, '')
   if (!/^X5 [A-Z0-9]{6}$/.test(name))
     throw new Stop('Check the X5 name in x5.local.json in the shared workspace.')
-  return name
+  const { ssid, password } = c
+  return { name, wifi: ssid && password ? { ssid, password } : null }
 }
 
 // The host key this PC already trusts for GOS
@@ -217,9 +219,9 @@ async function copy({ commit }) {
   )
   const libs = join(WORK, 'x5-wheels')
   await wheels(libs)
-  const name = x5Name()
+  const x5 = x5Private()
   if (
-    !name &&
+    !x5 &&
     must('m20-gos', 'test -f /etc/robot360-x5.json && echo yes || echo no').trim() !== 'yes'
   )
     throw new Stop('x5.local.json with the X5 name was not found in the shared workspace.')
@@ -227,14 +229,18 @@ async function copy({ commit }) {
     'm20-gos',
     'x5-stage',
     [
-      ...[HELPER, HELPER + '-wake', HELPER + '.sudoers', 'workshop/lib/x5ble.py'].map((f) => [
-        f.split('/').at(-1),
-        blob(f),
-      ]),
+      ...[
+        HELPER,
+        HELPER + '-wake',
+        HELPER + '-wifi',
+        HELPER + '.sudoers',
+        'workshop/lib/x5ble.py',
+      ].map((f) => [f.split('/').at(-1), blob(f)]),
       ...WHEELS.map(([, , file]) => ['x5-wheels/' + file, readFileSync(join(libs, file))]),
       ['install-gos.sh', own('install-gos.sh')],
       ['test-x5.py', own('test-x5.py')],
-      ...(name ? [['robot360-x5.json', JSON.stringify({ name }) + '\n']] : []),
+      ...(x5 ? [['robot360-x5.json', JSON.stringify({ name: x5.name }) + '\n']] : []),
+      ...(x5?.wifi ? [['robot360-x5-wifi.json', JSON.stringify(x5.wifi) + '\n']] : []),
     ],
     'mkdir lib && for w in x5-wheels/*.whl; do python3 -m zipfile -e $w lib || exit 1; done',
   )

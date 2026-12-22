@@ -13,7 +13,7 @@ Object.assign(process.env, {
   R360_TEMP: join(root, 'tmp'),
 })
 after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }))
-const { actions } = await import('../workshop/capture/operations.mjs')
+const { actions, pickX5Clip } = await import('../workshop/capture/operations.mjs')
 const data = join(root, 'data')
 
 async function session(name, files, meta) {
@@ -88,4 +88,18 @@ test('a mapping session saves its own map, whatever the folder times say', async
   // No recorded name: the newest date in the name.
   assert.match(await saved('two-maps', {}), new RegExp(names[1]))
   assert.match(await saved('recorded-map', { mapping: { name: names[0] } }), new RegExp(names[0]))
+})
+
+test('Collect takes the clip the X5 named, whatever its clock says', () => {
+  const at = new Date(2026, 11, 22, 15, 30).getTime()
+  const w = { from: at, to: at + 600000 }
+  const clip = (time, size) => ({ name: `VID_20261222_${time}_00_001.insv`, size })
+  const named = clip('140000', 1)
+  const during = clip('153010', 2)
+  const longest = clip('153500', 3)
+  const card = [named, during, longest]
+  assert.equal(pickX5Clip(card, w, named.name), named)
+  assert.equal(pickX5Clip([during, longest], w, named.name), undefined)
+  assert.equal(pickX5Clip(card, w, null), longest)
+  assert.equal(pickX5Clip([named], w, null), undefined)
 })

@@ -62,7 +62,15 @@ export function startPointPose(points) {
 export function drawRouteOverlay(
   g,
   points,
-  { pose = null, currentIndex = -1, running = false, locPin = null } = {},
+  {
+    pose = null,
+    currentIndex = -1,
+    running = false,
+    locPin = null,
+    done = 0,
+    back = null,
+    under = null,
+  } = {},
 ) {
   const { ctx, img, width, worldToPx } = g
   ctx.putImageData(img, 0, 0)
@@ -78,11 +86,24 @@ export function drawRouteOverlay(
     })
     ctx.stroke()
   }
+  // The way back to the route when a stopped run continues
+  if (back && pose) {
+    ctx.save()
+    ctx.lineWidth = lw
+    ctx.strokeStyle = '#f07c19'
+    ctx.setLineDash([lw * 3, lw * 2])
+    ctx.beginPath()
+    ctx.moveTo(...worldToPx(pose.x, pose.y))
+    ctx.lineTo(...worldToPx(back.x, back.y))
+    ctx.stroke()
+    ctx.restore()
+  }
+  under?.()
   const rad = Math.max(6, width / 38)
   points.forEach((pt, i) => {
     const [x, y] = worldToPx(pt.x, pt.y)
     const activePt = running && i === currentIndex
-    const donePt = running && i < currentIndex
+    const donePt = i < done || (running && i < currentIndex)
     ctx.fillStyle = activePt
       ? '#f07c19'
       : donePt
@@ -123,25 +144,69 @@ export function drawRouteOverlay(
     ctx.stroke()
     ctx.restore()
   }
-  if (pose && Number.isFinite(pose.x) && Number.isFinite(pose.y)) {
-    const [rx, ry] = worldToPx(pose.x, pose.y)
-    const yaw = Number(pose.yaw) || 0
-    const sz = Math.max(8, width / 26)
-    ctx.save()
-    ctx.translate(rx, ry)
-    // Canvas Y increases downward while map Y increases upward
-    ctx.rotate(-yaw)
-    ctx.fillStyle = pose.loc === 0 ? '#00c49a' : '#d93d32'
-    ctx.strokeStyle = '#0a1c2b'
-    ctx.lineWidth = Math.max(1.5, sz / 6)
+  if (pose && Number.isFinite(pose.x) && Number.isFinite(pose.y)) drawRobot(g, pose)
+}
+
+export function drawRobot({ ctx, width, worldToPx }, pose) {
+  const [rx, ry] = worldToPx(pose.x, pose.y)
+  const yaw = Number(pose.yaw) || 0
+  const sz = Math.max(8, width / 26)
+  ctx.save()
+  ctx.translate(rx, ry)
+  // Canvas Y increases downward while map Y increases upward
+  ctx.rotate(-yaw)
+  ctx.fillStyle = pose.loc === 0 ? '#00c49a' : '#d93d32'
+  ctx.strokeStyle = '#0a1c2b'
+  ctx.lineWidth = Math.max(1.5, sz / 6)
+  ctx.beginPath()
+  ctx.moveTo(sz, 0)
+  ctx.lineTo(-sz * 0.7, -sz * 0.65)
+  ctx.lineTo(-sz * 0.35, 0)
+  ctx.lineTo(-sz * 0.7, sz * 0.65)
+  ctx.closePath()
+  ctx.fill()
+  ctx.stroke()
+  ctx.restore()
+}
+
+// The path the robot walked: rows of [part, time, x, y, heading, 1 when the position was lost]
+export function drawTrack({ ctx, width, worldToPx }, track) {
+  ctx.save()
+  ctx.lineWidth = Math.max(2, width / 200)
+  ctx.strokeStyle = '#f07c19'
+  ctx.beginPath()
+  let last = null
+  for (const row of track) {
+    const [x, y] = worldToPx(row[2], row[3])
+    // No line across the gap between parts or while the position was lost
+    if (!last || last[0] !== row[0] || last[5] || row[5]) ctx.moveTo(x, y)
+    else ctx.lineTo(x, y)
+    last = row
+  }
+  ctx.stroke()
+  ctx.restore()
+}
+
+export function drawMarks({ ctx, width, worldToPx }, marks) {
+  const rad = Math.max(6, width / 45)
+  ctx.save()
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.font = `700 ${Math.round(rad * 1.2)}px system-ui, sans-serif`
+  ;(marks || []).forEach((mark, i) => {
+    if (!mark.pose) return
+    const [x, y] = worldToPx(mark.pose.x, mark.pose.y)
+    ctx.fillStyle = '#c2185b'
+    ctx.strokeStyle = '#ffffff'
+    ctx.lineWidth = Math.max(1.5, rad / 5)
     ctx.beginPath()
-    ctx.moveTo(sz, 0)
-    ctx.lineTo(-sz * 0.7, -sz * 0.65)
-    ctx.lineTo(-sz * 0.35, 0)
-    ctx.lineTo(-sz * 0.7, sz * 0.65)
+    ctx.moveTo(x, y)
+    ctx.arc(x, y - rad * 1.9, rad, Math.PI * 0.8, Math.PI * 2.2)
     ctx.closePath()
     ctx.fill()
     ctx.stroke()
-    ctx.restore()
-  }
+    ctx.fillStyle = '#ffffff'
+    ctx.fillText(String(i + 1), x, y - rad * 1.85)
+  })
+  ctx.restore()
 }
