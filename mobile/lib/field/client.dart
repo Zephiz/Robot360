@@ -61,9 +61,10 @@ class FieldClient implements FieldSource {
   @override
   bool get isSample => false;
 
-  /// Signing in signs out the device that used Field before. That is how Field works today.
+  /// Asks only to watch, so the device in control keeps it. Versions of Field that do not know `watch`
+  /// ignore it and sign out the device that used Field before.
   Future<void> signIn(String password) async {
-    final reply = await _send('POST', '/pair', body: {'code': password});
+    final reply = await _send('POST', '/pair', body: {'code': password, 'watch': true});
     if (reply.status == HttpStatus.unauthorized) {
       throw FieldProblem(reply.error ?? 'Check the robot account password.');
     }

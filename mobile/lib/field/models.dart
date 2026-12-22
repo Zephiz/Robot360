@@ -77,6 +77,8 @@ class RobotState {
       recording = status['recording'] == true,
       hasLibrary = status['hasLibrary'] == true,
       hasRoutes = status['hasRoutes'] == true,
+      watching = status['control'] is Json && status['control']['mine'] == false,
+      controlled = status['control'] is Json && status['control']['other'] is Json,
       activeMap = _text(overview['activeMap'] ?? status['activeMap']),
       mapWarning = _text(overview['mapWarning']),
       pose = Pose.parse(overview['pose']),
@@ -94,6 +96,13 @@ class RobotState {
   final String phase, mappingName, problem, activeMap, mapWarning;
   final int mappingSeconds;
   final bool recording, hasLibrary, hasRoutes, runActive, saving, unsaved;
+
+  /// This Field lets several devices in, and this one only watches. False for older versions, which
+  /// signed out the device used before.
+  final bool watching;
+
+  /// Another device is in control. Only known while [watching].
+  final bool controlled;
   final Pose? pose;
   final RunNow? run;
   final double? freeBytes;

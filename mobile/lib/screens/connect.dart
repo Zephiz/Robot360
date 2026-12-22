@@ -194,7 +194,10 @@ class _ConnectScreenState extends State<ConnectScreen> {
                       onSubmitted: (_) => _signIn(),
                       decoration: const InputDecoration(labelText: 'Robot account password'),
                     ),
-                    const Notice('Signing in here signs out the G20, or any other device using Field.'),
+                    const Notice(
+                      'Signing in here signs out the G20, or any other device using Field, unless the robot '
+                      'has the newer Field that lets this phone watch.',
+                    ),
                     if (_problem != null) Notice(_problem!, tone: Tone.bad),
                     SizedBox(
                       width: double.infinity,

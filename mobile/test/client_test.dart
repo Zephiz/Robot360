@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -104,10 +105,66 @@ void main() {
       expect(robot.requests.where((r) => RegExp('recorders|resume|clip|video').hasMatch(r)), isEmpty);
     });
 
-    test('a second device ends the first sign-in', () async {
+    test('signing in never takes control from a device when Field allows watching', () async {
+      final http = HttpClient(context: robot.certificate.context());
+      addTearDown(() => http.close(force: true));
+      final origin = 'https://127.0.0.1:${robot.port}';
+      Future<(int, Map<String, dynamic>, String?)> send(
+        String method,
+        String path, [
+        Object? body,
+        String? cookie,
+      ]) async {
+        final request = await http.openUrl(method, Uri.parse('$origin$path'));
+        request.headers
+          ..set('origin', origin)
+          ..set('x-field', 'mapping')
+          ..set('content-type', 'application/json');
+        if (cookie != null) request.headers.set('cookie', cookie);
+        if (body != null) request.write(jsonEncode(body));
+        final reply = await request.close();
+        final text = await utf8.decodeStream(reply);
+        return (
+          reply.statusCode,
+          jsonDecode(text) as Map<String, dynamic>,
+          reply.headers.value('set-cookie')?.split(';').first,
+        );
+      }
+
+      // The controller, which signs in without asking only to watch.
+      final (paired, answer, cookie) = await send('POST', '/pair', {'code': robot.password});
+      expect(paired, 200, reason: '$answer');
+      final app = client();
+      await app.signIn(robot.password);
+      final state = await app.state();
+      final (status, now, _) = await send('GET', '/status', null, cookie);
+      if (state.watching) {
+        expect(state.controlled, true);
+        expect(status, 200);
+        expect(now['control']['mine'], true);
+        await send('POST', '/unpair', const {}, cookie);
+        final after = await app.state();
+        expect((after.watching, after.controlled), (true, false));
+        expect(await app.maps(), isNotEmpty);
+        final late = client();
+        await late.signIn(robot.password);
+        expect((await late.state()).watching, true, reason: 'control was free, and the app must not take it');
+      } else {
+        expect(now, isNot(contains('control')));
+        expect(status, 401);
+      }
+      expect(state.watching, Platform.environment['FIELD_WATCHES'] == '1');
+      await app.signOut();
+    });
+
+    test('a second device ends the first sign-in on Field for one device', () async {
       final first = client(), second = client();
       await first.signIn(robot.password);
       await second.signIn(robot.password);
+      if ((await second.state()).watching) {
+        expect((await first.state()).watching, true);
+        return;
+      }
       // Field says who took over from pull request 49 onwards.
       final expected = Platform.environment['FIELD_SAYS_TAKEN_OVER'] == '1' ? 'took over' : 'signs in';
       await expectLater(first.state(), problem(expected, signedOut: true));
@@ -124,6 +181,7 @@ void main() {
     });
 
     test('an address outside the certificate is refused', () async {
+      final before = robot.requests.length;
       final field = FieldClient(
         '127.0.0.2',
         robot.certificate,
@@ -132,7 +190,7 @@ void main() {
       );
       addTearDown(field.close);
       await expectLater(field.signIn('secret'), throwsA(isA<FieldProblem>()));
-      expect(robot.requests.where((r) => r == 'POST /pair').length, lessThan(6));
+      expect(robot.requests.length, before);
     });
 
     test('a robot out of reach is reported as that', () async {

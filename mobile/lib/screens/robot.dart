@@ -50,8 +50,14 @@ class RobotScreen extends StatelessWidget {
         if (state.mapping || state.mappingUnclear) ...[_MappingCard(state), const SizedBox(height: 12)],
         _DeviceCard(state),
         const SizedBox(height: 12),
-        const Notice(
-          'This app only shows the robot. It cannot move or stop it, so keep the G20 in hand.',
+        Notice(
+          [
+            'This app only shows the robot. It cannot move or stop it, so keep the G20 in hand.',
+            if (state.watching)
+              state.controlled
+                  ? 'Another device is in control and stays signed in.'
+                  : 'No device is in control now.',
+          ].join(' '),
           tone: Tone.plain,
         ),
       ],
