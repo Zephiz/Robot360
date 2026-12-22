@@ -38,9 +38,12 @@ export function routeParts(sess, { run, inputs = {} }) {
     ),
   }))
   const parts = all.filter((p) => p.bag && p.x5.length)
-  return parts.length > 1
-    ? { parts, missing: all.filter((p) => !parts.includes(p)).map((p) => p.part) }
-    : null
+  // Choosing files by size here could put one part's video on another part's path
+  if (!parts.length)
+    throw new Error(
+      'No part of this route has both its robot path and its X5 video. Collect them and process again.',
+    )
+  return { parts, missing: all.filter((p) => !parts.includes(p)).map((p) => p.part) }
 }
 
 // Where a part's first picture is on the robot's clock, and how sure that is.
@@ -66,6 +69,8 @@ async function matchPart({ part, bag, clips }) {
 
 // The X5's clock runs on while the camera stays on, so it says how long after the surest part each other one started.
 function placeUnsure(found) {
+  // with one part there is nothing to place it against, and the turn match is checked later as for any run
+  if (found.length === 1 && found[0].fit) found[0].sure = true
   const best = found.filter((p) => p.sure).sort((a, b) => a.fit.rms - b.fit.rms)[0],
     clock = (p) => p.clips[0].firstFrame
   for (const [i, p] of found.entries()) {

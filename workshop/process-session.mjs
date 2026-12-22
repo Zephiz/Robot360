@@ -145,7 +145,7 @@ function readParts({ check, sess }, inp, { parts, missing }) {
   check(
     'Stopped and continued',
     missing.length ? 'warn' : 'ok',
-    `one run in ${parts.length} parts${missing.length ? `; not shown: part ${missing.join(', ')}` : ''}`,
+    `one run in ${parts.length + missing.length} parts${missing.length ? `; not shown: part ${missing.join(', ')}` : ''}`,
     missing.length
       ? 'A part needs its robot path and its X5 video. Collect them and process again.'
       : 'The timeline marks each stop and how long it was.',
