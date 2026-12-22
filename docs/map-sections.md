@@ -46,7 +46,7 @@ For a dependable join, start the new walk inside the mapped area, and meet the m
 - Every revision is built from the original walks. Exports are never moved or thinned again.
 - Earlier revisions stay on disk. Going back does not rebuild or delete anything.
 - The same recording is refused the second time, even if the folder was renamed or the recording was trimmed.
-- If a stored original changes, or a section no longer lands on its accepted position, the tool stops.
+- If the stored point cloud of a walk changes, or a section no longer lands on its accepted position, the tool stops.
 
 ## Objects that are gone
 
@@ -54,6 +54,9 @@ When a later walk looks straight through a solid object, the tool leaves that ob
 
 ## Limits
 
+- **Good** can rest on a small part of a walk. The tool prints how many pieces matched, but does not weigh that against the whole walk. Compare it with `pieces` in the revision's `recipe.json` before you trust a join.
+- If a save is interrupted just before the end, the accepted map still opens but the next save fails.
+- A changed stored path or a damaged earlier revision is not noticed.
 - Open outdoor areas have few walls to match. A walk there is often refused.
 - The new walk may bend to fit the map. The accepted map never does, so an error already in it stays.
 - Localizing the robot on a combined map has not been tested.
