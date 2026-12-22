@@ -304,7 +304,8 @@ export function notesForRun(site, doc, R, T) {
   return { version: 1, title: T.title, video: T.video, categories: doc.categories, items };
 }
 // A save from run R's viewer: new notes become issues raised in R; edits to earlier issues change only the shared
-// fields; a note deleted in R is removed only if R raised it and no other run has looked at it.
+// fields; a note deleted in R is removed only if R raised it and no other run has looked at it. body.removed lists the
+// notes the page deleted; without it (a page from before it was sent) a missing note counts as deleted.
 export function applyNotesFromRun(site, doc, R, body) {
   const seenIds = new Set(doc.items.filter(it => issueInRun(site, it, R) && (it.firstRun === R.id || (it.anchor === 'world' && it.world && it.world.c))).map(it => it.id));
   const now = new Date().toISOString(), incoming = new Map();
@@ -343,9 +344,9 @@ export function applyNotesFromRun(site, doc, R, body) {
       it[k] = n[k];
     }
   }
-  const removed = [];
+  const removed = [], deleted = Array.isArray(body.removed) ? new Set(body.removed) : null;
   doc.items = doc.items.filter(it => {
-    if (!seenIds.has(it.id) || incoming.has(it.id)) return true;
+    if (!seenIds.has(it.id) || incoming.has(it.id) || (deleted && !deleted.has(it.id))) return true;
     const canDelete = it.firstRun === R.id && !(it.observations || []).some(o => o.run !== R.id);
     if (canDelete) removed.push(it.id);
     return !canDelete;

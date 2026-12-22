@@ -37,7 +37,8 @@ export function replaceFile(src, dest, opts = {}) {
   catch (e) { if (e.code !== 'EXDEV') throw keep(e, dest, null); }
   // another drive (temp on C:, session on Drive): copy in full beside the old one, check it, then swap
   const next = dest + '.new';
-  retry(() => { rmSync(next, { force: true }); copyFileSync(src, next); }, { ...opts, what: `copying ${next}` });
+  try { retry(() => { rmSync(next, { force: true }); copyFileSync(src, next); }, { ...opts, what: `copying ${next}` }); }
+  catch (e) { discard(next); throw keep(e, dest, null); }   // a full disk leaves half a copy
   if (statSync(next).size !== statSync(src).size) throw new Error(`${next} is ${statSync(next).size} bytes, ${statSync(src).size} expected: the old ${dest} was kept`);
   try { retry(() => renameSync(next, dest), { ...opts, what: `saving ${dest}` }); } catch (e) { throw keep(e, dest, next); }
   rmSync(src, { force: true });
@@ -47,7 +48,8 @@ export function replaceFile(src, dest, opts = {}) {
 export function replaceDir(srcDir, destDir, opts = {}) {
   mkdirSync(dirname(destDir), { recursive: true });
   const next = destDir + '.new', old = destDir + '.old', n = readdirSync(srcDir).length;
-  retry(() => { rmSync(next, { recursive: true, force: true }); try { renameSync(srcDir, next); } catch (e) { if (e.code !== 'EXDEV') throw e; cpSync(srcDir, next, { recursive: true }); } }, { ...opts, what: `copying ${next}` });
+  try { retry(() => { rmSync(next, { recursive: true, force: true }); try { renameSync(srcDir, next); } catch (e) { if (e.code !== 'EXDEV') throw e; cpSync(srcDir, next, { recursive: true }); } }, { ...opts, what: `copying ${next}` }); }
+  catch (e) { discard(next); throw keep(e, destDir, null); }
   if (readdirSync(next).length !== n) throw new Error(`${next} holds ${readdirSync(next).length} of ${n} files: the old ${destDir} was kept`);
   rmSync(old, { recursive: true, force: true });
   if (existsSync(destDir)) { try { retry(() => renameSync(destDir, old), { ...opts, what: `setting aside ${destDir}` }); } catch (e) { throw keep(e, destDir, next); } }
@@ -55,7 +57,7 @@ export function replaceDir(srcDir, destDir, opts = {}) {
   catch (e) {
     if (existsSync(old) && !existsSync(destDir)) {   // put the old folder back
       try { retry(() => renameSync(old, destDir), { ...opts, what: `putting back ${destDir}` }); }
-      catch { const err = new Error(`could not save ${destDir} (${e.code}). The old one is in ${old} and the new one in ${next}: rename one of them to ${destDir}. ${busyHint}`); err.code = e.code; throw err; }
+      catch { throw Object.assign(new Error(`could not save ${destDir} (${e.code}). The old one is in ${old} and the new one in ${next}: rename one of them to ${destDir}. ${busyHint}`), { code: e.code }); }
     }
     throw keep(e, destDir, next);
   }
@@ -63,7 +65,9 @@ export function replaceDir(srcDir, destDir, opts = {}) {
   return destDir;
 }
 
+// an unfinished copy: worth nothing, and it takes the room the next try needs
+function discard(next) { try { rmSync(next, { recursive: true, force: true }); } catch { } }
+
 function keep(e, dest, next) {
-  const err = new Error(`could not save ${dest} (${e.code || e.message}). ${existsSync(dest) ? 'The old one is still there' : 'Nothing was there before'}${next && existsSync(next) ? `; the new one waits beside it as ${next}` : ''}. ${BUSY.has(e.code) ? busyHint : ''}`.trim());
-  err.code = e.code; return err;
+  return Object.assign(new Error(`could not save ${dest} (${e.code || e.message}). ${existsSync(dest) ? 'The old one is still there' : 'Nothing was there before'}${next && existsSync(next) ? `; the new one waits beside it as ${next}` : ''}. ${BUSY.has(e.code) ? busyHint : ''}`.trim()), { code: e.code });
 }

@@ -14,6 +14,10 @@
 - **Robot's camera** shows a rear-only recording without an empty front box above it, and **Display** has its on/off switch. With two cameras, "no footage at this moment" appears on the camera it is about.
 - **Notes → CSV** links open the note in its own visit instead of the site page.
 - A copied viewer keeps running when FFmpeg is missing and shows paused frames from the video. Previewing a second session opens that session instead of the first one.
+- **Notes** added by someone else while you have the same visit open are no longer deleted by your next save. If a save fails, the viewer tells you to copy the text, and an edit kept in this browser is saved the next time you open the visit.
+- **360 on a phone** no longer stays on "Opening 360°…" when the smaller video fails to load. The timeline stays sharp, and the playhead stays where you click, when the date box appears.
+- **Cloud** and **Split** tell you when the point cloud or the other date could not be loaded, and you can try again without reloading the page. Changing route quickly in **Compare** no longer mixes two visits' paths. One side of **Compare** no longer stays blank now and then on a busy phone or PC.
+- **Process** removes the large temporary videos left by a run that was stopped. A full disk no longer leaves half a copy next to the old video.
 
 ## 21 Dec 2026
 

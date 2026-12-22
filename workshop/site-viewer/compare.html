@@ -63,6 +63,7 @@
 <div class="toast" id="toast"></div>
 <script src="/_tpl/quality.js"></script>
 <script src="/_tpl/reveal.js"></script>
+<script src="/linked-timing.js"></script>
 <script src="/nav.js"></script>
 <script>
 'use strict';
@@ -72,7 +73,7 @@ const D2R = Math.PI / 180, wrap180 = a => ((a % 360) + 540) % 360 - 180, clamp =
 let toastT = 0; const toast = t => { $('toast').textContent = t; $('toast').classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => $('toast').classList.remove('on'), 2800); };
 const fmtT = s => { s = Math.max(0, s); const m = Math.floor(s / 60); return `${m}:${String(Math.floor(s - 60 * m)).padStart(2, '0')}`; };
 const Q = new URLSearchParams(location.search);
-const NOT_HERE_M = 0.5; // Same tolerance as run switching and stop matching.
+const { SAME_SPOT_M: NOT_HERE_M, matchFrame, newLink, linkTo, placeOf, keepUp } = window.R360Link;
 
 // ---------------- WebGL: one canvas, two panes ----------------
 const cv = $('cv'), gl = cv.getContext('webgl2', { antialias: false });
@@ -117,7 +118,7 @@ const view = { az: 0, pitch: -5, fov: 90, mode: Q.get('mode') === 'reveal' ? 're
   dirty: true, where: 'stop', leader: 1, speed: 1, stack: false };
 const panes = [{ key: 'A' }, { key: 'B' }].map(p => ({ ...p, run: null, frame: -1, K: 0, d: null, miss: '', loading: false,
   preview: false, notice: '', tex: null, ready: false, src: '', stillRun: null, stillFrame: -1, stillWanted: -1,
-  video: null, vtex: null, vRun: null, vFrame: -1, vW: 0, pendingSeek: null, hFrame: -1, rateT: 0, hist: [], away: null }));
+  video: null, vtex: null, vRun: null, vFrame: -1, vW: 0, pendingSeek: null, hFrame: -1, link: newLink(), away: null }));
 let alignment, selection=0, S = null, floor = null, route = null, stop = null, spot = null, runsHere = [];
 const runById = id => S.runs.find(r => r.id === id);
 const tracks = new Map();   // run id -> { fps, frames, rows, dyaw, video }
@@ -130,14 +131,6 @@ const trk = p => { const t = tracks.get(p.run); return t && !(t instanceof Promi
 const Kof = (t, f) => t.rows[4 * f + 3] / 10 + t.rows[4 * f + 2] / 10 + (t.dyaw || 0);
 const headOf = (t, f) => t.rows[4 * f + 2] / 10;
 const posAt = (t, f) => [t.rows[4 * f] / 100, t.rows[4 * f + 1] / 100];
-// frame of run t nearest to (x, y): look near the frame it shows now first (a route can pass the same place twice),
-// a tiny penalty per second away keeps it from jumping between equally near frames (a stop's hold)
-function matchFrame(t, x, y, near) {
-  const R = t.rows, N = t.frames, pen = 0.01 / t.fps;
-  const scan = (a, b, usePen) => { let best = -1, bs = Infinity, bd = Infinity; for (let i = a; i <= b; i++) { const d = Math.hypot(R[4 * i] / 100 - x, R[4 * i + 1] / 100 - y), s = d + (usePen ? pen * Math.abs(i - near) : 0); if (s < bs) { bs = s; bd = d; best = i; } } return { frame: best, d: bd }; };
-  if (near >= 0) { const w = Math.round(30 * t.fps), m = scan(Math.max(0, near - w), Math.min(N - 1, near + w), true); if (m.d <= 1.0) return m; }
-  return scan(0, N - 1, false);
-}
 
 function comparableRoutes(F) {
   if (!F) return [];
@@ -205,11 +198,16 @@ async function switchRoute(nextRoute) {
   transport();
 }
 async function startAlongRoute() {
+  const request = ++selection, ids = panes.map(p => p.run);
+  for (const p of panes) p.assignment = Symbol();
   for (const r of runsHere) r._at = null;
-  const [tb, ta] = await Promise.all([track(panes[1].run), track(panes[0].run)]);
-  if (!tb || !ta) return;
-  tracks.set(panes[1].run, tb); panes[1]._t = tb;
-  tracks.set(panes[0].run, ta); panes[0]._t = ta;
+  const [ta, tb] = await Promise.all(ids.map(track));
+  if (request !== selection) return;   // another route or stop was chosen meanwhile
+  [ta, tb].forEach((t, i) => {
+    if (t) { tracks.set(ids[i], t); panes[i]._t = t; }
+    else { tracks.delete(ids[i]); panes[i].miss = 'Track unavailable. Select the run to retry.'; panes[i].frame = -1; }
+  });
+  if (!ta || !tb) { labels(); view.dirty = true; return; }
   view.where = 'route';
   view.leader = 1;
   panes[1].miss = ''; panes[1].preview = false; panes[1].notice = ''; panes[1].away = null;
@@ -302,7 +300,7 @@ async function assign(p, runId, { toStop = false } = {}) {
   const from = trk(p) && p.frame >= 0 ? posAt(trk(p), p.frame) : null;
   const token = p.assignment = Symbol();
   p.preview = false; p.notice = ''; p.away = null; p.d = null;
-  p.matchTrack = null; p.hist = []; p.rateT = 0;
+  p.link = newLink();
   p.stillRequest?.abort(); p.loading=false; p.stillWanted=-1;
   if(p.run!==runId) { pausePane(p); p.ready=false; p.frame=-1; view.dirty=true; }
   p.run=runId;
@@ -369,7 +367,7 @@ function makeVideo(p) {
     upload(); p.ready = p.ready || p.vRun === p.run;
   };
   p.upload = upload; p.onFrame = onFrame; p.rvfc = 'requestVideoFrameCallback' in HTMLVideoElement.prototype;
-  if (p.rvfc) { const cb = (now, meta) => { p.lastVFC = performance.now(); onFrame(meta.mediaTime, true); v.requestVideoFrameCallback(cb); }; v.requestVideoFrameCallback(cb); }
+  if (p.rvfc) { const cb = (now, meta) => { if (v.readyState >= 2) p.lastVFC = performance.now(); onFrame(meta.mediaTime, true); v.requestVideoFrameCallback(cb); }; v.requestVideoFrameCallback(cb); }   // before the picture can be copied (during a seek) it does not count: seeked copies it
   v.addEventListener('loadedmetadata', () => { if (p.pendingSeek !== null) { const f = p.pendingSeek; p.pendingSeek = null; seekPane(p, f); } });
   v.addEventListener('loadeddata', () => onFrame(v.currentTime));
   v.addEventListener('seeked', () => {
@@ -456,62 +454,37 @@ function tick(now) {
 function follow(now) {
   const L = panes[view.leader], F = panes[1 - view.leader], tl = trk(L), tf = trk(F);
   if (!tl || !tf || L.frame < 0) return;
-  if (F.matchTrack!==tf || F.leadTrack!==tl || F.leadFrame!==L.frame) {
-    if (F.matchTrack!==tf || F.leadTrack!==tl) {
-      const opening = !spot && runById(L.run).stops[0];
-      F.waitUntil = opening && opening.from <= 0.2 && !runById(F.run).stops.some(q => q.n === opening.n)
-        ? opening.to * tl.fps : 0;
-    }
-    const [x,y]=posAt(tl,L.frame);
-    F.match=matchFrame(tf,x,y,F.frame);
-    F.matchTrack=tf; F.leadTrack=tl; F.leadFrame=L.frame;
-  }
-  const m=F.match;
-  const away = m.d > NOT_HERE_M;
-  F.away = away ? m.d : null;
-  // A missed opening stop can last several seconds. Do not show a later pass as a stop photo.
-  const waiting = L.frame < F.waitUntil;
-  const lastFrame = tf.frames - 1;
-  // play() on an ended element implicitly seeks to zero. Hold through small position
-  // fluctuations at the endpoint, but allow a real backwards seek or a replay.
-  const finished = m.frame === lastFrame ||
-    ((F.video.ended || F.frame === lastFrame) && lastFrame - m.frame < tf.fps / 2);
-  const msg = away ? `This run was not here · ${m.d.toFixed(1)} m away` :
-    waiting ? 'First frame · Waiting to sync' : finished ? 'Last frame' : '';
+  const link = F.link, m = linkTo(link, tl, tf, L.frame, F.frame, () => {   // the leader's first stop, if the follower missed it
+    const opening = !spot && runById(L.run).stops[0];
+    return opening && !runById(F.run).stops.some(q => q.n === opening.n) ? opening : null;
+  });
+  const { away, waiting, finished, notice } = placeOf(link, tf, { frame: F.frame, ended: F.video.ended });
+  F.away = away;
   if (F.video.error && F.video.dataset.src === window.R360Video.choose(tf)) return;
-  if (!away && F.miss) F.miss = '';
-  if (F.notice !== msg) { F.notice = msg; labels(); }
-  if (away || waiting) {
-    pausePane(F); F.hist.length = 0;
+  if (away === null && F.miss) F.miss = '';
+  if (F.notice !== notice) { F.notice = notice; labels(); }
+  if (away !== null || waiting) {
+    pausePane(F); link.hist = [];
     if (waiting || L.frame === 0) {
       F.preview = true;
       if (F.frame !== 0) seekPane(F, 0);
     }
-    return;
-  }
-  if (finished || F.preview || F.video.ended) {
-    pausePane(F); F.hist.length = 0; F.preview = false;
-    const target = finished ? lastFrame : m.frame;
+  } else if (finished || F.preview || F.video.ended) {
+    pausePane(F); link.hist = []; F.preview = false;
+    const target = finished ? tf.frames - 1 : m.frame;
     if (F.frame !== target || (F.video.ended && !finished)) seekPane(F, target);
-    return;
-  }
-  if (playing(L)) {
-    if (now - F.rateT < 100) return; F.rateT = now;
-    // slope: follower frames per leader frame over the last second; a jump in the match (the other robot waited, or
-    // held a stop longer) starts it again, so the jump is closed by the error term and not taken as a speed
-    const last = F.hist.at(-1); if (last && Math.abs(m.frame - last.tf) > 0.5 * tf.fps + Math.abs(L.frame - last.lf) * 3) F.hist = [];
-    F.hist.push({ now, lf: L.frame, tf: m.frame }); while (F.hist.length > 2 && now - F.hist[0].now > 1200) F.hist.shift();
-    const h0 = F.hist[0], slope = L.frame !== h0.lf ? clamp((m.frame - h0.tf) / (L.frame - h0.lf), 0, 4) : 0;
-    const cur = playing(F) ? F.vFrame : F.frame, err = (m.frame - cur) / tf.fps;
-    if (Math.abs(err) > 1.5 || F.video.readyState < 2) { F.hist = []; seekPane(F, m.frame); return; }
-    const rate = slope * L.video.playbackRate * tl.fps / tf.fps + 1.5 * err;
-    if (rate < 0.12) { pausePane(F); if (Math.abs(err) * tf.fps >= 1) seekPane(F, m.frame); }
-    else {
-      F.video.playbackRate = clamp(rate, 0.25, 4);
+  } else if (playing(L)) {
+    const next = keepUp(link, now, { shown: playing(F) ? F.vFrame : F.frame, loaded: F.video.readyState >= 2, leadRate: L.video.playbackRate });
+    if (!next) return;
+    if (next.rate) {
+      F.video.playbackRate = next.rate;
       if (F.video.paused && !F.video.seeking && F.pendingSeek === null && !F.video.ended) F.video.play().catch(() => { });
+      return;
     }
+    if (next.pause) pausePane(F);
+    if (next.seek != null) seekPane(F, next.seek);
   } else {
-    F.hist.length = 0;
+    link.hist = [];
     if (playing(F)) pausePane(F);
     if (m.frame !== F.frame) seekPane(F, m.frame);
   }
@@ -833,7 +806,7 @@ addEventListener('keydown', ev => {
   else if (k === 'h' || k === 'H' || k === '?') help($('help').hidden); else if (k === 'Escape') help(false);
   else if (k === '+' || k === '=' || k === '-') { stopCoast(); for (const L of view.b && !view.locked ? [view, view.b] : [view]) L.fov = clamp(k === '-' ? L.fov * 1.15 : L.fov / 1.15, 30, 120); view.dirty = true; }
 });
-window.__compare = { view, panes, draw, shown, get runsHere() { return runsHere; }, setMode, setLock, goStop, assign, pick, playPane, pausePane, togglePlay, seekPane,
+window.__compare = { view, panes, trk, draw, shown, get runsHere() { return runsHere; }, setMode, setLock, goStop, assign, pick, playPane, pausePane, togglePlay, seekPane,
   state: () => ({ where: view.where, leader: view.leader, locked: view.locked, az: view.az, stop, looks: [0, 1].map(i => { const l = lookOf(i); return { az: l.az, pitch: l.pitch, fov: l.fov }; }), panes: panes.map(p => { const t = trk(p); return { run: p.run, frame: p.frame, vFrame: p.vFrame, playing: playing(p), rate: p.video.playbackRate, miss: p.miss, notice: p.notice, pos: t && p.frame >= 0 ? posAt(t, p.frame) : null, heading: t && p.frame >= 0 ? headOf(t, p.frame) : null, still: p.ready && p.stillRun === p.run && p.stillFrame === p.frame }; }) }) };
 // The Robot360 bar (nav.js, ): ‹ Back · Wizard · Site · 360 · Compare · Report. 360 and Report are for the
 // side you last played or dragged, at its moment and looking the same way; Back to this page returns to these two

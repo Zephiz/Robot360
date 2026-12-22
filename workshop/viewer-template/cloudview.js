@@ -13,12 +13,12 @@
 // moment of the run and looks at it, and the cloud comes back as it was if the 360 view was not moved meanwhile.
 (() => {
 'use strict';
-const V = window.__viewer;
-if (!V || !V.hooks) return;
+const V = window.__viewer, SC = window.__scene;
+if (!V || !V.hooks || !SC) return;
 const { T, N, FPS, D2R, fx, fy, fh, hooks, st, pv } = V;
 const $ = id => document.getElementById(id);
 const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-const CAM = T.camera || { cz: 0.615, dfwd: 0.1, dleft: -0.04, floorZ: -0.58, ceilZ: 2.15 };
+const { CAM } = SC;
 const INFO = T.cloudInfo || { grid: 0.03 };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const fmtInt = n => Number(n).toLocaleString('en-GB');
@@ -88,12 +88,15 @@ const eyeRow = mk('div', 'row cloud-row cloud-free-row'); eyeRow.id = 'hEyeRow';
 // ---------------- cloud data ----------------
 function load() {
   if (loading) return loading;
-  loading = window.__notes.cloudReady.then(points => {
+  loading = SC.loadCloud().then(points => {
     if (!points) throw new Error('no map data');
     P = points;
     if (!INFO.points) sub.textContent = `${fmtInt(P.length / 3)} points · ` + sub.textContent;
     infoTxt(); upload(); dirty = true;
-  }).catch(e => { sub.textContent = 'The point cloud could not be loaded (' + e.message + ')'; });
+  }).catch(() => {
+    loading = null;
+    if (window.__measure) window.__measure.toast('The point cloud could not be loaded. Close it and open it again to retry.', 6000);
+  });
   return loading;
 }
 
@@ -144,7 +147,7 @@ const ORBIT_FOV = cam.fov;
 let cut = 'ceiling', dirty = true, on = false, split = false, mvp = null, eye = [0, 0, 0], follow = true;
 let view = 'robot';   // 'robot' (the eye at the 360 camera), 'free' (walking on your own), 'orbit' (around a point: top view, measurements)
 const FREE_FOV = 75, eyeZ = () => CAM.cz + (V.camDz || 0);   // free: eye at the 360 camera's height above the floor
-const camPos = i => { const h = fh(i) * D2R, c = Math.cos(h), s = Math.sin(h); return [fx(i) + CAM.dfwd * c - CAM.dleft * s, fy(i) + CAM.dfwd * s + CAM.dleft * c, (T.camZ ? T.camZ[i] / 100 : CAM.cz) + (V.camDz || 0)]; };   // V.camDz: camera height set by hand (tools.js)
+const camPos = i => { const c = SC.camAt(i); return [c.x, c.y, c.z]; };
 // robot view: the orbit camera put at the 360 camera, looking along the 360 view (heading, pitch, same field of view),
 // its target 1 m ahead. Written into cam so everything that reads cam (bim.js) sees the same view.
 function syncRobot() {

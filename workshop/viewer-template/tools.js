@@ -13,9 +13,9 @@
 (() => {
 'use strict';
 const V = window.__viewer; if (!V || !V.hooks) return;
-const NT = window.__notes, MS = window.__measure, C = window.__cloud;
+const NT = window.__notes, SC = window.__scene, MS = window.__measure, C = window.__cloud;
 const { T, FPS, D2R, fx, fy, fh, fmt, wrap180, clampF, hooks, st, pv, cv, N } = V;
-const CAM = T.camera || { floorZ: -0.58 };
+const { CAM, dirToC, c2w } = SC;
 const $ = id => document.getElementById(id);
 const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -229,7 +229,7 @@ function noteRowsInView() {
 }
 function measuresInView() {
   if (!MS || !NT) return [];
-  const W = innerWidth, H = innerHeight, on = p => { const q = NT.project(p); return q && q[0] >= 0 && q[1] >= 0 && q[0] <= W && q[1] <= H; };
+  const W = innerWidth, H = innerHeight, on = p => { const q = SC.project(p); return q && q[0] >= 0 && q[1] >= 0 && q[0] <= W && q[1] <= H; };
   return MS.doc.items.filter(m => m.a && m.b && (on(m.a.p || m.a) || on(m.b.p || m.b)));
 }
 function table(head, rows) {
@@ -461,11 +461,11 @@ hooks.startJump = (id, destX, destY) => {
   // Determine screen focus point & forward/backward direction for dolly-zoom crossfade
   let ox = 50, oy = 50, forward = true;
   if (NT && Number.isFinite(destX) && Number.isFinite(destY)) {
-    const cam = NT.camAt(st.frame);
+    const cam = SC.camAt(st.frame);
     const vx = destX - cam.x, vy = destY - cam.y;
     const vh = V.viewMapHeading(st.frame) * D2R;
     forward = (vx * Math.cos(vh) + vy * Math.sin(vh)) >= 0;
-    const sc = NT.project([destX, destY, CAM.floorZ + 0.45]);
+    const sc = SC.project([destX, destY, CAM.floorZ + 0.45]);
     const W = cv.clientWidth || innerWidth, H = cv.clientHeight || innerHeight;
     if (sc && W > 0 && H > 0) {
       ox = Math.round(clamp(sc[0] / W * 100, 22, 78));
@@ -498,12 +498,10 @@ hooks.afterSeekDraw = id => {
 };
 const MAX_JUMP_DIST = 0.85;   // max off-path distance (m) where double-clicking can jump onto the route
 const SNAP_PATH_DIST = 0.36;  // within this distance of the route centreline, snap directly onto the ribbon
-const dirToC = ([lon, lat]) => { const a = lon * D2R, b = lat * D2R; return [Math.cos(b) * Math.sin(a), Math.sin(b), Math.cos(b) * Math.cos(a)]; };
-const c2w = (cam, d) => { const s = Math.sin(cam.K), c = Math.cos(cam.K); return [s * d[0] + c * d[2], -c * d[0] + s * d[2], d[1]]; };
 function floorPoint(x, y, lidar) {   // screen point -> {x, y} on the plan: lidar surface (if asked) or the floor plane
   if (!NT) return null;
-  const cam = NT.camAt(st.frame), u = c2w(cam, dirToC(NT.screenToDir(x, y)));
-  if (lidar) { try { const h = NT.raycast(cam, u); if (h && h.t < 30) return { x: cam.x + u[0] * h.t, y: cam.y + u[1] * h.t, z: cam.z + u[2] * h.t }; } catch { /* cloud not loaded yet */ } }
+  const cam = SC.camAt(st.frame), u = c2w(cam, dirToC(SC.screenToDir(x, y)));
+  if (lidar) { try { const h = SC.raycast(cam, u); if (h && h.t < 30) return { x: cam.x + u[0] * h.t, y: cam.y + u[1] * h.t, z: cam.z + u[2] * h.t }; } catch { /* cloud not loaded yet */ } }
   if (u[2] > -0.04) return null;
   const t = (CAM.floorZ - cam.z) / u[2]; if (t > 25) return null;
   return { x: cam.x + u[0] * t, y: cam.y + u[1] * t, z: CAM.floorZ };
@@ -582,7 +580,7 @@ hooks.panoDoubleTap = (ev, first) => {
 // True 3D perspective floor ribbon (OpenSpace style): flat translucent blue ribbon projected on the floor plane,
 // hidden behind walls (lidar wall grid), clipped cleanly at the near plane so there are no seams or round-cap blobs.
 function lineOfSight(x0, y0, x1, y1) {
-  const walls = NT && NT.wallGrid, occ = V.occRaw; if (!walls && !occ) return true;
+  const walls = NT && SC.wallGrid, occ = V.occRaw; if (!walls && !occ) return true;
   const g = (x, y) => [Math.floor((x - MP.origin[0]) / MP.res), Math.floor(MP.h - (y - MP.origin[1]) / MP.res)];
   const L = Math.hypot(x1 - x0, y1 - y0), n = Math.ceil(L / (MP.res / 2));
   for (let k = 1; k < n; k++) {
@@ -659,18 +657,18 @@ function buildStaticPath() {
   return staticPathParts;
 }
 function pathPoints() {   // per frame: visibility + walked state over the static pre-smoothed route
-  if (pathCache.frame === st.frame && pathCache.walls === !!(NT && NT.wallGrid)) return pathCache.parts;
+  if (pathCache.frame === st.frame && pathCache.walls === !!(NT && SC.wallGrid)) return pathCache.parts;
   const i0 = st.frame, cx = fx(i0), cy = fy(i0);
   const parts = buildStaticPath().map(part => part.map(p => {
     const d = Math.hypot(p.x - cx, p.y - cy);
     return d < 0.35 || d > 15 ? null : { p, d, walked: p.i <= i0, seen: lineOfSight(cx, cy, p.x, p.y) };
   }));
-  pathCache = { frame: i0, walls: !!(NT && NT.wallGrid), parts };
+  pathCache = { frame: i0, walls: !!(NT && SC.wallGrid), parts };
   return parts;
 }
 function drawFloorPath(c) {
   pathScreen = [];
-  if (!pathOn || !NT || !NT.projectPoly || cloudOn()) return;
+  if (!pathOn || !NT || cloudOn()) return;
   const parts = pathPoints(), z = CAM.floorZ + 0.015;
   const a = pathStyle.opacity, hw = 0.14 * pathStyle.width;
   c.save();
@@ -682,7 +680,7 @@ function drawFloorPath(c) {
     for (let k = 0; k < part.length; k++) {
       const item = part[k];
       if (!item || !item.seen) { cur = null; behind = 0; continue; }
-      const sc = NT.project([item.p.x, item.p.y, z]);
+      const sc = SC.project([item.p.x, item.p.y, z]);
       if (!sc) {
         behind++;
         if (behind > 2) { cur = null; continue; }
@@ -703,16 +701,16 @@ function drawFloorPath(c) {
         const pL = left3[left3.length - 1], pR = right3[right3.length - 1];
         if (!pL || (Lp[0] - pL[0]) * p.tx + (Lp[1] - pL[1]) * p.ty >= -0.01) left3.push(Lp);
         if (!pR || (Rp[0] - pR[0]) * p.tx + (Rp[1] - pR[1]) * p.ty >= -0.01) right3.push(Rp);
-        const sC = NT.project([p.x, p.y, z]);
+        const sC = SC.project([p.x, p.y, z]);
         if (sC) {
-          const sL = NT.project(Lp), sR = NT.project(Rp);
+          const sL = SC.project(Lp), sR = SC.project(Rp);
           const w = sL && sR ? Math.hypot(sR[0] - sL[0], sR[1] - sL[1]) : Math.max(20, 48 / Math.max(0.8, d));
           pathScreen.push({ i: p.i, x: p.x, y: p.y, sx: sC[0], sy: sC[1], w, d });
         }
       }
       if (left3.length < 2 || right3.length < 2) continue;
       const worldPoly = [...left3, ...right3.reverse()];
-      const poly = NT.projectPoly(worldPoly);
+      const poly = SC.projectPoly(worldPoly);
       if (!poly || poly.length < 3) continue;
       c.beginPath();
       poly.forEach((pt, idx) => idx ? c.lineTo(pt[0], pt[1]) : c.moveTo(pt[0], pt[1]));
@@ -743,7 +741,7 @@ function pathTangent(f) {
 function drawFloorDisc(c, x, y, r, z, fill, stroke, lw) {
   const circle3 = [];
   for (let k = 0; k < 40; k++) { const ang = k / 40 * 2 * Math.PI; circle3.push([x + r * Math.cos(ang), y + r * Math.sin(ang), z]); }
-  const pts = NT.projectPoly(circle3);
+  const pts = SC.projectPoly(circle3);
   if (!pts || pts.length < 3) return false;
   c.beginPath(); pts.forEach((q, k) => k ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1])); c.closePath();
   if (fill) { c.fillStyle = fill; c.fill(); }
@@ -758,7 +756,7 @@ function drawFloorArrow(c, x, y, dir, scale, z, wing = 0.11) {
     [x - tx * 0.025 * scale, y - ty * 0.025 * scale, z],
     [x - tx * 0.09 * scale - nx * wing * scale, y - ty * 0.09 * scale - ny * wing * scale, z],
   ];
-  const ap = NT.projectPoly(arrow3);
+  const ap = SC.projectPoly(arrow3);
   if (!ap || ap.length < 3) return;
   c.beginPath(); ap.forEach((q, k) => k ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1])); c.closePath();
   c.fillStyle = 'rgba(255,255,255,.96)';
@@ -769,7 +767,7 @@ function drawRing() {
   if (tov.width !== Math.round(W * dpr) || tov.height !== Math.round(H * dpr)) { tov.width = Math.round(W * dpr); tov.height = Math.round(H * dpr); }
   const c = tov.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H);
   drawFloorPath(c);
-  if (!ring || !ring.ok || !NT || !NT.projectPoly || busy()) return;
+  if (!ring || !ring.ok || !NT || busy()) return;
   const z = CAM.floorZ + 0.02;
   c.save();
   c.shadowColor = 'rgba(0,18,36,.45)'; c.shadowBlur = 6;
