@@ -2,6 +2,7 @@
 
 ## 22 Dec 2026
 
+- **Field** now warns about a tracking jump over 5 m instead of blocking the map. You can load it and set the robot's position. Starting a route shows the warning and asks you to accept it. Needs a Field update on the robot.
 - **Collect** now asks what to do when a file path set for a session is missing. Fix the path and check again, or collect everything else now.
 - **Map a floor** saves the map that session recorded, or the one with the newest date in its name. Google Drive changing a folder's date no longer affects the choice.
 - **Wizard** checks the recordings and map that Process will use. Missing saved inputs are flagged. An X5 preview alone can no longer count as a successful Wi-Fi download.

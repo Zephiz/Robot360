@@ -264,8 +264,8 @@ export function library({
         throw new FieldError('Unlink this map from its mapping sessions first.')
       if (op === 'apply') {
         if (item.restriction) throw new FieldError(item.restriction)
-        const meta = await mapTrace(id, dirs)
-        if (meta.warning) throw new FieldError(meta.warning)
+        // A tracking jump is a warning the operator sees before confirming. Unreadable coordinates still stop here.
+        await mapTrace(id, dirs)
         await readGrid((await location(id + '/occ_grid.pgm', dirs)).path)
         if (!paired() || version !== field.state().version) throw new FieldError('Session changed.')
       }

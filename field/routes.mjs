@@ -544,9 +544,6 @@ export function createRouteRunner({
     if (!mapInfo.active) {
       throw new FieldError('No active map found on the robot. Load a map first.')
     }
-    if (mapInfo.warning) {
-      throw new FieldError('Cannot localize on this map: ' + mapInfo.warning)
-    }
     const nx = Number(x)
     const ny = Number(y)
     const nz = Number(z || 0)
@@ -571,7 +568,7 @@ export function createRouteRunner({
     return { ok: true, activeMap: mapInfo.active, pose }
   }
 
-  async function startRoute(id, { confirmed } = {}) {
+  async function startRoute(id, { confirmed, acceptWarning } = {}) {
     if (confirmed !== true) throw new FieldError('Confirm before starting robot movement.')
     if (!nav) throw new FieldError('Navigation client is not configured on this host.')
     if (active()) throw new FieldError('A route is already running. Stop it first.')
@@ -586,8 +583,9 @@ export function createRouteRunner({
     if (!mapInfo.active) {
       throw new FieldError('No active map found on the robot. Load a map first.')
     }
-    if (mapInfo.warning) {
-      throw new FieldError('Cannot run routes on this map: ' + mapInfo.warning)
+    // The operator decides, but only after seeing the warning on the confirmation screen.
+    if (mapInfo.warning && acceptWarning !== true) {
+      throw new FieldError('Review the map warning before starting: ' + mapInfo.warning)
     }
     if (route.map !== mapInfo.active) {
       throw new FieldError(
@@ -629,6 +627,9 @@ export function createRouteRunner({
       lastError: '',
       log: [
         { t: Date.now(), text: `Started route "${route.name}" (${route.points.length} points)` },
+        ...(mapInfo.warning
+          ? [{ t: Date.now(), text: 'Started with a map warning: ' + mapInfo.warning }]
+          : []),
       ],
     }
     persistRun()

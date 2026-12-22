@@ -280,7 +280,13 @@ export function serveField({
           if (op === 'start') {
             if (body.version && body.version !== field.state().version)
               return fail(409, 'Status changed. Refresh and review before starting.')
-            return send(200, await routeService.startRoute(body.id, { confirmed: body.confirmed }))
+            return send(
+              200,
+              await routeService.startRoute(body.id, {
+                confirmed: body.confirmed,
+                acceptWarning: body.acceptWarning,
+              }),
+            )
           }
           if (op === 'stop') return send(200, await routeService.stopRoute())
           if (op === 'estop') return send(200, await routeService.emergencyStop())
