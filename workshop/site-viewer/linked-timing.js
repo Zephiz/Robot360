@@ -27,7 +27,7 @@ window.R360Link = (() => {
   }
 
   // Another date: the nearest place anywhere on the route, then the pass closest in time to prev among those
-  // within 25 cm of it.
+  // within 25 cm of it. On that pass the nearest frame wins, so a moving robot is not shown up to 25 cm behind.
   function matchPass(t, x, y, prev) {
     let d0 = Infinity, best = 0;
     for (let i = 0; i < t.frames; i++) {
@@ -42,13 +42,17 @@ window.R360Link = (() => {
         const dt = Math.abs(i - prev);
         if (dt < bd) { bd = dt; best = i; }
       }
+      const pen = 0.01 / t.fps, score = i => distance(t, i, x, y) + pen * Math.abs(i - prev);
+      for (const step of [1, -1]) {
+        for (let i = best + step; i >= 0 && i < t.frames && distance(t, i, x, y) <= lim; i += step) if (score(i) < score(best)) best = i;
+      }
       d0 = distance(t, best, x, y);
     }
     return { frame: best, d: d0 };
   }
 
-  // One follower's memory of its leader. A new visit on either side starts it again.
-  const newLink = () => ({ match: null, follower: null, leader: null, leadFrame: -1, waitUntil: 0, hist: [], rateT: 0 });
+  // One follower's memory of its leader. A new visit on either side starts it again. find: matchFrame or matchPass.
+  const newLink = (find = matchFrame) => ({ find, match: null, follower: null, leader: null, leadFrame: -1, waitUntil: 0, hist: [], rateT: 0 });
 
   // Where the follower belongs. openingStop: the leader's first stop when the follower missed it, else null. Until
   // that stop is over the follower waits on its first frame, instead of showing a later pass as a stop photo.
@@ -59,7 +63,7 @@ window.R360Link = (() => {
         const opening = openingStop();
         link.waitUntil = opening && opening.from <= 0.2 ? opening.to * tl.fps : 0;
       }
-      link.match = matchFrame(tf, tl.rows[4 * leadFrame] / 100, tl.rows[4 * leadFrame + 1] / 100, followFrame);
+      link.match = link.find(tf, tl.rows[4 * leadFrame] / 100, tl.rows[4 * leadFrame + 1] / 100, followFrame);
       link.follower = tf; link.leader = tl; link.leadFrame = leadFrame;
     }
     return link.match;
@@ -75,10 +79,21 @@ window.R360Link = (() => {
       notice: away ? `This run was not here · ${m.d.toFixed(1)} m away` : waiting ? 'First frame · Waiting to sync' : finished ? 'Last frame' : '' };
   }
 
+  // A jump takes time, and the leader plays on meanwhile. Aim at the place it will have reached by then.
+  function aimAhead(link, seconds) {
+    const { match: m, follower: tf, leader: tl, leadFrame } = link;
+    const f = Math.min(tl.frames - 1, leadFrame + Math.round(seconds * tl.fps));
+    if (!(f > leadFrame)) return m.frame;
+    const ahead = link.find(tf, tl.rows[4 * f] / 100, tl.rows[4 * f + 1] / 100, m.frame);
+    return ahead.d <= Math.max(SAME_SPOT_M, m.d) ? ahead.frame : m.frame;
+  }
+
   // The follower's next move while its leader plays: { seek } a jump, { pause, seek } hold still, { rate } keep up,
-  // or null for no change yet. side: { shown: the frame on the screen, loaded, leadRate }
+  // or null for no change yet. side: { shown: the frame on the screen, loaded, leadRate, seeking: a jump is still
+  // under way, seekTime: how many seconds the last jump took }
   function keepUp(link, now, side) {
-    if (now - link.rateT < 100) return null;
+    // Another jump now would throw away the one about to land, and a slow computer would never show any of them.
+    if (side.seeking || now - link.rateT < 100) return null;
     link.rateT = now;
     const { match: m, follower: tf, leader: tl, leadFrame } = link;
     // slope: follower frames per leader frame over the last second; a jump in the match (the other robot waited, or
@@ -89,7 +104,7 @@ window.R360Link = (() => {
     while (link.hist.length > 2 && now - link.hist[0].now > 1200) link.hist.shift();
     const h0 = link.hist[0], slope = leadFrame !== h0.lf ? clamp((m.frame - h0.tf) / (leadFrame - h0.lf), 0, 4) : 0;
     const err = (m.frame - side.shown) / tf.fps;
-    if (Math.abs(err) > 1.5 || !side.loaded) { link.hist = []; return { seek: m.frame }; }
+    if (Math.abs(err) > 1.5 || !side.loaded) { link.hist = []; return { seek: aimAhead(link, side.leadRate * (side.seekTime || 0)) }; }
     const rate = slope * side.leadRate * tl.fps / tf.fps + 1.5 * err;
     if (rate < 0.12) return { pause: true, seek: Math.abs(err) * tf.fps >= 1 ? m.frame : null };
     return { rate: clamp(rate, 0.25, 4) };

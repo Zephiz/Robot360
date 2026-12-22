@@ -10,6 +10,9 @@
 - **Wizard** checks the recordings and map that Process will use. Missing saved inputs are flagged. An X5 preview alone can no longer count as a successful Wi-Fi download.
 - **Load map** in the Wizard now blocks stitched review exports, just as Field does. Field also checks for a review marker beyond the first page of a long alignment file.
 - **Process** now matches the X5 to the robot path when the robot moves off right after the X5 starts. Such runs could be placed at the wrong moment and fail the QA report. Reprocess an affected visit to correct it.
+- **Compare** now shows the picture of the moment you jump to. After a jump the timeline could move while the picture stayed on the old moment until you pressed Play.
+- **Compare** and **360 → Split → Another date** make one catch-up jump at a time when the second visit falls behind. On a slow PC, Another date could stand still while the main view played.
+- **360 → Split → Another date** follows the main view more closely. It used to trail by up to 25 cm. Dragging a timeline in Compare now shows pictures along the way.
 - **360 → 8K still** now always replaces the paused video frame, also on a PC that draws slowly and when you save the 360 frame while the still is loading.
 - **Robot's camera** shows a rear-only recording without an empty front box above it, and **Display** has its on/off switch. With two cameras, "no footage at this moment" appears on the camera it is about.
 - **Notes → CSV** links open the note in its own visit instead of the site page.

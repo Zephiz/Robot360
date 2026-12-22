@@ -1176,6 +1176,31 @@ try {
     await page.click('#playAll')
     await page.waitForFunction(() => window.__compare.panes.every((p) => p.frame < 15))
     await page.click('#playAll')
+    // After a jump each side draws the picture of the moment it names, not the one from before the jump.
+    for (const frame of [60, 22, 71, 35, 48, 12, 66, 29]) {
+      const off = await page.evaluate(async (frame) => {
+        const c = window.__compare, gl = document.getElementById('cv').getContext('webgl2')
+        const settled = (p) => !p.video.seeking && p.pendingSeek === null && p.vFrame === p.frame
+        c.seekPane(c.panes[0], frame)
+        while (!c.panes.every(settled)) await new Promise(requestAnimationFrame)
+        return c.panes.map((p) => {
+          const { videoWidth: w, videoHeight: h } = p.video
+          const drawn = new Uint8Array(w * h * 4), fb = gl.createFramebuffer()
+          gl.bindFramebuffer(gl.FRAMEBUFFER, fb)
+          gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, p.vtex, 0)
+          gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, drawn)
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+          gl.deleteFramebuffer(fb)
+          const x = new OffscreenCanvas(w, h).getContext('2d')
+          x.drawImage(p.video, 0, 0)
+          const want = x.getImageData(0, 0, w, h).data
+          let differ = 0
+          for (let i = 0; i < want.length; i += 4) if (Math.abs(want[i] - drawn[i]) > 24) differ++
+          return differ / (w * h)
+        })
+      }, frame)
+      assert.ok(off.every((d) => d < 0.002), `the picture belongs to frame ${frame}, ${off} of its pixels differ`)
+    }
     // Half-runs on a multi-floor site: Site Inspections filters by floor & route, groups strictly by calendar day,
     // puts route names in bold, hides Stops 0/0, and Compare never pairs two different half-routes.
     const halfPage = await browser.newPage({ viewport: { width: 1280, height: 800 } })

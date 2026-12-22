@@ -118,7 +118,7 @@ const view = { az: 0, pitch: -5, fov: 90, mode: Q.get('mode') === 'reveal' ? 're
   dirty: true, where: 'stop', leader: 1, speed: 1, stack: false };
 const panes = [{ key: 'A' }, { key: 'B' }].map(p => ({ ...p, run: null, frame: -1, K: 0, d: null, miss: '', loading: false,
   preview: false, notice: '', tex: null, ready: false, src: '', stillRun: null, stillFrame: -1, stillWanted: -1,
-  video: null, vtex: null, vRun: null, vFrame: -1, vW: 0, pendingSeek: null, hFrame: -1, link: newLink(), away: null }));
+  video: null, vtex: null, vRun: null, vFrame: -1, vW: 0, pendingSeek: null, seekT: 0, seekTime: 0, hFrame: -1, link: newLink(), away: null }));
 let alignment, selection=0, S = null, floor = null, route = null, stop = null, spot = null, runsHere = [];
 const runById = id => S.runs.find(r => r.id === id);
 const tracks = new Map();   // run id -> { fps, frames, rows, dyaw, video }
@@ -376,9 +376,10 @@ function makeVideo(p) {
   v.addEventListener('loadedmetadata', () => { if (p.pendingSeek !== null) { const f = p.pendingSeek; p.pendingSeek = null; seekPane(p, f); } });
   v.addEventListener('loadeddata', () => onFrame(v.currentTime));
   v.addEventListener('seeked', () => {
-    if (p.pendingSeek !== null) { const f = p.pendingSeek; p.pendingSeek = null; seekPane(p, f); return; }
+    p.seekTime = Math.min(3, (performance.now() - p.seekT) / 1000);
     const t = trk(p);
     if (t && (p.vRun !== p.run || p.vFrame !== frameAt(t, v.currentTime))) onFrame(v.currentTime);
+    if (p.pendingSeek !== null) { const f = p.pendingSeek; p.pendingSeek = null; seekPane(p, f); }
   });
   v.addEventListener('play', transport); v.addEventListener('pause', transport);
   v.addEventListener('ended', () => {
@@ -404,7 +405,7 @@ function seekPane(p, f) {
   const want = window.R360Video.choose(t); if (!want) return;
   if (p.video.dataset.src !== want) { p.video.dataset.src = want; p.video.src = want; p.vRun = null; p.vFrame = -1; p.ready = p.stillRun === p.run; p.pendingSeek = f; p.video.load(); return; }
   if (p.video.readyState < 1 || p.video.seeking) { p.pendingSeek = f; return; }
-  if (p.vFrame !== f || Math.abs(p.video.currentTime - (f + 0.5) / t.fps) > 0.5 / t.fps) p.video.currentTime = (f + 0.5) / t.fps;
+  if (p.vFrame !== f || Math.abs(p.video.currentTime - (f + 0.5) / t.fps) > 0.5 / t.fps) { p.seekT = performance.now(); p.video.currentTime = (f + 0.5) / t.fps; }
 }
 const playing = p => p.video && !p.video.paused && !p.video.ended;
 function playPane(p, replay = true) {
@@ -480,7 +481,8 @@ function follow(now) {
     const target = finished ? tf.frames - 1 : m.frame;
     if (F.frame !== target || (F.video.ended && !finished)) seekPane(F, target);
   } else if (playing(L)) {
-    const next = keepUp(link, now, { shown: playing(F) ? F.vFrame : F.frame, loaded: F.video.readyState >= 2, leadRate: L.video.playbackRate });
+    const next = keepUp(link, now, { shown: playing(F) ? F.vFrame : F.frame, loaded: F.video.readyState >= 2, leadRate: L.video.playbackRate,
+      seeking: F.video.seeking || F.pendingSeek !== null, seekTime: F.seekTime });
     if (!next) return;
     if (next.rate) {
       F.video.playbackRate = next.rate;
