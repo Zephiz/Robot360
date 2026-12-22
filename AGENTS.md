@@ -10,7 +10,7 @@ Nothing may exist on only one computer or cloud session. This applies to every m
 - **Everything else goes in `Sync_Workspace`**, the team's shared Google Drive folder. That includes recordings, maps, handoffs, experiments and temporary work. Don't leave the only copy in Downloads, Desktop, Temp or any other local folder.
 - **Experiments and temporary work** go in `Sync_Workspace/tests/YYYY-MM-DD_short-name`, one folder each.
 - **Only what can be downloaded or rebuilt automatically may stay local**, such as `node_modules`, caches, a working Git clone or a disposable test copy. Keep Git clones out of `Sync_Workspace`, because syncing can corrupt them.
-- **This repository is public.** Keep private recordings, maps, site data and secrets out of it. Keep passwords, keys and login caches out of `Sync_Workspace` too, unless Hafiz put them there.
+- **This repository is public.** Keep private recordings, maps, site data, passwords and keys out of it. Passwords and keys may go in `Sync_Workspace`.
 - **At the end of a session**, say where everything was saved and name anything that is still on only one computer. If you can't reach GitHub or `Sync_Workspace`, say so.
 
 ## Continuing work
