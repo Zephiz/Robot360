@@ -10,6 +10,8 @@
 - **Process** now keeps notes, issues and measurements on the picture they were made on when a visit is cut again. The QA report names any that fall outside the new cut or whose place on the map changed. Close the visit's viewer first.
 - **Site** counts the first and last stop as reached when a visit's video is cut exactly to the route. They were shown as missed. Choose **Refresh runs** to update the index.
 - **Process** no longer loses track of the robot's direction when a visit is cut a second time. Such a visit could fail the QA report.
+- **Add a section** no longer says **Good** when only a small part of a long walk matches the map. It also shows how far off the least certain part of the walk could be. Matches that contradict the others no longer count.
+- **Add a section** now works after an interrupted save. It also notices any changed or missing stored file, and will not switch to a damaged earlier revision.
 
 ## 22 Dec 2026
 
