@@ -20,3 +20,13 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: npm ci --ignore-scripts
       - run: npm run check
+  mapstitch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: python3 -m venv .venv && .venv/bin/pip install numpy scipy small_gicp==1.0.1
+      - run: ../.venv/bin/python -m unittest mapstitch.test_mapstitch
+        working-directory: workshop
