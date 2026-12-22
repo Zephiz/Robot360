@@ -201,6 +201,8 @@ document.addEventListener('keydown', ev => {
 
 let lastBarH = 0;
 new ResizeObserver(() => { const h = barTop(); if (h === lastBarH) return; lastBarH = h; document.documentElement.style.setProperty('--barH', h + 'px'); sizeTl(); drawTimeline(); if (hooks.resize) hooks.resize(); }).observe($('bar'));
+// the date box can take room from the timeline without changing the bar's height
+new ResizeObserver(() => { sizeTl(); drawTimeline(); }).observe(tl);
 window.addEventListener('resize', () => { sizeTl(); if (crop) sizeMap(); st.dirty = true; updateHud(); if (hooks.resize) hooks.resize(); });
 
 // ---------------- loop ----------------

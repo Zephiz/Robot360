@@ -728,6 +728,7 @@ try {
     await page.waitForFunction(() => window.__viewer.frameReady() && window.__viewer.drawnFrame === 0 && /opened at the start/i.test(document.getElementById('rpMsg')?.textContent || ''))
     assert.equal(await page.evaluate(() => Math.floor(window.__viewer.pv.currentTime * window.__viewer.FPS)), 0)
     assert.equal(await page.evaluate(() => window.__viewer.st.frame), 0, 'full location mismatch keeps view at start of run')
+    await page.waitForFunction(() => { const t = document.getElementById('timeline'); return t.width === Math.round(t.clientWidth * devicePixelRatio) })
     // Local HTTP caching: shared /_tpl/ viewer assets and per-run data/track.js emit strong ETags and honor 304 Not Modified
     const cacheCheck = await page.evaluate(async (runId) => {
       const check = async (url) => {
@@ -1025,6 +1026,19 @@ try {
     for (const name of ['First', 'Second']) {
       const source = join(inbox, name, 'viewer', 'media', 'pano_4k.mp4')
       await copyFile(source, mobilePath(home, source))
+    }
+    // The phone copy can fail before the viewer's scripts run. The full video must still open.
+    const early = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    try {
+      await early.route('**/media/pano_mobile.mp4', route => route.abort())
+      await early.route('**/data/track.js', async route => {
+        await new Promise(done => setTimeout(done, 700))
+        await route.continue()
+      })
+      await early.goto(page.url())
+      await early.waitForFunction(() => window.__viewer?.frameReady() && window.__viewer.pv.currentSrc.includes('pano_4k.mp4'))
+    } finally {
+      await early.close()
     }
     const touch = await browser.newPage({ hasTouch: true, viewport: { width: 390, height: 844 } })
     try {
