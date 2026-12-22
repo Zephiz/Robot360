@@ -2,6 +2,19 @@
 
 Use the [new-chat guide](STARTING_PROMPT.md) to locate the right implementation. Use the [README roadmap](README.md#roadmap) for phase order, [PROGRESS](PROGRESS.md) for acceptance evidence and [FEATURES](FEATURES.md) for capabilities. Treat the vision, research and earlier handoffs as background. Follow the current request. Never infer an assignment from a proposal.
 
+## Where files go
+
+Nothing may exist on only one computer or cloud session. This applies to every model and tool.
+
+- **Code goes to GitHub.** Push it before the session ends. Push unfinished work to a branch.
+- **Everything else goes in `Sync_Workspace`**, the team's shared Google Drive folder. That includes recordings, maps, handoffs, experiments and temporary work. Don't leave the only copy in Downloads, Desktop, Temp or any other local folder.
+- **Experiments and temporary work** go in `Sync_Workspace/tests/YYYY-MM-DD_short-name`, one folder each.
+- **Only what can be downloaded or rebuilt automatically may stay local**, such as `node_modules`, caches, a working Git clone or a disposable test copy. Keep Git clones out of `Sync_Workspace`, because syncing can corrupt them.
+- **This repository is public.** Keep private recordings, maps, site data and secrets out of it. Keep passwords, keys and login caches out of `Sync_Workspace` too, unless Hafiz put them there.
+- **At the end of a session**, say where everything was saved and name anything that is still on only one computer. If you can't reach GitHub or `Sync_Workspace`, say so.
+
+## Continuing work
+
 When continuing the team's work, check the current branch, local changes, [README](README.md) and [acceptance status](PROGRESS.md). The team keeps a private `Robot360-Handoff.md` in its configured shared workspace. If available and authorized, read it for the latest field evidence and open questions. Check the current code and the user's latest decisions before acting.
 
 For a configured team installation, `workspace.json` in `R360_HOME` (default `~/.robot360`) identifies the shared root. At the end of each meaningful change, review the README and the team handoff.
