@@ -288,7 +288,7 @@ async function updateFar(force = false) {   // mark runs that never passed withi
   farCache.frame = V.st.frame;
   const h = here(), request = farCache.frame;
   try {
-    const j = await fetch(`/api/spot?floor=${encodeURIComponent(R.floor)}&x=${h.x}&y=${h.y}&max=${APPROX_SPOT}`).then(r => r.json());
+    const j = await fetch(`/api/spot?floor=${encodeURIComponent(R.floor)}&x=${h.x}&y=${h.y}&max=${APPROX_SPOT}&from=${encodeURIComponent(R.id)}`).then(r => r.json());
     if (request !== farCache.frame) return;
     farMap.clear();
     for (const q of j.items || []) farMap.set(q.run, q.frame);
@@ -467,7 +467,7 @@ const prevMap = V.hooks.afterMap; V.hooks.afterMap = ctx => { if (prevMap) prevM
 function drawStops(ctx) {   // the route's stops on the viewer's floor plan
   if (!S) return; const F = S.floors.find(f => f.id === R.floor), Rt = F.routes.find(x => x.id === R.route); if (!Rt) return;
   const rot = (V.mv && V.mv.rot ? -V.mv.rot : 0) * Math.PI / 180;
-  for (const s of Rt.stops) {
+  for (const s of R.routeStops || Rt.stops) {   // routeStops: this run is on another map than the floor's
     const X = V.msx(s.x), Y = V.msy(s.y), hit = R.stops.some(q => q.n === s.n);
     ctx.save(); ctx.translate(X, Y); if (rot) ctx.rotate(rot);
     ctx.beginPath(); ctx.arc(0, 0, 6.5, 0, 7); ctx.fillStyle = hit ? 'rgba(79,179,255,.9)' : 'rgba(255,107,90,.9)'; ctx.fill();

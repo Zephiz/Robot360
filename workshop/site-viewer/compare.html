@@ -237,7 +237,7 @@ async function init() {
   runsHere = S.runs.filter(r => r.alignment === alignment && r.floor === floor && r.route === route);
   if (spot && runsHere.length < 2) {
     try {
-      const sp = await fetch(`/api/spot?floor=${encodeURIComponent(floor)}&x=${spot.x}&y=${spot.y}`).then(r => r.json());
+      const sp = await fetch(`/api/spot?floor=${encodeURIComponent(floor)}&x=${spot.x}&y=${spot.y}&from=${encodeURIComponent(B.id)}`).then(r => r.json());
       const nearIds = new Set((sp.items || []).filter(q => q.frame >= 0).map(q => q.run));
       const overlap = S.runs.filter(r => r.alignment === alignment && r.floor === floor && (r.id === B.id || nearIds.has(r.id)));
       if (overlap.length >= 2) runsHere = overlap;
@@ -276,7 +276,7 @@ async function init() {
 async function setTarget(lookAhead) {   // frames of every run at the current stop / spot
   const request=++selection;
   let spotFrames = null;
-  if (spot) spotFrames = (await fetch(`/api/spot?floor=${encodeURIComponent(floor)}&x=${spot.x}&y=${spot.y}`).then(r => r.json())).items;
+  if (spot) spotFrames = (await fetch(`/api/spot?floor=${encodeURIComponent(floor)}&x=${spot.x}&y=${spot.y}&from=${encodeURIComponent(panes[1].run)}`).then(r => r.json())).items;
   if(request!==selection)return;
   for (const r of runsHere) {
     if (spot) { const s = spotFrames.find(q => q.run === r.id); r._at = s && s.frame >= 0 ? { frame: s.frame, K: s.K, d: s.dist, heading: s.heading } : null; }

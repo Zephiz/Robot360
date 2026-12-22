@@ -203,6 +203,7 @@ export const VIEWER_FILES = [
   'bim.js',
   'cloudview.js',
   'controls.js',
+  'cloud-index.js',
   'edges-core.js',
   'edges.js',
   'feedback-store.mjs',
