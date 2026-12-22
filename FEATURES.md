@@ -50,7 +50,7 @@ For a local training visit without equipment, use [standalone review](README.md#
 | **Robot cameras** | Watch the front, rear or both in sync. Tap the smaller inset to swap views. Minimize the panel when you need more space. |
 | **Cloud** | Explore LiDAR geometry from robot, free or top views. Cut away layers such as the ceiling and export LAS data. |
 | **Split** | Put the panorama and point cloud side by side, or stack them on portrait phones. Link the viewing directions or explore independently. |
-| **Measure** | Measure distances and height differences, adjust endpoints and position, review accuracy indicators, check against a tape and export CSV. Verify the scan date and a known dimension before relying on a result. |
+| **Measure** | Measure distances and height differences, adjust endpoints and position, review accuracy indicators, check against a tape and export CSV. Verify the scan date and a known dimension before relying on a result. [Tape check](docs/measuring-check.md) |
 | **Notes and Inspect** | Outline a defect, save its location and time, track severity and status, jump back to evidence and work through unchecked findings. Closing an issue is a separate action. |
 
 **On a slow connection**, use **Display → Lower resolution** when the host has prepared smaller videos. **On a slower device**, use **Performance mode** to reduce rendering work while playing. Paused views and saved images retain full rendering detail. The viewer also caches repeated assets, preloads previews and keeps the previous frame visible while seeking. [Viewer operating guide](README.md#review-a-visit)
@@ -59,7 +59,7 @@ For a local training visit without equipment, use [standalone review](README.md#
 
 - **Compare** supports two visits on a compatible route and map, including routes without stops. Play linked by position or independently, drag either timeline, or use the touch-friendly **Reveal** divider.
 - At a missed stop, the other recording can show a labeled first-frame preview while it waits for a positional match. A warning appears when the nearest match exceeds half a metre. A shorter clip holds its final frame.
-- **Report** brings visit details, inspection findings, photographs and comments together. Print to PDF or download a self-contained HTML report. Check private evidence before sharing it.
+- **Report** brings visit details, inspection findings, photographs and comments together. Print to PDF or download a self-contained HTML report with every comment and picture, marked with the visit and video time each finding came from. Check private evidence before sharing it.
 
 ## Field on the robot
 
@@ -82,7 +82,7 @@ Field includes waypoint editing, path import, position and heading initializatio
 
 ### Partial map stitching
 
-[Add a section](docs/map-sections.md) joins a new walk to an accepted map from the command line. The accepted map stays fixed and only the new walk moves. Unclear matches are refused or saved as drafts, and every earlier revision is kept. Objects that a later walk looks straight through are left out and listed. It has joined two indoor walks in both directions. In a first outdoor trial it refused the walks because too little matched. It is not connected to Field or the Wizard yet.
+[Add a section](docs/map-sections.md) joins a new walk to an accepted map from the command line. The accepted map stays fixed and only the new walk moves. Unclear matches are refused or saved as drafts, and every earlier revision is kept. Objects that a later walk looks straight through are left out and listed. It has joined two indoor walks. In a first outdoor trial it refused the walks because too little matched. It is not connected to Field or the Wizard yet.
 
 Offline trials used a custom initial alignment search, [RKO-SLAM](https://github.com/PRBonn/rko_slam) refinement and pose graph optimization. The team also tested trimming an unreliable tail from a derived map, combining trajectories and exporting transparent overlays. One experimental package could be activated on the M20. Its localization accuracy remains unverified.
 
@@ -103,7 +103,7 @@ The office link and direct X5 transfer share one GOS Wi-Fi adapter. Switching th
 
 ## Sharing and feedback
 
-- **Private review** — Share a site or a viewing position through a QR code or link. Local Wi-Fi and outside sharing are separate actions. A link to a moment can grant access to the wider site and its reports. Stop sharing when finished.
+- **Private review** — Share a site or a viewing position through a QR code or link. Local Wi-Fi and outside sharing are separate actions. A link to a moment gives access to every visit, floor and report of that site. Stop sharing when finished.
 - **Team feedback** — Two teammates use a shared Drive workspace for numbered submissions, replies and status updates. Drafts stay local. Inspection notes belong to the visit. Coordinate edits while Drive syncs.
 - **[Public demo](https://demo.robot360.dev/)** — Five published visits, a six-step tour, original X5 audio, mobile playback, measurement, linked views, date comparison, notes and printable reports. The hosting PC can be off. Demo edits stay in the browser tab. Visitor feedback goes to a separate inbox. Published media is downloadable.
 

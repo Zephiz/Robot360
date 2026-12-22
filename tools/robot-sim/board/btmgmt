@@ -1,0 +1,46 @@
+#!/usr/bin/python3
+"""Stands in for BlueZ's btmgmt on GOS: advinfo, add-adv and rm-adv for one adapter.
+
+The pretend X5 wakes only when the advertisement is exactly the one from the bench record of 21 December 2026.
+"""
+import json
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, '/opt/robot-sim')
+import x5link  # noqa: E402
+
+FILE = Path('/run/robot-sim/advertising.json')
+
+
+def expected():
+    ident = x5link.call()['name'][3:].encode()
+    advert = bytes.fromhex('020105' '1BFF4C000215' '094F52424954' '09FF0F00') + ident + bytes.fromhex('00000000E401')
+    return advert, bytes.fromhex('03198001' '1409') + b'Insta360 GPS Remote'
+
+
+def main():
+    if not sys.stdin.isatty():
+        return  # the real one also ends without an answer when it has no terminal
+    args = sys.argv[1:]
+    if args[:1] == ['--index']:
+        args = args[2:]
+    ends = json.loads(FILE.read_text()) if FILE.exists() else 0
+    active = time.time() < ends
+    if args == ['advinfo']:
+        print('Instances list with %d item%s' % (active, '' if active else 's'))
+    elif args[:1] == ['add-adv']:
+        value = {args[i]: args[i + 1] for i in range(len(args) - 1) if args[i] in ('-t', '-d', '-s')}
+        FILE.write_text(str(time.time() + int(value['-t'])))
+        print('Instance added: 1')
+        if '-c' in args and (bytes.fromhex(value['-d']), bytes.fromhex(value['-s'])) == expected():
+            x5link.call('/wake')
+    elif args[:1] == ['rm-adv']:
+        FILE.write_text('0')
+        print('Instance removed: 1')
+    else:
+        sys.exit('Not simulated: ' + ' '.join(args))
+
+
+main()

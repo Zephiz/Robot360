@@ -2,7 +2,10 @@
 // Trailer (end of file): ... [record data][u8 format][u8 id][u32 size] ... (zero padding between some records)
 //                        [32 pad][u32 extra_size][u32 version][32-byte magic]
 // Record 0x3 = IMU, 20-byte samples: u64 time (us), 3x accel, 3x gyro (offset-binary u16), about 1 kHz.
-// Record 0x4 = frame exposure times, 16 bytes per frame; the first u64 is frame 0 (same clock as the IMU).
+// Record 0x4 = frame exposure times, 16 bytes per frame; the first u64 is the first logged frame (same clock as the IMU).
+// The X5 logs frames before the video starts: record 0x1 says when video frame 0 was taken (lib/x5-recording.mjs).
+// The log also gives the real frame rate. Every X5 clip so far ran at 24.00326 fps with 24 written in the video, which
+// puts the picture 0.25 s behind the motion samples after 30 minutes.
 import { openSync, readSync, fstatSync, closeSync } from 'node:fs';
 
 const MAGIC = '8db42d694ccc418790edff439fe026bf';
@@ -69,7 +72,8 @@ export function readImu(file) {
     const o = i * 20; T[i] = (Number(g.readBigUInt64LE(o)) - t0) / 1e6;
     for (let k = 0; k < 3; k++) { A[3 * i + k] = g.readUInt16LE(o + 8 + 2 * k) - 0x8000; G[3 * i + k] = g.readUInt16LE(o + 14 + 2 * k) - 0x8000; }
   }
-  return { n, T, A, G, rate: (n - 1) / (T[n - 1] - T[0]) };
+  const shown = Math.floor(e.length / 16) - 1, fps = shown / ((Number(e.readBigUInt64LE(shown * 16)) - t0) / 1e6);
+  return { n, T, A, G, t0: t0 / 1e6, fps, rate: (n - 1) / (T[n - 1] - T[0]) };
 }
 
 // Accel-magnitude spread per 0.5 s: about 0-10 while the robot stands, well above 15 while it walks.

@@ -11,6 +11,7 @@ import { readMap, readPgm } from './map.mjs';
 import { fitAlign } from './bim.mjs';
 import { saveImage } from './util.mjs';
 import { writeJsonAtomic } from './site.mjs';
+import { SAME, chain, invert } from './mapframe.mjs';
 
 export const SAFE = /^(?!\.{1,2}$)[A-Za-z0-9._-]+$/;
 const readJson = (f, d = null) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch (e) { if(e.code==='ENOENT')return d; throw e; } };
@@ -260,12 +261,23 @@ export function acceptAlign(root, site, floor, from, to) {
   F.history.push({ at: a.acceptedAt, what: 'alignment accepted', map: from, to }); writeFloor(root, F);
   return { ok: true, out: `Alignment of ${from} to ${to} accepted.`, align: a };
 }
-// The accepted transform from map `from` into map `to` (or its inverse), null when there is none.
+// The accepted transform from map `from` into map `to`: direct, backwards, or through maps in between (a floor mapped
+// three times has old -> middle -> new). The fewest steps win, because every step adds its own error. null: no way.
 export function alignFor(root, site, floor, from, to) {
-  if (from === to) return { theta: 0, tx: 0, ty: 0 };
-  const F = readFloor(root, site, floor), a = F.aligns.find(x => x.accepted && x.from === from && x.to === to); if (a) return a;
-  const b = F.aligns.find(x => x.accepted && x.from === to && x.to === from); if (!b) return null;
-  const c = Math.cos(-b.theta * D2R), s = Math.sin(-b.theta * D2R);
-  return { theta: -b.theta, tx: -(c * b.tx - s * b.ty), ty: -(s * b.tx + c * b.ty), inverse: true };
+  if (from === to) return { ...SAME, via: [], rms: 0 };
+  const accepted = readFloor(root, site, floor).aligns.filter(a => a.accepted), seen = new Set([from]);
+  let front = [{ map: from, link: SAME, via: [], rms: 0 }];
+  while (front.length) {
+    const next = [];
+    for (const f of front) for (const a of accepted) {
+      const map = a.from === f.map ? a.to : a.to === f.map ? a.from : null; if (!map || seen.has(map)) continue;
+      seen.add(map);
+      const step = { map, link: chain(f.link, a.from === f.map ? a : invert(a)), via: [...f.via, map], rms: Math.hypot(f.rms, a.rms || 0) };
+      if (map === to) return { ...step.link, via: step.via.slice(0, -1), rms: +step.rms.toFixed(3) };
+      next.push(step);
+    }
+    front = next;
+  }
+  return null;
 }
 export { readPgm };

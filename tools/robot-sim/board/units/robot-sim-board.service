@@ -1,0 +1,12 @@
+[Unit]
+Description=Robot simulator: sets this computer up
+After=network.target dbus.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+PassEnvironment=BOARD
+ExecStart=/opt/robot-sim/boot.sh
+
+[Install]
+WantedBy=multi-user.target

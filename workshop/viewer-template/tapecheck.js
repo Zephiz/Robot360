@@ -11,8 +11,8 @@
 //  go into the CSV. Nothing here guesses a length: only what is typed is compared.
 (() => {
 'use strict';
-const V = window.__viewer, MS = window.__measure, NT = window.__notes, TL = window.__tools, C = window.__cloud;
-if (!V || !MS || !NT || !TL) return;
+const V = window.__viewer, MS = window.__measure, SC = window.__scene, TL = window.__tools, C = window.__cloud;
+if (!V || !MS || !SC || !TL) return;
 const { T, FPS, fmt, st, pv } = V;
 const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -239,15 +239,15 @@ async function waitFrame() {
 // moment it was made; then the view between the two ends, wide enough to hold both
 function sheetView(m) {
   const unit = (c, p) => { const v = [p[0] - c.x, p[1] - c.y, p[2] - c.z], L = Math.hypot(...v); return v.map(x => x / L); };
-  const spanAt = i => { const c = NT.camAt(i), u = unit(c, m.a), w = unit(c, m.b); return Math.acos(Math.max(-1, Math.min(1, u[0] * w[0] + u[1] * w[1] + u[2] * w[2]))) / Math.PI * 180; };
+  const spanAt = i => { const c = SC.camAt(i), u = unit(c, m.a), w = unit(c, m.b); return Math.acos(Math.max(-1, Math.min(1, u[0] * w[0] + u[1] * w[1] + u[2] * w[2]))) / Math.PI * 180; };
   let best = m.frame, bs = Infinity;
   for (let i = 0; i < V.N; i += 4) {
-    const c = NT.camAt(i), mid = [0, 1, 2].map(k => (m.a[k] + m.b[k]) / 2), d = Math.hypot(mid[0] - c.x, mid[1] - c.y);
+    const c = SC.camAt(i), mid = [0, 1, 2].map(k => (m.a[k] + m.b[k]) / 2), d = Math.hypot(mid[0] - c.x, mid[1] - c.y);
     if (d < 1 || d > 12) continue;
     const sp = spanAt(i); if (sp < 30 || sp > 100) continue;
     const s = Math.abs(sp - 70) / 10 + Math.abs(i - m.frame) / FPS / 20; if (s < bs) { bs = s; best = i; }
   }
-  const c = NT.camAt(best), u = unit(c, m.a), w = unit(c, m.b), v = [u[0] + w[0], u[1] + w[1], u[2] + w[2]];
+  const c = SC.camAt(best), u = unit(c, m.a), w = unit(c, m.b), v = [u[0] + w[0], u[1] + w[1], u[2] + w[2]];
   const sn = Math.sin(c.K), cs = Math.cos(c.K), d = [sn * v[0] - cs * v[1], v[2], cs * v[0] + sn * v[1]], L = Math.hypot(...d);
   return { frame: best, lon: Math.atan2(d[0], d[2]) * 180 / Math.PI, pitch: Math.asin(d[1] / L) * 180 / Math.PI, fov: Math.max(60, Math.min(115, spanAt(best) * 1.4)) };
 }
