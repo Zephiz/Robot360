@@ -74,7 +74,9 @@ Open **Wizard → Route capture → Process and view → QA report** or the sess
 1. Read **X5 ↔ robot timing** and **Timing is unambiguous** first. If either fails, set the visit aside for timing review. A second plausible offset can put the right image at the wrong position.
 2. Check recorded coverage, sync turns, gyro drift and camera timing. Verify that the X5 files, robot recording and untrimmed export belong to the same attempt. Keep the originals and the current QA report.
 3. Check **Cut ends** against the start and end landmarks. Compare a turn in the middle with the floor-plan marker and camera views. A close endpoint or a matching frame count alone cannot establish sync.
-4. If a repeat is needed, work on a verified copy. Keep findings, measurements and reports tied to the original visit until the new timing has been checked.
+4. For a second opinion that does not use turns, run `node tools/check-landmarks.mjs "path/to/session" "path/to/results"` on a processed copy. It compares the edges of the lidar map with the picture along the route and prints how many seconds the pictures run early or late, with a range. It also saves the first frame, the largest turn and the last frame with the map edges drawn on them. It only reads the session. A small error at a steady speed can look like a camera mounted further forward, so a measured landmark on site is still needed.
+5. Read **Saved notes and measurements** after processing a visit again. When the cut starts at another frame, notes, issues and measurements move with it and open on the picture they were made on. The report names any that the new cut leaves out, and any whose place on the map changed. Close the visit's viewer before processing, because an open page can save the old frame numbers.
+6. If a repeat is needed, work on a verified copy. Keep findings, measurements and reports tied to the original visit until the new timing has been checked.
 
 ## Move safely
 

@@ -1,5 +1,9 @@
 # What's new in Robot360
 
+## 23 Dec 2026
+
+- **Process** now keeps notes, issues and measurements on the picture they were made on when a visit is cut again. The QA report names any that fall outside the new cut or whose place on the map changed. Close the visit's viewer first.
+
 ## 22 Dec 2026
 
 - **Add a section** joins a new walk to a map you already accepted, from the command line on a PC. The accepted map does not move, unclear matches are refused, and you can go back to any earlier revision. The result is for review only. See [the guide](docs/map-sections.md).

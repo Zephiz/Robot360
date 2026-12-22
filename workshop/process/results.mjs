@@ -8,6 +8,7 @@ import { SITES, VIEWER_FILES } from '../lib/paths.mjs'
 import { buildSite, loadIssues, writeReports } from '../lib/site.mjs'
 import { compareTrack, publishText } from '../lib/performance.mjs'
 import { writeReport } from '../lib/qa.mjs'
+import { remapCheck, remapFrames } from '../lib/recut.mjs'
 import { tourData } from '../lib/track.mjs'
 import { IS_WIN, ffSync, log, probe, warn, wrap180, writeJson } from '../lib/util.mjs'
 import { VERSION, fmtT, gb } from './run.mjs'
@@ -27,6 +28,28 @@ export function describeCloud({ map, pcd, cloudOut, lasOut, KIND }) {
     mapped: mapTime(mapName),
     from: KIND === 'Mapping' ? 'this mapping run' : 'the mapping run',
   }
+}
+
+// Saved notes, issues and measurements follow the pictures they were made on when the cut starts elsewhere.
+// Runs just before writeViewer, while the previous track still says which pictures the saved numbers mean.
+export function moveSavedFrames(run, r) {
+  const { id, viewer, cfg } = run
+  const report = remapFrames(
+    { id, viewer, siteDir: cfg.site ? join(SITES, cfg.site) : null, processed: cfg.processed },
+    {
+      base: (r.cut ? r.cut.c0 : 0) + r.Ef,
+      frames: r.N,
+      fps: r.fps,
+      rows: r.track.rows.map(([x, y], i) => [x, y, r.heading[i], r.fwd[i]]),
+      camera: r.camera,
+      map: r.cloudInfo.map,
+      insv: r.inp.insv,
+    },
+  )
+  const line = remapCheck(report)
+  if (!line) return
+  log(`  saved notes and measurements: ${line.value}`)
+  run.check('Saved notes and measurements', line.status, line.value, line.note)
 }
 
 export function writeViewer(run, r) {

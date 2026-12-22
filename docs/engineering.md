@@ -48,7 +48,7 @@ The capture PC runs Wizard. It drives the robot and X5 (`workshop/capture`), col
 | [Field](../field/README.md) | Onboard web service, sessions, robot files, cameras, navigation and host integration. |
 | [Field launcher](../field/web/) | Public address selector and offline cache. The robot serves the private controls. |
 | `test/`, `workshop/test` | Unit, recovery and browser tests, and synthetic or fake-device checks. |
-| `tools/` | Build, compatibility and benchmark scripts. |
+| `tools/` | Build, compatibility, benchmark and landmark check scripts. |
 
 ## Data flow (standalone review library)
 

@@ -20,6 +20,7 @@ import { writeCloud } from './process/cloud.mjs'
 import { getExport, stitchOnly } from './process/export.mjs'
 import {
   describeCloud,
+  moveSavedFrames,
   rebuildSite,
   reportDone,
   writeResults,
@@ -216,6 +217,7 @@ async function main() {
     ...robot,
     ...placed,
   }
+  moveSavedFrames(run, result)
   writeViewer(run, result)
   const verdict = writeResults(run, result)
   reportDone(run, verdict)
