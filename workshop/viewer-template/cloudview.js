@@ -93,7 +93,10 @@ function load() {
     P = points;
     if (!INFO.points) sub.textContent = `${fmtInt(P.length / 3)} points · ` + sub.textContent;
     infoTxt(); upload(); dirty = true;
-  }).catch(e => { sub.textContent = 'The point cloud could not be loaded (' + e.message + ')'; });
+  }).catch(() => {
+    loading = null;
+    if (window.__measure) window.__measure.toast('The point cloud could not be loaded. Close it and open it again to retry.', 6000);
+  });
   return loading;
 }
 
