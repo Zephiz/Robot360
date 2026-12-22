@@ -1,0 +1,50 @@
+# Measuring check and new maps
+
+## Check the ruler with a tape
+
+This takes one person about half an hour on site. Use a visit whose QA report passed, on a floor that has not changed since it was mapped.
+
+1. Open the visit in **360** and press **D**. Leave **Snap to edges** on.
+2. Measure six things that are easy to tape. Use two door widths, two distances between walls (one over 5 m), one floor to ceiling height and one object such as a table. Name each one in the list.
+3. Open **Measurements → Tape check → Tape sheet** and print it. Each line has a picture and a blank.
+4. Tape each one between the same two points. Write the length to the nearest centimetre.
+5. Type the lengths into **Tape check**. Press **Report** and save the PDF in the team's shared folder.
+
+**Pass:** at least five of the six differences are within the ± shown beside them. If every length is off by the same share, or the camera height looks wrong, **Tape check** offers a correction. Keep the report from before and after you use it.
+
+If one length is metres off, a click probably went past an edge or through a gap in the point cloud. Measure it again before you count it.
+
+## When a floor gets a new map
+
+Every map has its own origin and direction, so a position only means something together with its map. Robot360 stores the map's name with each position. It never rewrites a stored position because the map changed.
+
+1. In **Wizard → Map a floor**, choose **Line them up** for the older map. Accept it only if the pink walls sit on the black ones. For any other pair of maps, run `node workshop/maps.mjs align <site> <floor> --from <map> --to <map>`, check the picture and run the accept command it prints as `node workshop/maps.mjs accept …`.
+2. Open the site again. Visits on either map now show on the floor's plan.
+
+| Item | With an accepted alignment | Without one |
+| --- | --- | --- |
+| Notes | Shown at the same place in the building. The card names the earlier map. | Shown on the picture they were made on. |
+| Stops, rooms and the design model | Shown at the same place. | The visit is left out of the site, with the reason and the command to run. |
+| Measurements in a visit processed again on the new map | Listed with their lengths under the earlier map. Not drawn. | The same. |
+
+The floor keeps the plan it started with while a visit still uses that map. Moving a pin on the new map stores the new position with the new map's name, and the note's history keeps the old one. Processing a visit on its first map again restores its original positions and measurements.
+
+The alignment turns and shifts the floor plan and corrects the floor height. It does not correct a tilted or bent map. **Compare** still needs two visits on the same map.
+
+A combined map made with [Add a section](map-sections.md) keeps its accepted sections where they were. It is for review only and is not in the map library yet. When it is, save each section's position as an accepted alignment so that findings follow it.
+
+## Benchmark
+
+`npm run bench:cloud` measures the point cloud viewer and the ruler on a made-up building with known sizes. It takes about a minute and needs a browser. On the cloud container that ran it on 23 December 2026, which has no graphics card:
+
+| | Before | After |
+| --- | --- | --- |
+| Point at the second end, 1.2 million points | 84 ms | 4 ms |
+| Point at the second end, 4.4 million points | 248 ms | 4 ms |
+| Draw the cloud from the robot, 4.4 million points | 399 ms | 176 ms |
+| Door 0.90 m wide, **Snap to edges** on | up to 25 cm short, or the click went through the door | 0.89 m |
+
+- With **Snap to edges** on, half of the readings were within 0.6 cm and the worst was 4 cm off.
+- With it off, a click three pixels past a door frame goes through the opening and reads metres too long. The shown ± does not cover that.
+- Clicks can pass through a wall where the map is thin. With map points 2 cm apart, 0.8 % of clicks did. With points 5 cm apart, 16 % did. Check how dense the robot's own maps are before changing how clicks are matched.
+- The viewer keeps the map within 45 m of the robot's path, on a 3 cm grid. Process now prints how much lies further away. The LAS export has every point.

@@ -154,6 +154,39 @@ export function plan(frame, res = 0.05) {
   }
   return { w, h, res, origin: [x0, y0], px }
 }
+// The first surface from `eye` along the unit direction: its distance, colour and place on that surface.
+export function firstHit(eye, [ux, uy, uz], cracked) {
+  let best = Infinity,
+    colour = null,
+    a = 0,
+    b = 0
+  for (const w of WALLS) {
+    const across = w.x0 === w.x1,
+      t = across ? (w.x0 - eye[0]) / ux : (w.y0 - eye[1]) / uy
+    if (!(t > 0.01 && t < best)) continue
+    const s = across ? eye[1] + t * uy : eye[0] + t * ux,
+      z = eye[2] + t * uz
+    if (s < (across ? w.y0 : w.x0) || s > (across ? w.y1 : w.x1) || z < w.bottom || z > w.top)
+      continue
+    ;[best, colour, a, b] = [t, w.colour, s, z]
+    const crack =
+      cracked &&
+      w.y0 === 6 &&
+      w.y1 === 6 &&
+      Math.abs(z - CRACK[2]) < 0.3 &&
+      Math.abs(s - CRACK[0] - 0.05 * Math.sin(z * 25)) < 0.03
+    if (crack) colour = [150, 20, 20]
+  }
+  for (const f of FLATS) {
+    const t = (f.z - eye[2]) / uz
+    if (!(t > 0.01 && t < best)) continue
+    const x = eye[0] + t * ux,
+      y = eye[1] + t * uy
+    if (x < f.x0 || x > f.x1 || y < f.y0 || y > f.y1) continue
+    ;[best, colour, a, b] = [t, f.colour, x, y]
+  }
+  return { best, colour, a, b }
+}
 // What a camera at `eye` (building) sees all round. K: building direction in the middle of the picture, in degrees.
 function render(eye, K, W, H, cracked) {
   const out = Buffer.alloc(W * H * 3),
@@ -166,36 +199,7 @@ function render(eye, K, W, H, cracked) {
       const az = K * D - ((u + 0.5) / W - 0.5) * 2 * Math.PI,
         ux = Math.cos(az) * flat,
         uy = Math.sin(az) * flat
-      let best = Infinity,
-        colour = null,
-        a = 0,
-        b = 0
-      for (const w of WALLS) {
-        const across = w.x0 === w.x1,
-          t = across ? (w.x0 - eye[0]) / ux : (w.y0 - eye[1]) / uy
-        if (!(t > 0.01 && t < best)) continue
-        const s = across ? eye[1] + t * uy : eye[0] + t * ux,
-          z = eye[2] + t * uz
-        if (s < (across ? w.y0 : w.x0) || s > (across ? w.y1 : w.x1) || z < w.bottom || z > w.top)
-          continue
-        ;[best, colour, a, b] = [t, w.colour, s, z]
-        if (
-          cracked &&
-          w.y0 === 6 &&
-          w.y1 === 6 &&
-          Math.abs(z - CRACK[2]) < 0.3 &&
-          Math.abs(s - CRACK[0] - 0.05 * Math.sin(z * 25)) < 0.03
-        )
-          colour = [150, 20, 20]
-      }
-      for (const f of FLATS) {
-        const t = (f.z - eye[2]) / uz
-        if (!(t > 0.01 && t < best)) continue
-        const x = eye[0] + t * ux,
-          y = eye[1] + t * uy
-        if (x < f.x0 || x > f.x1 || y < f.y0 || y > f.y1) continue
-        ;[best, colour, a, b] = [t, f.colour, x, y]
-      }
+      const { best, colour, a, b } = firstHit(eye, [ux, uy, uz], cracked)
       const joint = (a * 2) % 1 < 0.02 || (b * 2) % 1 < 0.02,
         shade = (joint ? 0.82 : 1) * Math.max(0.55, 1 - best / 40),
         i = (v * W + u) * 3

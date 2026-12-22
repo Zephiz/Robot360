@@ -128,7 +128,7 @@ test('a visit on a new map joins the floor once the maps are lined up, and sees 
   f.visit('second', B, '2026-02-02')
   const apart = f.build()
   assert.equal(apart.runs.length, 1)
-  assert.match(apart.skipped[0].reason, /maps align demo L1 --from .*0201.* --to .*0101/)
+  assert.match(apart.skipped[0].reason, /maps.mjs align demo L1 --from .*0201.* --to .*0101/)
 
   f.accept([A, B])
   const site = f.build(),
@@ -179,7 +179,7 @@ test('a visit processed again on another map keeps its findings', (t) => {
   const f = floor(t),
     saved = withCrack(f)
   f.visit('first', B, '2026-01-02')
-  assert.throws(f.build, /Line the two maps up/)
+  assert.throws(f.build, /line the two maps up/)
   assert.equal(JSON.stringify(loadIssues(f.site).items[0]), saved)
 
   f.accept([A, B])

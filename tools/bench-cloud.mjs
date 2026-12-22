@@ -3,18 +3,13 @@
 //   node tools/bench-cloud.mjs [copies of the building, default 1 5] [--cost: leave out the ruler]
 // It measures the viewer only. A real site adds the error of the robot's map and of the camera's position, which only a
 // tape measure on site can show (docs/measuring-check.md). Drawing times are for this computer.
-import { spawn } from 'node:child_process'
-import { once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
-import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { chromium } from 'playwright'
-import { LENGTHS, lidar, random, visit } from '../test/building.mjs'
+import { join } from 'node:path'
+import { CAMERA, LENGTHS, firstHit, lidar, random, visit } from '../test/building.mjs'
+import { launchBrowser, withServer } from '../test/launch.mjs'
 
-const repo = join(dirname(fileURLToPath(import.meta.url)), '..'),
-  ruler = !process.argv.includes('--cost'),
+const ruler = !process.argv.includes('--cost'),
   sizes = process.argv.slice(2).map(Number).filter(Boolean),
   root = await mkdtemp(join(tmpdir(), 'r360-cloud-')),
   frame = { theta: 0, tx: 0, ty: 0, dz: -0.58 },
@@ -27,42 +22,9 @@ const repo = join(dirname(fileURLToPath(import.meta.url)), '..'),
   hold = 10
 const quantile = (v, q) =>
   [...v].sort((a, b) => a - b)[Math.min(v.length - 1, Math.floor(v.length * q))]
-const freePort = async () => {
-  const socket = createServer().listen(0, '127.0.0.1')
-  await once(socket, 'listening')
-  const { port } = socket.address()
-  socket.close()
-  await once(socket, 'close')
-  return port
-}
-async function serve(id, run) {
-  const port = await freePort(),
-    child = spawn(
-      process.execPath,
-      ['workshop/viewer-template/serve.mjs', '--session', join(root, id), '--port', String(port)],
-      {
-        cwd: repo,
-        env: {
-          ...process.env,
-          R360_HOME: root,
-          R360_PROJECT: root,
-          R360_FEEDBACK: join(root, 'feedback'),
-          R360_OFFLINE: '1',
-        },
-        stdio: ['ignore', 'pipe', 'inherit'],
-      },
-    ),
-    exited = once(child, 'exit')
-  try {
-    for await (const b of child.stdout.iterator({ destroyOnReturn: false }))
-      if (b.toString().includes(String(port))) break
-    child.stdout.resume()
-    return await run('http://127.0.0.1:' + port)
-  } finally {
-    child.kill()
-    await exited
-  }
-}
+const place = { root, home: join(root, 'home') }
+const serve = (id, run) =>
+  withServer(place, 'workshop/viewer-template/serve.mjs', ['--session', join(root, id)], run)
 // Runs in the page: the cost of loading, drawing and pointing.
 async function cost() {
   const S = window.__scene,
@@ -135,9 +97,75 @@ async function read({ a, b, frame, view, edges, clicks }) {
   }
   return out
 }
-const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH })
+const cm = (m) => (Number.isFinite(m) ? (m * 100).toFixed(1) + ' cm' : '-')
+const summary = (all, asked) => {
+  const off = all.map((o) => o.off)
+  return `typical ${cm(quantile(off, 0.5))}, 9 in 10 within ${cm(quantile(off, 0.9))}, worst ${cm(quantile(off, 1))}, inside the shown ± ${all.filter((o) => o.held).length} of ${asked}`
+}
+const browser = await launchBrowser()
+const problems = []
+async function open(url) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } }),
+    t = Date.now()
+  page.on('pageerror', (e) => problems.push(e.message))
+  await page.goto(url)
+  await page.waitForFunction(() => window.__scene?.cloud && window.__measure && window.__edges)
+  return { page, openMs: Date.now() - t }
+}
+// How far the ruler is off: every known length, clicked up to 3 pixels away from its true ends.
+async function accuracy(page) {
+  const next = random(7),
+    jitter = () => Math.round((next() * 2 - 1) * 3),
+    up = (p) => [p[0], p[1], p[2] + frame.dz]
+  for (const view of ['360', 'cloud'])
+    for (const edges of [true, false]) {
+      const all = [],
+        lines = [],
+        n = 6
+      for (const l of LENGTHS) {
+        const at = stops.findIndex((s) => s.join() === l.from.join()),
+          clicks = Array.from({ length: n }, () => [jitter(), jitter(), jitter(), jitter()]),
+          got = await page.evaluate(read, {
+            a: up(l.a),
+            b: up(l.b),
+            frame: at * hold + 5,
+            view,
+            edges,
+            clicks,
+          }),
+          off = got
+            .filter(Boolean)
+            .map(([d, e]) => ({ off: Math.abs(d - l.length), held: Math.abs(d - l.length) <= e }))
+        all.push(...off)
+        lines.push(`    ${l.name.padEnd(26)} ${l.length.toFixed(2)} m  ${summary(off, n)}`)
+      }
+      console.log(
+        `${view}, snap to edges ${edges ? 'on' : 'off'}: ${summary(all, LENGTHS.length * n)}`,
+      )
+      console.log(lines.join('\n'))
+    }
+}
+// How dense the map must be for a click on a wall to stop at that wall: 400 clicks all round from each of two stops.
+async function thin(page, spacing) {
+  const next = random(11),
+    rays = [0, 2].flatMap((at) =>
+      Array.from({ length: 400 }, () => {
+        const az = next() * 2 * Math.PI,
+          up = (next() - 0.5) * 1.2,
+          u = [Math.cos(az) * Math.cos(up), Math.sin(az) * Math.cos(up), Math.sin(up)]
+        return { at: at * hold + 5, u, t: firstHit([...stops[at], CAMERA], u).best }
+      }),
+    )
+  const got = await page.evaluate(
+    (all) => all.map(({ at, u }) => window.__scene.raycast(window.__scene.camAt(at), u)?.t ?? null),
+    rays,
+  )
+  const past = got.filter((t, i) => t === null || t > rays[i].t * 1.05 + 0.3).length
+  console.log(
+    `map points ${(spacing * 100).toFixed(0)} cm apart: ${((past / rays.length) * 100).toFixed(1)} % of clicks go past the surface`,
+  )
+}
 try {
-  const report = []
   for (const tiles of sizes.length ? sizes : [1, 5]) {
     const raw = lidar({ tiles }),
       id = 'x' + tiles,
@@ -151,77 +179,41 @@ try {
         day: '2026-01-02',
       })
     await serve(id, async (url) => {
-      const page = await browser.newPage({ viewport: { width: 1280, height: 800 } }),
-        problems = []
-      page.on('pageerror', (e) => problems.push(e.message))
-      const t = Date.now()
-      await page.goto(url)
-      await page.waitForFunction(() => window.__scene?.cloud && window.__measure && window.__edges)
-      const row = {
-        copies: tiles,
-        raw: raw.length / 3,
-        megabytes: +(run.packed.data.byteLength / 1e6).toFixed(1),
-        openMs: Date.now() - t,
-      }
-      Object.assign(row, await page.evaluate(cost))
-      report.push(row)
-      console.log(JSON.stringify(row))
-      if (!ruler || (tiles !== 1 && sizes.length !== 1)) return void (await page.close())
-      const next = random(7),
-        jitter = () => Math.round((next() * 2 - 1) * 3)
-      for (const [view, edges] of [
-        ['360', true],
-        ['360', false],
-        ['cloud', true],
-        ['cloud', false],
-      ]) {
-        const all = [],
-          lines = []
-        for (const l of LENGTHS) {
-          const at = stops.findIndex((s) => s.join() === l.from.join()),
-            up = (p) => [p[0], p[1], p[2] + frame.dz],
-            clicks = Array.from({ length: 12 }, () => [jitter(), jitter(), jitter(), jitter()])
-          const got = await page.evaluate(read, {
-            a: up(l.a),
-            b: up(l.b),
-            frame: at * hold + 5,
-            view,
-            edges,
-            clicks,
-          })
-          const off = got.filter(Boolean).map(([d, e]) => ({
-            off: Math.abs(d - l.length),
-            signed: d - l.length,
-            held: Math.abs(d - l.length) <= e,
-            e,
-          }))
-          all.push(...off)
-          lines.push(
-            `    ${l.name.padEnd(26)} ${l.length.toFixed(2)} m  typical ${(
-              quantile(
-                off.map((o) => o.off),
-                0.5,
-              ) * 100
-            ).toFixed(
-              1,
-            )} cm, worst ${(Math.max(...off.map((o) => o.off)) * 100).toFixed(1)} cm, inside its ± ${off.filter((o) => o.held).length}/${got.length}, shown ±${(
-              quantile(
-                off.map((o) => o.e),
-                0.5,
-              ) * 100
-            ).toFixed(1)}`,
-          )
-        }
-        const v = all.map((o) => o.off)
-        console.log(
-          `${view}, snap to edges ${edges ? 'on' : 'off'}: typical ${(quantile(v, 0.5) * 100).toFixed(1)} cm, 9 in 10 within ${(quantile(v, 0.9) * 100).toFixed(1)} cm, worst ${(Math.max(...v) * 100).toFixed(1)} cm, inside the shown ± ${all.filter((o) => o.held).length}/${all.length}`,
-        )
-        console.log(lines.join('\n'))
-      }
-      if (problems.length) throw new Error(problems.join('\n'))
+      const { page, openMs } = await open(url)
+      console.log(
+        JSON.stringify({
+          copies: tiles,
+          raw: raw.length / 3,
+          megabytes: +(run.packed.data.byteLength / 1e6).toFixed(1),
+          openMs,
+          ...(await page.evaluate(cost)),
+        }),
+      )
+      if (ruler && tiles === 1) await accuracy(page)
       await page.close()
     })
   }
+  if (ruler)
+    for (const spacing of [0.02, 0.03, 0.04, 0.05, 0.07]) {
+      const id = 'thin' + spacing
+      await visit(root, {
+        id,
+        frame,
+        map: 'made-up',
+        stops,
+        hold,
+        cloud: lidar({ spacing }),
+        day: '2026-01-02',
+        W: 256,
+        H: 128,
+      })
+      await serve(id, async (url) => {
+        const { page } = await open(url)
+        await thin(page, spacing)
+        await page.close()
+      })
+    }
+  if (problems.length) throw new Error(problems.join('\n'))
 } finally {
   await browser.close()
   await rm(root, { recursive: true, force: true })

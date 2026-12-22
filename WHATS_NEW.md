@@ -1,5 +1,13 @@
 # What's new in Robot360
 
+## 23 Dec 2026
+
+- **Notes, stops and rooms stay in place when a floor gets a new map.** Accept the alignment between the two maps and visits on both show on the same plan. The original positions are kept. Without an accepted alignment, a note shows on its picture only.
+- **Measurements** made before a visit was processed on a new map are listed with their lengths under the earlier map and are not drawn on the new one.
+- **Measure** saves new lengths on a visit that already has saved ones. They were refused with "Another tab saved this run". If that happened to you, open the visit again and use **Open draft**, then **CSV**.
+- **Snap to edges** finds the side of a door at the frame. It could stop part way under the wall above the door and read the width up to 25 cm short. Measure door widths made with it again.
+- **Measure** responds faster on large point clouds.
+
 ## 22 Dec 2026
 
 - **Add a section** joins a new walk to a map you already accepted, from the command line on a PC. The accepted map does not move, unclear matches are refused, and you can go back to any earlier revision. The result is for review only. See [the guide](docs/map-sections.md).

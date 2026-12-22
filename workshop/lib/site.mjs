@@ -162,10 +162,10 @@ export function buildSite(siteId, { sessionsDir = undefined, sitesDir = undefine
         rooms: (o.rooms || []).map(q => ({ map: o.map, ...q })) };   // rooms: named areas drawn in the viewer
       F.maps = floorMaps(mapsDir, siteId, F, o, here);
       if (o.map && !linkBetween(F, o.map, F.map) && ((o.rooms || []).length || (o.routes || []).some(x => x.stops?.length)))
-        throw new Error(`Floor ${F.id} was on map ${o.map} and its visits are now on ${F.map}. Line the two maps up and accept the result (robot360 maps align ${siteId} ${F.id} --from ${o.map} --to ${F.map}), then refresh. Nothing was changed.`);
+        throw new Error(`Floor ${F.id} was on map ${o.map} and its visits are now on ${F.map}. In Wizard, Map a floor, line the two maps up and accept the result (or run node workshop/maps.mjs align ${siteId} ${F.id} --from ${o.map} --to ${F.map}), then refresh. Nothing was changed.`);
       F._old = o; site.floors.push(F);
     }
-    if (!linkBetween(F, r.map, F.map)) { site.skipped.push({ id: r.id, reason: `ran on map ${r.map}, but floor ${F.id} uses ${F.map}. Line the two maps up and accept the result (robot360 maps align ${siteId} ${F.id} --from ${r.map} --to ${F.map}), then refresh` }); r.skip = true; continue; }
+    if (!linkBetween(F, r.map, F.map)) { site.skipped.push({ id: r.id, reason: `ran on map ${r.map}, but floor ${F.id} uses ${F.map}. In Wizard, Map a floor, line the two maps up and accept the result (or run node workshop/maps.mjs align ${siteId} ${F.id} --from ${r.map} --to ${F.map}), then refresh` }); r.skip = true; continue; }
     let Rt = F.routes.find(x => x.id === r.route);
     if (!Rt) { const o = (F._old.routes || []).find(x => x.id === r.route) || {}; Rt = { id: r.route, name: o.name || r.route, stops: (o.stops || []).map(s => ({ map: F._old.map, ...s })) }; F.routes.push(Rt); }
     // match this run's stops to the route's stops: task point number first, else nearest within STOP_MATCH_M

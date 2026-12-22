@@ -3,6 +3,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import '../workshop/viewer-template/cloud-index.js'
+import { packForViewer } from '../workshop/lib/calib.mjs'
+import { findEdges } from '../workshop/lib/edges.mjs'
 import { lidar, random } from './building.mjs'
 
 const raw = lidar({ spacing: 0.08, tiles: 2 }),
@@ -86,4 +88,24 @@ test('an empty cloud has nothing near anything', async () => {
     [none.points.length, none.around(0, 0, 5), none.alongRay([0, 0], [1, 0, 0], 0.01, 0)],
     [0, [], []],
   )
+})
+// The wall over a door is in the map too. A door side is where the wall stops down here, not somewhere over the door.
+test('door sides are found at the frame, whatever the lidar noise', () => {
+  for (const [noise, seed] of [
+    [0.01, 2],
+    [0.005, 3],
+    [0.015, 4],
+  ]) {
+    const cloud = packForViewer(lidar({ noise, seed }), [[11, 3]], 45, 0.03).data,
+      { openings } = findEdges(cloud, { floorZ: 0, ceilZ: 2.6 })
+    assert.equal(openings.length, 2)
+    assert.ok(
+      Math.abs(openings[0].width - 0.9) < 0.03,
+      `door ${openings[0].width.toFixed(3)} m wide, 0.90 m in truth`,
+    )
+    assert.ok(
+      Math.abs(openings[1].width - 1.8) < 0.03,
+      `opening ${openings[1].width.toFixed(3)} m wide, 1.80 m in truth`,
+    )
+  }
 })
