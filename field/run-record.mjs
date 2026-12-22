@@ -1,3 +1,4 @@
+import { canContinue, UNFINISHED } from './runs.mjs'
 import { inSeveralFiles } from './x5.mjs'
 
 // The run as other programs read it: the Windows Wizard and a phone app. Within one version, fields are only
@@ -33,6 +34,9 @@ export function runRecord(run) {
       floor: run.floor || '',
       map: run.map || '',
       status: run.status,
+      // False while it runs or can still be continued
+      finished:
+        run.status === 'completed' || (UNFINISHED.includes(run.status) && !canContinue(run)),
       startedAt: run.startedAt,
       endedAt: run.endedAt || 0,
     },

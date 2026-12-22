@@ -55,7 +55,7 @@ Open **Capture** to record while you drive with the controller, or to pick a rou
 
 ### The run record
 
-`GET /routes?op=record&id=…` gives one run as JSON for other programs, such as the Windows Wizard or a phone app. It needs the same sign-in as Field. The format is `robot360-run`, version 1, in [run-record.mjs](run-record.mjs). It holds the parts of the run, their recordings, the gaps and the marks. An X5 recording has a list of `files`, each with the name of the clip and of the small preview beside it. Match a clip by that name, never by time. `complete` is false when Field does not know every file, for example when the X5 stopped by itself or recorded for over 30 minutes. Then ask the person to choose the clips. The Wizard does not read this record yet.
+`GET /routes?op=record&id=…` gives one run as JSON for other programs, such as the Windows Wizard or a phone app. It needs the same sign-in as Field. The format is `robot360-run`, version 1, in [run-record.mjs](run-record.mjs). It holds the parts of the run, their recordings, the gaps and the marks. An X5 recording has a list of `files`, each with the name of the clip and of the small preview beside it. Match a clip by that name, never by time. `complete` is false when Field does not know every file, for example when the X5 stopped by itself or recorded for over 30 minutes. Then ask the person to choose the clips. The Wizard's **Collect** step [reads this record](../docs/desktop.md#collect-a-field-run) from the robot. `finished` is false while the run is going on or can still be continued.
 
 ### Connect the X5 to Field
 
