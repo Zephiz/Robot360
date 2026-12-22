@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { readFileSync, writeFileSync, renameSync } from 'node:fs'
-import { createMapping } from '../workshop/capture/mapping.mjs'
+import { createMapping, mapNamePart } from '../workshop/capture/mapping.mjs'
 
 export function journal(file) {
   return {
@@ -36,7 +36,7 @@ export function slug(value, label, optional = false) {
       label +
         ' must start with a letter or digit. Use up to 24 letters, digits, spaces or hyphens.',
     )
-  return text.toLowerCase().replace(/[ -]+/g, '-').replace(/-$/, '')
+  return mapNamePart(text)
 }
 
 // One mapping session belongs to the host, independent of browser connections.

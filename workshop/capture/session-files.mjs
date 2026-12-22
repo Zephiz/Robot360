@@ -1,5 +1,7 @@
 import { readFileSync, existsSync, readdirSync, statSync, statfsSync } from 'node:fs'
-import { join, basename, resolve, isAbsolute } from 'node:path'
+import { MAP_FILES } from './mapping.mjs'
+import { sessionSources } from '../lib/session-inputs.mjs'
+import { join, basename, dirname } from 'node:path'
 import { workDir, onDriveStream } from '../lib/paths.mjs'
 import { run } from '../lib/util.mjs'
 import { spacePlan } from '../lib/space.mjs'
@@ -31,11 +33,7 @@ const freeSync = (p) => {
 // Free space where Process writes, each place on its own drive (lib/space.mjs; feedback 9 Dec: C: only was measured)
 function spaceRows(dir, f) {
   const w = workDir(),
-    meta = readJson(join(dir, 'session.json')) || {}
-  const x5 = [
-    f.insvName && join(dir, 'x5', f.insvName),
-    meta.inputs && meta.inputs.insv && resolve(dir, meta.inputs.insv),
-  ].find((p) => p && existsSync(p))
+    x5 = f.insvFile
   const cache = process.env.LOCALAPPDATA
     ? join(process.env.LOCALAPPDATA, 'Google', 'DriveFS')
     : null
@@ -52,48 +50,31 @@ function spaceRows(dir, f) {
   })
 }
 function folderStatus(dir, activeJob = null) {
-  const meta = readJson(join(dir, 'session.json')) || {},
-    inputs = meta.inputs || {}
-  const files = (sub) =>
-    safeList(join(dir, sub))
-      .filter((e) => e.isFile() && !/^README\.txt$|\.part$/i.test(e.name))
-      .map((e) => e.name)
-  const dirs = (sub) =>
-    safeList(join(dir, sub))
-      .filter((e) => e.isDirectory())
-      .map((e) => e.name)
-  const inp = (k) => (inputs[k] ? (isAbsolute(inputs[k]) ? inputs[k] : join(dir, inputs[k])) : null)
-  const robotDirs = dirs('robot'),
-    maps = robotDirs.filter((d) => existsSync(join(dir, 'robot', d, 'occ_grid.yaml')))
-  const bags = robotDirs.filter((d) =>
-    safeList(join(dir, 'robot', d)).some((e) => e.name.endsWith('.db3')),
-  )
-  const poseLogs = files('robot').filter((f) => /^pose_log.*\.jsonl$/.test(f))
-  // X5 original: .insv from the card, or VID_..._00_NNN.mp4 when it was started and downloaded over Wi-Fi
-  const insv = files('x5').filter(
-      (f) => /\.insv$/i.test(f) || /^VID_\d{8}_\d{6}_00_\d+\.mp4$/i.test(f),
-    ),
-    lrv = files('x5').filter((f) => /\.lrv$/i.test(f))
-  // front camera: the controller's .mp4, or the robot's own recording (.mkv, lib/frontcam.mjs); rear: robot only
-  const front = files('frontcam').filter((f) => /\.(mp4|mkv)$/i.test(f)),
-    rear = files('rearcam').filter((f) => /\.mkv$/i.test(f))
-  const exp = files('export').filter((f) => /\.mp4$/i.test(f))
-  const meta2 = meta.run || {}
-  const exportFile = exp.length
-    ? join(dir, 'export', exp[0])
-    : inp('export') && existsSync(inp('export'))
-      ? inp('export')
-      : null
+  const meta = readJson(join(dir, 'session.json')) || {}
+  const runInfo = meta.run || {}
+  const {
+    map,
+    insv,
+    lrv,
+    frontcam,
+    rearcam,
+    export: exportFile,
+    poselog,
+    bags,
+    issues,
+  } = sessionSources(dir, meta)
+  const poseLogs = poselog.map((f) => basename(f))
+  const bagDirs = [...new Set(bags.map((f) => basename(dirname(f))))]
   const row = (name, ok, detail, need = true, extra = null) =>
     extra ? { name, ok, detail, need, ...extra } : { name, ok, detail, need }
   const mapping = /-mapping$/.test(meta.route || '')
   const sessName = basename(dir)
-  const hasMap = maps.length > 0 || !!(inp('map') && existsSync(inp('map')))
-  const hasInsv = insv.length > 0 || !!(inp('insv') && existsSync(inp('insv')))
-  const hasLrv = lrv.length > 0 || !!(inp('lrv') && existsSync(inp('lrv')))
-  const hasFront = front.length > 0 || !!(inp('frontcam') && existsSync(inp('frontcam')))
-  const hasRear = rear.length > 0
-  const robotDone = hasMap && bags.length > 0 && (!meta2.cams || (hasFront && hasRear))
+  const hasMap = !!map,
+    hasInsv = !!insv,
+    hasLrv = !!lrv,
+    hasFront = !!frontcam,
+    hasRear = !!rearcam
+  const robotDone = hasMap && bags.length > 0 && (!runInfo.cams || (hasFront && hasRear))
   const x5Active = !!(
     activeJob &&
     activeJob.state === 'copying' &&
@@ -106,22 +87,22 @@ function folderStatus(dir, activeJob = null) {
     activeJob.what === 'x5' &&
     activeJob.session === sessName
   )
-  const x5WaitingRobot = !x5Active && !x5Failed && !!meta2.x5File && !robotDone
+  const x5WaitingRobot = !x5Active && !x5Failed && !!runInfo.x5File && !robotDone
   const x5Pct =
     x5Active && activeJob.total > 0 ? Math.round((100 * activeJob.done) / activeJob.total) : null
   const x5Stage = x5Active ? activeJob.stage || 'Downloading over X5 Wi-Fi…' : ''
   const x5Progress = x5Pct !== null ? `${x5Stage} (${x5Pct}% of ${gb(activeJob.total)})` : x5Stage
   const x5InsvDetail = hasInsv
-    ? insv.join(', ') || basename(inp('insv'))
+    ? basename(insv)
     : x5Active
       ? x5Progress
       : x5WaitingRobot
-        ? `waiting for robot files first: ${meta2.x5File} will download over X5 Wi-Fi next (or copy from card)`
-        : meta2.x5File
-          ? `missing: ${meta2.x5File} downloads over the X5 Wi-Fi (or copy it from the card)`
+        ? `waiting for robot files first: ${runInfo.x5File} will download over X5 Wi-Fi next (or copy from card)`
+        : runInfo.x5File
+          ? `missing: ${runInfo.x5File} downloads over the X5 Wi-Fi (or copy it from the card)`
           : 'missing: copy from the X5 card'
   const x5LrvDetail = hasLrv
-    ? lrv.join(', ') || basename(inp('lrv'))
+    ? basename(lrv)
     : x5Active
       ? hasInsv
         ? x5Progress
@@ -136,10 +117,10 @@ function folderStatus(dir, activeJob = null) {
     activeJob.session === sessName
   )
   const frontDetail = hasFront
-    ? front.join(', ') || basename(inp('frontcam'))
+    ? basename(frontcam)
     : frontActive
       ? activeJob.stage || 'Copying front camera…'
-      : meta2.cams
+      : runInfo.cams
         ? 'missing: copied from the robot'
         : 'missing: copy from the controller'
   const rows = mapping
@@ -147,7 +128,7 @@ function folderStatus(dir, activeJob = null) {
         row(
           'robot\\ map',
           hasMap,
-          maps.join(', ') || 'missing: run Collect the map once mapping has stopped',
+          map ? basename(map) : 'missing: run Collect the map once mapping has stopped',
         ),
         row(
           'session.json site/floor/route',
@@ -157,13 +138,15 @@ function folderStatus(dir, activeJob = null) {
         ),
       ]
     : [
-        row('robot\\ map', hasMap, maps.join(', ') || 'missing: "Copy map into session"'),
+        row('robot\\ map', hasMap, map ? basename(map) : 'missing: "Copy map into session"'),
         row(
           'robot\\ path (on-board recording)',
           poseLogs.length > 0 || bags.length > 0,
           [
             poseLogs.length ? `pose log: ${poseLogs.join(', ')}` : '',
-            bags.length ? `on-board: ${bags.join(', ')} (used first when it covers the video)` : '',
+            bags.length
+              ? `on-board: ${bagDirs.join(', ')} (used first when it covers the video)`
+              : '',
           ]
             .filter(Boolean)
             .join(' · ') || 'missing',
@@ -183,7 +166,7 @@ function folderStatus(dir, activeJob = null) {
           'x5\\ .lrv',
           hasLrv,
           x5LrvDetail,
-          true,
+          true, // Collect accounts for both files. Process can run without the preview.
           !hasLrv && x5Active
             ? { active: true }
             : !hasLrv && x5WaitingRobot
@@ -200,8 +183,12 @@ function folderStatus(dir, activeJob = null) {
         row(
           'rearcam\\ rear camera',
           hasRear,
-          rear.join(', ') || (meta2.cams ? 'missing: copied from the robot' : 'not recorded'),
-          !!meta2.cams,
+          hasRear
+            ? basename(rearcam)
+            : runInfo.cams
+              ? 'missing: copied from the robot'
+              : 'not recorded',
+          !!runInfo.cams,
         ),
         row(
           'export\\ stitched .mp4',
@@ -218,6 +205,7 @@ function folderStatus(dir, activeJob = null) {
           false,
         ),
       ]
+  for (const issue of issues) rows.push(row('Session input', false, issue))
   const has = mapping
     ? { map: rows[0].ok, bag: false, insv: false, front: false, rear: false, export: false }
     : {
@@ -232,7 +220,10 @@ function folderStatus(dir, activeJob = null) {
     ok: rows.every((r) => r.ok || !r.need),
     rows,
     has,
-    insvName: mapping ? null : insv[0] || (inp('insv') ? basename(inp('insv')) : null),
+    insvName: !mapping && insv ? basename(insv) : null,
+    insvFile: mapping ? null : insv,
+    issues,
+    robotDone,
     exportFile: mapping ? null : exportFile,
     dir,
   }
@@ -310,44 +301,45 @@ async function probeVideo(f) {
 }
 const fmtDur = (s) =>
   Math.floor(s / 60) + ' min ' + String(Math.round(s % 60)).padStart(2, '0') + ' s'
-async function checkFiles(dir, activeJob) {
-  const f = folderStatus(dir, activeJob),
-    meta = readJson(join(dir, 'session.json')) || {},
-    run0 = meta.run || {},
+async function checkFiles(dir) {
+  const meta = readJson(join(dir, 'session.json')) || {}
+  const {
+    map,
+    insv,
+    lrv,
+    frontcam,
+    rearcam,
+    export: exportFile,
+    bags,
+    poselog,
+    issues,
+  } = sessionSources(dir, meta)
+  const run0 = meta.run || {},
     rows = []
   const row = (name, ok, detail, need = true) => rows.push({ name, ok, detail, need })
-  const list = (sub, re) =>
-    safeList(join(dir, sub))
-      .filter((e) => e.isFile() && re.test(e.name))
-      .map((e) => join(dir, sub, e.name))
-  // map
-  const maps = safeList(join(dir, 'robot'))
-    .filter((e) => e.isDirectory() && existsSync(join(dir, 'robot', e.name, 'occ_grid.yaml')))
-    .map((e) => join(dir, 'robot', e.name))
-  if (!maps.length) row('Map', false, 'missing: the map was not copied from the robot')
+  for (const issue of issues) row('Session input', false, issue)
+  if (!map) row('Map', false, 'missing: the map was not copied from the robot')
   else {
-    const m = maps[0],
-      pcd = join(m, 'full_cloud.pcd'),
-      pgm = join(m, 'occ_grid.pgm')
-    const okM =
-      existsSync(pgm) && statSync(pgm).size > 0 && existsSync(pcd) && statSync(pcd).size > 0
+    const pcd = join(map, 'full_cloud.pcd')
+    const missing = MAP_FILES.find((name) => {
+      const file = statSync(join(map, name), { throwIfNoEntry: false })
+      return !file?.isFile() || !file.size
+    })
     row(
       'Map',
-      okM,
-      okM
-        ? basename(m) + ' · grid + point cloud ' + Math.round(statSync(pcd).size / 1e6) + ' MB'
-        : basename(m) +
-            ': map incomplete (occ_grid.pgm or full_cloud.pcd missing or empty): copy the map again',
+      !missing,
+      !missing
+        ? basename(map) +
+            ' · grid + point cloud ' +
+            Math.round(statSync(pcd).size / 1e6) +
+            ' MB'
+        : basename(map) + ': map incomplete (' + missing + ' missing or empty): copy the map again',
     )
   }
   // path recording (on-board bag, or a pose log)
   let pathDur = null
-  const bags = safeList(join(dir, 'robot'))
-    .filter((e) => e.isDirectory())
-    .map((e) => join(dir, 'robot', e.name))
-    .filter((d) => safeList(d).some((x) => x.name.endsWith('.db3')))
   if (bags.length) {
-    const b = bags[0],
+    const b = dirname(bags[0]),
       y = (() => {
         try {
           return readFileSync(join(b, 'metadata.yaml'), 'utf8')
@@ -357,7 +349,8 @@ async function checkFiles(dir, activeJob) {
       })()
     const n = Number((y.match(/message_count:\s*(\d+)/) || [])[1]),
       ns = Number((y.match(/duration:\s*\n\s*nanoseconds:\s*(\d+)/) || [])[1])
-    pathDur = ns ? ns / 1e9 : null
+    // Only processing knows which path overlaps the clip when several attempts are present.
+    pathDur = ns && bags.length === 1 && !poselog.length ? ns / 1e9 : null
     const okB = !!y && n > 0
     row(
       'Path recording (robot)',
@@ -367,14 +360,8 @@ async function checkFiles(dir, activeJob) {
         : basename(b) +
             ': path recording incomplete (metadata.yaml missing or 0 messages): it was not stopped cleanly; copy it again from the robot',
     )
-  } else if (list('robot', /^pose_log.*\.jsonl$/).length)
-    row(
-      'Path recording (pose log)',
-      true,
-      list('robot', /^pose_log.*\.jsonl$/)
-        .map((p) => basename(p))
-        .join(', '),
-    )
+  } else if (poselog.length)
+    row('Path recording (pose log)', true, poselog.map((p) => basename(p)).join(', '))
   else
     row(
       'Path recording (robot)',
@@ -382,9 +369,9 @@ async function checkFiles(dir, activeJob) {
       'missing: the path recording was not copied from the robot',
     )
   // videos
-  const vid = async (name, files, missing, need = true) => {
-    if (!files.length) return row(name, false, missing, need)
-    const r = await probeVideo(files[0])
+  const vid = async (name, file, missing, need = true) => {
+    if (!file) return row(name, false, missing, need)
+    const r = await probeVideo(file)
     if (r.ok && pathDur && Number.isFinite(r.dur) && r.dur < pathDur * 0.5) {
       r.ok = false
       r.detail =
@@ -397,27 +384,25 @@ async function checkFiles(dir, activeJob) {
     }
     return row(name, r.ok, r.detail, need)
   }
-  const insv = list('x5', /\.insv$|^VID_\d{8}_\d{6}_00_\d+\.mp4$/i)
   await vid(
     'X5 360 video',
     insv,
     run0.x5File
       ? 'missing: ' + run0.x5File + ' is not copied from the X5 card yet'
       : 'missing: copy the clip from the X5 card',
-    !f.exportFile,
+    true,
   )
-  const lrv = list('x5', /\.lrv$/i)
   row(
     'X5 preview (.lrv)',
-    lrv.length > 0,
-    lrv.length
-      ? basename(lrv[0]) + ' · ' + Math.round(statSync(lrv[0]).size / 1e6) + ' MB'
+    !!lrv,
+    lrv
+      ? basename(lrv) + ' · ' + Math.round(statSync(lrv).size / 1e6) + ' MB'
       : 'missing: copied together with the X5 clip',
     false,
   )
   await vid(
     'Front camera',
-    list('frontcam', /\.(mp4|mkv)$/i),
+    frontcam,
     run0.cams
       ? 'missing: the robot front camera video was not copied from the robot'
       : 'missing: send the front camera video from the controller (ShareMe)',
@@ -425,15 +410,15 @@ async function checkFiles(dir, activeJob) {
   if (run0.cams)
     await vid(
       'Rear camera',
-      list('rearcam', /\.mkv$/i),
+      rearcam,
       'missing: the robot rear camera video was not copied from the robot',
     )
-  if (f.exportFile) await vid('Stitched 360 video', [f.exportFile], '', false)
+  if (exportFile) await vid('Stitched 360 video', exportFile, '', false)
   else
     row(
       'Stitched 360 video',
-      !!insv.length,
-      insv.length
+      !!insv,
+      insv
         ? 'not yet: Process stitches it from the X5 video'
         : 'not yet: Process stitches it once the X5 360 video is here',
       false,

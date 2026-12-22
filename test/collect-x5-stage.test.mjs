@@ -1,7 +1,7 @@
 // Collect X5 Wi-Fi download live stages and folderStatus/jobView behavior (offline, synthetic session only).
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
@@ -270,4 +270,76 @@ test('x5WifiDownload and withX5s track live stages through jobView and folderSta
   assert.equal(afterFail.ok, false)
   assert.equal(rowOf(afterFail, 'x5\\ 360 original').active, undefined)
   assert.match(rowOf(afterFail, 'x5\\ 360 original').detail, /^missing:/)
+})
+
+test('X5 transfer needs the original and preserves a conflicting local file', async (t) => {
+  const { dir } = await makeSession(t)
+  const clip = 'VID_20261214_100000_00_001.mp4'
+  const lrv = 'LRV_20261214_100000_01_001.lrv'
+  const files = [{ name: lrv, size: 1 }]
+  let downloads = 0
+  const options = {
+    ble: { wifiOn: async () => ({ ok: false, skipped: true }), hold: async () => ({ ok: true }) },
+    withX5: async (fn) => ({
+      out: await fn({
+        state: async () => ({}),
+        listAll: async () => files,
+        download: async () => {
+          downloads++
+          return { bytes: 1, secs: 1 }
+        },
+      }),
+      log: [],
+    }),
+    hotspotWaitMs: 0,
+  }
+  await x5WifiDownload(dir, clip, options)
+  assert.equal(jobView().state, 'failed')
+  assert.match(jobView().out, /is not on the X5 card/)
+  files.push({ name: clip, size: 500 })
+  const local = join(dir, 'x5', clip)
+  await writeFile(local, 'partial')
+  await x5WifiDownload(dir, clip, options)
+  assert.equal(jobView().state, 'failed')
+  assert.match(jobView().out, /size differs/)
+  assert.equal(await readFile(local, 'utf8'), 'partial')
+  assert.equal(downloads, 0)
+})
+
+test('Wizard checks the same saved inputs as processing during a partial sync', async (t) => {
+  const { dir } = await makeSession(t)
+  const { findInputs } = await import('../workshop/lib/session-inputs.mjs')
+  const { checkFiles } = await import('../workshop/capture/session-files.mjs')
+  const x5 = join(dir, 'x5')
+  const clip = 'VID_20261214_100000_00_001.mp4'
+  const map = join(dir, 'robot', 'selected')
+  await mkdir(map)
+  for (const file of ['occ_grid.yaml', 'occ_grid.pgm', 'full_cloud.pcd'])
+    await writeFile(join(map, file), 'map')
+  await writeFile(join(x5, 'VID_20261214_110000_00_002.insv'), 'other clip')
+  await writeFile(join(x5, 'LRV_20261214_100000_01_0010.lrv'), 'different number')
+  await writeFile(join(dir, 'picked.mov'), '')
+  await writeFile(join(dir, 'export.mp4'), '')
+  const cfg = {
+    inputs: { insv: join('x5', clip), map, frontcam: 'picked.mov', export: 'export.mp4' },
+  }
+  await writeFile(join(dir, 'session.json'), JSON.stringify(cfg))
+  const missing = folderStatus(dir)
+  assert.equal(missing.has.insv, false)
+  assert.match(missing.issues[0], /inputs.insv not found/)
+  assert.throws(() => findInputs(dir, cfg), /inputs.insv not found/)
+  await writeFile(join(x5, clip), '')
+  const selected = findInputs(dir, cfg)
+  const status = folderStatus(dir)
+  assert.equal(status.insvFile, selected.insv)
+  assert.equal(status.exportFile, selected.export)
+  assert.equal(selected.lrv, null)
+  assert.equal(rowOf(status, 'x5\\ .lrv').ok, false)
+  assert.equal(rowOf(status, 'frontcam\\ front camera').detail, 'picked.mov')
+  assert.equal(rowOf(status, 'robot\\ map').detail, 'selected')
+  const checked = await checkFiles(dir)
+  assert.equal(rowOf(checked, 'Map').ok, true)
+  assert.match(rowOf(checked, 'Front camera').detail, /empty file/)
+  assert.equal(rowOf(checked, 'X5 360 video').need, true)
+  assert.equal(rowOf(checked, 'X5 preview (.lrv)').ok, false)
 })

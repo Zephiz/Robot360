@@ -290,7 +290,7 @@ test('file actions protect active, stale, unconfirmed and unreliable map selecti
   writeFileSync(join(m, 'full_cloud.pcd'), 'renamed')
   writeFileSync(
     join(m, 'alignment.json'),
-    JSON.stringify({ usage: 'Review only. Not a navigation map.' }),
+    JSON.stringify({ transforms: 'x'.repeat(65517), usage: 'Review only. Not a navigation map.' }),
   )
   await assert.rejects(send({ ...(await fresh()), op: 'apply' }), /Preview only/)
   assert.equal(commands.length, 2)

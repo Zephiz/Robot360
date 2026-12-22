@@ -1,20 +1,32 @@
 import { setTimeout as wait } from 'node:timers/promises'
 
 export const MAPS = '/var/opt/robot/data/maps'
+// Field reads these locally. The desktop checks the same files over SSH.
+export const MAP_FILES = Object.freeze(['occ_grid.yaml', 'occ_grid.pgm', 'full_cloud.pcd'])
+export const REVIEW_CLOUD = 'stitched.pcd'
+export const REVIEW_MARKER = 'Review only. Not a navigation map.'
+export const REVIEW_MESSAGE =
+  'Preview only. You can inspect the stitched plan and paths here. Use an original map for M20 navigation.'
+
+// Keep validation in each UI. Field allows an omitted floor and names each section.
+export function mapNamePart(value) {
+  return String(value || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+}
+
 export const inventory = `cd ${MAPS} && ls -1`
 export const proof = `cd ${MAPS} || exit 1
 dir=$(readlink -f active) || exit 1
 [ -d "$dir" ] || exit 1
 cd "$dir" || exit 1
 echo "ACTIVE=\${dir##*/}"
-stat -c '%s %Y' occ_grid.yaml occ_grid.pgm full_cloud.pcd`
+stat -c '%s %Y' ${MAP_FILES.join(' ')}`
 
 function completedMap(result, prefix, before) {
   if (result.code !== 0) return null
-  const lines = result.out.trim().split(/\r?\n/).slice(-4)
+  const lines = result.out.trim().split(/\r?\n/).slice(-1 - MAP_FILES.length)
   const name = /^ACTIVE=([a-zA-Z0-9_-][.a-zA-Z0-9_-]*)$/.exec(lines[0])?.[1]
   if (!name?.startsWith(prefix + '-') || before.includes(name)) return null
-  if (lines.length === 4 && lines.slice(1).every(line => /^[1-9]\d* \d+$/.test(line)))
+  if (lines.length === 1 + MAP_FILES.length && lines.slice(1).every(line => /^[1-9]\d* \d+$/.test(line)))
     return name
   return null
 }
@@ -131,12 +143,23 @@ export async function loadRobotMap({ name, confirmed, connect }) {
     throw new Error('Choose a valid map on the robot.')
   const ssh = connect()
   const dir = `${MAPS}/${name}`
-  const check = await ssh(
-    `[ -d "${dir}" ] && [ -s "${dir}/occ_grid.yaml" ] && [ -s "${dir}/occ_grid.pgm" ] && [ -s "${dir}/full_cloud.pcd" ] && echo READY`,
-  )
+  // Only an explicit, successful preflight may reach the vendor command.
+  const check = await ssh(`[ ! -L "${dir}" ] && cd "${dir}" || exit 1
+if [ -e "${REVIEW_CLOUD}" ] || [ -L "${REVIEW_CLOUD}" ]; then echo PREVIEW; exit 1; fi
+[ ! -L alignment.json ] || exit 1
+if [ -e alignment.json ]; then
+  [ -f alignment.json ] || exit 1
+  grep -Fq '${REVIEW_MARKER}' alignment.json && { echo PREVIEW; exit 1; }
+  [ "$?" = 1 ] || exit 1
+fi
+for f in ${MAP_FILES.join(' ')}; do
+  [ -f "$f" ] && [ ! -L "$f" ] && [ -s "$f" ] || exit 1
+done
+echo READY`)
   if (check.code === 255)
     throw new Error('Robot not reachable. Check the robot Wi-Fi and SSH settings, then try again.')
-  if (!/^READY$/m.test(check.out))
+  if (/^PREVIEW$/m.test(check.out)) throw new Error(REVIEW_MESSAGE)
+  if (check.code !== 0 || !/^READY$/m.test(check.out))
     throw new Error(`Map ${name} is missing or incomplete on the robot (${dir}).`)
   const applied = await ssh(`SU drmap apply ${dir}`, { elevated: true, timeoutMs: 120000 })
   if (applied.code !== 0)

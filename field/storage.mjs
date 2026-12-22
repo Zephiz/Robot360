@@ -4,7 +4,13 @@ import { join, basename, dirname, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { execFile } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { MAPS } from '../workshop/capture/mapping.mjs'
+import {
+  MAPS,
+  MAP_FILES,
+  REVIEW_CLOUD,
+  REVIEW_MARKER,
+  REVIEW_MESSAGE,
+} from '../workshop/capture/mapping.mjs'
 
 export const media = '/var/opt/robot/data/robot360-field'
 export const roots = {
@@ -72,19 +78,35 @@ export async function activeMap(dirs = roots) {
   const path = await realpath(join(dirs.maps, 'active')).catch(() => null)
   return path && dirname(path) === dirs.maps ? basename(path) : null
 }
+// The usage marker can be after a long list of transforms, beyond the text preview.
+async function reviewOnly(path) {
+  const file = await openRegular(path)
+  try {
+    let tail = ''
+    for await (const chunk of file.createReadStream({ encoding: 'utf8', autoClose: false })) {
+      const text = tail + chunk
+      if (text.includes(REVIEW_MARKER)) return true
+      tail = text.slice(1 - REVIEW_MARKER.length)
+    }
+    return false
+  } finally {
+    await file.close()
+  }
+}
+
 async function mapRestriction(path) {
   const names = await readdir(path).catch(() => null)
   if (!names) return 'Cannot verify the map files. Refresh the list and try again.'
-  const review =
-    names.includes('alignment.json') &&
-    (await excerpt(join(path, 'alignment.json')).catch(() => '')).includes(
-      'Review only. Not a navigation map.',
-    )
-  if (names.includes('stitched.pcd') || review)
-    return 'Preview only. You can inspect the stitched plan and paths here. Use an original map for M20 navigation.'
-  const required = ['full_cloud.pcd', 'occ_grid.pgm', 'occ_grid.yaml']
-  const files = await Promise.all(required.map((name) => lstat(join(path, name)).catch(() => null)))
-  const missing = required.find((_, i) => !files[i]?.isFile() || !files[i].size)
+  if (names.includes(REVIEW_CLOUD)) return REVIEW_MESSAGE
+  if (names.includes('alignment.json')) {
+    const alignment = await reviewOnly(join(path, 'alignment.json')).catch(() => null)
+    if (alignment === null) return 'Cannot verify the map files. Refresh the list and try again.'
+    if (alignment) return REVIEW_MESSAGE
+  }
+  const files = await Promise.all(
+    MAP_FILES.map((name) => lstat(join(path, name)).catch(() => null)),
+  )
+  const missing = MAP_FILES.find((_, i) => !files[i]?.isFile() || !files[i].size)
   if (missing) return 'Cannot load this map. ' + missing + ' is missing, empty or unavailable.'
   return ''
 }

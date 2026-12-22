@@ -16,6 +16,15 @@ On each PC, Robot360 automatically looks for the shared workspace across Google 
 - **Outside this network** offers **View only** with an optional password or **Can edit notes** with a required password of at least four characters. Editing also permits changes to measurements. Choose **Share outside this network** to start the temporary link. Keep the host awake and use **Stop sharing outside** to revoke it. Stop Wi-Fi access separately.
 - Outside sharing uses cloudflared. Robot360 checks `R360_HOME/tools`, then PATH, then downloads it from Cloudflare’s GitHub releases if needed. Only share approved material. Anyone with an unprotected link can view the site and reports. Guest pages cannot launch capture, view team feedback or administer the host.
 
+## Session file checks
+
+The Wizard and Process use the same rules to find maps, cameras, path recordings and exports. A path in `session.json` under `inputs` takes precedence. If it is missing, automatic collection pauses. Restore the specified file or correct the path before trying again. Relative paths start in the session folder. Absolute paths must work on the PC doing the processing.
+
+- Check the original X5 filename when the folder contains multiple attempts. Without an override the preferred original is the largest matching `VID_..._00_....insv`, followed by other INSV files and then Wi-Fi MP4 originals.
+- Collect flags a missing LRV preview so you can recover it from the card. Process can run without that timing cross-check. Processing still needs the original even when there is a stitched export.
+- A Wi-Fi download that finds only the preview fails. If a local file has a conflicting size, the Wizard leaves it in place. Check the two copies before retrying.
+- The Wizard checks path files before processing. Process uses the recording times to choose among candidate paths. Check timing against physical landmarks before accepting the result.
+
 ## Keep an independent local copy
 
 Use `node app.mjs connect "path/to/verified-copy" SITE` on a trusted, independent data folder. Then run `node app.mjs serve --local --open`. A site needs `sites/SITE/site.json` and the corresponding `sessions/RUN` folders with processed viewer data and media. Wait for indexing and sync to finish. Make files available offline if necessary.

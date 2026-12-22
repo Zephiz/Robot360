@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createMapping, loadRobotMap } from '../workshop/capture/mapping.mjs'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { createMapping, loadRobotMap, MAPS } from '../workshop/capture/mapping.mjs'
 
 const result = (out, code = 0) => ({ code, out })
 const map = (name, bytes = 300) => result('ACTIVE=' + name + '\n21 1\n100 2\n' + bytes + ' 3\n')
@@ -122,4 +126,40 @@ test('loadRobotMap validates confirmation and map completeness, runs drmap apply
   })
   assert.equal(mismatch.ok, false)
   assert.equal(mismatch.active, 'office-l3-2026')
+})
+
+test('Wizard preflight rejects review-only maps before requesting a map change', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'robot360-map-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const bash = process.platform === 'win32' ? 'C:/Program Files/Git/bin/bash.exe' : 'bash'
+  if (spawnSync(bash, ['--version']).error) return t.skip('Bash unavailable')
+  for (const file of ['occ_grid.yaml', 'occ_grid.pgm', 'full_cloud.pcd'])
+    writeFileSync(join(dir, file), 'ok')
+  let script
+  const preflight = async () =>
+    loadRobotMap({
+      name: 'sample',
+      confirmed: true,
+      connect: () => async (command, opts) => {
+        assert.equal(opts?.elevated, undefined)
+        assert.ok(command.includes(MAPS + '/sample'))
+        script = command.replaceAll(MAPS + '/sample', '.')
+        const run = spawnSync(bash, ['-s'], { cwd: dir, input: script, encoding: 'utf8' })
+        return result(run.stdout, run.status)
+      },
+    })
+  writeFileSync(join(dir, 'stitched.pcd'), 'cloud')
+  await assert.rejects(preflight(), /Preview only/)
+  rmSync(join(dir, 'stitched.pcd'))
+  writeFileSync(
+    join(dir, 'alignment.json'),
+    JSON.stringify({ usage: 'Review only. Not a navigation map.' }),
+  )
+  await assert.rejects(preflight(), /Preview only/)
+  writeFileSync(join(dir, 'alignment.json'), '{}')
+  const ready = spawnSync(bash, ['-s'], { cwd: dir, input: script, encoding: 'utf8' })
+  assert.equal(ready.status, 0)
+  assert.equal(ready.stdout.trim(), 'READY')
+  writeFileSync(join(dir, 'occ_grid.pgm'), '')
+  await assert.rejects(preflight(), /missing or incomplete/)
 })

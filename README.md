@@ -35,7 +35,7 @@ The main Field preview follows the robot’s active map. **Last walk** identifie
 
 The team has captured maps and tested stationary recording. Map switching on the controller, Trash recovery on hardware, recording a moving route and reboot recovery still need field checks. Use the desktop Wizard to collect and process visits. **Field preview.cmd** simulates mapping on this PC.
 
-Choose **Route capture** or **Map a floor** first. **Continue** lists all sessions for that tab and **Recent sessions** shows the latest four. Each tab remembers its own selection. Check the session, site and floor before you start.
+Choose **Route capture** or **Map a floor** first. **Continue** lists all sessions for that tab and **Recent sessions** shows the latest four. Each tab remembers its own selection. Check the session, site and floor before you start. Before processing, verify the selected map and filenames in the Wizard. If a saved input is missing, let Drive finish syncing or restore the specified file. [How the Wizard chooses files](docs/desktop.md#session-file-checks).
 
 | Wizard tab | Workflow |
 | --- | --- |

@@ -5,7 +5,9 @@ import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import { SESSIONS, DATA_ROOT, SITES, MAPS as MAPLIB, DATA_SOURCE, DATA_CANDIDATES, workDir, partDir, saveLocalSettings, driveOf, onDriveStream } from '../lib/paths.mjs';
 import { run } from '../lib/util.mjs';
-import { createMapping, loadRobotMap, MAPS } from './mapping.mjs';
+import { previewName, sessionSources } from '../lib/session-inputs.mjs';
+import { findMapDir } from '../lib/map.mjs';
+import { createMapping, loadRobotMap, MAPS, MAP_FILES, mapNamePart } from './mapping.mjs';
 import { saveMap, useMap, listLibrary, acceptAlign, readFloor, floorDir } from '../lib/maplib.mjs';
 import { findStitcher } from '../lib/stitch.mjs';
 import { toolsOf, x5Conf, robotConf, robotConfMissing } from '../lib/setup.mjs';
@@ -35,7 +37,10 @@ function sessionDir(name) {
 
 // A mapping run (route "<floor>-mapping", Map a floor tab) records no path (the map has its own) and makes a new map
 const isMapping = dir => /-mapping$/.test((readJson(join(dir, 'session.json')) || {}).route || '');
-const mapPrefix = dir => { const m = readJson(join(dir, 'session.json')) || {}, sl = v => String(v || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''); return `${sl(m.site) || 'site'}-${sl(m.floor) || 'floor'}`; };
+function mapPrefix(dir) {
+  const m = readJson(join(dir, 'session.json')) || {};
+  return (mapNamePart(m.site) || 'site') + '-' + (mapNamePart(m.floor) || 'floor');
+}
 // the map library for the page: per floor the map in use, its maps and alignments (no file lists); read at most every 10 s
 let LIB = { at: 0, floors: [] };
 function library(fresh) {
@@ -48,10 +53,13 @@ function library(fresh) {
 // the session's map, saved into the library (a mapping run's new map; done by Collect, again by the Save the map step)
 function saveSessionMap(dir) {
   const meta = readJson(join(dir, 'session.json')) || {}, robot = join(dir, 'robot');
-  const m = safeList(robot).filter(e => e.isDirectory() && existsSync(join(robot, e.name, 'occ_grid.yaml'))).map(e => e.name).sort().pop();
+  const { map: source } = sessionSources(dir, meta);
+  if (source && dirname(source) !== robot)
+    return {ok:false, status:'none', out:'Only a map copied into this session robot folder can be saved to the library.'};
+  const m = source && basename(source);
   if (!m) return { ok: false, status: 'none', out: 'No map in the session yet (Collect the files copies it from the robot).' };
   if (!meta.site || !meta.floor) return { ok: false, status: 'none', out: 'The session has no site and floor (session.json), so the map has no place in the library.' };
-  let r; try { r = saveMap(MAPLIB, join(robot, m), { site: meta.site, floor: meta.floor, session: basename(dir), madeBy: 'mapping run' }); } catch (e) { r = { ok: false, status: 'bad', name: m, out: e.message }; }
+  let r; try { r = saveMap(MAPLIB, source, { site: meta.site, floor: meta.floor, session: basename(dir), madeBy: 'mapping run' }); } catch (e) { r = { ok: false, status: 'bad', name: m, out: e.message }; }
   setRun(dir, { mapSaved: { status: r.status, name: r.name || m, at: new Date().toISOString(), out: r.out } }); library(true);
   return r;
 }
@@ -154,8 +162,8 @@ async function freshScan({ x5 = true, md5 = false } = {}) {
 const DOWNLOADS = join(os.homedir(), 'Downloads');
 async function freeBytes(p) { try { const s = await (await import('node:fs/promises')).statfs(p); return s.bavail * s.bsize; } catch { return null; } }
 function lrvFor(insv) {           // VID_20261203_162252_00_003.insv -> LRV_20261203_162252_01_003.lrv in the same folder
-  const m = basename(insv).match(/^VID_(\d{8}_\d{6})_00_(\d+)\.insv$/i); if (!m) return null;
-  const want = `LRV_${m[1]}_01_${m[2]}.lrv`.toLowerCase();
+  if (!/^VID_\d{8}_\d{6}_00_\d+\.(insv|mp4)$/i.test(basename(insv))) return null;
+  const want = previewName(insv).toLowerCase();
   const e = safeList(dirname(insv)).find(e => e.name.toLowerCase() === want);
   return e ? join(dirname(insv), e.name) : null;
 }
@@ -279,7 +287,7 @@ const lastRobotTry = new Map();
 // whole download (~30 s per GB, 7 Dec), so this runs only after everything from the robot is in.
 function x5WifiDownload(dir, name, opts = {}) {
   const dest = join(dir, 'x5'); mkdirSync(dest, { recursive: true });
-  const lrvName = name.replace(/^VID_/i, 'LRV_').replace(/_00_(\d+)\.(mp4|insv)$/i, '_01_$1.lrv');
+  const lrvName = previewName(name);
   const j = { state: 'copying', what: 'x5', session: basename(dir), stage: 'Waking X5 Wi-Fi over Bluetooth…', files: [name, lrvName], done: 0, total: 0, started: Date.now(), out: 'over the X5 Wi-Fi (the laptop is off the robot Wi-Fi until this ends)\n' };
   job = j;
   const setStage = (text) => {
@@ -290,13 +298,18 @@ function x5WifiDownload(dir, name, opts = {}) {
   };
   return withX5s(async (osc) => {
     setStage('Listing X5 card…');
-    const all = await osc.listAll(), want = [name, lrvName].map(n => all.find(e => e.name === n)).filter(Boolean);
-    if (!want.length) throw new Error(`${name} is not on the X5 card`);
+    const all = await osc.listAll();
+    const find = n => all.find(e => e.name?.toLowerCase() === n.toLowerCase());
+    const original = find(name);
+    if (!original) throw new Error(`${name} is not on the X5 card`);
+    const want = [original, find(lrvName)].filter(Boolean);
     j.total = want.reduce((s, e) => s + e.size, 0);
     let before = 0;
     for (const e of want) {
       const to = join(dest, e.name);
-      if (existsSync(to)) { j.out += `${e.name}: already here\n`; before += e.size; j.done = before; continue; }
+      if (existsSync(to)) {
+        if (!Number(e.size) || statSync(to).size !== Number(e.size)) throw new Error(`Check ${e.name}: existing file size differs or could not be verified. Kept the local file.`);
+        j.out += `${e.name}: already here\n`; before += e.size; j.done = before; continue; }
       setStage(`Downloading ${e.name}…`);
       const r = await osc.download(e.fileUrl, to, { onProgress: (n) => { j.done = before + n; } });   // checks bytes against Content-Length
       before += r.bytes; j.done = before; j.out += `${e.name}: ${gb(r.bytes)} in ${Math.round(r.secs)} s, size matches\n`;
@@ -330,13 +343,14 @@ async function collect(dir, robot, progress) {
   report('Checking the session folder…');
   const fs = folderStatus(dir), w = runWindow(dir);
   describe(fs);
+  if (fs.issues.length) { fs.issues.forEach(report); return snapshot(fs); }
   const now = Date.now(), run = (readJson(join(dir, 'session.json')) || {}).run || {};
   const mapping = isMapping(dir);
   const retryMs = 60000 - (now - (lastRobotTry.get(sess) || 0));
   const copying = job && job.state === 'copying';
   if (copying) report(job.session === sess ? job.stage || 'Copy in progress…' : 'Waiting for another session to finish copying.');
   const camsMissing = !!run.cams && (!fs.has.front || !fs.has.rear);
-  const needsRobot = !fs.has.map || (!mapping && (!fs.has.bag || camsMissing));
+  const needsRobot = mapping ? !fs.has.map : !fs.robotDone;
   if (robot && needsRobot && !copying && retryMs > 0) report(`Waiting to retry the robot in ${Math.ceil(retryMs / 1000)} s.`);
   const tryRobot = robot && needsRobot && !copying && retryMs <= 0;
   if (tryRobot) {
@@ -370,7 +384,7 @@ async function collect(dir, robot, progress) {
       } else report(`Robot cameras: ${(r.out || '').split('\n').find(l => l.trim()) || 'not copied yet'}`);
     }
   }
-  const after = folderStatus(dir), robotDone = after.has.map && after.has.bag && (!run.cams || (after.has.front && after.has.rear));
+  const { robotDone } = folderStatus(dir);
   const busy = job && job.state === 'copying';
   // 2. X5 originals from the card: the VID whose name time falls in the run (X5 recording starts just after the
   //    on-board recording; 3 min slack before for clock differences). Several in the window: the longest one.
@@ -419,7 +433,7 @@ export const actions = {
     if (['start', 'stop', 'release'].includes(op) && confirmed !== true) throw new Error('Confirm this mapping action first.');
     if (op === 'start' && (recording.active() || riskyNow().some(k => k !== 'mapping')))
       throw new Error('Finish recording or copying before starting a map.');
-    if (op === 'start' && folderStatus(dir).has.map) throw new Error('This session already has a map. Create a new mapping session.');
+    if (op === 'start' && (findMapDir(join(dir, 'robot')) || folderStatus(dir).has.map)) throw new Error('This session already has a map. Create a new mapping session.');
     const saved = readJson(join(dir, 'session.json'))?.run?.mapping;
     const result = await mappingControl.act({ op, session, prefix: mapPrefix(dir), saved,
       save(mapping) { setRun(dir, { mapping }); lastRobotTry.delete(session); } });
@@ -559,7 +573,7 @@ export const actions = {
       if (l.code !== 0) return { ok: false, out: 'robot not reachable\n' + l.out };
       const name = l.out.split('\n').map(x => x.trim()).find(n => n.startsWith(pre + '-') && SAFE_NAME.test(n) && (!attempt || attempt.name === n));
       if (!name) return { ok: false, out: `no map named ${pre}-<date>-<time> on the robot yet (mapping not started with -n ${pre}, or not stopped yet)` };
-      const done = await ssh(`test -s ${MAPS}/${name}/occ_grid.yaml && test -s ${MAPS}/${name}/occ_grid.pgm && test -s ${MAPS}/${name}/full_cloud.pcd && echo DONE`);
+      const done = await ssh(MAP_FILES.map(file => 'test -s ' + MAPS + '/' + name + '/' + file).join(' && ') + ' && echo DONE');
       if (!/^DONE$/m.test(done.out)) return { ok: false, out: `${name} is not finished yet (no grid or point cloud): stop mapping first (sudo drmap stop_mapping)` };
       a = { ok: true, name };
     } else a = await actions.activeMap();
@@ -906,7 +920,7 @@ export const actions = {
     return { ok: !out.some(l => /NOT deleted/.test(l)), kept: kept.length, out: out.join('\n'), day: scan.day };
   },
   async checkFolders({ session }) { return folderStatus(sessionDir(session)); },
-  async checkFiles({ session }) { return checkFiles(sessionDir(session), job); },
+  async checkFiles({ session }) { return checkFiles(sessionDir(session)); },
   // before Process: what this computer has (ffmpeg, space, the SDK, up-to-date code) and whether Drive has the whole session
   async preflight({ session }) {
     const dir = sessionDir(session), f = folderStatus(dir), row = (name, ok, detail, need = true) => ({ name, ok, detail, need });

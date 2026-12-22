@@ -17,50 +17,90 @@ function listFiles(dir, re) {
       }
     }
   walk(dir, 0)
-  return out.sort((a, b) => statSync(b).size - statSync(a).size)
+  if (out.length < 2) return out
+  // Shared-drive metadata can be slow. Read each size once, outside the sort.
+  return out
+    .map((file) => ({ file, size: statSync(file).size }))
+    .sort((a, b) => b.size - a.size)
+    .map((entry) => entry.file)
 }
-// Inputs come from the session's own folders, or from paths in session.json "inputs" (absolute or relative to the session).
-function findInputs(sess, cfg) {
-  const I = cfg.inputs || {},
-    abs = (p) => p && (isAbsolute(p) ? p : join(sess, p))
-  for (const [k, value] of Object.entries(I))
-    for (const p of [value].flat())
-      if (p && !existsSync(abs(p))) throw new Error(`session.json inputs.${k} not found: ${abs(p)}`)
-  const map = findMapDir(abs(I.map) || join(sess, 'robot'))
-  // an X5 recording started over Wi-Fi (lib/x5osc.mjs) is VID_..._00_NNN.mp4: the same two lens streams and the same
-  // motion trailer as an .insv (9536 gyro samples read from the 9 s test clip)
-  const insv =
-    abs(I.insv) ||
-    listFiles(join(sess, 'x5'), /^VID_.*_00_.*\.insv$/i)[0] ||
-    listFiles(join(sess, 'x5'), /\.insv$/i)[0] ||
-    listFiles(join(sess, 'x5'), /^VID_.*_00_.*\.mp4$/i)[0] ||
-    null
-  let lrv = abs(I.lrv) || null
-  if (!lrv && insv) {
-    const stem = basename(insv)
+
+export function previewName(file) {
+  return (
+    basename(file)
       .replace(/\.(insv|mp4)$/i, '')
       .replace(/^VID_/i, 'LRV_')
       .replace(/_00_/, '_01_')
-      .toUpperCase()
-    lrv =
-      [...listFiles(join(sess, 'x5'), /\.lrv$/i), ...listFiles(dirname(insv), /\.lrv$/i)].find(
-        (f) => basename(f).toUpperCase().startsWith(stem),
-      ) || null
+      .toUpperCase() + '.lrv'
+  )
+}
+
+function matchingPreview(insv, x5) {
+  if (!insv) return null
+  const stem = previewName(insv).slice(0, -4)
+  for (const dir of new Set([x5, dirname(insv)])) {
+    const candidates = listFiles(dir, /\.lrv$/i)
+    const exact = candidates.find((f) => basename(f).toUpperCase() === stem + '.LRV')
+    if (exact) return exact
+    // Keep suffixed copies, but never match clip 001 to 0010.
+    const copy = candidates.find((f) => {
+      const name = basename(f).toUpperCase()
+      return name.startsWith(stem) && !/^[0-9]/.test(name.slice(stem.length))
+    })
+    if (copy) return copy
   }
-  const frontcam =
-    abs(I.frontcam) || listFiles(join(sess, 'frontcam'), /\.(mp4|mov|mkv)$/i)[0] || null
-  // rear camera: only recorded on the robot (lib/frontcam.mjs), so it is always a .mkv with robot-clock times
-  const rearcam = abs(I.rearcam) || listFiles(join(sess, 'rearcam'), /\.mkv$/i)[0] || null
-  // robot\cams.json (lib/frontcam.mjs copy): first-frame time of each robot-camera file on the robot clock
-  const camsJson = existsSync(join(sess, 'robot', 'cams.json'))
-    ? readJson(join(sess, 'robot', 'cams.json'))
-    : null
-  const exp = abs(I.export) || listFiles(join(sess, 'export'), /\.mp4$/i)[0] || null
-  // Older sessions can refer to one or more laptop pose logs through inputs.poselog.
-  const poselog = I.poselog ? [I.poselog].flat().map(abs) : findPoseLogs(join(sess, 'robot'))
-  // the robot's own recording (ros2 bag from the capture wizard, robot\<session>\*.db3); session.json inputs.bag may name one
-  const bags = I.bag ? [I.bag].flat().map(abs) : findBags(join(sess, 'robot'))
-  return { map, insv, lrv, frontcam, rearcam, camsJson, export: exp, poselog, bags }
+  return null
+}
+
+// The Wizard can inspect an incomplete copy. Processing rejects any unresolved override.
+// An explicit path always wins, even when a different file is available locally.
+export function sessionSources(sess, cfg) {
+  const inputs = cfg.inputs || {}
+  const issues = []
+  const explicit = Object.create(null)
+  for (const [key, value] of Object.entries(inputs)) {
+    const paths = []
+    for (const p of [value].flat()) {
+      if (!p) continue
+      const path = isAbsolute(p) ? p : join(sess, p)
+      if (existsSync(path)) paths.push(path)
+      else issues.push(`session.json inputs.${key} not found: ${path}`)
+    }
+    if (value) explicit[key] = paths
+  }
+  const choose = (key, fallback) => (explicit[key] ? explicit[key][0] || null : fallback() || null)
+  const robot = join(sess, 'robot')
+  const x5 = join(sess, 'x5')
+  const map = findMapDir(choose('map', () => robot))
+  if (explicit.map?.length && !map)
+    issues.push('session.json inputs.map has no occ_grid.yaml: ' + explicit.map[0])
+  const insv = choose('insv', () => {
+    // A Wi-Fi original can be an MP4 containing the same two lens streams and motion trailer.
+    const originals = listFiles(x5, /\.insv$|^VID_.*_00_.*\.mp4$/i)
+    return (
+      originals.find((f) => /^VID_.*_00_.*\.insv$/i.test(basename(f))) ||
+      originals.find((f) => /\.insv$/i.test(f)) ||
+      originals[0]
+    )
+  })
+  return {
+    issues,
+    map,
+    insv,
+    lrv: choose('lrv', () => matchingPreview(insv, x5)),
+    frontcam: choose('frontcam', () => listFiles(join(sess, 'frontcam'), /\.(mp4|mov|mkv)$/i)[0]),
+    rearcam: choose('rearcam', () => listFiles(join(sess, 'rearcam'), /\.mkv$/i)[0]),
+    export: choose('export', () => listFiles(join(sess, 'export'), /\.mp4$/i)[0]),
+    poselog: explicit.poselog || findPoseLogs(robot),
+    bags: explicit.bag || findBags(robot),
+  }
+}
+
+function findInputs(sess, cfg) {
+  const { issues, ...sources } = sessionSources(sess, cfg)
+  if (issues.length) throw new Error(issues[0])
+  const cams = join(sess, 'robot', 'cams.json')
+  return { ...sources, camsJson: existsSync(cams) ? readJson(cams) : null }
 }
 
 // The cams.json entry for a robot-camera file, matched by file name. Its robot-clock time of the first frame (UTC epoch s)
