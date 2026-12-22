@@ -107,6 +107,18 @@ Use [the selector](web/home.html) for the presets in this checkout. [Its script]
 - The GOS driver is specific to the tested vendor kernel. A stock driver failed despite a matching release string. A rebuilt module passed dual-band scanning, then automatic reload with a guarded persistent rule. Factory files remain intact. Do not copy it to another board or kernel. The next normal cold boot still needs verification. Driver binaries, relay configuration, credentials and private trust material are outside this repository.
 - Field uses a private certificate for all three configured addresses. Only the setup PC's current user was confirmed to trust the renewed CA. The recorded server certificate expires **21 December 2027 UTC**. Other clients need verified provisioning. Use the team's private office guide for fingerprints and recovery. Avoid entering credentials after any certificate warning.
 
+## Install or update Field on the team's M20
+
+On a laptop on the office Wi-Fi with the `m20-gos` and `m20-nos` shortcuts, double-click **Install Field on robot.cmd** in the top folder of this repository. Park the robot first, make sure no route is running on the controller, and put the X5 next to it.
+
+1. The first time on a PC, it creates a login key in `robot360-field-install` in your user folder and asks for the robot password for each computer. The key and password never go into Git.
+2. It copies the new Field from GitHub to the robot. Until the new Field is on `main`, it comes from its own branch. The window shows which version it uses.
+3. It asks for the robot password once on NOS and once on GOS. On NOS it refuses while a recording, a mapping walk or a Field route is running. It cannot see a route started on the controller.
+4. It backs up the current version to `/var/backups/field-before-install-…` and installs the new one. If the new one does not answer, the old one goes back by itself. The window shows the command to go back later.
+5. On GOS it installs the X5 helper, wakes the X5 and records about 10 seconds as a test.
+
+Run it with `--copy-only` to copy and check the files without installing anything. The full install has not run on the M20 yet.
+
 ## Installed M20 service
 
 On the team's M20, start with `systemctl status robot360-field`. The service runs as the dedicated non-login account `robot360-field` using its own Node.js runtime under `/opt/robot360-field`. The private address lives in `/etc/robot360-field.conf`. The service account's home is `/var/lib/robot360-field`. The private configuration and journal are under `.robot360-field` there. Never publish this directory.
