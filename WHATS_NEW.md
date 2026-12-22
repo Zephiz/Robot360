@@ -1,5 +1,10 @@
 # What's new in Robot360
 
+## 23 Dec 2026
+
+- **Add a section** no longer says **Good** when only a small part of a long walk matches the map. It also shows how far off the least certain part of the walk could be. Matches that contradict the others no longer count.
+- **Add a section** now works after an interrupted save. It also notices any changed or missing stored file, and will not switch to a damaged earlier revision.
+
 ## 22 Dec 2026
 
 - **Add a section** joins a new walk to a map you already accepted, from the command line on a PC. The accepted map does not move, unclear matches are refused, and you can go back to any earlier revision. The result is for review only. See [the guide](docs/map-sections.md).

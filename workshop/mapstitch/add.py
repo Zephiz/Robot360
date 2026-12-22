@@ -108,9 +108,9 @@ def verdict(report):
         bad.append('Hidden matches were not predicted.')
     elif report['hidden_match_cm'] is None or report['hidden_match_cm'] > 5:
         doubt.append('Hidden matches were predicted only roughly.')
-    if report['place_spread_m'] < SPREAD:
+    if report['hidden_place_cm'] is None:
         doubt.append('The walk meets the map in only one place, so its far end can swing.')
-    elif report['hidden_place_cm'] is None or report['hidden_place_cm'] > 30:
+    elif report['hidden_place_cm'] > 30:
         doubt.append('The two places where it meets the map do not confirm each other.')
     if report['expected_error_cm'] is None or report['expected_error_cm'] > 30:
         doubt.append('Part of the walk is so far from a match that its position is uncertain.')

@@ -37,7 +37,11 @@ Walks are the original map folders from the robot, each with `full_cloud.pcd`, `
 | **Weak** | The new revision is saved as a draft. The current map stays the same until you accept the draft with `use`. |
 | **Not joined** | Nothing changes. The reasons are listed. |
 
-A walk is refused when it fits two places about equally well, when too little of it overlaps the map, when its matches disagree, or when its walls stand in open floor on the map. To test a match, the tool hides some of the matching places and checks that the others predict them. A good score shows that the walks agree with each other. It does not prove the distances are correct, so check a known length on site.
+A walk is refused when it fits two places about equally well, when too little of it overlaps the map, when its matches disagree, or when its walls stand in open floor on the map. It is also refused when less than a tenth of the part that lies on the map matches it. Below three tenths the result is **Weak**. A match that contradicts the others is dropped and does not count.
+
+The result also gives a possible error for the least certain part of the walk. It grows with the distance from the nearest match. Above 30 cm the result is **Weak**. These limits come from two indoor walks and one outdoor site, so expect to adjust them.
+
+To test a match, the tool hides some of the matching places and checks that the others predict them. A good score shows that the walks agree with each other. It does not prove the distances are correct, so check a known length on site.
 
 For a dependable join, start the new walk inside the mapped area, and meet the map again at a second place at least 8 m away.
 
@@ -46,7 +50,10 @@ For a dependable join, start the new walk inside the mapped area, and meet the m
 - Every revision is built from the original walks. Exports are never moved or thinned again.
 - Earlier revisions stay on disk. Going back does not rebuild or delete anything.
 - The same recording is refused the second time, even if the folder was renamed or the recording was trimmed.
-- If the stored point cloud of a walk changes, or a section no longer lands on its accepted position, the tool stops.
+- If any stored file of a walk is missing or changed, or a section no longer lands on its accepted position, the tool names it and stops.
+- A damaged earlier revision is not used. The current map stays as it is.
+- If a save is interrupted, the accepted map stays current and the next save works. The unfinished folder stays in `revisions` and is not used.
+- Maps made before 23 December 2026 have fewer stored checks. They still open, and new revisions get the full checks.
 
 ## Objects that are gone
 
@@ -54,9 +61,6 @@ When a later walk looks straight through a solid object, the tool leaves that ob
 
 ## Limits
 
-- **Good** can rest on a small part of a walk. The tool prints how many pieces matched, but does not weigh that against the whole walk. Compare it with `pieces` in the revision's `recipe.json` before you trust a join.
-- If a save is interrupted just before the end, the accepted map still opens but the next save fails.
-- A changed stored path or a damaged earlier revision is not noticed.
 - Open outdoor areas have few walls to match. A walk there is often refused.
 - The new walk may bend to fit the map. The accepted map never does, so an error already in it stays.
 - Localizing the robot on a combined map has not been tested.

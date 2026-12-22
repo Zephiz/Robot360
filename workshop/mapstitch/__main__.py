@@ -82,7 +82,8 @@ def lines(report):
         ('match_gap_cm', 'cm typical gap at the matches'), ('hidden_match_cm', 'cm typical error on hidden matches'),
         ('hidden_place_cm', 'cm typical error with one whole place hidden'),
     ):
-        print(f'  {report[key]} {label}')
+        if report[key] is not None:
+            print(f'  {report[key]} {label}')
 
 
 def show(args):
