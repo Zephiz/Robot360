@@ -29,7 +29,11 @@ export const RECORDER = {
 }
 const isManual = (run) => run.kind === 'manual'
 const runLabel = (run) =>
-  isManual(run) && run.status === 'running' ? 'Recording' : runStatusLabel(run.status)
+  run.unconfirmed
+    ? 'Stop not confirmed'
+    : isManual(run) && run.status === 'running'
+      ? 'Recording'
+      : runStatusLabel(run.status)
 const gib = (n) => (n / 2 ** 30).toFixed(n < 10 * 2 ** 30 ? 1 : 0) + ' GiB'
 const SPARE = 2 ** 30 // The robot stops its cameras at this much free space.
 const clockTime = (t) => new Date(t).toLocaleTimeString()
@@ -325,7 +329,9 @@ export function runsList(parent) {
           'small',
           [
             when(run.startedAt),
-            run.closed && run.status !== 'completed' ? 'Ended early' : runLabel(run),
+            run.closed && !run.unconfirmed && run.status !== 'completed'
+              ? 'Ended early'
+              : runLabel(run),
             isManual(run) ? 'Without a route' : `${run.done} of ${run.total} points`,
             run.marks ? `${run.marks} marked` : '',
             run.unsaved ? `${run.unsaved} of ${run.files} recordings need checking` : '',
