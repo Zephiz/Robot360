@@ -6,7 +6,7 @@
 // team's own. Every run gets a fresh copy of it: videos are linked, everything else is copied.
 import { createRequire } from 'node:module'
 import { spawn } from 'node:child_process'
-import { copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, rmSync, writeFileSync, chmodSync } from 'node:fs'
+import { copyFileSync, linkSync, mkdirSync, readdirSync, rmSync, writeFileSync, chmodSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { cpus, totalmem, release } from 'node:os'
 
@@ -63,7 +63,7 @@ async function one(browser, version, port) {
     }
     { const t = []; for (let i = 0; i < 4; i++) { const a = performance.now(); const r = await fetch(`${s.origin}/run/${MASTER}/still?f=${200 + i * 210}`); await r.arrayBuffer(); if (r.ok) t.push(performance.now() - a) } m['answer: full-size still, first time'] = med(t) }
     const ctx = await browser.newContext({ viewport: { width: 1600, height: 900 } })
-    await ctx.addInitScript(() => { window.__long = 0; try { new PerformanceObserver((l) => { for (const e of l.getEntries()) window.__long += Math.max(0, e.duration - 50) }).observe({ type: 'longtask', buffered: true }) } catch {} })
+    await ctx.addInitScript(() => { window.__long = 0; try { new PerformanceObserver((l) => { for (const e of l.getEntries()) window.__long += Math.max(0, e.duration - 50) }).observe({ type: 'longtask', buffered: true }) } catch { /* no long task report in this browser */ } })
     const newPage = async () => { const p = await ctx.newPage(); p.setDefaultTimeout(45000); return p }
     // ---- Site page
     { const p = await newPage(), box = { bytes: 0, requests: 0 }; await watchNet(p, box); const a = performance.now()
@@ -96,7 +96,7 @@ async function one(browser, version, port) {
     const play = (rate, turn) => p.evaluate(async ([ms, rate, turn]) => {
       const V = window.__viewer; V.seekFrame(60, { resume: false }); while (!V.frameReady()) await new Promise((r) => setTimeout(r, 5))
       const q0 = V.pv.getVideoPlaybackQuality(); V.setSpeed(rate); window.__long = 0; await V.pv.play()
-      await new Promise((r) => setTimeout(r, 500)); const seen = [], t0 = performance.now(), v0 = V.pv.currentTime; let last = -1, lastT = 0, raf = 0, stop = false
+      await new Promise((r) => setTimeout(r, 500)); const seen = [], t0 = performance.now(), v0 = V.pv.currentTime; let last = -1, lastT = 0, raf = 0
       const c = document.querySelector('#pano'), b = c.getBoundingClientRect(); let k = 0
       const ev = (type, x) => c.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 9, button: 0, buttons: 1, pointerType: 'mouse', clientX: x, clientY: b.top + b.height / 2 }))
       if (turn) ev('pointerdown', b.left + b.width / 2)
@@ -114,7 +114,7 @@ async function one(browser, version, port) {
       if (r.err) m.notes = (m.notes || '') + 'cloud: ' + r.err; else { m['Cloud beside 360 opens'] = r.open; m['Cloud: draw call'] = med(r.t) } }
     // ---- another date (beside 360: did not exist on 15 December)
     if (await p.locator('#lySplit').count()) { const a = performance.now(); await p.evaluate(() => { document.getElementById('lySplit').click() }); await p.click('#lySpDate'); await p.waitForFunction(() => window.__dateSplit?.on); await p.waitForFunction(() => { const c = document.getElementById('dsCv'); if (!c || !c.width) return false; const v = [...document.querySelectorAll('video')].filter((x) => x.readyState >= 2 && !x.seeking && /pano/.test(x.currentSrc)); return v.length >= 2 }); m['Another date opens'] = performance.now() - a
-      const r = await p.evaluate(async (ms) => { const V = window.__viewer, vs = [...document.querySelectorAll('video')].filter((x) => /pano/.test(x.currentSrc)), o = vs.find((v) => v !== V.pv); let seeks = 0; const on = () => seeks++; o.addEventListener('seeking', on); V.togglePlay(); await new Promise((r) => setTimeout(r, 1000)); const q0 = o.getVideoPlaybackQuality(), q1 = V.pv.getVideoPlaybackQuality(), t0 = performance.now(), a0 = V.pv.currentTime; let long = window.__long = 0; await new Promise((r) => setTimeout(r, ms)); const el = (performance.now() - t0) / 1000, e0 = o.getVideoPlaybackQuality(), e1 = V.pv.getVideoPlaybackQuality(); V.pv.pause(); o.removeEventListener('seeking', on); return { seeks, other: (e0.totalVideoFrames - e0.droppedVideoFrames - q0.totalVideoFrames + q0.droppedVideoFrames) / el, main: (e1.totalVideoFrames - e1.droppedVideoFrames - q1.totalVideoFrames + q1.droppedVideoFrames) / el, speed: (V.pv.currentTime - a0) / el } }, playSeconds * 1000)
+      const r = await p.evaluate(async (ms) => { const V = window.__viewer, vs = [...document.querySelectorAll('video')].filter((x) => /pano/.test(x.currentSrc)), o = vs.find((v) => v !== V.pv); let seeks = 0; const on = () => seeks++; o.addEventListener('seeking', on); V.togglePlay(); await new Promise((r) => setTimeout(r, 1000)); const q0 = o.getVideoPlaybackQuality(), q1 = V.pv.getVideoPlaybackQuality(), t0 = performance.now(), a0 = V.pv.currentTime; await new Promise((r) => setTimeout(r, ms)); const el = (performance.now() - t0) / 1000, e0 = o.getVideoPlaybackQuality(), e1 = V.pv.getVideoPlaybackQuality(); V.pv.pause(); o.removeEventListener('seeking', on); return { seeks, other: (e0.totalVideoFrames - e0.droppedVideoFrames - q0.totalVideoFrames + q0.droppedVideoFrames) / el, main: (e1.totalVideoFrames - e1.droppedVideoFrames - q1.totalVideoFrames + q1.droppedVideoFrames) / el, speed: (V.pv.currentTime - a0) / el } }, playSeconds * 1000)
       m['Another date plays: main pictures per second'] = r.main; m['Another date plays: other pictures per second'] = r.other; m['Another date plays: catch-up jumps'] = r.seeks; m['Another date plays: speed reached'] = r.speed
       await p.click('#dsClose').catch(() => {}) }
     // ---- next date
