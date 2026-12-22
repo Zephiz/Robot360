@@ -175,7 +175,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                         Expanded(
                           child: Text(
                             certificate == null
-                                ? 'Robot certificate needed (local-ca.pem)'
+                                ? 'Robot certificate needed (a .cer or .pem file)'
                                 : 'Certificate ${certificate.fingerprint.substring(0, 11)}…',
                           ),
                         ),

@@ -11,7 +11,9 @@ import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.FrameLayout
+import android.widget.ImageButton
 import android.widget.ImageView
+import android.widget.SeekBar
 import android.widget.Spinner
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
@@ -47,6 +49,11 @@ class ClipsActivity : AppCompatActivity() {
     private var exporting = false
     private val results = linkedMapOf<String, String>()
 
+    /** True once the open player shows a picture, so it can jump and pause. */
+    private var ready = false
+    private var playing = false
+    private var dragging = false
+
     private val holder get() = findViewById<FrameLayout>(R.id.player)
     private val status get() = findViewById<TextView>(R.id.status)
     private val exportButton get() = findViewById<Button>(R.id.export)
@@ -54,6 +61,8 @@ class ClipsActivity : AppCompatActivity() {
     private val seamFix get() = findViewById<CheckBox>(R.id.seam)
     private val steady get() = findViewById<CheckBox>(R.id.steady)
     private val usePreview get() = findViewById<CheckBox>(R.id.use_preview)
+    private val timeline get() = findViewById<SeekBar>(R.id.timeline)
+    private val playButton get() = findViewById<ImageButton>(R.id.play)
 
     private val picker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) open { clips.openPicked(uris) }
@@ -73,6 +82,8 @@ class ClipsActivity : AppCompatActivity() {
         findViewById<ImageView>(R.id.frame).setOnClickListener { work?.let(::play) }
         exportButton.setOnClickListener { if (exporting) stopExport() else startExport() }
         listOf(seamFix, steady, usePreview).forEach { box -> box.setOnClickListener { work?.let(::play) } }
+        playButton.setOnClickListener { playOrPause() }
+        timeline.setOnSeekBarChangeListener(timelineListener)
         intent.getStringArrayExtra("names")?.takeIf { it.isNotEmpty() }?.let { show("Pick ${it.joinToString()} from the X5 card.") }
         if (!ClipsApp.sdkReady) {
             show("The Insta360 SDK did not start: ${ClipsApp.sdkError}. Tap Share report.")
@@ -86,6 +97,7 @@ class ClipsActivity : AppCompatActivity() {
         if (exporting) return show("Stop the export first.")
         closePlayer()
         work = null
+        playing = true
         results.clear()
         refresh()
         show("Copying the clip into the app… A long clip can take minutes.")
@@ -96,6 +108,7 @@ class ClipsActivity : AppCompatActivity() {
                     record("Copy into the app", seconds(start) + " (not part of opening)")
                     record("Clip", "${clip.getWidth()}×${clip.getHeight()}, ${clip.getDurationInMs() / 1000.0} s, ${clip.getFileSize() / 1_000_000} MB")
                     work = clip
+                    showClip(clip)
                     usePreview.isVisible = clip.lrvUrls.isNotEmpty()
                     fillSizes(clip)
                     refresh()
@@ -114,7 +127,9 @@ class ClipsActivity : AppCompatActivity() {
 
     private fun play(clip: WorkWrapper) {
         if (exporting) return show("Stop the export first.")
+        val keepPaused = player != null && !playing
         closePlayer()
+        playing = !keepPaused
         findViewById<ImageView>(R.id.frame).isVisible = false
         results.remove("Playback")
         val start = SystemClock.elapsedRealtime()
@@ -130,9 +145,11 @@ class ClipsActivity : AppCompatActivity() {
             if (loaded.getOrNull() != true) return@launch fail("The SDK could not read the clip's lens data", null)
             record("Read lens data", seconds(start))
             Report.line("Camera ${clip.getCameraType()}, panorama ${clip.isPanoramaFile()}, fps ${clip.getFps()}")
+            closePlayer() // A second tap may have opened one meanwhile.
             val view = InstaVideoPlayerView(this@ClipsActivity).also { it.setLifecycle(lifecycle) }
             player = view
             holder.addView(view, FrameLayout.LayoutParams(-1, -1))
+            refresh()
             val params = VideoPlayerParams(clip).apply {
                 isAutoPlayAfterPrepared = true
                 isLooping = true
@@ -144,14 +161,14 @@ class ClipsActivity : AppCompatActivity() {
             }
             runCatching {
                 view.prepare(params)
-                view.setListener(playerListener(view, start))
+                view.setListener(playerListener(view, start, keepPaused))
                 view.setVideoStatusListener(videoListener(view))
                 view.play()
             }.onFailure { fail("The player did not start", it) }
         }
     }
 
-    private fun playerListener(owner: InstaVideoPlayerView, start: Long) = object : PlayerViewListener {
+    private fun playerListener(owner: InstaVideoPlayerView, start: Long, keepPaused: Boolean) = object : PlayerViewListener {
         override fun onLoadingStatusChanged(isLoading: Boolean) = Report.line("Player loading: $isLoading")
         override fun onLoadingFinish() = Report.line("Player ready after ${seconds(start)}")
         override fun onReleaseCameraPipeline() = Unit
@@ -160,6 +177,13 @@ class ClipsActivity : AppCompatActivity() {
             record("Tap to first 360 picture", "${seconds(start)}, seam fix ${seamFixState(owner)}, steady ${onOff(steady)}" +
                 if (usePreview.isVisible) ", small preview ${onOff(usePreview)}" else "")
             show("Drag to look around, pinch to zoom." + otherClip())
+            if (ready) return@runOnUiThread
+            ready = true
+            // Changing a setting opens the clip again. Go back to the same moment, so the two can be compared.
+            if (timeline.progress > 0) jump(owner)
+            if (keepPaused) owner.pause()
+            showPlaying(!keepPaused)
+            refresh()
         }
 
         override fun onFail(exception: InstaException) = runOnUiThread { if (player === owner) fail("The player failed", exception) }
@@ -173,9 +197,20 @@ class ClipsActivity : AppCompatActivity() {
     }
 
     private fun videoListener(owner: InstaVideoPlayerView) = object : VideoStatusListener {
-        override fun onProgressChanged(position: Long, length: Long) = Unit
-        override fun onPlayStateChanged(isPlaying: Boolean) = Report.line("Playing: $isPlaying")
-        override fun onSeekComplete() = Unit
+        override fun onProgressChanged(position: Long, length: Long) = runOnUiThread {
+            if (player !== owner || !ready || dragging || length <= 0 || owner.isSeeking()) return@runOnUiThread
+            timeline.progress = (timeline.max * position.toDouble() / length).toInt()
+        }
+
+        override fun onPlayStateChanged(isPlaying: Boolean) {
+            Report.line("Playing: $isPlaying")
+            runOnUiThread { if (player === owner && ready && !dragging) showPlaying(isPlaying) }
+        }
+
+        override fun onSeekComplete() = runOnUiThread {
+            if (player === owner && !dragging) Report.line("Jumped to ${owner.getCurrentPosition()} of ${owner.getDuration()}")
+        }
+
         override fun onComplete() = Unit
 
         // The SDK compares how fast it decodes with how fast the clip plays. Its guide calls 0.65 and above smooth.
@@ -192,7 +227,63 @@ class ClipsActivity : AppCompatActivity() {
         }
     }
 
+    // ---- Timeline ----
+
+    /** The bar counts milliseconds of the clip. */
+    private fun showClip(clip: WorkWrapper) {
+        val name = clips.opened.firstOrNull { it.endsWith(".insv", ignoreCase = true) } ?: clips.opened.first()
+        val date = recordedAt(name)?.let { "\nCamera date: $it. The camera's clock can be wrong." }.orEmpty()
+        findViewById<TextView>(R.id.clip_name).text = name + date
+        timeline.max = clip.getDurationInMs().toInt().coerceAtLeast(1)
+        timeline.progress = 0
+        showTime()
+    }
+
+    private fun showTime() {
+        val time = "${clock(timeline.progress)} / ${clock(timeline.max)}"
+        findViewById<TextView>(R.id.time).text = time
+        ViewCompat.setStateDescription(timeline, time)
+    }
+
+    private fun showPlaying(isPlaying: Boolean) {
+        playing = isPlaying
+        playButton.setImageResource(if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play)
+        playButton.contentDescription = if (isPlaying) "Pause" else "Play"
+    }
+
+    private fun playOrPause() {
+        val view = player ?: return work?.let(::play) ?: Unit
+        if (playing) view.pause() else view.resume()
+        showPlaying(!playing)
+    }
+
+    private fun jump(view: InstaVideoPlayerView) =
+        view.seekTo((view.getDuration() * (timeline.progress.toDouble() / timeline.max)).toLong())
+
+    private val timelineListener = object : SeekBar.OnSeekBarChangeListener {
+        override fun onStartTrackingTouch(bar: SeekBar) {
+            dragging = true
+            player?.pause()
+        }
+
+        override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
+            showTime()
+            val view = player ?: return
+            // One jump at a time while dragging. Letting go always jumps to the final place.
+            if (fromUser && ready && !(dragging && view.isSeeking())) jump(view)
+        }
+
+        override fun onStopTrackingTouch(bar: SeekBar) {
+            dragging = false
+            val view = player ?: return
+            jump(view)
+            if (playing) view.resume()
+        }
+    }
+
     private fun closePlayer() {
+        ready = false
+        dragging = false
         val view = player ?: return
         player = null
         view.destroy()
@@ -232,6 +323,7 @@ class ClipsActivity : AppCompatActivity() {
         }
         // Insta360's demo stops playback first, because playing and exporting together can crash the decoder.
         closePlayer()
+        showPlaying(false)
         exporting = true
         exportId = null
         refresh()
@@ -303,6 +395,10 @@ class ClipsActivity : AppCompatActivity() {
         exportButton.isEnabled = work != null
         exportButton.text = if (exporting) "Stop export" else "Stitch and export"
         listOf(sizes, seamFix, steady, usePreview).forEach { it.isEnabled = work != null && !exporting }
+        findViewById<View>(R.id.clip_bar).isVisible = work != null
+        timeline.isEnabled = ready
+        playButton.isEnabled = work != null && !exporting && (ready || player == null)
+        playButton.alpha = if (playButton.isEnabled) 1f else 0.4f
         if (results.isEmpty()) findViewById<TextView>(R.id.results).text = ""
     }
 

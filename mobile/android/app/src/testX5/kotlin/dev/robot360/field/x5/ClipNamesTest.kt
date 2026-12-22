@@ -37,4 +37,17 @@ class ClipNamesTest {
     fun `a preview alone is offered as the recording`() {
         assertEquals("VID_20260102_030405_00_001.insv", asMainRecording("LRV_20260102_030405_01_001.lrv"))
     }
+
+    @Test
+    fun `the camera's date comes from the name`() {
+        assertEquals("2 Jan 2026, 03:04", recordedAt("VID_20260102_030405_00_001.insv"))
+        assertEquals("2 Jan 2026, 03:04", recordedAt("LRV_20260102_030405_01_001.lrv"))
+        assertEquals(null, recordedAt("VID_20261302_030405_00_001.insv"))
+        assertEquals(null, recordedAt("walk.insv"))
+    }
+
+    @Test
+    fun `a time in the clip is short to read`() {
+        assertEquals(listOf("0:00", "0:07", "12:30", "1:02:03"), listOf(999, 7_400, 750_000, 3_723_000).map(::clock))
+    }
 }

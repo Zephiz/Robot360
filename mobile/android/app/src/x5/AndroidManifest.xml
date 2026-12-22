@@ -13,6 +13,7 @@
             android:exported="false"
             android:label="X5 clips"
             android:process=":x5"
+            android:screenOrientation="portrait"
             android:theme="@style/ClipsTheme" />
         <provider
             android:name=".x5.ReportProvider"
