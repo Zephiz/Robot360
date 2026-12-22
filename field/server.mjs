@@ -5,6 +5,7 @@ import { library, gridReply } from './api.mjs'
 import { activeMap, FieldError, location, mapTrace, roots } from './storage.mjs'
 import { createRouteRunner, PRACTICE_META } from './routes.mjs'
 import { practiceCapture } from './capture.mjs'
+import { practiceX5, x5Camera } from './x5.mjs'
 import { clipPlayer } from './clips.mjs'
 import { practiceNavClient } from './nav.mjs'
 import http from 'node:http'
@@ -20,6 +21,7 @@ const assets = new Map(
     ['/route-api.js', ['text/javascript', 'route-api.js']],
     ['/run-view.js', ['text/javascript', 'run-view.js']],
     ['/run-time.js', ['text/javascript', 'run-time.js']],
+    ['/capture-panel.js', ['text/javascript', 'capture-panel.js']],
     ['/run-panel.js', ['text/javascript', 'run-panel.js']],
     ['/route-map.js', ['text/javascript', 'route-map.js']],
     ['/panel.js', ['text/javascript', 'panel.js']],
@@ -56,7 +58,7 @@ export function serveField({
       ? createRouteRunner({
           practice: true,
           nav: practiceNavClient(),
-          capture: practiceCapture(),
+          capture: practiceCapture({ x5: x5Camera(practiceX5()) }),
           field,
           dirs,
         })
@@ -91,6 +93,7 @@ export function serveField({
       routeStatus: r
         ? {
             status: r.run.status,
+            manual: r.run.kind === 'manual',
             routeName: r.run.routeName,
             currentIndex: r.run.currentIndex,
             total: r.run.total,
@@ -175,6 +178,8 @@ export function serveField({
               recorders: info.recorders,
             })
           }
+          if (op === 'recorders')
+            return send(200, { recorders: await routeService.recorders(true) })
           if (op === 'runs') return send(200, { runs: routeService.listRuns() })
           if (op === 'view') return send(200, await routeService.viewRun(query.get('id')))
           if (op === 'clip')
@@ -315,6 +320,11 @@ export function serveField({
                 : await routeService.continueRun(body.id, options),
             )
           }
+          if (op === 'manual') return send(200, await routeService.startManual(body))
+          if (op === 'mark') return send(200, await routeService.mark())
+          if (op === 'describeMark')
+            return send(200, routeService.describeMark(body.id, body.mark, body.note))
+          if (op === 'removeMark') return send(200, routeService.removeMark(body.id, body.mark))
           if (op === 'stop') return send(200, await routeService.stopRoute())
           if (op === 'estop') return send(200, await routeService.emergencyStop())
           if (op === 'clear') return send(200, await routeService.clearHistory())

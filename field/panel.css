@@ -521,3 +521,58 @@ main:has(#tools:not([hidden])) {
 #panel .run-file.recording strong {
   color: #0d72b8;
 }
+#panel .record-choice label small {
+  display: block;
+  color: #51677c;
+}
+#panel .record-choice p {
+  margin: 6px 0 0;
+  font-size: 14px;
+}
+#panel .recorders {
+  margin: 10px 0;
+}
+#panel .recorders > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 0;
+  border-top: 1px solid #d5e3ee;
+}
+#panel .recorders strong {
+  text-align: right;
+}
+#panel .recorders .on strong {
+  color: #147a61;
+}
+#panel .recorders .off strong {
+  color: #b5382a;
+}
+#panel .mark-button {
+  min-height: 64px;
+  font-size: 19px;
+  background: #c2185b;
+  color: white;
+}
+#panel .mark-last {
+  flex: 1;
+}
+#panel .run-camera img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+#panel .run-jumps button.mark {
+  border-color: #c2185b;
+  color: #a01049;
+}
+#panel textarea {
+  width: 100%;
+  padding: 12px;
+  border: 1px solid #b9cbd9;
+  border-radius: 10px;
+  font: inherit;
+}
+#panel .run-file.unconfirmed strong {
+  color: #b5382a;
+}

@@ -20,6 +20,7 @@ import {
   routeLengthM,
 } from './route-api.js'
 import { recordChoice, runBanner, runsList } from './run-panel.js'
+import { liveRun } from './capture-panel.js'
 
 export function routesHome() {
   view('Routes', null, async (runToken) => {
@@ -46,6 +47,7 @@ export function routesHome() {
           const frag = document.createDocumentFragment()
           const banner = runBanner(info, {
             parent: routesHome,
+            onLive: () => liveRun(routeDetail),
             onOpenRoute: (id) => {
               const hit = info.routes.find((r) => r.id === id)
               if (hit) routeDetail(hit, routesHome)
@@ -182,10 +184,19 @@ function confirmRouteStart(route, { activeMap, mapWarning, pose, recorders }, pa
       go,
       button('Cancel', parent),
     )
+    // The X5 takes a few seconds to answer
+    const token = panel.generation
+    const tick = async () => {
+      const now = await getRouteApi('recorders').catch(() => null)
+      if (token !== panel.generation) return
+      if (now) record.update(now.recorders)
+      panel.timer = setTimeout(tick, 3000)
+    }
+    tick()
   })
 }
 
-function routeDetail(route, parent) {
+export function routeDetail(route, parent) {
   view(route.name, parent, async (runToken) => {
     const statusHost = el('div')
     const locHost = el('div')
@@ -364,6 +375,7 @@ function routeDetail(route, parent) {
           statusHost.replaceChildren()
           const banner = runBanner(st, {
             parent: () => routeDetail(fresh, parent),
+            onLive: () => liveRun(routeDetail),
             onRefresh: () => {
               lastRender = ''
               tick()
@@ -391,7 +403,7 @@ function routeDetail(route, parent) {
               controlsHost.append(el('p', st.mapWarning, 'caution'))
             if (!canStart) {
               const reason = st.active
-                ? 'Another route is currently running.'
+                ? 'Another run is active.'
                 : st.saving
                   ? 'Saving the last recordings.'
                   : st.activeMap !== fresh.map

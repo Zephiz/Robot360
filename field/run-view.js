@@ -1,28 +1,11 @@
 import { panel, view, button, body, el, line, zoomable, error } from './panel-view.js'
-import { drawRobot, drawRouteOverlay } from './route-map.js'
+import { drawMarks, drawRobot, drawRouteOverlay, drawTrack } from './route-map.js'
 import { fmtElapsed, getRouteApi, loadRouteGrid } from './route-api.js'
 import { poseAt, timeline } from './run-time.js'
 
 const videoUrl = (id, format) => '/routes?' + new URLSearchParams({ op: 'video', id, format })
 const canPlayHevc = () =>
   !!document.createElement('video').canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"')
-
-function drawTrack({ ctx, width, worldToPx }, track) {
-  ctx.save()
-  ctx.lineWidth = Math.max(2, width / 200)
-  ctx.strokeStyle = '#f07c19'
-  ctx.beginPath()
-  let last = null
-  for (const row of track) {
-    const [x, y] = worldToPx(row[2], row[3])
-    // No line across the gap between parts or while the position was lost
-    if (!last || last[0] !== row[0] || last[5] || row[5]) ctx.moveTo(x, y)
-    else ctx.lineTo(x, y)
-    last = row
-  }
-  ctx.stroke()
-  ctx.restore()
-}
 
 // Follows the shared clock. The clip changes as the run moves from one file to the next.
 function cameraPlayer(name, onError) {
@@ -168,6 +151,17 @@ export function viewRun(id, parent) {
           at = line1.position(v.reachedAt, v.part)
         }),
       )
+    ;(run.marks || []).forEach((m, i) =>
+      jumps.append(
+        button(
+          `Mark ${i + 1}` + (m.note ? ` · ${m.note.slice(0, 24)}` : ''),
+          () => {
+            at = line1.position(m.t, m.part)
+          },
+          'secondary mark',
+        ),
+      ),
+    )
     body.append(cameraHost, clock, slider, line(play, rate), jumps, note, mapHost)
 
     function clipsOf() {
@@ -198,18 +192,25 @@ export function viewRun(id, parent) {
     }
     showClips()
 
-    const grid = run.route && (await loadRouteGrid(run.map, token).catch(() => null))
+    const grid = run.map && (await loadRouteGrid(run.map, token).catch(() => null))
     if (token !== panel.generation) return
     const base = document.createElement('canvas')
     if (grid) {
       const under = () => drawTrack(grid, info.track)
-      drawRouteOverlay(grid, run.route.points, { done: run.done, under })
+      drawRouteOverlay(grid, run.route?.points || [], { done: run.done, under })
+      drawMarks(grid, run.marks)
       base.width = grid.width
       base.height = grid.height
       base.getContext('2d').drawImage(grid.canvas, 0, 0)
       zoomable(grid.canvas, mapHost)
       mapHost.append(el('small', 'Orange line · where the robot walked'))
-    } else mapHost.append(el('p', `Map preview unavailable for ${run.map}.`))
+    } else
+      mapHost.append(
+        el(
+          'p',
+          run.map ? `Map preview unavailable for ${run.map}.` : 'No map to show for this run.',
+        ),
+      )
 
     let before = performance.now()
     let drawn = null

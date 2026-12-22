@@ -20,6 +20,8 @@ export const REJOIN_DIRECT_M = 0.5
 export const REJOIN_WARN_M = 1.5
 
 export const UNFINISHED = ['stopped', 'failed', 'interrupted']
+// In a manual run the operator drives with the controller and Field only records.
+export const isManual = (run) => run?.kind === 'manual'
 const valid = (id) =>
   typeof id === 'string' && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)
 
@@ -122,6 +124,8 @@ export function summary(run) {
     runId: run.runId,
     routeId: run.routeId,
     routeName: run.routeName,
+    kind: run.kind || 'route',
+    marks: run.marks?.length || 0,
     map: run.map,
     site: run.site || '',
     floor: run.floor || '',
@@ -133,12 +137,13 @@ export function summary(run) {
     endedAt: run.endedAt,
     parts: run.parts?.length || 0,
     files: files.length,
-    unsaved: files.filter((f) => f.state !== 'saved').length,
+    unsaved: files.filter((f) => !['saved', 'oncamera'].includes(f.state)).length,
   }
 }
 
 export function canContinue(run) {
-  return UNFINISHED.includes(run?.status) && !!run.route && run.done < run.total
+  if (!UNFINISHED.includes(run?.status)) return false
+  return isManual(run) ? !run.closed : !!run.route && run.done < run.total
 }
 
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)

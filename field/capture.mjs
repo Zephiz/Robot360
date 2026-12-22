@@ -1,57 +1,144 @@
 // Starts and stops the recordings that belong to one part of a run, and reports what is on disk.
-// A part keeps small handles (path folder, camera start time). The files are looked up from those,
-// so a run can still find its recordings after Field restarts.
-import { readdir, readFile, stat } from 'node:fs/promises'
+// A part keeps small handles (path folder, camera start time, X5 clip). The files are looked up from
+// those, so a run can still find its recordings after Field restarts.
+import { readdir, readFile, stat, statfs } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { FieldError, roots } from './storage.mjs'
 
 const CAMERAS = ['front', 'rear']
+const NAMES = { path: 'path', front: 'front camera', rear: 'rear camera', x5: 'X5' }
 
 export function captureChoice(input) {
   return {
     path: input?.path === true,
     cameras: CAMERAS.filter((name) => input?.cameras?.includes?.(name)),
+    x5: input?.x5 === true,
   }
 }
 
-export function fieldCapture({ recording, dirs = roots, readyMs = 15000, pollMs = 1000 }) {
-  async function options() {
-    return { path: true, cameras: recording.configured }
+export const records = (choice) => choice.path || choice.x5 || choice.cameras.length > 0
+
+// Starts every chosen recorder at the same time. Returns what went wrong, one entry per recorder.
+async function startAll(jobs) {
+  const results = await Promise.allSettled(jobs.map(([, job]) => job()))
+  return results.flatMap((r, i) => {
+    if (r.status === 'fulfilled') return r.value || []
+    const ids = jobs[i][0]
+    const names = ids.map((id) => NAMES[id]).join(' and ')
+    return [
+      {
+        id: ids[0],
+        text: r.reason instanceof FieldError ? r.reason.message : `Could not start the ${names}.`,
+      },
+    ]
+  })
+}
+
+const x5Job = (x5, handles, save, signal) => [
+  ['x5'],
+  async () => {
+    if (!x5) throw new FieldError('The X5 is not set up on this robot.')
+    try {
+      const startedAt = await x5.start(() => {
+        handles.x5 = { sentAt: Date.now(), startedAt: 0, stoppedAt: 0, file: '' }
+        save()
+      }, signal)
+      if (handles.x5) handles.x5.startedAt = startedAt
+    } finally {
+      save()
+    }
+  },
+]
+
+async function stopX5(x5, handles) {
+  if (!handles.x5 || handles.x5.stoppedAt) return
+  if (!x5) throw new FieldError('The X5 is not set up on this robot. Check it by hand.')
+  try {
+    const { file, early, stoppedAt } = await x5.stop()
+    Object.assign(handles.x5, { file, early: !!early, stoppedAt: stoppedAt || Date.now() })
+  } catch (e) {
+    throw new FieldError(`Could not confirm that the X5 stopped. ${e.message}`)
+  }
+}
+
+function x5File({ x5: clip }, now) {
+  return {
+    kind: 'x5',
+    name: clip.file || 'X5 clip',
+    bytes: 0,
+    start: clip.startedAt || clip.sentAt,
+    end: clip.stoppedAt,
+    note: clip.early ? 'It had already stopped before Field asked.' : '',
+    state: clip.stoppedAt ? 'oncamera' : now?.recording ? 'recording' : 'unconfirmed',
+  }
+}
+
+function watchX5(x5) {
+  const now = x5?.snapshot(true)
+  const battery = now?.battery == null ? '' : ` · battery ${now.battery}%`
+  return {
+    id: 'x5',
+    ok: now?.contact ? now.recording !== false : now?.contact === null ? null : false,
+    text: now?.contact
+      ? (now.recording === false ? 'Not recording' : 'Recording') + battery
+      : now?.contact === null
+        ? 'Checking…'
+        : 'No contact. It may still be recording.',
+  }
+}
+
+export function fieldCapture({
+  recording,
+  x5 = null,
+  dirs = roots,
+  readyMs = 15000,
+  pollMs = 1000,
+}) {
+  async function options(refresh) {
+    const free = await statfs(dirs.cameras).then(
+      (s) => s.bavail * s.bsize,
+      () => null,
+    )
+    return { path: true, cameras: recording.configured, x5: x5?.snapshot(refresh) || null, free }
   }
 
-  async function start(choice, handles, save, signal) {
-    if (choice.path) {
-      if ((await recording.status()).tracking)
-        throw new FieldError('A path recording is already running. Stop it in Record first.')
-      try {
-        handles.path = { folder: await recording.operate('start') }
-      } catch (e) {
-        // The recorder can be running even when its start was not confirmed. Keep it so it gets closed.
-        const now = await recording.status().catch(() => null)
-        if (now?.tracking && now.folder) handles.path = { folder: now.folder }
-        throw e
-      } finally {
-        save()
-      }
+  async function startPath(handles, save) {
+    if ((await recording.status()).tracking)
+      throw new FieldError('A path recording is already running. Stop it in Record first.')
+    try {
+      handles.path = { folder: await recording.operate('start') }
+    } catch (e) {
+      // The recorder can be running even when its start was not confirmed. Keep it so it gets closed.
+      const now = await recording.status().catch(() => null)
+      if (now?.tracking && now.folder) handles.path = { folder: now.folder }
+      throw e
+    } finally {
+      save()
     }
-    if (!choice.cameras.length || signal.aborted) return
-    handles.cameras = {
-      names: choice.cameras,
-      epoch: await recording.startCameras(choice.cameras, false),
-    }
+  }
+
+  async function startCameras(names, handles, save, signal) {
+    handles.cameras = { names, epoch: await recording.startCameras(names, false) }
     save()
     const until = Date.now() + readyMs
     while (!signal.aborted) {
       const { cameras } = await recording.status()
-      const waiting = choice.cameras.filter(
-        (n) => !cameras.some((c) => c.name === n && c.receiving),
-      )
+      const waiting = names.filter((n) => !cameras.some((c) => c.name === n && c.receiving))
       if (!waiting.length) return
       if (Date.now() >= until)
-        throw new FieldError(`The ${waiting.join(' and ')} camera is not sending pictures.`)
+        return waiting.map((id) => ({ id, text: `The ${id} camera is not sending pictures.` }))
       await delay(pollMs, null, { signal }).catch(() => {})
     }
+  }
+
+  function start(choice, handles, save, signal) {
+    const { path, cameras } = choice
+    return startAll([
+      ...(path ? [[['path'], () => startPath(handles, save)]] : []),
+      ...(cameras.length ? [[cameras, () => startCameras(cameras, handles, save, signal)]] : []),
+      ...(choice.x5 ? [x5Job(x5, handles, save, signal)] : []),
+    ])
   }
 
   async function stop(handles) {
@@ -62,6 +149,7 @@ export function fieldCapture({ recording, dirs = roots, readyMs = 15000, pollMs 
         if (now.tracking && now.folder === handles.path.folder) await recording.operate('stop')
       })(),
       handles.cameras && recording.stopCameras(handles.cameras.epoch),
+      stopX5(x5, handles),
     ])
     return results
       .filter((r) => r.status === 'rejected')
@@ -69,6 +157,23 @@ export function fieldCapture({ recording, dirs = roots, readyMs = 15000, pollMs 
         r.reason instanceof FieldError ? r.reason.message : 'Could not close a recording.',
       )
       .join(' ')
+  }
+
+  // What each recorder of the part is doing now. `ok` is null while that is not known yet.
+  async function watch(choice, handles) {
+    const now = await recording.status()
+    const rows = []
+    if (choice.path) {
+      const ok = !!handles.path && now.tracking && now.folder === handles.path.folder
+      rows.push({ id: 'path', ok, text: ok ? 'Recording' : 'Not recording', bytes: now.bytes })
+    }
+    for (const id of choice.cameras) {
+      const ok = now.cameras.some((c) => c.name === id && c.receiving)
+      rows.push({ id, ok, text: ok ? 'Recording' : 'No pictures' })
+    }
+    if (choice.x5)
+      rows.push(handles.x5 ? watchX5(x5) : { id: 'x5', ok: false, text: 'Not started' })
+    return rows
   }
 
   async function inspect(handles) {
@@ -136,30 +241,46 @@ export function fieldCapture({ recording, dirs = roots, readyMs = 15000, pollMs 
           })
       }
     }
+    if (handles.x5) files.push(x5File(handles, x5?.snapshot()))
     return files
   }
-  return { options, start, stop, inspect }
+  return { options, start, stop, watch, inspect }
 }
 
 // Practice mode writes nothing. The names say so.
-export function practiceCapture({ fail = () => '' } = {}) {
+export function practiceCapture({ fail = () => [], x5 = null } = {}) {
   const open = new Set()
   let count = 0
   return {
-    options: async () => ({ path: true, cameras: CAMERAS }),
-    async start(choice, handles, save) {
+    async options(refresh) {
+      return { path: true, cameras: CAMERAS, x5: x5?.snapshot(refresh) || null, free: null }
+    },
+    async start(choice, handles, save, signal) {
       const id = ++count
-      const problem = fail(choice)
-      if (choice.path) handles.path = { folder: 'example-path-' + id }
-      if (choice.cameras.length) handles.cameras = { names: choice.cameras, epoch: id }
+      const problems = fail(choice)
+      const works = (name) => !problems.some((p) => p.id === name)
+      const cameras = choice.cameras.filter(works)
+      if (choice.path && works('path')) handles.path = { folder: 'example-path-' + id }
+      if (cameras.length) handles.cameras = { names: cameras, epoch: id }
       handles.practice = id
       open.add(id)
       save()
-      if (problem) throw new FieldError(problem)
+      return [...problems, ...(await startAll(choice.x5 ? [x5Job(x5, handles, save, signal)] : []))]
     },
     async stop(handles) {
       open.delete(handles.practice)
-      return ''
+      return stopX5(x5, handles).then(
+        () => '',
+        (e) => e.message,
+      )
+    },
+    async watch(choice, handles) {
+      const row = (id, ok) => ({ id, ok, text: ok ? 'Recording' : 'Not recording' })
+      return [
+        ...(choice.path ? [row('path', !!handles.path)] : []),
+        ...choice.cameras.map((id) => row(id, !!handles.cameras?.names.includes(id))),
+        ...(choice.x5 ? [handles.x5 ? watchX5(x5) : row('x5', false)] : []),
+      ]
     },
     async inspect(handles) {
       const state = open.has(handles.practice) ? 'recording' : 'saved'
@@ -172,6 +293,7 @@ export function practiceCapture({ fail = () => '' } = {}) {
           bytes: 0,
           state,
         })),
+        ...(handles.x5 ? [x5File(handles, x5?.snapshot())] : []),
       ]
     },
   }

@@ -9,16 +9,19 @@ import { practiceDriver } from '../field/driver.mjs'
 import { createRouteRunner } from '../field/routes.mjs'
 import { practiceNavClient } from '../field/nav.mjs'
 import { practiceCapture } from '../field/capture.mjs'
+import { practiceX5, x5Camera } from '../field/x5.mjs'
 
 const store = { read: () => null, write: () => {} }
 const field = createField({ connect: practiceDriver, practice: true, store })
 const nav = practiceNavClient({ speedMps: 2.4, tickMs: 60 })
+const x5Link = practiceX5()
 const routes = createRouteRunner({
   practice: true,
   nav,
   field,
-  capture: practiceCapture(),
+  capture: practiceCapture({ x5: x5Camera(x5Link, { staleMs: 300, settleMs: 50 }) }),
   pollMs: 120,
+  watchMs: 300,
 })
 const server = serveField({ host: '127.0.0.1', port: 0, field, routes })
 await once(server, 'listening')
@@ -266,6 +269,80 @@ try {
       height,
       'autonomous routes create, start, stop, continue and run record passed',
     )
+  }
+
+  // Capture without a route: every recorder, marks, a camera out of reach, continue and finish
+  for (const [width, height] of [
+    [390, 844],
+    [960, 600],
+  ]) {
+    const page = await browser.newPage({
+      isMobile: width < 500,
+      hasTouch: width < 500,
+      viewport: { width, height },
+    })
+    page.setDefaultTimeout(10000)
+    page.on('pageerror', (e) => errors.push(e.message))
+    const snap = async (step) => {
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+      if (process.env.R360_SHOTS)
+        await page.screenshot({
+          path: join(tmpdir(), 'field-capture-' + width + '-' + step + '.png'),
+        })
+    }
+    const click = (name) => page.getByRole('button', { name, exact: true }).click()
+    await page.goto(url)
+    await page.locator('#captureButton').click()
+    await page.getByText('Battery 98%').waitFor()
+    await snap('new')
+    await page
+      .getByLabel('Route', { exact: true })
+      .selectOption({ label: 'Route: Example Patrol Loop' })
+    await click('Review route')
+    await page.getByRole('button', { name: 'Start route', exact: true }).waitFor()
+    await click('‹ Back')
+    await page.getByLabel('Name (optional)').fill('Level 3 check')
+    await page.getByLabel('Rear camera').uncheck()
+    await click('Start recording')
+    await page.getByText('Recording · battery 98%').waitFor()
+    assert.equal(await page.locator('.recorders .on').count(), 3)
+    await nav.initLocation({ x: 1, y: 0.5, yaw: 1 })
+    await page.waitForTimeout(1200)
+    await click('Mark location')
+    await click('Add a description')
+    await page.getByLabel('Description').fill('Water on the floor')
+    await click('Save')
+    await page.getByText('1 marked').waitFor()
+    x5Link.set({ reach: false })
+    await page.locator('.recorders .off').getByText('No contact').waitFor()
+    await snap('live')
+    x5Link.set({ reach: true })
+    await page.getByText('Recording · battery 98%').waitFor()
+    await click('Stop recording')
+    await page.getByText('Stopped', { exact: true }).waitFor()
+    // The screen follows until the recordings are closed
+    await page.locator('button:enabled').getByText('Finish', { exact: true }).waitFor()
+    await snap('stopped')
+    await click('Continue')
+    await page.getByText('Field records into the same run').waitFor()
+    await click('Continue recording')
+    await page.getByText('Recording · battery 98%').waitFor()
+    await click('Stop recording')
+    await page.getByText('Stopped', { exact: true }).waitFor()
+    await click('Run details')
+    await page.getByText('1. Water on the floor').waitFor()
+    assert.equal(await page.locator('.run-file.oncamera').count(), 2)
+    await page.getByText(/X5 360° camera: no contact/).waitFor()
+    await snap('details')
+    await click('View run')
+    await click('Mark 1 · Water on the floor')
+    await snap('view')
+    await click('‹ Back')
+    await click('‹ Back')
+    await click('Finish')
+    await page.getByText('Stopped', { exact: true }).waitFor({ state: 'detached' })
+    await page.close()
+    console.log(width, height, 'capture without a route, X5, marks, continue and finish passed')
   }
 
   assert.deepEqual(errors, [])

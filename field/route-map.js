@@ -168,3 +168,45 @@ export function drawRobot({ ctx, width, worldToPx }, pose) {
   ctx.stroke()
   ctx.restore()
 }
+
+// The path the robot walked: rows of [part, time, x, y, heading, 1 when the position was lost]
+export function drawTrack({ ctx, width, worldToPx }, track) {
+  ctx.save()
+  ctx.lineWidth = Math.max(2, width / 200)
+  ctx.strokeStyle = '#f07c19'
+  ctx.beginPath()
+  let last = null
+  for (const row of track) {
+    const [x, y] = worldToPx(row[2], row[3])
+    // No line across the gap between parts or while the position was lost
+    if (!last || last[0] !== row[0] || last[5] || row[5]) ctx.moveTo(x, y)
+    else ctx.lineTo(x, y)
+    last = row
+  }
+  ctx.stroke()
+  ctx.restore()
+}
+
+export function drawMarks({ ctx, width, worldToPx }, marks) {
+  const rad = Math.max(6, width / 45)
+  ctx.save()
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.font = `700 ${Math.round(rad * 1.2)}px system-ui, sans-serif`
+  ;(marks || []).forEach((mark, i) => {
+    if (!mark.pose) return
+    const [x, y] = worldToPx(mark.pose.x, mark.pose.y)
+    ctx.fillStyle = '#c2185b'
+    ctx.strokeStyle = '#ffffff'
+    ctx.lineWidth = Math.max(1.5, rad / 5)
+    ctx.beginPath()
+    ctx.moveTo(x, y)
+    ctx.arc(x, y - rad * 1.9, rad, Math.PI * 0.8, Math.PI * 2.2)
+    ctx.closePath()
+    ctx.fill()
+    ctx.stroke()
+    ctx.fillStyle = '#ffffff'
+    ctx.fillText(String(i + 1), x, y - rad * 1.85)
+  })
+  ctx.restore()
+}
