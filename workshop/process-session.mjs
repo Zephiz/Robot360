@@ -12,8 +12,9 @@ import { createInterface } from 'node:readline/promises'
 import { lock } from '../core/store.mjs'
 import { sqliteSupport } from './lib/bag.mjs'
 import { SESSIONS } from './lib/paths.mjs'
-import { findInputs } from './lib/session-inputs.mjs'
-import { FFMPEG, FFPROBE, log, probe } from './lib/util.mjs'
+import { findInputs, listFiles, matchingPreview } from './lib/session-inputs.mjs'
+import { FFMPEG, FFPROBE, log, probe, warn } from './lib/util.mjs'
+import { readX5Info, recordingOf } from './lib/x5-recording.mjs'
 import { alignToEdges, fitCamera } from './process/camera-fit.mjs'
 import { syncCameras } from './process/cameras.mjs'
 import { writeCloud } from './process/cloud.mjs'
@@ -26,15 +27,7 @@ import {
   writeViewer,
 } from './process/results.mjs'
 import { gb, startRun } from './process/run.mjs'
-import {
-  bodyDirection,
-  checkCutEnds,
-  cutToRoute,
-  exportStart,
-  readPath,
-  robotTrack,
-  syncGyro,
-} from './process/timing.mjs'
+import { measureClocks, readPath, robotTrack, syncGyro } from './process/timing.mjs'
 import { makePlaybackCopy } from './process/video.mjs'
 
 const argv = process.argv.slice(2)
@@ -73,6 +66,60 @@ async function chooseSession() {
   return list[k - 1]
 }
 
+// The X5 files this run uses, in recording order. The camera starts a new file every 30 minutes, so the files that go
+// on from the chosen one belong to the same recording. Files named in session.json are used as they are.
+function readRecording(run, inp) {
+  const { check, sess } = run
+  if (!inp.insv) return
+  const chosen = inp.insvFiles,
+    stem = (file) =>
+      basename(file)
+        .replace(/\.\w+$/, '')
+        .toUpperCase(),
+    near = chosen ? [] : listFiles(join(sess, 'x5'), /^VID_.*_00_.*\.(insv|mp4)$/i),
+    // one clip can be there twice, as .insv and as the .mp4 that came over Wi-Fi
+    files = [...(chosen || [inp.insv]), ...near.filter((file) => stem(file) !== stem(inp.insv))]
+  const clips = files.flatMap((file) => {
+    try {
+      const { video, duration, size } = probe(file)
+      return [{ file, ...video, duration, size, ...readX5Info(file) }]
+    } catch (e) {
+      if (chosen || file === inp.insv) throw e
+      warn(`${basename(file)} cannot be read and is not used: ${e.message.split('\n')[0]}`)
+      return []
+    }
+  })
+  const rec = chosen ? { clips, joins: [], others: [] } : recordingOf(clips, inp.insv)
+  inp.clips = rec.clips
+  if (!chosen && inp.insv !== rec.clips[0].file)
+    inp.lrv = matchingPreview(rec.clips[0].file, join(sess, 'x5'))
+  inp.previews = rec.clips.map((c, i) => (i ? matchingPreview(c.file, join(sess, 'x5')) : inp.lrv))
+  inp.insv = rec.clips[0].file
+  if (rec.clips.length > 1)
+    check(
+      'X5 files',
+      rec.joins.some((j) => j.by !== 'clock') ? 'warn' : 'ok',
+      `${rec.clips.length} files make one recording: ${rec.clips.map((c) => basename(c.file)).join(', ')}`,
+      rec.joins.some((j) => j.by !== 'clock')
+        ? "The camera names them as one recording, but its clock does not run on between them. Check the picture and the robot's position after each join."
+        : 'Each file starts, on the camera clock, where the one before it ends.',
+    )
+  if (rec.clips[0].index > 0)
+    check(
+      'Start of the X5 recording',
+      'warn',
+      `${basename(rec.clips[0].file)} is file ${rec.clips[0].index + 1} of its recording`,
+      'The files before it are not in this visit. Copy them from the camera into the x5 folder and process again.',
+    )
+  if (rec.others.length)
+    check(
+      'Other X5 recordings',
+      'warn',
+      `not used: ${rec.others.map((c) => basename(c.file)).join(', ')}`,
+      'They do not go on from the recording that was used. Process shows one recording for each visit.',
+    )
+}
+
 // Stage 1: which files this run uses. Everything later reads them from here.
 function describeInputs(run, inp) {
   const { sess, cfg, id } = run
@@ -84,13 +131,20 @@ function describeInputs(run, inp) {
     throw new Error(
       `No X5 video found. Put the VID_..._00_....insv file (and its LRV_ file) into ${join(sess, 'x5')}`,
     )
-  const pi = probe(inp.insv)
+  const first = probe(inp.insv),
+    pi = {
+      ...first,
+      duration: inp.clips.reduce((s, c) => s + c.duration, 0),
+      size: inp.clips.reduce((s, c) => s + c.size, 0),
+    }
   log(`  map:          ${inp.map}`)
   log(`  pose log:     ${inp.poselog.length ? inp.poselog.join(', ') : 'none'}`)
   log(
     `  on-board rec: ${inp.bags.length ? inp.bags.join(', ') : 'none (a mapping run needs neither; a route run on an existing map needs one of the two)'}`,
   )
-  log(`  X5 original:  ${inp.insv} (${pi.duration.toFixed(1)} s, ${gb(pi.size)})`)
+  log(
+    `  X5 original:  ${inp.clips.map((c) => c.file).join(', ')} (${pi.duration.toFixed(1)} s, ${gb(pi.size)})`,
+  )
   log(`  X5 preview:   ${inp.lrv || 'none (optional - used to double-check timing)'}`)
   log(
     `  front camera: ${inp.frontcam || 'none (optional - the viewer then has no front-camera panel)'}`,
@@ -113,19 +167,6 @@ function describeInputs(run, inp) {
     : ''
   const title = cfg.title || `${cfg.name || id}${recDate ? ' - ' + recDate : ''}`
   return { pi, x5Start, title }
-}
-
-// The same command again, now with the clocks this run measured. It keeps every option except --redo.
-function cutAgain(sess) {
-  const args = argv.filter(
-    (a, i) => !positional.includes(a) && a !== '--redo' && argv[i - 1] !== '--redo',
-  )
-  const result = spawnSync(
-    process.execPath,
-    [...process.execArgv, process.argv[1], sess, ...args, '--recut'],
-    { stdio: 'inherit', windowsHide: true },
-  )
-  process.exitCode = result.status ?? 1
 }
 
 let run = null
@@ -160,6 +201,7 @@ async function main() {
 
   run.head('Finding the recordings')
   const inp = findInputs(sess, run.cfg)
+  readRecording(run, inp)
   if (opt('--only') === 'stitch') {
     run.audit.stage('Stitch and verify')
     return stitchOnly(run, inp)
@@ -172,45 +214,28 @@ async function main() {
 
   const exported = await getExport(run, inp, pi)
   if (!exported) return
-  const { pe, fps, fpsStr, stitchedBy } = exported
-  const { cut, fit } = cutToRoute(run, { inp, map, plog, fit: gyro.fit, pe, fps })
-  const video = await makePlaybackCopy(run, { inp, pe, fps, cut })
-  const { pano, N } = video
-
-  const start = await exportStart(run, { inp, pi, pe, fps, fpsStr, motRaw: video.motRaw, cut })
-  const body = bodyDirection(run, { ...gyro, ...video, fit, fps, E: start.E })
+  const { pe, fps, fpsStr, stitchedBy, turns } = exported
   // Everything below reads the same clocks.
   const clocks = {
-    fit,
-    fps,
-    fpsStr,
     x5Start,
-    ...start,
-    G: body.G,
-    glOk: body.glOk,
-    Eg: body.Eg,
-    DV: body.DV,
+    ...(await measureClocks(run, { ...gyro, inp, pi, pe, turns, map, plog, fps, fpsStr })),
   }
-  if (cut && !checkCutEnds(run, { ...clocks, inp, map, cut, N })) {
-    log(
-      '  an end is off by more than a frame: cutting again with the measured clocks (the 4K copy is made once more)',
-    )
-    run.finish('recut')
-    unlock()
-    return cutAgain(sess)
-  }
+  const { cut, fit, N, body } = clocks
+  const video = await makePlaybackCopy(run, { inp, pe, fps, cut, turns, N })
+  const { pano } = video
 
-  const cameras = await syncCameras(run, { ...clocks, inp, map, plog, cut })
-  const robot = robotTrack(run, { ...clocks, ...gyro, fit, map, plog, KIND, N })
-  const placed = fitCamera(run, { ...clocks, ...video, ...body, ...robot, map })
+  const cameras = await syncCameras(run, { ...clocks, inp, map, plog })
+  const robot = robotTrack(run, { ...gyro, ...clocks, map, plog, KIND })
+  const placed = await fitCamera(run, { ...clocks, ...video, ...robot, map })
   const cloud = writeCloud(run, { map, fit, track: robot.track, pcd: placed.pcd, fc: placed.fc, N })
   await alignToEdges(run, { ...clocks, ...robot, ...placed, ...cloud, pano, N })
   const cloudInfo = describeCloud({ map, pcd: placed.pcd, ...cloud, KIND })
   const thumbs = await video.previews.ensure(N)
 
   const result = {
+    turns,
     ...{ title, inp, pi, pe, map, plog, KIND, span: path.span, cut, stitchedBy, pano, N },
-    ...{ body: body.body, refF: body.refF, cloudInfo, thumbs, edgesOut: cloud.edgesOut },
+    ...{ body, cloudInfo, thumbs, edgesOut: cloud.edgesOut },
     ...clocks,
     ...cameras,
     ...robot,

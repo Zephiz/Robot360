@@ -9,7 +9,7 @@ import { cachedMotion } from './timing.mjs'
 // Returns front_t = video_t + ctrlOffset when hasFront, and rear_t = video_t + rearOffset unless that is null.
 export async function syncCameras(
   run,
-  { inp, map, plog, fit, cut, fps, fpsStr, x5Start, Ef, Eg, expMotion, lrvMotion },
+  { inp, map, plog, fit, cut, fps, fpsStr, rfps, x5Start, Ef, Eg, expMotion, lrvMotion },
 ) {
   const { viewer, check, sections, head, videoStep } = run,
     c0 = cut ? cut.c0 : 0
@@ -23,6 +23,9 @@ export async function syncCameras(
   // offset, as a check only.
   const R0 = map.poses[0].t,
     onRobotClock = !!(plog && plog.clock === 'robot')
+  // Seconds on the robot's clock to seconds of the 360 video, whose frames are 0.014% closer together than it says.
+  const toVideo = rfps / fps,
+    exact = toVideo === 1 ? '' : `|clock ${toVideo.toFixed(7)}`
   const robotCam = async (name, file, outName) => {
     const clk = robotCamClock(inp, file)
     if (!clk) return null
@@ -34,10 +37,10 @@ export async function syncCameras(
     }
     const off = R0 + fit.D + Eg - clk.epoch0,
       pf = probe(file)
-    const m = await cachedMotion(run, name, file, 80, 60, fpsStr),
+    const m = await cachedMotion(run, name, file, 80, 60, exact ? rfps.toFixed(6) : fpsStr),
       ref = lrvMotion || expMotion,
       refOff = lrvMotion ? Ef + c0 : 0
-    const L0 = Math.round(off * fps) - refOff,
+    const L0 = Math.round(off * rfps) - refOff,
       near = xcorrMotion(ref, m, { range: [L0 - Math.round(2 * fps), L0 + Math.round(2 * fps)] })
     const dm = (near.L - L0) / fps
     log(
@@ -54,7 +57,7 @@ export async function syncCameras(
       'Recorded on the robot with the robot clock, the same clock as the on-board pose recording. The picture comparison is only a check; a still robot gives a weak match.',
     )
     const out = join(viewer, 'media', outName),
-      key = `${VERSION}|${fileSig(file)}|vfr-ms`
+      key = `${VERSION}|${fileSig(file)}|vfr-ms${exact}`
     // frames keep their own times (passthrough): the rear camera runs at ~13 fps with gaps, and the robot-clock offset
     // only holds if no frame is added or dropped
     await videoStep(`${name}_video`, key, [out], () =>
@@ -66,6 +69,7 @@ export async function syncCameras(
           '-map',
           '0:v:0',
           '-an',
+          ...(exact ? ['-vf', `setpts=PTS*${toVideo.toFixed(9)}`] : []),
           '-fps_mode',
           'passthrough',
           '-enc_time_base',
@@ -95,18 +99,17 @@ export async function syncCameras(
         { total: pf.duration, label: `${name}-camera copy` },
       ),
     )
-    return off
+    return off * toVideo
   }
-  let rearOffset = null
-  if (inp.frontcam && /\.mkv$/i.test(inp.frontcam)) {
-    const off = await robotCam('front', inp.frontcam, 'controller.mp4')
-    if (off !== null) {
-      ctrlOffset = off
-      hasFront = true
-    }
+  const [frontOffset, rearOffset] = await Promise.all([
+    /\.mkv$/i.test(inp.frontcam || '') ? robotCam('front', inp.frontcam, 'controller.mp4') : null,
+    inp.rearcam ? robotCam('rear', inp.rearcam, 'rear.mp4') : null,
+  ])
+  if (frontOffset !== null) {
+    ctrlOffset = frontOffset
+    hasFront = true
   }
   if (inp.rearcam) {
-    rearOffset = await robotCam('rear', inp.rearcam, 'rear.mp4')
     if (rearOffset === null)
       log(
         `  rear camera ${basename(inp.rearcam)}: no robot-clock time for it (robot\\cams.json) - not shown`,

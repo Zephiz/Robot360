@@ -108,6 +108,25 @@ try {
   assert.deepEqual(readdirSync(parts), [], 'the temp folder is empty afterwards')
   console.log('Route, timing, camera height and floor match the made-up visit')
 
+  // The X5 starts a new file every 30 minutes. The same visit in two files must give the same answers.
+  const split = await processFixture(sessions, 'split', {
+    kind: 'route',
+    cameras: 'robot',
+    split: 20,
+  })
+  ;({ code, log } = await processed(split))
+  assert.equal(code, 0, log)
+  assert.match(log, /2 files make one recording/)
+  const joined = tourOf(split)
+  assert.equal(joined.frames, tour.frames)
+  near(joined.cut.from, tour.cut.from, 0.001, 'route start of the split recording')
+  near(joined.ctrlOffset, tour.ctrlOffset, 0.03, 'front camera of the split recording')
+  for (let i = 0; i < tour.rows.length; i += 40) {
+    near(joined.rows[i], tour.rows[i], 3, 'x of frame ' + i / 4)
+    near(joined.rows[i + 1], tour.rows[i + 1], 3, 'y of frame ' + i / 4)
+  }
+  console.log('A recording split over two files gives the same route')
+
   // Stopped while the playback copy is made again: the finished one stays, and the next run clears up and completes.
   const video = join(visit, 'viewer/media/pano_4k.mp4')
   const kept = [hash(video), hash(join(visit, 'viewer/data/track.js'))]

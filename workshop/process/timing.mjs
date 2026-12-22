@@ -2,16 +2,16 @@
 //   robot_t = x5_t + D          (robot_t counted from the first kept keyframe)
 //   x5_t = video_t + E          (video = the playback copy)
 //   gyro time = x5_t + G
-import { existsSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import { motionFromFile, smoothShift, trackFile } from '../lib/bodyshift.mjs'
+import { smoothShift } from '../lib/bodyshift.mjs'
 import { cutFrames, cutWindow, navSpan, plannerSpan } from '../lib/cut.mjs'
-import { activity, gyroBias, readImu, yawRate } from '../lib/insv.mjs'
+import { activity, gyroBias, yawRate } from '../lib/insv.mjs'
 import { drawPath, pathOnMap, readMap } from '../lib/map.mjs'
 import { keyframesFromLog, navEvents, poseLogStats, videoWindow } from '../lib/poselog.mjs'
 import { choosePath } from '../lib/session-inputs.mjs'
-import { audioLag, fitRobot, xcorrMotion } from '../lib/sync.mjs'
+import { audioLag, clockDrift, fitRobot, xcorrMotion } from '../lib/sync.mjs'
 import { buildTrack, findEvents, gyroLag } from '../lib/track.mjs'
+import { readRecordingImu } from '../lib/x5-recording.mjs'
 import {
   audioClip,
   ffSync,
@@ -19,16 +19,18 @@ import {
   log,
   motionSignal,
   probe,
-  progress,
   readJson,
   warn,
   writeJson,
 } from '../lib/util.mjs'
 import { VERSION, fmtT } from './run.mjs'
+import { readMovement } from './video.mjs'
 
 const CUT_NOTE =
   'The stitched export and the X5 originals stay whole; only the viewer copy is cut. --no-cut (or session.json "cut": false) keeps everything.'
-const GYRO_LAG_DEFAULT = 0.19 // s - X5 gyro clock ahead of the video frames when it cannot be measured (test capture, fitted on a door)
+// s, X5 gyro clock ahead of the video frames when it cannot be measured and the X5 did not write its first frame's time
+// (test capture, fitted on a door). The time it writes was within 0.1 s of the measured one on 6 clips.
+const GYRO_LAG_DEFAULT = 0.19
 const AAC_DELAY = 0 // s - audio lag of an untrimmed Studio export against the .insv
 const AAC_FRAME = 1024 / 48000 // s - one AAC frame of the X5's 48 kHz audio (the encoder delay, see step 6)
 
@@ -118,9 +120,9 @@ export async function readPath(run, inp, { x5Start, duration }) {
 export function syncGyro(run, { inp, map, plog }) {
   const { check, sections, head } = run
   head('Syncing the X5 to the robot (gyro vs. robot turns)')
-  const imu = readImu(inp.insv),
-    act = activity(imu),
-    gb_ = gyroBias(imu, act),
+  const imu = readRecordingImu(inp.clips)
+  let act = activity(imu)
+  const gb_ = gyroBias(imu, act),
     W = yawRate(imu, gb_.bias)
   log(`  ${imu.n} motion samples (${imu.rate.toFixed(0)} per s); gyro zero from ${gb_.from}`)
   let fit = fitRobot(imu, W, map.poses),
@@ -136,6 +138,25 @@ export function syncGyro(run, { inp, map, plog }) {
       map.poses = kept
       fit = fitRobot(imu, W, map.poses)
     }
+  }
+  // A long walk also shows how much faster one clock runs than the other. The X5's times are put on the robot's rate,
+  // so one offset holds from the first turn to the last.
+  const drift = clockDrift(imu, W, map.poses, fit)
+  if (drift) {
+    const over = drift.rate * imu.T[imu.n - 1],
+      sure = drift.spread <= 0.15 && Math.abs(drift.rate) < 3e-4
+    if (sure) {
+      for (let i = 0; i < imu.n; i++) imu.T[i] *= 1 + drift.rate
+      imu.fps /= 1 + drift.rate
+      act = activity(imu)
+      fit = fitRobot(imu, W, map.poses)
+    }
+    check(
+      'X5 and robot clocks keep time',
+      sure ? 'ok' : 'warn',
+      `${over >= 0 ? '+' : ''}${over.toFixed(2)} s over the recording${sure ? ', corrected' : ', not steady enough to correct'}`,
+      `The offset measured in ${drift.parts.length} parts of the walk, within ${drift.spread.toFixed(2)} s of an even drift.`,
+    )
   }
   log(
     `  robot_t = x5_t ${fit.D >= 0 ? '+' : '-'} ${Math.abs(fit.D).toFixed(3)} s; turn match ${fit.rms.toFixed(2)} deg per keyframe (next best offset ${fit.runnerUp.D.toFixed(1)} s: ${fit.runnerUp.rms.toFixed(2)} deg)`,
@@ -216,84 +237,164 @@ export function syncGyro(run, { inp, map, plog }) {
 }
 
 // The viewer keeps only the route itself: from the moment the robot reaches point 1 to the moment it stops at the
-// last point, with no margins (lib/cut.mjs; the export and the originals stay whole). cut.c0 = the export frame that becomes the
-// viewer's frame 0. Off with --no-cut or session.json "cut": false; mapping runs are never cut.
+// last point, with no margins (lib/cut.mjs; the export and the originals stay whole). Off with --no-cut or
+// session.json "cut": false; mapping runs are never cut. Returns the route on the robot clock, or null.
+function routeWindow({ sess, cfg, flag }, plog) {
+  if (!plog || flag('--no-cut') || cfg.cut === false) return null
+  // the wizard's navigation log first, else the planner path in the on-board recording (runs before 14:30)
+  const nav =
+    plog.clock === 'robot'
+      ? navSpan(join(sess, 'robot', 'navstate.jsonl')) || plannerSpan(plog.planner)
+      : null
+  const w = cutWindow({ samples: plog.samples, nav })
+  if (!w) log('  could not tell where the route starts and ends: the whole video is kept')
+  return w && { ...w, nav: !!nav }
+}
+
+// cut.c0 = the export frame that becomes the viewer's frame 0. R: robot clock at export frame 0.
 // The fit moves with the first keyframe kept, so it is returned too.
-export function cutToRoute(run, { inp, map, plog, fit, pe, fps }) {
-  const { sess, cfg, flag, check } = run
-  let cut = null
-  const clockFile = clockFileOf(run)
-  if (plog && !flag('--no-cut') && cfg.cut !== false) {
-    log('\n  Cutting the video to the route (stage 4 continued)')
-    // the wizard's navigation log first, else the planner path in the on-board recording (runs before 14:30)
-    const nav =
-      plog.clock === 'robot'
-        ? navSpan(join(sess, 'robot', 'navstate.jsonl')) || plannerSpan(plog.planner)
-        : null
-    const w = cutWindow({ samples: plog.samples, nav })
-    // export frame 0 on the robot clock: r0 + D + gyro lag + export start. The lag and the export start are measured
-    // only after the 4K copy is made (stages 6 and 7), so the first Process uses the default lag; when the measured
-    // clocks move an end by more than a frame, Process saves them (work\cut_clock.json) and cuts once more with them.
-    let clk = null
-    try {
-      clk = existsSync(clockFile) ? readJson(clockFile) : null
-    } catch {
-      clk = null
-    }
-    const useClk = !!(
-      clk &&
-      clk.export === fileSig(inp.export) &&
-      Number.isFinite(clk.lag) &&
-      Number.isFinite(clk.Ef)
-    )
-    const R = map.poses[0].t + fit.D + (useClk ? clk.lag + clk.Ef / fps : GYRO_LAG_DEFAULT),
-      total = Math.round(pe.duration * fps)
-    log(
-      useClk
-        ? `  clocks measured on this export: gyro lag ${clk.lag.toFixed(3)} s, export start ${clk.Ef} frames`
-        : `  clocks not measured yet on this export: gyro lag ${GYRO_LAG_DEFAULT} s assumed`,
-    )
-    const fr = w && cutFrames(w, { R, fps, frames: total })
-    if (!w) log('  could not tell where the route starts and ends: the whole video is kept')
-    else if (!fr)
-      log(
-        `  the video already holds only the route: nothing to cut (${fmtT(w.from - R)} - ${fmtT(w.to - R)} of ${fmtT(pe.duration)})`,
-      )
-    else {
-      cut = {
-        ...fr,
-        from: +(fr.c0 / fps).toFixed(3),
-        to: +(fr.c1 / fps).toFixed(3),
-        full: +pe.duration.toFixed(3),
-        how: w.how,
-        nav: !!nav,
-        start: w.start,
-        end: w.end,
-        measuredClock: useClk,
-      }
-      // keyframes outside the kept part would draw the set-up and the walk back on the floor plan: keep 1 s around it.
-      // robot_t is counted from the first keyframe, so the fit's offset moves with it.
-      const kept = map.poses.filter((p) => p.t >= w.from - 1 && p.t <= w.to + 1)
-      if (kept.length >= 5 && kept.length < map.poses.length) {
-        const r0 = map.poses[0].t
-        fit = { ...fit, D: fit.D + r0 - kept[0].t, robotT0: kept[0].t }
-        map.poses = kept
-        log(`  robot path cut to the route: ${kept.length} keyframes kept`)
-      }
-      log(
-        `  kept ${fmtT(cut.from)} - ${fmtT(cut.to)} of the ${fmtT(pe.duration)} export (frames ${cut.c0}-${cut.c1 - 1}); start: ${w.how.start}, end: ${w.how.end}`,
-      )
-      check(
-        'Cut to the route',
-        'ok',
-        `${fmtT(cut.to - cut.from)} kept of ${fmtT(pe.duration)}: ${fmtT(cut.from)} before the start and ${fmtT(pe.duration - cut.to)} after the end left out`,
-        `Start: ${w.how.start}; end: ${w.how.end}. ${CUT_NOTE}`,
-      )
-    }
+function cutToRoute({ check }, { map, w, R, fit, pe, fps, frames }) {
+  const { c0, c1 } = frames
+  const cut = {
+    ...{ c0, c1, from: +(c0 / fps).toFixed(3), to: +(c1 / fps).toFixed(3) },
+    ...{ full: +pe.duration.toFixed(3), how: w.how, nav: w.nav, start: w.start, end: w.end },
   }
+  // keyframes outside the kept part would draw the set-up and the walk back on the floor plan: keep 1 s around it.
+  // robot_t is counted from the first keyframe, so the fit's offset moves with it.
+  const kept = map.poses.filter((p) => p.t >= w.from - 1 && p.t <= w.to + 1)
+  if (kept.length >= 5 && kept.length < map.poses.length) {
+    fit = { ...fit, D: fit.D + map.poses[0].t - kept[0].t, robotT0: kept[0].t }
+    map.poses = kept
+    log(`  robot path cut to the route: ${kept.length} keyframes kept`)
+  }
+  log(
+    `  kept ${fmtT(cut.from)} - ${fmtT(cut.to)} of the ${fmtT(pe.duration)} export (frames ${c0}-${c1 - 1}); start: ${w.how.start}, end: ${w.how.end}`,
+  )
+  check(
+    'Cut to the route',
+    'ok',
+    `${fmtT(cut.to - cut.from)} kept of ${fmtT(pe.duration)}: ${fmtT(cut.from)} before the start and ${fmtT(pe.duration - cut.to)} after the end left out`,
+    `Start: ${w.how.start}; end: ${w.how.end}. ${CUT_NOTE}`,
+  )
   return { cut, fit }
 }
-const clockFileOf = (run) => join(run.work, 'cut_clock.json')
+
+// The export frames of one second of the camera's clock. The video says 24 but the X5 takes 24.003 (lib/insv.mjs), so
+// everything that turns a frame into a time on the gyro or robot clock uses this, and the viewer's own times use fps.
+function cameraRate(imu, original, fps) {
+  const rate = imu.fps / original.video.fps
+  return Math.abs(rate - 1) < 0.001 ? fps * rate : fps
+}
+
+const MARGIN = 2 // s read on both sides of the expected route, for a clock that is measured a little differently
+
+// Every clock, and the cut, measured from small streams of the export before the slow 4K copy is made. So the copy is
+// made once, with the final cut. The first look uses the lag the X5 wrote; only when the measured route runs outside
+// what was read (an export whose start was trimmed, without sound) is it read again.
+export async function measureClocks(
+  run,
+  { inp, pi, pe, turns, map, plog, imu, W, gb_, fit, fps, fpsStr },
+) {
+  const { head, check } = run,
+    rfps = cameraRate(imu, pi, fps),
+    w = routeWindow(run, plog),
+    total = pe.video.frames || Math.round(pe.duration * fps),
+    still = (gb_.still[0] + gb_.still[1]) / 2
+  if (rfps !== fps)
+    log(
+      `  the X5 takes ${rfps.toFixed(4)} frames per second, not ${fps}: ${(((rfps / fps - 1) * 1800) / (rfps / fps)).toFixed(2)} s over 30 minutes, corrected`,
+    )
+  const at = ({ Ef, G }) => map.poses[0].t + fit.D + G + Ef / rfps,
+    framesOf = (clock) => w && cutFrames(w, { R: at(clock), fps: rfps, frames: total }),
+    contains = (span, c) => !span || (c && c.c0 >= span.c0 && c.c1 <= span.c1)
+  head('Checking the export starts at the first recorded frame')
+  const sound = await soundStart(inp, pi, pe, fps)
+  let clock = { Ef: sound.frames ?? 0, G: imu.lag ?? GYRO_LAG_DEFAULT },
+    moved,
+    span,
+    start,
+    lag,
+    frames
+  head('Tracking which way the robot faces in every frame')
+  for (let look = 0; look < 2; look++) {
+    const guess = framesOf(clock),
+      room = Math.round(MARGIN * fps)
+    span = guess && { c0: Math.max(0, guess.c0 - room), c1: Math.min(total, guess.c1 + room) }
+    const refOf = (c0) => Math.max(0, Math.round((still - clock.Ef / rfps) * rfps) - c0)
+    moved = await readMovement(run, { inp, pe, fps, turns, span, refOf })
+    const c0 = span?.c0 || 0
+    start = await exportStart(run, { inp, fps, fpsStr, sound, expMotion: moved.motion, c0 })
+    const sm = smoothShift(moved.body)
+    lag = gyroLag({ imu, W, sm, fps: rfps, E: (start.Ef + c0) / rfps })
+    clock = { Ef: start.Ef, G: lagOf(lag, imu) }
+    frames = framesOf(clock)
+    if (contains(span, frames)) break
+    if (look)
+      throw new Error(
+        'The route could not be found in the export: its start and the robot clock do not agree.',
+      )
+    log('  the route is outside the part that was read: reading again with the measured clocks')
+  }
+  let cut = null
+  if (frames) ({ cut, fit } = cutToRoute(run, { map, w, R: at(clock), fit, pe, fps, frames }))
+  else if (w) log('  the video already holds only the route: nothing to cut')
+  const body = keepFrames(moved.body, cut, span),
+    N = body.frames,
+    from = (cut?.c0 || 0) - (span?.c0 || 0),
+    E = (start.Ef + (cut?.c0 || 0)) / rfps, // x5_t = video_t + E (video = the 4K copy: export frame c0 is its frame 0)
+    { G } = clock,
+    glOk = lag.r >= 0.5 && !lag.edge,
+    Eg = E + G,
+    DV = fit.D + G // DV: robot_t = video x5_t + DV
+  log(
+    `  match ${body.nccMean.toFixed(3)} on average; ${(body.lowShare * 100).toFixed(1)}% of frames poor; ${body.stablePixels} robot pixels used`,
+  )
+  check(
+    'Robot body tracking',
+    body.nccMean >= 0.85 && body.lowShare <= 0.05 ? 'ok' : body.nccMean >= 0.7 ? 'warn' : 'fail',
+    `match ${body.nccMean.toFixed(2)}, ${(body.lowShare * 100).toFixed(1)}% poor frames`,
+    'The robot body at the bottom of the 360 picture shows which way the robot faces. Poor frames are filled in from their neighbours.',
+  )
+  log(
+    `  X5 gyro clock ${G >= 0 ? 'ahead of' : 'behind'} the video frames by ${Math.abs(G).toFixed(3)} s (turning matches ${lag.r.toFixed(2)}; ${lag.r0.toFixed(2)} without the correction)`,
+  )
+  log(`  video vs. robot: robot_t = x5_t ${DV >= 0 ? '+' : '-'} ${Math.abs(DV).toFixed(3)} s`)
+  check(
+    'X5 gyro clock vs. video',
+    glOk ? 'ok' : 'warn',
+    glOk
+      ? `gyro ${G.toFixed(2)} s ${G >= 0 ? 'ahead' : 'behind'}, corrected (turning match ${lag.r.toFixed(2)}, ${lag.r0.toFixed(2)} before)`
+      : `could not be measured (match ${lag.r.toFixed(2)}): ${G} s assumed`,
+    'The X5 counts its gyro time from frames the video does not keep. Measured from the robot body turning in the picture against the gyro; without it the floor path and the heading run late and swing at every turn.',
+  )
+  const clocks = { fit, fps, fpsStr, rfps, E, Ef: start.Ef, G, glOk, Eg, DV }
+  if (cut) checkCutEnds(run, { ...clocks, map, cut, N })
+  return {
+    ...clocks,
+    ...{ cut, N, body, sm: smoothShift(body), refF: body.ref, bodyKey: moved.key },
+    lrvMotion: start.lrvMotion,
+    expMotion: moved.motion.slice(from, from + N),
+  }
+}
+
+const lagOf = (gl, imu) =>
+  gl.r >= 0.5 && !gl.edge ? +gl.lag.toFixed(3) : +(imu.lag ?? GYRO_LAG_DEFAULT).toFixed(3)
+
+// The tracked directions of the frames that are kept, counted from their own reference frame.
+function keepFrames(body, cut, span) {
+  if (!cut) return body
+  const from = cut.c0 - (span?.c0 || 0),
+    N = cut.c1 - cut.c0,
+    ref = Math.max(0, Math.min(N - 1, body.ref - from)),
+    ncc = body.ncc.slice(from, from + N),
+    zero = body.deg[from + ref]
+  return {
+    ...{ ...body, ref, ncc, frames: N },
+    deg: body.deg.slice(from, from + N).map((v) => +(v - zero).toFixed(3)),
+    nccMean: ncc.reduce((s, v) => s + v, 0) / N,
+    lowShare: ncc.filter((v) => v < 0.7).length / N,
+  }
+}
 
 export async function cachedMotion(run, name, file, w, h, fpsStr) {
   const { work, steps, done, audit } = run
@@ -313,31 +414,15 @@ export async function cachedMotion(run, name, file, w, h, fpsStr) {
   return m
 }
 
-// Was the start of the export trimmed? Ef = export frames missing at the start, E = video to X5 time in seconds.
-export async function exportStart(run, { inp, pi, pe, fps, fpsStr, motRaw, cut }) {
-  const { check, head } = run,
-    c0 = cut ? cut.c0 : 0
-  head('Checking the export starts at the first recorded frame')
-  const expMotion = motionFromFile(motRaw, 192, 96)
-  const lrvMotion = inp.lrv ? await cachedMotion(run, 'lrv', inp.lrv, 160, 80, fpsStr) : null
-  let Ef = 0,
-    mE = null,
-    aE = null
-  // with a cut, picture frame i is export frame i + c0, so the preview offset carries c0 (taken off again below)
-  if (lrvMotion) {
-    mE = xcorrMotion(expMotion, lrvMotion, {
-      range: [c0 - 300, Math.min(lrvMotion.length - 600, c0 + Math.round(120 * fps))],
-    })
-    mE.L -= c0
-    log(`  picture motion vs. X5 preview: offset ${mE.L} frames (match ${mE.r.toFixed(2)})`)
-  }
-  if (pe.audio && pi.audio) {
-    try {
-      aE = audioLag(await audioClip(inp.insv, 0, 90), await audioClip(inp.export, 0, 40), 45)
-      log(`  sound vs. X5 original: ${(aE.lag * 1000).toFixed(1)} ms (match ${aE.r.toFixed(2)})`)
-    } catch (e) {
-      warn('sound check skipped: ' + e.message.split('\n')[0])
-    }
+// How much later the export's sound starts than the original's, in seconds and whole frames (null: no usable sound).
+async function soundStart(inp, pi, pe, fps) {
+  if (!pe.audio || !pi.audio) return { frames: null }
+  let aE
+  try {
+    aE = audioLag(await audioClip(inp.insv, 0, 90), await audioClip(inp.export, 0, 40), 45)
+    log(`  sound vs. X5 original: ${(aE.lag * 1000).toFixed(1)} ms (match ${aE.r.toFixed(2)})`)
+  } catch (e) {
+    warn('sound check skipped: ' + e.message.split('\n')[0])
   }
   // Sound decides (it is sample-accurate; on test capture the picture match said -1 frame where sound and a careful
   // hand check both said 0). Picture motion is used only without sound, and only for trims of 2 frames or more.
@@ -345,24 +430,51 @@ export async function exportStart(run, { inp, pi, pe, fps, fpsStr, motRaw, cut }
   // encoder delay is not marked in the .insv while Studio's is marked in the export, and ffmpeg builds differ in what
   // they skip (test capture: -1.6 ms on the laptop, -23.0 ms with ffmpeg 9.1 on the gaming PC). An export can only start on
   // a whole frame, so of lag and lag +/- 1024 samples the reading that lands closest to a whole frame is used.
-  let aFrames = null,
-    aLag = null
-  const mOk = !!(mE && mE.r > 0.5)
-  if (aE && aE.r > 0.3) {
-    const c = [0, AAC_FRAME, -AAC_FRAME]
-      .map((d) => {
-        const l = aE.lag + d,
-          x = (l - AAC_DELAY) * fps
-        return { l, f: Math.round(x), off: Math.abs(x - Math.round(x)) }
-      })
-      .reduce((p, q) => (q.off < p.off - 0.05 ? q : p)) // ties keep the reading as measured
-    aFrames = c.f
-    aLag = c.l
-    if (c.l !== aE.lag)
-      log(
-        `  sound, allowing for the 1024-sample AAC delay: ${(c.l * 1000).toFixed(1)} ms = ${c.f} frames`,
-      )
+  if (!aE || aE.r <= 0.3) return { frames: null }
+  const c = [0, AAC_FRAME, -AAC_FRAME]
+    .map((d) => {
+      const l = aE.lag + d,
+        x = (l - AAC_DELAY) * fps
+      return { l, f: Math.round(x), off: Math.abs(x - Math.round(x)) }
+    })
+    .reduce((p, q) => (q.off < p.off - 0.05 ? q : p)) // ties keep the reading as measured
+  if (c.l !== aE.lag)
+    log(
+      `  sound, allowing for the 1024-sample AAC delay: ${(c.l * 1000).toFixed(1)} ms = ${c.f} frames`,
+    )
+  return { frames: c.f, lag: c.l }
+}
+
+// Movement in the X5's small preview files, one after the other; null unless every file of the recording has one.
+async function previewMotion(run, { clips, previews }, fpsStr) {
+  const files = previews
+  if (!files.every(Boolean)) return null
+  let all = []
+  for (const [i, file] of files.entries()) {
+    const m = await cachedMotion(run, i ? `lrv_file${i + 1}` : 'lrv', file, 160, 80, fpsStr)
+    // a preview can be a frame longer or shorter than its recording
+    const last = i === files.length - 1
+    all = all.concat(last ? m : Array.from({ length: clips[i].frames }, (_, k) => m[k] ?? m.at(-1)))
   }
+  return all
+}
+
+// Was the start of the export trimmed? Ef = export frames missing at the start. c0: export frame of expMotion[0].
+async function exportStart(run, { inp, fps, fpsStr, sound, expMotion, c0 }) {
+  const { check } = run,
+    { frames: aFrames, lag: aLag } = sound
+  const lrvMotion = await previewMotion(run, inp, fpsStr)
+  let Ef = 0,
+    mE = null
+  // with a cut, picture frame i is export frame i + c0, so the preview offset carries c0 (taken off again below)
+  if (lrvMotion && c0 - 300 < lrvMotion.length - 600) {
+    mE = xcorrMotion(expMotion, lrvMotion, {
+      range: [c0 - 300, Math.min(lrvMotion.length - 600, c0 + Math.round(120 * fps))],
+    })
+    mE.L -= c0
+    log(`  picture motion vs. X5 preview: offset ${mE.L} frames (match ${mE.r.toFixed(2)})`)
+  }
+  const mOk = !!(mE && mE.r > 0.5)
   if (aFrames !== null) Ef = aFrames
   else if (mOk) Ef = Math.abs(mE.L) >= 2 ? mE.L : 0
   else
@@ -380,77 +492,19 @@ export async function exportStart(run, { inp, pi, pe, fps, fpsStr, motRaw, cut }
       Ef === 0
         ? 'starts at frame 0 of the recording'
         : `starts ${Ef} frames (${(Ef / fps).toFixed(2)} s) into the recording - corrected`,
-      `${mE ? `picture: ${mE.L} frames` : ''}${mE && aE ? ', ' : ''}${aLag !== null ? `sound: ${(aLag * 1000).toFixed(0)} ms` : ''}${agree ? '' : ' - the two disagree; check the export settings'}`,
+      `${mE ? `picture: ${mE.L} frames` : ''}${mE && aFrames !== null ? ', ' : ''}${aFrames !== null ? `sound: ${(aLag * 1000).toFixed(0)} ms` : ''}${agree ? '' : ' - the two disagree; check the export settings'}`,
     )
   }
-  const E = (Ef + c0) / fps // x5_t = video_t + E (video = the 4K copy: export frame c0 is its frame 0)
-  return { Ef, E, expMotion, lrvMotion }
-}
-
-// The robot body at the bottom of the picture gives the robot's direction per frame and, against the gyro, the
-// remaining clock offset G.
-export function bodyDirection(run, { imu, W, gb_, fit, bandRaw, tcKey, N, fps, E }) {
-  const { work, steps, done, audit, check, head } = run
-  head('Tracking which way the robot faces in every frame')
-  const refF = Math.max(
-    0,
-    Math.min(N - 1, Math.round(((gb_.still[0] + gb_.still[1]) / 2 - E) * fps)),
-  )
-  const bodyFile = join(work, 'bodyshift.json'),
-    bodyKey = `${VERSION}|${tcKey}|${refF}`
-  let body
-  if (done('body', bodyKey, [bodyFile])) {
-    audit.reuse('body')
-    body = readJson(bodyFile)
-    log('  already done')
-  } else {
-    const t0 = Date.now()
-    body = trackFile(bandRaw, 960, 120, refF, (f) => progress('tracking the robot body', f))
-    writeJson(bodyFile, body)
-    steps.mark('body', bodyKey)
-    log(`  took ${((Date.now() - t0) / 60000).toFixed(1)} min`)
-  }
-  log(
-    `  match ${body.nccMean.toFixed(3)} on average; ${(body.lowShare * 100).toFixed(1)}% of frames poor; ${body.stablePixels} robot pixels used`,
-  )
-  check(
-    'Robot body tracking',
-    body.nccMean >= 0.85 && body.lowShare <= 0.05 ? 'ok' : body.nccMean >= 0.7 ? 'warn' : 'fail',
-    `match ${body.nccMean.toFixed(2)}, ${(body.lowShare * 100).toFixed(1)}% poor frames`,
-    'The robot body at the bottom of the 360 picture shows which way the robot faces. Poor frames are filled in from their neighbours.',
-  )
-  const sm = smoothShift(body)
-
-  // the X5 gyro clock against the video frames: everything from the gyro and the robot (heading, position, robot-clock
-  // cameras, task points) is read at gyro time = video time + E + G
-  const gl = gyroLag({ imu, W, sm, fps, E }),
-    glOk = gl.r >= 0.5 && !gl.edge
-  const G = glOk ? +gl.lag.toFixed(3) : GYRO_LAG_DEFAULT,
-    Eg = E + G,
-    DV = fit.D + G // DV: robot_t = video x5_t + DV
-  log(
-    `  X5 gyro clock ${G >= 0 ? 'ahead of' : 'behind'} the video frames by ${Math.abs(G).toFixed(3)} s (turning matches ${gl.r.toFixed(2)}; ${gl.r0.toFixed(2)} without the correction)`,
-  )
-  log(`  video vs. robot: robot_t = x5_t ${DV >= 0 ? '+' : '-'} ${Math.abs(DV).toFixed(3)} s`)
-  check(
-    'X5 gyro clock vs. video',
-    glOk ? 'ok' : 'warn',
-    glOk
-      ? `gyro ${G.toFixed(2)} s ${G >= 0 ? 'ahead' : 'behind'}, corrected (turning match ${gl.r.toFixed(2)}, ${gl.r0.toFixed(2)} before)`
-      : `could not be measured (match ${gl.r.toFixed(2)}): ${G} s assumed`,
-    'The X5 counts its gyro time from frames the video does not keep. Measured from the robot body turning in the picture against the gyro; without it the floor path and the heading run late and swing at every turn.',
-  )
-  return { body, sm, refF, bodyKey, G, glOk, Eg, DV }
+  return { Ef, lrvMotion }
 }
 
 // Exact cut (no margins): where the first and last frames really are on the robot clock, now that the export start and
 // the gyro lag are measured. Each end should be within one frame before its event; this is the landmark test's number.
-// Returns false when an end is off and the export has to be cut again with the clocks saved here.
-export function checkCutEnds(run, { inp, map, fit, cut, N, fps, Ef, G, glOk, Eg }) {
-  const { flag, check } = run
+function checkCutEnds(run, { map, fit, cut, N, rfps, Eg }) {
+  const { check } = run
   const first = map.poses[0].t + fit.D + Eg,
-    last = first + (N - 1) / fps,
-    f1 = 1 / fps + 0.02
+    last = first + (N - 1) / rfps,
+    f1 = 1 / rfps + 0.02
   const dS = first - cut.start,
     dE = last - cut.end,
     sgn = (d) => `${d >= 0 ? '+' : '-'}${Math.abs(d).toFixed(2)} s`
@@ -460,26 +514,17 @@ export function checkCutEnds(run, { inp, map, fit, cut, N, fps, Ef, G, glOk, Eg 
   log(
     `  cut ends on the measured clocks: first frame ${sgn(dS)} from the route start, last frame ${sgn(dE)} from the route end`,
   )
-  // the measured clocks, for the next cut of this export (only when the gyro lag was really measured)
-  if (glOk)
-    writeJson(clockFileOf(run), {
-      export: fileSig(inp.export),
-      lag: G,
-      Ef,
-      at: new Date().toISOString(),
-    })
-  if (!(okS && okE) && glOk && !cut.measuredClock && !flag('--recut')) return false
   check(
     'Cut ends',
     okS && okE ? 'ok' : 'warn',
     `first frame ${sgn(dS)} from the route start, last frame ${sgn(dE)} from the route end`,
     `Exact cut, no margins. A + start means the arrival at point 1 is cut off; a - end means the stop at the last point is cut off. Check both against a landmark; if both are off the same way, correct that offset (then --redo transcode) before adding margins.`,
   )
-  return true
 }
 
-export function robotTrack(run, { imu, W, act, map, plog, KIND, fit, N, fps, Eg }) {
-  const { check, head } = run
+export function robotTrack(run, { imu, W, act, map, plog, KIND, fit, N, fps, rfps, Eg }) {
+  const { check, head } = run,
+    toVideo = rfps / fps // seconds of the camera's clock to seconds of the video
   head('Building the robot track')
   const track = buildTrack({
     imu,
@@ -489,16 +534,17 @@ export function robotTrack(run, { imu, W, act, map, plog, KIND, fit, N, fps, Eg 
     act,
     poses: map.poses,
     frames: N,
-    fps,
+    fps: rfps,
     E: Eg,
   })
+  for (const k of track.keyframes) k.t *= toVideo
   const heading = track.rows.map((r) => r[2]),
     events = findEvents(track.rows, heading, track.keyframes, fps, KIND)
   if (plog) {
     // task points reached (navigation state 1007/1 -> "point reached"), in export time
     const r0 = map.poses[0].t
     for (const e of navEvents(plog)) {
-      const t = e.t - r0 - fit.D - Eg
+      const t = (e.t - r0 - fit.D - Eg) * toVideo
       if (e.status === 4 && t >= 0 && t <= N / fps)
         events.push({ t: +t.toFixed(2), label: `Task point ${e.point} reached` })
     }

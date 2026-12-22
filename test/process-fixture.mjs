@@ -4,6 +4,7 @@ import { mkdirSync, writeFileSync, appendFileSync, openSync, writeSync, closeSyn
 import { join } from 'node:path'
 import { spawn, execFileSync } from 'node:child_process'
 import { once } from 'node:events'
+import { x5Settings, x5Trailer } from './x5-trailer.mjs'
 
 const FPS = 15
 const WIDTH = 640
@@ -164,7 +165,7 @@ async function panorama(file, sound) {
 }
 
 // 1 kHz motion samples and frame times, in the trailer an X5 writes after the video.
-function motionTrailer(file) {
+function motionTrailer(file, { from = 0, to = 0, index } = {}) {
   const random = noise(7)
   const count = LENGTH * 1000
   const motion = Buffer.alloc(count * 20)
@@ -184,19 +185,19 @@ function motionTrailer(file) {
   const frames = Buffer.alloc((LENGTH - 1) * FPS * 16)
   for (let i = 0; i < frames.length / 16; i++)
     frames.writeBigUInt64LE(BigInt(zero + Math.round((i * 1e6) / FPS)), i * 16)
-  const footer = (id, length) => {
-    const b = Buffer.alloc(6)
-    b[1] = id
-    b.writeUInt32LE(length, 2)
-    return b
-  }
-  const end = Buffer.alloc(72)
-  end.writeUInt32LE(72 + motion.length + frames.length + 12, 32)
-  end.write('8db42d694ccc418790edff439fe026bf', 40, 'latin1')
-  appendFileSync(
-    file,
-    Buffer.concat([frames, footer(4, frames.length), motion, footer(3, motion.length), end]),
-  )
+  // Of a recording split into files, this one holds video frames from..to. Its times start with its first picture.
+  const time = (n) => Math.round((n / FPS + GYRO_LAG) * FPS),
+    f0 = from ? time(from) : 0,
+    f1 = Math.min(frames.length / 16, to ? time(to) : Infinity),
+    m0 = Math.round((f0 / FPS) * 1000),
+    m1 = to ? Math.round((f1 / FPS) * 1000) : count
+  const records = [
+    [4, frames.subarray(f0 * 16, f1 * 16)],
+    [3, motion.subarray(m0 * 20, m1 * 20)],
+  ]
+  if (index !== undefined)
+    records.push([1, x5Settings({ first: zero + (from / FPS + GYRO_LAG) * 1e6, index })])
+  appendFileSync(file, x5Trailer(records))
 }
 
 function lidar(file) {
@@ -322,9 +323,14 @@ function robotCamera(source, file, early) {
 
 /**
  * kind 'mapping': the path comes from the map. kind 'route': from the robot's recording, cut to the route.
+ * split: the time (s) at which the X5 went on in a second file, or 0 for one file.
  * cameras: 'none', 'app' (phone recording, matched by picture) or 'robot' (front and rear with robot times).
  */
-export async function processFixture(root, name, { kind = 'mapping', cameras = 'none' } = {}) {
+export async function processFixture(
+  root,
+  name,
+  { kind = 'mapping', cameras = 'none', split = 0 } = {},
+) {
   const dir = join(root, name)
   const clip = '20260105_100000'
   for (const sub of ['robot', 'x5', 'export', 'frontcam', 'rearcam'])
@@ -355,16 +361,19 @@ export async function processFixture(root, name, { kind = 'mapping', cameras = '
   closeSync(wav)
   const pano = join(dir, 'export', name + '_360.mp4')
   await panorama(pano, sound)
-  const insv = join(dir, 'x5', `VID_${clip}_00_001.insv`)
-  const small = (file) =>
+  const x5File = (n, preview) =>
+    join(dir, 'x5', preview ? `LRV_${clip}_01_00${n}.lrv` : `VID_${clip}_00_00${n}.insv`)
+  const small = (file, from = 0, to = LENGTH) =>
     execFileSync(
       'ffmpeg',
       [
         '-v',
         'error',
         '-y',
+        ...(from ? ['-ss', String(from)] : []),
         '-i',
         pano,
+        ...(to < LENGTH ? ['-t', String(to - from)] : []),
         '-vf',
         'scale=320:160',
         '-threads',
@@ -377,9 +386,19 @@ export async function processFixture(root, name, { kind = 'mapping', cameras = '
       ],
       { windowsHide: true },
     )
-  small(insv)
-  small(join(dir, 'x5', `LRV_${clip}_01_001.lrv`))
-  motionTrailer(insv)
+  if (split) {
+    const at = split * FPS
+    for (const preview of [false, true]) {
+      small(x5File(1, preview), 0, split)
+      small(x5File(2, preview), split)
+    }
+    motionTrailer(x5File(1), { to: at, index: 0 })
+    motionTrailer(x5File(2), { from: at, index: 1 })
+  } else {
+    small(x5File(1))
+    small(x5File(1, true))
+    motionTrailer(x5File(1))
+  }
   if (kind === 'route') {
     mkdirSync(join(dir, 'robot/run'))
     await robotRecording(join(dir, 'robot/run/run_0.db3'))

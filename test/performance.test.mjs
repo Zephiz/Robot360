@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { stageRaw } from '../core/field.mjs'
 import { compareSessions } from '../tools/compare-sessions.mjs'
-import { bodyShift, trackFile, motionFromFile } from '../workshop/lib/bodyshift.mjs'
+import { trackFile, motionFromFile } from '../workshop/lib/bodyshift.mjs'
 import { ProcessingAudit, compareTrack, publishText } from '../workshop/lib/performance.mjs'
 import { decodeCheck, verifyThumbs, writeThumbs } from '../workshop/lib/util.mjs'
 import { findInputs } from '../workshop/lib/session-inputs.mjs'
@@ -35,7 +35,7 @@ function scratch(t) {
   return folder
 }
 
-test('body tracking matches the original tracker across wraps and histogram sizes', t => {
+test('body tracking matches the original tracker across wraps and histogram sizes', async t => {
   const path = join(scratch(t), 'band.gray')
   // Digests from the original sort-based matcher at 0e54a8c. Include all
   // per-frame shifts, NCC values, mean, stable pixel and low-quality counts.
@@ -50,8 +50,7 @@ test('body tracking matches the original tracker across wraps and histogram size
       bytes[i] = (x * 63 + y * 19 + (y < 8 ? f * 17 : i % 17)) % 256
     }
     writeFileSync(path, bytes)
-    const result = trackFile(path, w, h, ref)
-    assert.deepEqual(result, bodyShift(bytes, w, h, ref))
+    const result = await trackFile(path, w, h, ref)
     assert.equal(createHash('sha256').update(JSON.stringify(result)).digest('hex'), hash)
   }
 })
