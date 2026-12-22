@@ -11,7 +11,7 @@ export function viewerRoute(path, method, edit) {
   if (!read && !edit) return false
   if (
     read &&
-    (/^\/(?:|site\.html|compare\.html|(?:site|field|nav|feedback)\.css|(?:feedback|nav|run-panel|qr|sharing|outside-ui)\.js)$/.test(
+    (/^\/(?:|site\.html|compare\.html|(?:site|field|nav|feedback)\.css|(?:feedback|nav|run-panel|date-split|linked-timing|qr|sharing|outside-ui)\.js)$/.test(
       path,
     ) ||
       /^\/(?:_tpl\/[\w.-]+\.(?:js|css|svg|png)|report\/[\w.-]+|thumb\/[\w.-]+\/\d+\.jpg|api\/(?:site|track|spot|share))$/.test(path))

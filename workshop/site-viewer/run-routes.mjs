@@ -27,7 +27,7 @@ export function mobileVideo(r) {
   return file && existsSync(file) ? file : null
 }
 const RUN_PANEL =
-  '<link rel="stylesheet" href="/site.css"><script src="/_tpl/reveal.js"></script><script src="/run-panel.js"></script>'
+  '<link rel="stylesheet" href="/site.css"><script src="/_tpl/reveal.js"></script><script src="/linked-timing.js"></script><script src="/date-split.js"></script><script src="/run-panel.js"></script>'
 // The picture waits for these, so they travel inside the page. Fetching each one took a phone on a slow link up to
 // half a second longer to show the first preview.
 const CORE = new Set(['viewer-state.js', 'pano.js', 'playback.js', 'floorplan.js', 'controls.js'])

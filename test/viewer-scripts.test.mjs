@@ -27,6 +27,8 @@ const problems = (text, name) =>
             R360Outside: 'readonly',
             QR: 'readonly',
             R360Share: 'readonly',
+            fixHtml: 'readonly',
+            fixText: 'readonly',
           },
         },
         rules: { 'no-undef': 'error', 'no-redeclare': ['error', { builtinGlobals: false }] },
@@ -57,4 +59,19 @@ test('every name the viewer scripts use is defined', () => {
   assert.deepEqual(problems(shared.join('\n;\n'), 'shared scripts'), [])
   for (const s of scripts)
     if (s.src && alone(read(s.src))) assert.deepEqual(problems(read(s.src), s.src), [])
+})
+
+test('every name the site pages use is defined', () => {
+  const site = new URL('../site-viewer/', root)
+  const pages = readdirSync(site).filter((f) => /\.(?:js|html)$/.test(f))
+  assert.ok(pages.includes('compare.html') && pages.includes('date-split.js'))
+  for (const f of pages) {
+    const text = readFileSync(new URL(f, site), 'utf8')
+    const code = f.endsWith('.js')
+      ? text
+      : [...text.matchAll(/<script(?: type="module")?>([\s\S]*?)<\/script>/g)]
+          .map((m) => m[1])
+          .join('\n;\n')
+    assert.deepEqual(problems(code, f), [])
+  }
 })
