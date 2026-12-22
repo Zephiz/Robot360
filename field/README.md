@@ -44,20 +44,26 @@ Use up to 24 letters, digits, spaces or hyphens per field, starting with a lette
 Open **Capture** to record while you drive with the controller, or to pick a route. Field does not move the robot during a capture without a route.
 
 - **Start:** Choose **No route. I drive the robot.** and tick what to record: X5, path, front camera and rear camera. The screen shows the free space on the robot. Once there are earlier recordings, it also estimates the recording time left. Picking a route opens the route's own screen, where you confirm before the robot moves.
-- **One recorder fails:** Without a route, the others keep going and the screen names the one that failed. With a route, the robot stays still. If a recorder stops later, the screen turns it red and the run keeps the times of the gap.
+- **Before you start:** Once the X5 has been read, the screen shows how long you can record on its card. It warns when the battery is under 25%, when less than 15 minutes fit on the card, or when the card has a problem. It never blocks the start.
+- **One recorder fails:** Without a route, the others keep going and the screen names the one that failed. With a route, the robot stays still. If a recorder stops later, a red alert says which one and since when, a phone that supports it vibrates, and the run keeps the times of the gap.
 - **Mark location:** Saves the time and the robot's position with one tap. Add a description now or later under **Run details**. **View run** can jump to each mark. Marks are not yet carried over to the 360 viewer.
 - **Stop, continue, finish:** **Continue** records into the same run, also after a Field restart. **Finish** closes it.
 - **Wake X5:** Wakes the camera from standby, which can take over a minute. Starting a recording also wakes it. **Bluetooth Wakeup** must be on in the X5 settings.
-- **Check battery:** Reads the X5's battery and card space over the camera's Wi-Fi, as the Wizard does. Field over the office Wi-Fi drops out for up to about a minute. To avoid that, open Field on the robot hotspot or another of the robot's own addresses. It works only while nothing is recording. So far it has only run in simulation.
+- **X5 clips:** Lists the clips on the X5 card with their size and the run each one belongs to. **Read the card** refreshes the list the same way as **Check battery**. After that, **Run details** says whether the run's clip is really on the card. Clips are matched by name. Nothing on the card is changed.
+- **Check battery:** Reads the X5's battery, card space and clip list over the camera's Wi-Fi, as the Wizard does. Field over the office Wi-Fi drops out for up to about a minute. To avoid that, open Field on the robot hotspot or another of the robot's own addresses. It works only while nothing is recording. So far it has only run in simulation.
 - **X5:** Field starts and stops the X5 and shows its recording state. The clip stays on the X5 card, and the run saves its file name and start time. Field never stops a clip it did not start. If contact is lost, the X5 may keep recording. The run says so, and Field asks again when you continue, finish or start the next run.
+
+### The run record
+
+`GET /routes?op=record&id=…` gives one run as JSON for other programs, such as the Windows Wizard or a phone app. It needs the same sign-in as Field. The format is `robot360-run`, version 1, in [run-record.mjs](run-record.mjs). It holds the parts of the run, their recordings, the gaps and the marks. An X5 recording gives the name of its clip and of the small preview file beside it. Match the clip by that name, never by time. The name is empty when the X5 stopped by itself. The Wizard does not read this record yet.
 
 ### Connect the X5 to Field
 
 The helper is installed on the team's M20. On 22 December 2026 it woke the X5 in 36.7 s, started and stopped a 10-second clip and got its file name. Recording from the **Capture** screen, range while walking and long standby are still to be tested.
 
-The Bluetooth adapter is on GOS and Field runs on NOS. Field starts a small helper on GOS over the robot's internal network, with an SSH key that can start nothing else. The helper uses the Wizard's [x5ble.py](../workshop/lib/x5ble.py) and can also wake a sleeping X5 or read its battery and card space over Wi-Fi. A private file on NOS turns it on. [Install and test steps](host/X5.md)
+The Bluetooth adapter is on GOS and Field runs on NOS. Field starts a small helper on GOS over the robot's internal network, with an SSH key that can start nothing else. The helper uses the Wizard's [x5ble.py](../workshop/lib/x5ble.py) and can also wake a sleeping X5 or read its battery, card space and clip list over Wi-Fi. A private file on NOS turns it on. [Install and test steps](host/X5.md)
 
-Without this file Field hides the X5. The same file can later name a program that uses a USB cable. The X5 accepts one Bluetooth device at a time, so close the Insta360 phone app first. Field only contacts the X5 from the Capture, start and Continue screens and while it records. Its settings, files and a live 360 picture are not part of this yet.
+Without this file Field hides the X5. The same file can later name a program that uses a USB cable. The X5 accepts one Bluetooth device at a time, so close the Insta360 phone app first. Field only contacts the X5 from the Capture, start and Continue screens and while it records. Changing its settings, copying its clips and a live 360 picture are not part of this yet.
 
 ## Autonomous onboard routes
 

@@ -69,7 +69,7 @@ Open [field.robot360.dev](https://field.robot360.dev/) online once to cache the 
 - **Sessions** — Divide a site into sections, add existing walks, rename or unlink sections and return later to fill a gap. Sessions preserve original map folders.
 - **Files** — Search, filter by date, preview plans and paths, browse map files and download PGM grids or clouds. Move eligible inactive items to Trash and restore them. Moving to Trash does not reclaim storage.
 - **Maps** — View the active plan separately from the last walk. Load eligible maps while stationary under operator supervision. Field blocks incomplete maps and flags tracking jumps. Confirm localization independently on the controller.
-- **Capture** — Record the X5, both robot cameras and the path together, with or without a route. Tap **Mark location** to save a spot with a description. The X5 has only been tested with a stand-in camera.
+- **Capture** — Record the X5, both robot cameras and the path together, with or without a route. An alert names a recorder that drops out. **X5 clips** lists the camera's card and the run each clip belongs to. Tap **Mark location** to save a spot with a description. The X5 has only been tested with a stand-in camera.
 - **Record** — Save front, rear or both robot cameras onboard. View periodic snapshots, preview completed clips and download originals. Stop recording separately from mapping. Clips recorded on the controller remain on that controller.
 - **Paths** — Log a localized path against an existing map or review poses saved during mapping. View older Wizard tracks with a map when a verified association exists.
 - **Recovery** — Reconnect to an interrupted session and check the result before retrying. A second sign-in replaces the previous operator's session.
@@ -96,7 +96,7 @@ Field can display a combined preview. Adding another section does not rebuild it
 | Robot hotspot | Operators mapped from a browser without a laptop. The gateway remains configured. | Repeat end-to-end access after the certificate change |
 | Bluetooth wake | The M20 woke the X5 from standby without pairing it directly to GOS. The installed helper repeated this in 36.7 s. | Repeatability after long standby. The **Wake X5** button in Field with a real X5 |
 | Bluetooth control in Field | The helper on GOS started and stopped a real X5 and got the clip's file name. The Field screens were tested with a stand-in camera. | The Field screens with a real X5 and range while walking |
-| X5 battery and card space in Field | Field reads both over the X5's Wi-Fi and returns to the office Wi-Fi, against made-up network tools. | On the M20 with a real X5 |
+| X5 battery, card space and clip list in Field | Field reads them over the X5's Wi-Fi and returns to the office Wi-Fi, against made-up network tools. | On the M20 with a real X5 |
 | X5 Wi-Fi | GOS queried camera status, listed media and read matching video samples directly. Two larger 32 MiB reads averaged 2.17 MB/s combined. | Complete file validation, interrupted transfers and automatic reconnection |
 
 The office link and direct X5 transfer share one GOS Wi-Fi adapter. Switching that adapter to the camera interrupts office SSH and Field access. The robot hotspot provides a separate access path. The measured sample speed is specific to those trials.
