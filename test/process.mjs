@@ -1,0 +1,147 @@
+// The real Process on a made-up visit (process-fixture.mjs): the answers it must find, a video that is cut short,
+// a visit without a path, and a run that is stopped halfway. Takes a few minutes: npm run test:process
+import { spawn, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { once } from 'node:events'
+import {
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  truncateSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
+import assert from 'node:assert/strict'
+import { processFixture } from './process-fixture.mjs'
+
+const root = mkdtempSync(join(tmpdir(), 'robot360-process-'))
+const sessions = join(root, 'sessions')
+const parts = join(root, 'tmp/r360_part')
+const env = {
+  ...process.env,
+  TZ: 'UTC',
+  R360_PROJECT: root,
+  R360_HOME: join(root, 'home'),
+  R360_TEMP: join(root, 'tmp'),
+  R360_OFFLINE: '1',
+}
+
+function start(visit) {
+  const args = ['workshop/process-session.mjs', visit, '--no-wait']
+  const child = spawn(process.execPath, args, {
+    env,
+    detached: process.platform !== 'win32',
+    windowsHide: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  const run = { child, log: '', closed: once(child, 'close') }
+  for (const stream of [child.stdout, child.stderr])
+    stream.on('data', (chunk) => (run.log += chunk))
+  return run
+}
+async function processed(visit) {
+  const run = start(visit)
+  const [code] = await run.closed
+  return { code, log: run.log }
+}
+// Ends the run and the ffmpeg under it, as Stop in the Wizard does.
+async function stop({ child, closed }) {
+  if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'])
+  else process.kill(-child.pid, 'SIGKILL')
+  await closed
+}
+const json = (file) => JSON.parse(readFileSync(file, 'utf8'))
+const hash = (file) => createHash('sha256').update(readFileSync(file)).digest('hex')
+const tourOf = (visit) =>
+  JSON.parse(
+    /window\.TOUR = (.*);/.exec(readFileSync(join(visit, 'viewer/data/track.js'), 'utf8'))[1],
+  )
+const near = (value, expected, room, what) =>
+  assert.ok(Math.abs(value - expected) <= room, `${what}: ${value}, expected ${expected} ± ${room}`)
+
+try {
+  const visit = await processFixture(sessions, 'visit', { kind: 'route', cameras: 'robot' })
+  const before = json(join(visit, 'session.json'))
+
+  const broken = join(sessions, 'broken')
+  cpSync(visit, broken, { recursive: true })
+  const cutShort = join(broken, 'export/visit_360.mp4')
+  truncateSync(cutShort, Math.floor(statSync(cutShort).size / 2))
+  const lost = join(sessions, 'lost')
+  cpSync(visit, lost, { recursive: true })
+  rmSync(join(lost, 'robot'), { recursive: true })
+  for (const [folder, reason] of [
+    [broken, /360 export|video|moov|Invalid data/i],
+    [lost, /map/i],
+  ]) {
+    const { code, log } = await processed(folder)
+    assert.equal(code, 1, log)
+    assert.match(/^ERROR: .*/m.exec(log)?.[0] || '', reason)
+    assert.equal(
+      existsSync(join(folder, 'viewer/data/track.js')),
+      false,
+      'nothing half-made to open',
+    )
+    assert.deepEqual(json(join(folder, 'session.json')), before)
+  }
+  console.log('A cut-short video and a missing map stop with a reason')
+
+  let { code, log } = await processed(visit)
+  assert.equal(code, 0, log)
+  const tour = tourOf(visit)
+  // The route is walked from 8 to 35.5 s; the picture starts 0.25 s after the recorded clock.
+  near(tour.cut.from, 7.75, 0.1, 'route start in the export')
+  near(tour.duration, 27.5, 0.15, 'route length')
+  near(tour.camera.cz, 0.6, 0.05, 'camera height above the lidar')
+  near(tour.camera.floorZ, -0.6, 0.05, 'floor height')
+  assert.equal(tour.rows.length, tour.frames * 4)
+  assert.deepEqual(tour.rows.slice(0, 2), [-400, -300], 'starts at the first stop')
+  near(tour.rows.at(-4), -400, 3, 'end x')
+  near(tour.rows.at(-3), -260, 8, 'end y')
+  assert.deepEqual(readdirSync(parts), [], 'the temp folder is empty afterwards')
+  console.log('Route, timing, camera height and floor match the made-up visit')
+
+  // Stopped while the playback copy is made again: the finished one stays, and the next run clears up and completes.
+  const video = join(visit, 'viewer/media/pano_4k.mp4')
+  const kept = [hash(video), hash(join(visit, 'viewer/data/track.js'))]
+  const stepsFile = join(visit, 'work/steps.json')
+  const steps = json(stepsFile)
+  delete steps.transcode
+  writeFileSync(stepsFile, JSON.stringify(steps))
+  const stopped = start(visit)
+  const unfinished = join(parts, String(stopped.child.pid))
+  for (let n = 0; ; n++) {
+    if (existsSync(unfinished) && readdirSync(unfinished).some((f) => /pano_4k/.test(f))) break
+    assert.ok(n < 600 && stopped.child.exitCode === null, stopped.log)
+    await sleep(100)
+  }
+  await sleep(500)
+  await stop(stopped)
+  assert.deepEqual(
+    [hash(video), hash(join(visit, 'viewer/data/track.js'))],
+    kept,
+    'old result kept',
+  )
+  assert.ok(readdirSync(unfinished).length)
+  for (const f of readdirSync(unfinished))
+    utimesSync(join(unfinished, f), 0, Date.now() / 1000 - 600)
+  writeFileSync(stepsFile, '{ "transcode": {')
+  ;({ code, log } = await processed(visit))
+  assert.equal(code, 0, log)
+  assert.match(log, /steps\.json is damaged/)
+  assert.match(log, /removed what a stopped run left/)
+  assert.deepEqual(readdirSync(parts), [])
+  const again = tourOf(visit)
+  assert.equal(again.frames, tour.frames)
+  near(again.camera.cz, tour.camera.cz, 0.03, 'camera height the second time')
+  console.log('A stopped run keeps the old result, and the next run clears up and completes')
+} finally {
+  rmSync(root, { recursive: true, force: true, maxRetries: 5 })
+}
