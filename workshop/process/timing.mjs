@@ -3,7 +3,7 @@
 //   x5_t = video_t + E          (video = the playback copy)
 //   gyro time = x5_t + G
 import { basename, join } from 'node:path'
-import { POOR, smoothShift } from '../lib/bodyshift.mjs'
+import { POOR, bodyVerdict, smoothShift } from '../lib/bodyshift.mjs'
 import { cutFrames, cutWindow, navSpan, plannerSpan } from '../lib/cut.mjs'
 import { activity, gyroBias, yawRate } from '../lib/insv.mjs'
 import { drawPath, pathOnMap, readMap } from '../lib/map.mjs'
@@ -360,8 +360,8 @@ export async function measureClocks(
   )
   check(
     'Robot body tracking',
-    body.nccMean >= 0.8 && body.lowShare <= 0.1 ? 'ok' : body.nccMean >= 0.7 ? 'warn' : 'fail',
-    `match ${body.nccMean.toFixed(2)}, ${(body.lowShare * 100).toFixed(1)}% poor frames`,
+    bodyVerdict(body),
+    `match ${body.nccMean.toFixed(2)}, ${(body.lowShare * 100).toFixed(1)}% poor frames, robot in ${Math.round((body.stablePixels / body.of) * 100)}% of the strip`,
     'The robot body at the bottom of the 360 picture shows which way the robot faces. Poor frames are filled in from their neighbours.',
   )
   log(
