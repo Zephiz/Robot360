@@ -83,15 +83,28 @@ export function activity(imu) {
 }
 export const WALK_SD = 15;
 
-// Gyro bias from the still stretch at the start (the robot stands before the sync turn).
+// Gyro bias from a still stretch: the start if the robot stands there for 2 s (before the sync turn), else the longest
+// one anywhere in the recording, else zero. The first 5 s must never be used while the robot moves: route
+// 2026-12-14 l2-half-loop-2 turned 130 deg in them, which read as a 27 deg/s bias: the match was 3.2 s off
+// and dropped the first 59 s of the robot's path. The X5's own bias is under 0.3 deg/s, so zero is the safer guess.
+export const STILL_MIN = 1;   // s, for a stretch that is not at the start
 export function gyroBias(imu, act) {
-  let i = act.findIndex(a => a.t >= 0 && a.t < 30 && a.sd < WALK_SD), j = i;
-  while (j >= 0 && j + 1 < act.length && act[j + 1].sd < WALK_SD) j++;
-  let t0 = 0, t1 = 5, from = 'first 5 s (no still start found)';
-  if (i >= 0 && act[j].t + 0.5 - act[i].t >= 2) { t0 = act[i].t; t1 = act[j].t + 0.5; from = `still start ${t0.toFixed(1)}-${t1.toFixed(1)} s`; }
+  const run = i => { let j = i; while (j + 1 < act.length && act[j + 1].sd < WALK_SD) j++; return j; };
+  const secs = (i, j) => act[j].t + 0.5 - act[i].t;
+  let i = act.findIndex(a => a.t >= 0 && a.t < 30 && a.sd < WALK_SD), j = i < 0 ? -1 : run(i), where = 'still start';
+  if (i < 0 || secs(i, j) < 2) {
+    i = j = -1; where = 'still stretch';
+    for (let p = 0; p < act.length; p++) {
+      if (act[p].sd >= WALK_SD) continue;
+      const q = run(p); if (secs(p, q) >= STILL_MIN && (i < 0 || secs(p, q) > secs(i, j))) { i = p; j = q; }
+      p = q;
+    }
+  }
+  if (i < 0) return { bias: [0, 0, 0], from: 'zero assumed (the robot never stood still)', still: [0, 5], found: false };
+  const t0 = act[i].t, t1 = act[j].t + 0.5, from = `${where} ${t0.toFixed(1)}-${t1.toFixed(1)} s`;
   const b = [0, 0, 0]; let c = 0;
   for (let k = 0; k < imu.n; k++) if (imu.T[k] >= t0 && imu.T[k] < t1) { for (let q = 0; q < 3; q++) b[q] += imu.G[3 * k + q]; c++; }
-  return { bias: b.map(v => v / Math.max(1, c)), from, still: [t0, t1] };
+  return { bias: b.map(v => v / Math.max(1, c)), from, still: [t0, t1], found: true };
 }
 
 // Yaw rate about gravity (raw gyro units): gyro . (-g_hat), g_hat from 1 s low-passed accel.
