@@ -246,8 +246,8 @@ const zmin = () => cut === 'slice' ? CAM.floorZ + 1.0 : cut === 'nofloor' ? CAM.
 function pick(cx, cy, R = 7) {
   if (!P || !mvp) return null;
   const r = cv.getBoundingClientRect(), sx = cx - r.left, sy = cy - r.top, W = cv.clientWidth, H = cv.clientHeight, M = mvp, zm = zmax(), zn = zmin(), R2 = R * R;
-  let wmin = Infinity; const cand = [];
-  for (let i = 0; i < P.length; i += 3) {
+  let wmin = Infinity; const cand = [], eyeRay = ray(cx, cy), near = SC.index.alongRay(eyeRay.o, eyeRay.d, R * 2 * Math.tan(basis.fov * D2R / 2) / H, 0);
+  for (let k = 0; k < near.length; k += 2) for (let i = near[k]; i < near[k + 1]; i += 3) {
     const X = P[i], Y = P[i + 1], Z = P[i + 2]; if (Z > zm || Z < zn) continue;
     const w = M[3] * X + M[7] * Y + M[11] * Z + M[15]; if (w < 0.05) continue;
     const px = ((M[0] * X + M[4] * Y + M[8] * Z + M[12]) / w + 1) / 2 * W - sx; if (px > R || px < -R) continue;
@@ -304,7 +304,7 @@ function draw() {
   const focal = cv.height / 2 / Math.tan(cam.fov * D2R / 2);
   const near = view !== 'orbit';   // robot and free views: the eye is among the points
   gl.uniform1f(u.pmax, near ? 16 * dpr : 3 * dpr);
-  if (P) { gl.bindBuffer(gl.ARRAY_BUFFER, cloudBuf); gl.vertexAttribPointer(aLoc, 3, gl.FLOAT, false, 0, 0); gl.uniform1f(u.mode, 0); gl.uniform1f(u.size, near ? 1.25 * (INFO.grid || 0.03) * focal : 16 * dpr); gl.drawArrays(gl.POINTS, 0, P.length / 3); }
+  if (P) { gl.bindBuffer(gl.ARRAY_BUFFER, cloudBuf); gl.vertexAttribPointer(aLoc, 3, gl.FLOAT, false, 0, 0); gl.uniform1f(u.mode, 0); gl.uniform1f(u.size, near ? 1.25 * (INFO.grid || 0.03) * focal : 16 * dpr); const seen = SC.index.inView(mvp); for (let k = 0; k < seen.length; k += 2) gl.drawArrays(gl.POINTS, seen[k] / 3, (seen[k + 1] - seen[k]) / 3); }
   gl.disable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
   drawDyn(pathArr, 1, gl.LINE_STRIP, 1, [1, 0.70, 0.28, 0.85]);
   // where the 360 camera is and which way the 360 view looks (not in robot view: the eye is there)

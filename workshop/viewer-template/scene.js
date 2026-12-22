@@ -17,7 +17,7 @@ const r3 = v => Math.round(v * 1000) / 1000;
 const ZN = 0.05;           // near clipping plane (view space)
 
 // ---------------- lidar cloud (Int16 centimetres x, y, z in the map frame) ----------------
-let cloud = null;
+let cloud = null, index = null;   // index (cloud-index.js): the stretches of the cloud near a ray or a spot
 // Decode once for notes, measurements and the Cloud tab. Let the first panorama
 // paint first unless the operator explicitly requests the geometry sooner.
 let cloudTask;
@@ -26,14 +26,10 @@ function loadCloud() {
   if (!cloudTask) cloudTask = (async () => {
     const response = await fetch(T.cloud);
     if (!response.ok) throw new Error('HTTP ' + response.status);
-    const data = new Int16Array(await response.arrayBuffer()), points = new Float32Array(data.length);
-    for (let i = 0; i < data.length; i++) {
-      points[i] = data[i] / 100;
-      if ((i & 524287) === 524287 && i + 1 < data.length) await new Promise(done => setTimeout(done, 0));
-    }
-    cloud = points;
+    index = await window.R360CloudIndex.build(new Int16Array(await response.arrayBuffer()), () => new Promise(done => setTimeout(done, 0)));
+    cloud = index.points;
     st.dirty = true;
-    return points;
+    return cloud;
   })().catch(e => { console.warn('Could not load the point cloud', e); cloudTask = null; return null; });   // the next use tries again
   return cloudTask;
 }
@@ -89,8 +85,8 @@ function freeAir(x, y, z) {
 // depth, so it is not called grazing.
 function rayClusters(o, u, wide) {
   if (!cloud) return [];   // a run without a lidar cloud (synthetic, or not processed yet): only the floor / ceiling planes
-  const P = cloud, ox = o.x, oy = o.y, oz = o.z, ux = u[0], uy = u[1], uz = u[2], hits = [], ang = 0.0065 * wide, r0 = 0.035 * wide;
-  for (let i = 0; i < P.length; i += 3) {
+  const P = cloud, ox = o.x, oy = o.y, oz = o.z, ux = u[0], uy = u[1], uz = u[2], hits = [], ang = 0.0065 * wide, r0 = 0.035 * wide, near = index.alongRay([ox, oy], u, ang, r0, 45);
+  for (let k = 0; k < near.length; k += 2) for (let i = near[k]; i < near[k + 1]; i += 3) {
     const vx = P[i] - ox, vy = P[i + 1] - oy, vz = P[i + 2] - oz, t = vx * ux + vy * uy + vz * uz;
     if (t < 0.3 || t > 45) continue;
     const r = r0 > t * ang ? r0 : t * ang, d2 = vx * vx + vy * vy + vz * vz - t * t;
@@ -140,7 +136,8 @@ function surfaceNormal(pts, cam) {   // plane fit of the lidar points around the
   const R = 0.15, R2 = R * R, P = cloud, sel = [];
   let x0 = 1e9, y0 = 1e9, z0 = 1e9, x1 = -1e9, y1 = -1e9, z1 = -1e9;
   for (const p of pts) { x0 = Math.min(x0, p[0] - R); x1 = Math.max(x1, p[0] + R); y0 = Math.min(y0, p[1] - R); y1 = Math.max(y1, p[1] + R); z0 = Math.min(z0, p[2] - R); z1 = Math.max(z1, p[2] + R); }
-  for (let i = 0; i < P.length && sel.length < 18000; i += 3) {
+  const near = index.around((x0 + x1) / 2, (y0 + y1) / 2, Math.max(x1 - x0, y1 - y0) / 2);
+  for (let k = 0; k < near.length; k += 2) for (let i = near[k]; i < near[k + 1] && sel.length < 18000; i += 3) {
     const x = P[i], y = P[i + 1], z = P[i + 2];
     if (x < x0 || x > x1 || y < y0 || y > y1 || z < z0 || z > z1) continue;
     for (const p of pts) if ((x - p[0]) ** 2 + (y - p[1]) ** 2 + (z - p[2]) ** 2 < R2) { sel.push(x, y, z); break; }
@@ -225,11 +222,11 @@ function buildWalls() {
 
 window.__scene = { CAM, ZN, camAt, camZ, loadCloud, buildWalls, raycast, anchor,
   // the lidar cloud (Float32Array x, y, z in metres, map frame) once loaded
-  get cloud() { return cloud; }, get wallGrid() { return wallGrid; },
+  get cloud() { return cloud; }, get wallGrid() { return wallGrid; }, get index() { return index; },
   // world <-> camera (equirect) space <-> view space <-> screen
   w2c, c2w, dirToC, cToDir, c2v, v2s, s2c, viewParams, clipPoly,
   // lidar points within r of p (is there really a surface there?)
-  pointsNear(p, r) { if (!cloud) return 0; let n = 0; const r2 = r * r; for (let k = 0; k < cloud.length; k += 3) { const dx = cloud[k] - p[0], dy = cloud[k + 1] - p[1], dz = cloud[k + 2] - p[2]; if (dx * dx + dy * dy + dz * dz < r2) n++; } return n; },
+  pointsNear(p, r) { if (!cloud) return 0; let n = 0; const r2 = r * r, near = index.around(p[0], p[1], r); for (let j = 0; j < near.length; j += 2) for (let k = near[j]; k < near[j + 1]; k += 3) { const dx = cloud[k] - p[0], dy = cloud[k + 1] - p[1], dz = cloud[k + 2] - p[2]; if (dx * dx + dy * dy + dz * dz < r2) n++; } return n; },
   project(p, i = st.frame) { const P = viewParams(), cam = camAt(i), v = c2v(P, w2c(cam, p[0] - cam.x, p[1] - cam.y, p[2] - cam.z)); return v[2] > ZN ? v2s(P, v) : null; },
   projectPoly(pts, i = st.frame) {
     const P = viewParams(), cam = camAt(i);

@@ -19,7 +19,8 @@ function load() {
   const file = T.edges ? fetch(T.edges).then(r => r.ok ? r.json() : null).catch(() => null) : Promise.resolve(null);
   loading = file.then(async d => {
     if (d && Array.isArray(d.lines)) { S = d; from = 'file'; }
-    else { await SC.loadCloud(); if (SC.cloud && window.R360Edges) { S = window.R360Edges.build(SC.cloud, CAM); from = 'cloud'; } }
+    // no file, or one from before the edge finder was last corrected (version 2 could put a door side over the door)
+    if (!S || !(d.version >= window.R360Edges?.version)) { await SC.loadCloud(); if (SC.cloud && window.R360Edges) { S = window.R360Edges.build(SC.cloud, CAM); from = 'cloud'; } }
     if (S && V.hooks && typeof window.__measure === 'object' && window.__measure.redraw) window.__measure.redraw();
     return S;
   });
@@ -111,7 +112,8 @@ let depth = null;
 function depthAt(f) {
   if (depth && depth.f === f) return depth;
   const P = SC.cloud, cam = SC.camAt(f), W = 720, H = 360, d = new Float32Array(W * H).fill(Infinity), s = Math.sin(cam.K), c = Math.cos(cam.K);
-  for (let k = 0; k < P.length; k += 3) {
+  const near = SC.index.around(cam.x, cam.y, 30);
+  for (let j = 0; j < near.length; j += 2) for (let k = near[j]; k < near[j + 1]; k += 3) {
     const vx = P[k] - cam.x, vy = P[k + 1] - cam.y, vz = P[k + 2] - cam.z, r = Math.hypot(vx, vy, vz); if (r < 0.3 || r > 30) continue;
     const dx = s * vx - c * vy, dz = c * vx + s * vy, u = Math.floor((Math.atan2(dx, dz) / (2 * Math.PI) + 0.5) * W) % W, v = Math.min(H - 1, Math.floor((0.5 - Math.asin(vz / r) / Math.PI) * H)), i = v * W + u;
     if (r < d[i]) d[i] = r;
