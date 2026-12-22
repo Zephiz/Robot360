@@ -1,0 +1,78 @@
+// Run reports as they leave the server: with the Robot360 bar, or as one file that works after the server closes.
+import { existsSync, statSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+
+// The downloaded report must work after this server closes. Only embed images the report owns.
+export async function portable(page, id, { state, extract }) {
+  let bytes = 0
+  page = page.replace(/<div class="bar">.*?<\/div>/g, '').replace(/<\/?a(?:\s[^>]*)?>/g, '')
+  const urls = new Set([...page.matchAll(/<img [^>]*src="([^"]+)"/g)].map((m) => m[1]))
+  for (const url of urls) {
+    const thumb = /^\/thumb\/([^/]+)\/(\d+)\.jpg$/.exec(url)
+    const snap = /^\/run\/([^/]+)\/data\/snapshots\/([\w-]{1,64}\.jpg)$/.exec(url)
+    const file =
+      thumb?.[1] === id
+        ? await extract(id, +thumb[2], 480)
+        : snap?.[1] === id
+          ? state.snapFile(state.runs.get(id), snap[2])
+          : null
+    if (!file || !existsSync(file))
+      throw new Error('Missing evidence. Restore the snapshot and retry.')
+    bytes += statSync(file).size
+    if (bytes > 24 * 1024 * 1024)
+      throw new Error('Report exceeds 24 MB of evidence. Print it to PDF instead.')
+    page = page.replaceAll(
+      'src="' + url + '"',
+      'src="data:image/jpeg;base64,' + (await readFile(file)).toString('base64') + '"',
+    )
+  }
+  return page.replace(
+    '<head>',
+    '<head><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'">',
+  )
+}
+// The Robot360 bar (viewer-template/nav.js) on a served run report: ‹ Back · Wizard · Site · 360 · Compare · Report,
+// top left like every other page. The saved copy in sites\<site>\reports keeps its own row of links instead.
+export function withNav(page, id, state) {
+  const R = state.site.runs.find((r) => r.id === id)
+  if (!R) return page
+  const aligned = state.alignmentOf(state.runs.get(id))
+  const same = state.site.runs.filter(
+      (r) =>
+        r.floor === R.floor &&
+        r.route === R.route &&
+        state.alignmentOf(state.runs.get(r.id)) === aligned,
+    ),
+    e = encodeURIComponent
+  const shared =
+    R.stops.find((q) => same.some((r) => r !== R && r.stops.some((p) => p.n === q.n))) || R.stops[0]
+  const links = {
+    site: {
+      href: `/?floor=${e(R.floor)}&run=${e(R.id)}`,
+      tip: `${state.site.name}: every run, compare at the stops, issues across runs`,
+    },
+    360: { href: `/run/${e(R.id)}/`, tip: `${R.label} in the 360 view` },
+    compare:
+      same.length > 1 && R.stops.length
+        ? {
+            href: `/compare.html?run=${e(R.id)}&stop=${shared.n}`,
+            tip: `${R.label} side by side with another run, at a common stop when possible`,
+          }
+        : { off: 'Only one run of this route so far: nothing to compare yet' },
+  }
+  // a white bar across the top like the wizard's: the Robot360 bar on the left, Print on the right (the report's own
+  // Print link, moved there); the report's other links are the bar's places, so they are hidden
+  page = page.replace(
+    '<div class="bar">',
+    '<div class="bar"><a class="download" href="/report/' +
+      e(id) +
+      '.html?offline=1" title="Includes inspection photos and comments. Share only with authorized recipients.">Download offline report</a>',
+  )
+  const js = `<script src="/nav.js"></script><script>(() => { if (!window.R360Nav) return; const top = document.createElement('header'); top.className = 'navrow'; document.body.prepend(top);
+  R360Nav.mount(top, { page: 'report', theme: 'light', label: () => ${JSON.stringify(R.label).replace(/</g, '\\u003c')}, links: ${JSON.stringify(links).replace(/</g, '\\u003c')} });
+  const bar = document.querySelector('.bar'); if (bar) { const g = document.createElement('span'); g.className = 'grow'; top.append(g, bar); } document.body.classList.add('has-nav'); })();
+  window.feedbackContext = () => (${JSON.stringify({ site: state.site.name, run: R.id, where: R.label + ' · run report' }).replace(/</g, '\\u003c')});</script><script src="/feedback.js"></script>`
+  const css =
+    '<link rel="stylesheet" href="/feedback.css"><link rel="stylesheet" href="/nav.css"><style>.navrow { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 12px; margin: -32px calc(50% - 50vw) 24px; padding: 10px 14px; background: #fff; border-bottom: 1px solid #dde1e8; } .navrow .grow { flex: 1; } .navrow .bar { margin: 0; } .navrow .bar a[href^="javascript"] { background: #1f7a52; border-color: #1f7a52; color: #fff; font-weight: 600; } .navrow .bar a[href^="javascript"]:hover { background: #196644; } .has-nav .bar a:not([href^="javascript"]):not(.download) { display: none; } .navrow .bar a.download { color:#185573; font-weight:600; } .navrow { flex-wrap:wrap; } @media (max-width: 640px) { .navrow { margin-top: -16px; padding: 8px 14px; } } @media print { .navrow { display: none; } }</style>'
+  return page.replace('</head>', css + '</head>').replace('</body>', js + '</body>')
+}
