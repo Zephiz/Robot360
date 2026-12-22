@@ -1,0 +1,67 @@
+# The robot's three computers, the operator's laptop and the phone, on made-up copies of their networks.
+# `internal` networks have no way out, so nothing in here can reach a real robot, even on the same addresses.
+name: robot360-sim
+
+x-board: &board
+  image: robot360-sim
+  privileged: true
+  cgroup: private
+  tmpfs: [/run, /run/lock]
+  stop_grace_period: 5s
+
+services:
+  aos:
+    <<: *board
+    build: { context: ., network: host }
+    hostname: aos
+    environment: { BOARD: aos }
+    sysctls: { net.ipv4.ip_forward: 1 }
+    networks:
+      robot: { ipv4_address: 10.21.31.103 }
+      hotspot: { ipv4_address: 10.21.41.1 }
+  nos:
+    <<: *board
+    hostname: nos
+    environment: { BOARD: nos }
+    networks:
+      robot: { ipv4_address: 10.21.31.106 }
+  gos:
+    <<: *board
+    hostname: gos
+    environment: { BOARD: gos }
+    networks:
+      robot: { ipv4_address: 10.21.31.104 }
+      office: { ipv4_address: 192.168.77.10 }
+  laptop:
+    image: robot360-sim
+    hostname: laptop
+    user: laptop
+    command: sleep infinity
+    init: true
+    networks:
+      office: { ipv4_address: 192.168.77.20 }
+  # The phone. It also shows Field and the control page to the PC's own browser, and to nothing else.
+  desk:
+    image: robot360-sim
+    hostname: desk
+    user: laptop
+    command: node /opt/robot-sim/desk/front.mjs
+    init: true
+    ports: ['127.0.0.1:8388:8388', '127.0.0.1:8389:8389', '127.0.0.1:8390:8390']
+    networks:
+      desk:
+      robot: { ipv4_address: 10.21.31.50 }
+      hotspot: { ipv4_address: 10.21.41.50 }
+      office: { ipv4_address: 192.168.77.50 }
+
+networks:
+  desk:
+  robot:
+    internal: true
+    ipam: { config: [{ subnet: 10.21.31.0/24, gateway: 10.21.31.254 }] }
+  hotspot:
+    internal: true
+    ipam: { config: [{ subnet: 10.21.41.0/24, gateway: 10.21.41.254 }] }
+  office:
+    internal: true
+    ipam: { config: [{ subnet: 192.168.77.0/24, gateway: 192.168.77.254 }] }
