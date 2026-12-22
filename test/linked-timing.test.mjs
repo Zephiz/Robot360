@@ -49,6 +49,27 @@ test('a follower that drove slower plays slower, and a wide gap is closed with a
   assert.deepEqual({ ...playing(link, fast, slow, 100, 24, 2200) }, { seek: 200 })
 })
 
+test('a follower waits for its jump to land, and aims where the leader will be by then', () => {
+  const lead = drive(1, 30),
+    follow = drive(0.5, 60),
+    link = newLink()
+  linkTo(link, lead, follow, 100, 20, none)
+  const side = { shown: 20, loaded: true, leadRate: 1, seekTime: 0.8 }
+  assert.equal(keepUp(link, 1000, { ...side, seeking: true }), null, 'never a second jump over the first')
+  assert.deepEqual({ ...keepUp(link, 1000, side) }, { seek: 216 }, 'the leader is at 10.8 m after 0.8 s')
+  assert.deepEqual({ ...keepUp(link, 1200, { ...side, leadRate: 2 }) }, { seek: 232 })
+  const parked = drive(1, 30, { hold: 20 })
+  linkTo(link, parked, follow, 50, 40, none)
+  assert.deepEqual({ ...keepUp(link, 1400, side) }, { seek: 0 }, 'a leader standing still is not overtaken')
+})
+
+test('another date shows the nearest frame of the pass being watched, not one up to 25 cm behind', () => {
+  const t = drive(0.5, 60)
+  for (const prev of [180, 199, 200, 204, 220]) assert.equal(matchPass(t, 10, 0, prev).frame, 200)
+  const held = drive(0.5, 60, { hold: 6 })
+  assert.equal(matchPass(held, 0, 0, 30).frame, 30, 'a stop keeps the moment being watched')
+})
+
 test('a follower whose robot stood still holds instead of creeping', () => {
   const lead = drive(1, 30),
     held = drive(1, 30, { hold: 5 }),
