@@ -18,11 +18,12 @@ The [desktop guide](docs/desktop.md) covers the Windows workflow. The [Field gui
 
 | Task | Start with |
 | --- | --- |
-| Field UI, login and recovery | [Runtime](field/run.mjs), [HTTPS and pairing](field/server.mjs), [main UI](field/field.js), [panels](field/panel.js), [session journal](field/session.mjs) |
+| Field UI, login and recovery | [Runtime](field/run.mjs), [HTTPS and pairing](field/server.mjs), [main UI](field/field.js), [shared dialog](field/panel-view.js), [library and recording UI](field/panel.js), [session journal](field/session.mjs) |
 | Files, maps and recording | [Library API](field/api.mjs), [storage](field/storage.mjs), [mapping sessions](field/sessions.mjs), [driver](field/driver.mjs), [recording](field/record.mjs), [host tools](field/host/) |
-| Route safety | [Runner](field/routes.mjs), [protocol client](field/nav.mjs), [route tests](test/field-routes.test.mjs), [operator recovery](field/README.md#field-operation-and-recovery) |
+| Route editing and safety | [Route UI](field/route-panel.js), [map coordinates](field/route-map.js), [Runner](field/routes.mjs), [protocol client](field/nav.mjs), [route tests](test/field-routes.test.mjs), [operator recovery](field/README.md#field-operation-and-recovery) |
 | Connection page | [Static source](field/web/), [build](field/web/build.mjs), [publishing boundaries](field/README.md#publishing-the-connection-page) |
-| Wizard, X5 and processing | [Capture](workshop/capture/), [device configuration](workshop/lib/setup.mjs), [Windows Wi-Fi](workshop/lib/x5wifi.mjs), [camera API](workshop/lib/x5osc.mjs), [desktop guide](docs/desktop.md) |
+| Wizard and X5 | [Actions](workshop/capture/operations.mjs), [device status and reconnection](workshop/capture/connections.mjs), [device configuration](workshop/lib/setup.mjs), [Windows Wi-Fi](workshop/lib/x5wifi.mjs), [camera API](workshop/lib/x5osc.mjs), [desktop guide](docs/desktop.md) |
+| Session checks and processing | [Wizard file checks](workshop/capture/session-files.mjs), [recording and path selection](workshop/lib/session-inputs.mjs), [processing pipeline](workshop/process-session.mjs) |
 | Team Site, 360, Cloud, Compare, notes and reports | [Site server and pages](workshop/site-viewer/), [main 360 viewer](workshop/viewer-template/), [browser journeys](test/browser.mjs), [performance checks](docs/processing-performance.md) |
 | Standalone training viewer and local review imports | [Training workflow](README.md#training-and-standalone-recordings), [server](server.mjs), [reader](web/), [storage](core/). Editing this reader does not change the team viewer. |
 | Public demo | [Published demo](https://demo.robot360.dev/), [sharing boundaries](FEATURES.md#sharing-and-feedback). Verify the separate deployment before promising a change there. |

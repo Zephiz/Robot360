@@ -30,6 +30,27 @@ import { library } from '../field/api.mjs'
 import { serveField } from '../field/server.mjs'
 import { createField, journal } from '../field/session.mjs'
 import { practiceDriver } from '../field/driver.mjs'
+import { mapClickWorld, routeGrid } from '../field/route-map.js'
+
+test('route taps respect padding, downsampling and the original map height', () => {
+  const headers = new Headers({
+    'X-Grid-Step': '4',
+    'X-Source-Height': '199',
+    'X-Grid-Resolution': '0.25',
+    'X-Grid-Origin': '-20,-10',
+  })
+  const canvas = {
+    width: 100,
+    height: 50,
+    getBoundingClientRect: () => ({ left: 10, top: 20, width: 200, height: 200 }),
+  }
+  const g = routeGrid(headers, { canvas })
+  // The 2:1 map fits in a square preview with 50 pixels of padding above and below.
+  assert.equal(mapClickWorld({ clientX: 60, clientY: 69 }, g), null)
+  const point = mapClickWorld({ clientX: 60, clientY: 110 }, g)
+  assert.deepEqual(point, [5, 19.75])
+  assert.deepEqual(g.worldToPx(...point), [25, 20])
+})
 
 function scratch(t) {
   const dir = mkdtempSync(join(tmpdir(), 'robot360-routes-'))

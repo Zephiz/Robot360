@@ -5,8 +5,7 @@ const read = (name) => readFileSync(file(name), 'utf8')
 const shell = read('../index.html')
 const markup = shell
   .split('<div class="timer"')[0]
-  .replace('<script src="/field.js" defer>', '<script src="/home.js" defer>')
-  .replace('<script src="/panel.js" defer></script>', '')
+  .replace('<script src="/field.js" type="module">', '<script src="/home.js" defer>')
   .replace('<link rel="stylesheet" href="/panel.css" />', '')
   .replace('Connecting…', 'M20')
   .replace('>Map a site<', '>Open Field<')

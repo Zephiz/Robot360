@@ -1,3 +1,6 @@
+import { createPanel } from './panel.js'
+
+const fieldPanel = createPanel(beginSection)
 const $ = (id) => document.getElementById(id)
 const screens = {
   idle: ['Set up a walk', 'Enter a site. Floor and section are optional.', []],
@@ -157,7 +160,7 @@ async function showPlan(s) {
 }
 $('retryPlan').onclick = () => showPlan(current)
 function failed() {
-  window.fieldPanel?.reset()
+  fieldPanel.reset()
   clearPlan()
   online = false
   last = ''
@@ -178,7 +181,7 @@ function selectGroup(id) {
   if (current?.phase === 'idle') $('phase').textContent = id ? 'New section' : screens.idle[0]
 }
 $('standalone').onclick = () => selectGroup('')
-window.beginSection = async (group) => {
+async function beginSection(group) {
   if (!online || sending || !current) return false
   if (current.phase === 'finished') await request('action', { op: 'new', version: current.version })
   if (!online || current?.phase !== 'idle') return false
@@ -190,7 +193,7 @@ window.beginSection = async (group) => {
 }
 function pairing() {
   selectGroup('')
-  window.fieldPanel?.reset()
+  fieldPanel.reset()
   clearPlan()
   current = null
   last = ''
@@ -234,7 +237,7 @@ function render(s) {
   $('time').textContent = [Math.floor(t / 3600), Math.floor(t / 60) % 60, t % 60]
     .map((n) => String(n).padStart(2, '0'))
     .join(':')
-  window.fieldPanel?.update(s)
+  fieldPanel.update(s)
   if (last === s.version && !mapChanged) return
   $('ask').close()
   last = s.version

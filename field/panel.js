@@ -1,9 +1,22 @@
+import {
+  panel,
+  view,
+  button,
+  byId,
+  body,
+  el,
+  line,
+  gridImage,
+  zoomable,
+  problem,
+  error,
+  dialog,
+  clean,
+} from './panel-view.js'
+import { routesHome } from './route-panel.js'
+
 // The public launcher never loads this module. All data comes from the paired M20.
-;(() => {
-  const byId = (id) => document.getElementById(id)
-  const dialog = byId('panel'),
-    body = byId('body'),
-    problem = byId('panelError')
+export function createPanel(beginSection) {
   const groups = {
     maps: 'Maps',
     tracks: 'Paths',
@@ -13,31 +26,7 @@
     record: 'Robot recordings',
     localization: 'Localization data',
   }
-  let generation = 0,
-    state,
-    pending = false,
-    timer,
-    abort,
-    here,
-    back,
-    notice = '',
-    recording = false
-  function el(tag, text = '', cls = '') {
-    const e = document.createElement(tag)
-    if (cls) e.className = cls
-    e.textContent = text
-    return e
-  }
-  function button(text, fn, cls = 'secondary') {
-    const b = el('button', text, cls)
-    b.onclick = fn
-    return b
-  }
-  function line(...nodes) {
-    const box = el('div', '', 'line')
-    box.append(...nodes)
-    return box
-  }
+  let recording = false
   const bytes = (n) =>
     n >= 1073741824
       ? (n / 1073741824).toFixed(1) + ' GiB'
@@ -45,85 +34,38 @@
         ? (n / 1048576).toFixed(1) + ' MiB'
         : Math.ceil(n / 1024) + ' KiB'
   const url = (op, id = '', start = 0) => '/library?' + new URLSearchParams({ op, id, start })
-  function error(e) {
-    if (e.name === 'AbortError') return
-    problem.hidden = false
-    problem.textContent = e.message
-  }
   async function get(op, id) {
-    const r = await fetch(url(op, id), { cache: 'no-store', signal: abort.signal })
+    const r = await fetch(url(op, id), { cache: 'no-store', signal: panel.abort.signal })
     if (!r.ok) throw Error((await r.json()).error)
     return op === 'grid' ? r : r.json()
   }
-  function clean() {
-    clearTimeout(timer)
-    abort?.abort()
-    generation++
-    body.querySelectorAll('video').forEach((v) => {
-      v.pause()
-      v.removeAttribute('src')
-      v.load()
-    })
-    body.replaceChildren()
-    problem.hidden = true
-  }
-  function view(title, parent, render) {
-    if (pending) return
-    clean()
-    here = () => view(title, parent, render)
-    back = parent
-    const run = generation
-    abort = new AbortController()
-    byId('up').hidden = !parent
-    byId('panelTitle').textContent = title
-    if (!dialog.open) dialog.showModal()
-    dialog.scrollTop = 0
-    if (notice) {
-      body.append(el('div', notice, 'notice'))
-      notice = ''
-    }
-    const loading = el('p', 'Loading…')
-    body.append(loading)
-    Promise.resolve()
-      .then(() => render(run))
-      .catch((e) => {
-        if (run === generation) error(e)
-      })
-      .finally(() => loading.remove())
-  }
-  byId('up').onclick = () => back?.()
-  byId('dismiss').onclick = () => dialog.close()
-  dialog.oncancel = (e) => {
-    if (pending) e.preventDefault()
-  }
-  dialog.onclose = clean
   function confirmOp(label, detail, command, after) {
-    const prev = here
+    const prev = panel.here
     view(label, prev, () => {
       const go = button(
         label,
         async () => {
-          if (pending) return
-          pending = true
+          if (panel.pending) return
+          panel.pending = true
           go.disabled = byId('dismiss').disabled = byId('up').disabled = true
           go.textContent = 'Checking robot…'
-          const run = generation
+          const run = panel.generation
           try {
             const r = await fetch('/library', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json', 'X-Field': 'mapping' },
-              body: JSON.stringify({ ...command, version: state.version, confirmed: true }),
+              body: JSON.stringify({ ...command, version: panel.state.version, confirmed: true }),
             })
             const data = await r.json()
-            if (run !== generation) return
-            notice = data.message || data.error
+            if (run !== panel.generation) return
+            panel.notice = data.message || data.error
             if (command.op === 'apply') window.dispatchEvent(new Event('field-map-changed'))
           } catch {
-            notice = 'Could not confirm the result. Check robot status before retrying.'
+            panel.notice = 'Could not confirm the result. Check robot status before retrying.'
           } finally {
-            pending = false
+            panel.pending = false
             byId('dismiss').disabled = byId('up').disabled = false
-            if (run === generation) after()
+            if (run === panel.generation) after()
           }
         },
         ['trash', 'stop', 'cameraStop'].includes(command.op) ? 'danger' : '',
@@ -151,9 +93,9 @@
       top = id === group,
       trash = id.endsWith('/Trash')
     view(top ? groups[id] : id.split('/').pop(), parent, async (run) => {
-      const reload = here
+      const reload = panel.here
       const { files: items, free, current } = await get('list', id)
-      if (generation !== run) return
+      if (panel.generation !== run) return
       const filter = el('input')
       filter.type = 'search'
       filter.placeholder = 'Find by name'
@@ -248,45 +190,10 @@
       }
     }
   }
-  function zoomable(canvas, host = body) {
-    const frame = el('div', '', 'imagebox')
-    frame.append(canvas)
-    let scale = 1
-    const change = (n) => {
-      const x = (frame.scrollLeft + frame.clientWidth / 2) / frame.scrollWidth
-      const y = (frame.scrollTop + frame.clientHeight / 2) / frame.scrollHeight
-      scale = Math.max(1, Math.min(8, n))
-      canvas.style.width = canvas.style.height = scale * 100 + '%'
-      frame.scrollLeft = x * frame.scrollWidth - frame.clientWidth / 2
-      frame.scrollTop = y * frame.scrollHeight - frame.clientHeight / 2
-    }
-    host.append(
-      frame,
-      line(
-        button('−', () => change(scale / 2)),
-        button('Fit', () => change(1)),
-        button('+', () => change(scale * 2)),
-      ),
-    )
-  }
-  function gridImage(result, data) {
-    const canvas = el('canvas')
-    canvas.width = +result.headers.get('X-Grid-Width')
-    canvas.height = +result.headers.get('X-Grid-Height')
-    if (data.length !== canvas.width * canvas.height) throw Error('Incomplete map preview.')
-    const ctx = canvas.getContext('2d')
-    const img = ctx.createImageData(canvas.width, canvas.height)
-    for (let i = 0; i < data.length; i++) {
-      const p = 4 * i
-      img.data[p] = img.data[p + 1] = img.data[p + 2] = data[i]
-      img.data[p + 3] = 255
-    }
-    return { canvas, ctx, img }
-  }
   async function grid(id, run, route = null, mapInfo) {
     const result = await get('grid', id)
     const data = new Uint8Array(await result.arrayBuffer())
-    if (run !== generation) return
+    if (run !== panel.generation) return
     const { canvas, ctx, img } = gridImage(result, data)
     ctx.putImageData(img, 0, 0)
     const info = result.headers.get('X-Grid-Original')
@@ -297,7 +204,7 @@
       mapInfo === undefined
         ? await get('mapTrace', id.slice(0, id.lastIndexOf('/'))).catch(() => null)
         : mapInfo
-    if (!meta || run !== generation) return
+    if (!meta || run !== panel.generation) return
     const paths = route ? [route] : meta.paths
     if (!paths.length) return
     const factor = +result.headers.get('X-Grid-Step') || 1
@@ -348,10 +255,10 @@
   }
   function mapView(f, parent) {
     view(f.name, parent, async (run) => {
-      const self = here
+      const self = panel.here
       const options = line(button('Browse files', () => list(f.id, self)))
       const meta = await get('mapTrace', f.id).catch(() => null)
-      if (generation !== run) return
+      if (panel.generation !== run) return
       if (meta?.warning) body.append(el('p', meta.warning, 'caution'))
       if (f.restriction) body.append(el('p', f.restriction, 'notice'))
       else if (!meta)
@@ -425,12 +332,12 @@
       }
       if (f.type === 'path') {
         const route = await get('trace', f.id)
-        if (run !== generation) return
+        if (run !== panel.generation) return
         const pts = route.points
         if (!pts.length) throw Error('No usable map-frame poses in this file.')
         body.append(el('p', route.count + ' poses · ' + route.source))
         if (route.map) {
-          const previous = here
+          const previous = panel.here
           body.append(
             button('View on ' + route.map, () =>
               view(route.map, previous, (k) =>
@@ -465,7 +372,7 @@
         return
       }
       const info = await get('info', f.id)
-      if (run === generation)
+      if (run === panel.generation)
         body.append(
           el('pre', info.text || 'Preview unavailable. Download the original to inspect it.'),
         )
@@ -479,10 +386,10 @@
       let choice = 'both',
         layout = ''
       const step = async () => {
-        if (run !== generation) return
+        if (run !== panel.generation) return
         try {
           const s = await get('status')
-          if (run !== generation) return
+          if (run !== panel.generation) return
           const cams = s.cameras
           recording = s.tracking || cams.length > 0
           byId('recordButton').textContent = recording ? '● Recording' : 'Record'
@@ -495,7 +402,7 @@
             s.last,
             s.configured,
             cams.map((c) => [c.name, c.receiving]),
-            state.phase,
+            panel.state.phase,
           ])
           if (nextLayout === layout) {
             const bytesText = place.querySelector('[data-size]')
@@ -527,12 +434,12 @@
           )
           if (s.folder && !s.tracking)
             route.append(button('Open last path folder', () => list('tracks/' + s.folder, record)))
-          if (state.phase === 'building' && !s.tracking)
+          if (panel.state.phase === 'building' && !s.tracking)
             route.replaceChildren(
               el('h3', 'Mapping path'),
               el('p', 'Saved with the map. Review it in Files after you stop mapping.'),
             )
-          if (state.phase !== 'building') route.querySelector('p').dataset.size = ''
+          if (panel.state.phase !== 'building') route.querySelector('p').dataset.size = ''
           const cameras = el('section')
           cameras.append(el('h3', 'Robot cameras'))
           if (s.last) cameras.append(el('p', s.last))
@@ -599,9 +506,9 @@
           place.replaceChildren(route, cameras)
           problem.hidden = true
         } catch (e) {
-          if (run === generation) error(e)
+          if (run === panel.generation) error(e)
         }
-        if (run === generation) timer = setTimeout(step, 2000)
+        if (run === panel.generation) panel.timer = setTimeout(step, 2000)
       }
       await step()
     })
@@ -616,23 +523,23 @@
     return node
   }
   async function saveSession(command) {
-    if (pending) return
-    const run = generation
-    pending = true
+    if (panel.pending) return
+    const run = panel.generation
+    panel.pending = true
     byId('dismiss').disabled = byId('up').disabled = body.inert = true
     try {
       const response = await fetch('/library', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Field': 'mapping' },
-        body: JSON.stringify({ ...command, confirmed: true, version: state.version }),
+        body: JSON.stringify({ ...command, confirmed: true, version: panel.state.version }),
       })
       const data = await response.json()
       if (!response.ok) throw Error(data.error)
-      if (run === generation) return data.session.id
+      if (run === panel.generation) return data.session.id
     } catch (e) {
-      if (run === generation) error(e)
+      if (run === panel.generation) error(e)
     } finally {
-      pending = false
+      panel.pending = false
       byId('dismiss').disabled = byId('up').disabled = body.inert = false
     }
   }
@@ -640,7 +547,7 @@
   function sessions() {
     view('Mapping sessions', null, async (run) => {
       const groups = await get('sessions')
-      if (run !== generation) return
+      if (run !== panel.generation) return
       body.append(
         el('p', 'Group walks by site. Add another section now or come back later.'),
         button(
@@ -688,9 +595,9 @@
   }
   function sessionView(id) {
     view('Session', sessions, async (run) => {
-      const reload = here
+      const reload = panel.here
       const [groups, { files }] = await Promise.all([get('sessions'), get('list', 'maps')])
-      if (run !== generation) return
+      if (run !== panel.generation) return
       const group = groups.find((g) => g.id === id)
       if (!group) throw Error('Reopen the session list.')
       byId('panelTitle').textContent = groupTitle(group)
@@ -700,14 +607,14 @@
       const start = button(
         'New section',
         async () => {
-          if (await window.beginSection(group)) {
+          if (await beginSection(group)) {
             dialog.close()
             byId('section').focus()
           } else error(Error('Finish the current walk first.'))
         },
         '',
       )
-      start.disabled = !['finished', 'idle'].includes(state.phase) || state.busy
+      start.disabled = !['finished', 'idle'].includes(panel.state.phase) || panel.state.busy
       body.append(
         line(
           start,
@@ -782,7 +689,7 @@
                   name,
                   button('Save name', () => edit('renameSection', map, name.value), ''),
                   button('Unlink section', () => {
-                    view('Unlink section?', here, () => {
+                    view('Unlink section?', panel.here, () => {
                       body.append(
                         el(
                           'p',
@@ -805,1036 +712,6 @@
   }
   byId('recordButton').onclick = record
 
-  // ---------------- Autonomous onboard Routes ----------------
-  const routeUrl = (op = 'overview', extra = {}) =>
-    '/routes?' + new URLSearchParams({ op, ...extra })
-  async function getRouteApi(op = 'overview', extra = {}) {
-    const r = await fetch(routeUrl(op, extra), { cache: 'no-store', signal: abort.signal })
-    if (!r.ok) throw Error((await r.json()).error || 'Could not load routes.')
-    return op === 'grid' ? r : r.json()
-  }
-  async function postRouteApi(payload) {
-    const r = await fetch('/routes', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Field': 'mapping' },
-      body: JSON.stringify(payload),
-    })
-    const data = await r.json()
-    if (!r.ok) throw Error(data.error || 'Route action failed.')
-    return data
-  }
-  const fmtElapsed = (sec) => {
-    const s = Math.max(0, Number(sec) || 0)
-    return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0')
-  }
-  const routeLengthM = (pts) => {
-    let d = 0
-    for (let i = 1; i < pts.length; i++)
-      d += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y)
-    return d
-  }
-  const kindLabel = (pt) => {
-    if (pt.kind === 3) return 'Charge'
-    if (pt.kind === 1) return pt.dwellSec ? `Stop ${pt.dwellSec}s` : 'Stop'
-    return 'Pass'
-  }
-  const runStatusLabel = (st) =>
-    ({
-      starting: 'Starting',
-      running: 'Running onboard',
-      stopping: 'Stopping',
-      completed: 'Completed',
-      stopped: 'Stopped',
-      failed: 'Failed',
-      interrupted: 'Interrupted',
-    })[st] || st
-
-  async function loadRouteGrid(mapName, run) {
-    const r = await getRouteApi('grid', { map: mapName })
-    const data = new Uint8Array(await r.arrayBuffer())
-    if (run !== generation) return null
-    const { canvas, ctx, img } = gridImage(r, data)
-    const { width, height } = canvas
-    const step = +r.headers.get('X-Grid-Step') || 1
-    const sourceHeight = +r.headers.get('X-Source-Height') || height
-    const resolution = +r.headers.get('X-Grid-Resolution')
-    const origin = (r.headers.get('X-Grid-Origin') || '0,0').split(',').map(Number)
-    const worldToPx = (x, y) => [
-      (x - origin[0]) / resolution / step,
-      (sourceHeight - (y - origin[1]) / resolution) / step,
-    ]
-    const pxToWorld = (px, py) => [
-      origin[0] + px * step * resolution,
-      origin[1] + (sourceHeight - py * step) * resolution,
-    ]
-    return {
-      canvas,
-      ctx,
-      img,
-      width,
-      height,
-      step,
-      sourceHeight,
-      resolution,
-      origin,
-      worldToPx,
-      pxToWorld,
-    }
-  }
-
-  function poseSummary(pose) {
-    if (!pose) return { ok: false, text: 'Waiting for robot pose…' }
-    if (pose.reloc === 0) return { ok: false, text: 'Relocalizing on map…' }
-    if (pose.loc === 0) {
-      const pct = Number.isFinite(pose.conf) ? ` · ${Math.round(pose.conf * 100)}%` : ''
-      return { ok: true, text: `Localized${pct}` }
-    }
-    return { ok: false, text: 'Localization lost' }
-  }
-
-  function mapClickWorld(ev, g) {
-    const r = g.canvas.getBoundingClientRect()
-    if (!r.width || !r.height) return null
-    const arC = g.width / g.height
-    const arR = r.width / r.height
-    let drawW = r.width,
-      drawH = r.height,
-      offX = 0,
-      offY = 0
-    if (arR > arC) {
-      drawW = r.height * arC
-      offX = (r.width - drawW) / 2
-    } else {
-      drawH = r.width / arC
-      offY = (r.height - drawH) / 2
-    }
-    const lx = ev.clientX - r.left - offX
-    const ly = ev.clientY - r.top - offY
-    if (lx < 0 || ly < 0 || lx > drawW || ly > drawH) return null
-    const px = (lx / drawW) * g.width
-    const py = (ly / drawH) * g.height
-    return g.pxToWorld(px, py)
-  }
-
-  function startPointPose(points) {
-    if (!points?.length) return null
-    const p0 = points[0]
-    const p1 = points[1]
-    const yaw = p1 ? Math.atan2(p1.y - p0.y, p1.x - p0.x) : Number.isFinite(p0.yaw) ? p0.yaw : 0
-    return { x: p0.x, y: p0.y, z: p0.z || 0, yaw }
-  }
-
-  function drawRouteOverlay(
-    g,
-    points,
-    { pose = null, currentIndex = -1, running = false, locPin = null } = {},
-  ) {
-    const { ctx, img, width, worldToPx } = g
-    ctx.putImageData(img, 0, 0)
-    const lw = Math.max(2, width / 160)
-    if (points.length > 1) {
-      ctx.lineWidth = lw
-      ctx.strokeStyle = '#0d72b8'
-      ctx.beginPath()
-      points.forEach((pt, i) => {
-        const [x, y] = worldToPx(pt.x, pt.y)
-        if (i === 0) ctx.moveTo(x, y)
-        else ctx.lineTo(x, y)
-      })
-      ctx.stroke()
-    }
-    const rad = Math.max(6, width / 38)
-    points.forEach((pt, i) => {
-      const [x, y] = worldToPx(pt.x, pt.y)
-      const activePt = running && i === currentIndex
-      const donePt = running && i < currentIndex
-      ctx.fillStyle = activePt
-        ? '#f07c19'
-        : donePt
-          ? '#14866d'
-          : pt.kind === 3
-            ? '#c98a00'
-            : pt.kind === 1
-              ? '#7b4cc9'
-              : i === 0
-                ? '#0f8a6c'
-                : '#0d72b8'
-      ctx.beginPath()
-      ctx.arc(x, y, activePt ? rad * 1.25 : rad, 0, Math.PI * 2)
-      ctx.fill()
-      ctx.lineWidth = Math.max(1.5, rad / 4.5)
-      ctx.strokeStyle = '#ffffff'
-      ctx.stroke()
-      ctx.fillStyle = '#ffffff'
-      ctx.font = `700 ${Math.round(rad * 1.15)}px system-ui, sans-serif`
-      ctx.textAlign = 'center'
-      ctx.textBaseline = 'middle'
-      ctx.fillText(String(i + 1), x, y + 0.5)
-    })
-    if (locPin && Number.isFinite(locPin.x) && Number.isFinite(locPin.y)) {
-      const [lx, ly] = worldToPx(locPin.x, locPin.y)
-      const r2 = Math.max(9, width / 26)
-      ctx.save()
-      ctx.strokeStyle = '#f07c19'
-      ctx.lineWidth = Math.max(2.5, r2 / 4)
-      ctx.beginPath()
-      ctx.arc(lx, ly, r2, 0, Math.PI * 2)
-      ctx.stroke()
-      ctx.beginPath()
-      ctx.moveTo(lx - r2 * 1.4, ly)
-      ctx.lineTo(lx + r2 * 1.4, ly)
-      ctx.moveTo(lx, ly - r2 * 1.4)
-      ctx.lineTo(lx, ly + r2 * 1.4)
-      ctx.stroke()
-      ctx.restore()
-    }
-    if (pose && Number.isFinite(pose.x) && Number.isFinite(pose.y)) {
-      const [rx, ry] = worldToPx(pose.x, pose.y)
-      const yaw = Number(pose.yaw) || 0
-      const sz = Math.max(8, width / 26)
-      ctx.save()
-      ctx.translate(rx, ry)
-      // Canvas Y increases downward while map Y increases upward
-      ctx.rotate(-yaw)
-      ctx.fillStyle = pose.loc === 0 ? '#00c49a' : '#d93d32'
-      ctx.strokeStyle = '#0a1c2b'
-      ctx.lineWidth = Math.max(1.5, sz / 6)
-      ctx.beginPath()
-      ctx.moveTo(sz, 0)
-      ctx.lineTo(-sz * 0.7, -sz * 0.65)
-      ctx.lineTo(-sz * 0.35, 0)
-      ctx.lineTo(-sz * 0.7, sz * 0.65)
-      ctx.closePath()
-      ctx.fill()
-      ctx.stroke()
-      ctx.restore()
-    }
-  }
-
-  function renderRunBanner(info, { onOpenRoute, onRefresh }) {
-    const { run, pose } = info
-    if (!run || run.status === 'idle') return null
-    const isAct = ['starting', 'running', 'stopping'].includes(run.status)
-    const card = el('div', '', 'route-card ' + (isAct ? 'running' : run.status))
-    card.append(el('span', runStatusLabel(run.status), 'route-pill'))
-    card.append(el('h3', run.routeName || 'Active route'))
-    const progress =
-      run.total > 0
-        ? `Point ${Math.min(run.total, Math.max(1, run.currentIndex + 1))} of ${run.total}` +
-          (run.pointStatus ? ` · ${run.pointStatus}` : '') +
-          ` · ${fmtElapsed(run.elapsedSec)}`
-        : ''
-    if (progress) card.append(el('p', progress))
-    if (pose) {
-      card.append(
-        el(
-          'small',
-          pose.loc === 0
-            ? `Robot localized · x ${pose.x.toFixed(2)} m, y ${pose.y.toFixed(2)} m`
-            : 'Robot localization lost — check controller',
-        ),
-      )
-    }
-    if (run.lastError) card.append(el('p', run.lastError, 'caution'))
-    const actions = line()
-    if (isAct) {
-      const stopBtn = button(
-        'Stop route',
-        async () => {
-          stopBtn.disabled = true
-          stopBtn.textContent = 'Stopping…'
-          try {
-            await postRouteApi({ op: 'stop' })
-          } catch (e) {
-            error(e)
-          }
-          onRefresh()
-        },
-        'danger',
-      )
-      const estopBtn = button(
-        'Soft E-stop',
-        async () => {
-          estopBtn.disabled = true
-          try {
-            await postRouteApi({ op: 'estop' })
-          } catch (e) {
-            error(e)
-          }
-          onRefresh()
-        },
-        'remove',
-      )
-      actions.append(stopBtn, estopBtn)
-      if (onOpenRoute && run.routeId) {
-        actions.append(button('Live map', () => onOpenRoute(run.routeId)))
-      }
-    } else {
-      if (onOpenRoute && run.routeId) {
-        actions.append(button('Open route', () => onOpenRoute(run.routeId)))
-      }
-      actions.append(
-        button('Clear', async () => {
-          try {
-            await postRouteApi({ op: 'clear' })
-          } catch (e) {
-            error(e)
-          }
-          onRefresh()
-        }),
-      )
-    }
-    card.append(actions)
-    if (run.log?.length) {
-      const box = el('div', '', 'route-log')
-      for (const entry of [...run.log].reverse().slice(0, 8)) {
-        box.append(el('div', new Date(entry.t).toLocaleTimeString() + ' · ' + entry.text))
-      }
-      card.append(box)
-    }
-    return card
-  }
-
-  function routesHome() {
-    view('Routes', null, async (runToken) => {
-      const host = el('div')
-      body.append(host)
-      let layoutKey = ''
-      const refresh = async () => {
-        if (runToken !== generation) return
-        try {
-          const info = await getRouteApi('overview')
-          if (runToken !== generation) return
-          const key = JSON.stringify([
-            info.activeMap,
-            info.mapWarning,
-            info.run,
-            info.pose?.loc,
-            info.pose ? [Math.round(info.pose.x * 10), Math.round(info.pose.y * 10)] : null,
-            info.routes.map((r) => [r.id, r.updated, r.points.length]),
-          ])
-          if (key !== layoutKey) {
-            layoutKey = key
-            const frag = document.createDocumentFragment()
-            const banner = renderRunBanner(info, {
-              onOpenRoute: (id) => {
-                const hit = info.routes.find((r) => r.id === id)
-                if (hit) routeDetail(hit, routesHome)
-              },
-              onRefresh: () => {
-                layoutKey = ''
-                refresh()
-              },
-            })
-            if (banner) frag.append(banner)
-            if (info.mapWarning) {
-              frag.append(el('p', 'Active map warning · ' + info.mapWarning, 'caution'))
-            }
-            const metaText = info.activeMap
-              ? `Active map · ${info.activeMap}` +
-                (info.pose ? (info.pose.loc === 0 ? ' · Localized' : ' · Localization lost') : '')
-              : 'No active map on robot. Load a map in Files first.'
-            frag.append(el('div', metaText, 'notice'))
-            frag.append(
-              el(
-                'p',
-                'Routes run directly on the robot. Once started, the robot keeps moving through all waypoints even if this browser disconnects.',
-              ),
-            )
-            const topBar = line(
-              button(
-                '+ New route',
-                () => routeEditor(null, info, routesHome),
-                info.activeMap ? '' : 'secondary',
-              ),
-              button('Refresh', () => {
-                layoutKey = ''
-                refresh()
-              }),
-            )
-            if (!info.activeMap) topBar.firstChild.disabled = true
-            frag.append(topBar)
-
-            const rows = el('div', '', 'rows')
-            const sorted = [...info.routes].sort(
-              (a, b) => Number(b.map === info.activeMap) - Number(a.map === info.activeMap),
-            )
-            for (const r of sorted) {
-              const matching = r.map === info.activeMap
-              const main = button('', () => routeDetail(r, routesHome), 'item')
-              main.append(
-                el('strong', (info.active && info.run.routeId === r.id ? '● ' : '') + r.name),
-                el(
-                  'small',
-                  `${r.points.length} pts · ${Math.round(routeLengthM(r.points))} m · ` +
-                    (matching ? 'Active map' : r.map),
-                ),
-              )
-              rows.append(line(main))
-            }
-            if (!sorted.length) {
-              rows.append(
-                el(
-                  'p',
-                  'No saved routes yet. Tap “+ New route” to tap waypoints on the map or import a recorded walk.',
-                ),
-              )
-            }
-            frag.append(rows)
-            host.replaceChildren(frag)
-            problem.hidden = true
-          }
-        } catch (e) {
-          if (runToken === generation) error(e)
-        }
-        if (runToken === generation) timer = setTimeout(refresh, 1500)
-      }
-      await refresh()
-    })
-  }
-
-  function confirmRouteStart(route, mapName, pose, parent) {
-    view('Start route', parent, () => {
-      const go = button('Start route now', async () => {
-        if (pending) return
-        pending = true
-        go.disabled = byId('dismiss').disabled = byId('up').disabled = true
-        go.textContent = 'Starting on robot…'
-        const runToken = generation
-        try {
-          await postRouteApi({
-            op: 'start',
-            id: route.id,
-            confirmed: true,
-            version: state?.version,
-          })
-          if (runToken !== generation) return
-          notice = `Route "${route.name}" started onboard. The robot will continue even if this device disconnects.`
-        } catch (e) {
-          if (runToken !== generation) return
-          notice = e.message
-        } finally {
-          pending = false
-          byId('dismiss').disabled = byId('up').disabled = false
-          if (runToken === generation) routeDetail(route, routesHome)
-        }
-      })
-      const ps = poseSummary(pose)
-      body.append(
-        el('div', ps.text, 'loc-bar ' + (ps.ok ? 'ok' : 'lost')),
-        el(
-          'p',
-          `Start autonomous route “${route.name}” (${route.points.length} waypoints, ${Math.round(routeLengthM(route.points))} m) on active map “${mapName}”?`,
-        ),
-        el(
-          'p',
-          'Confirm the path is clear and robot position matches the map. Keep the physical E-stop ready. Once started, the robot keeps executing onboard even if this browser disconnects.',
-          'caution',
-        ),
-        go,
-        button('Cancel', parent),
-      )
-    })
-  }
-
-  function routeDetail(route, parent) {
-    view(route.name, parent, async (runToken) => {
-      const statusHost = el('div')
-      const locHost = el('div')
-      const mapHost = el('div')
-      const controlsHost = el('div')
-      body.append(statusHost, locHost, mapHost, controlsHost)
-
-      const info0 = await getRouteApi('overview')
-      if (runToken !== generation) return
-      const fresh = info0.routes.find((r) => r.id === route.id) || route
-      let gridData = null
-      try {
-        gridData = await loadRouteGrid(fresh.map, runToken)
-      } catch {
-        gridData = null
-      }
-      if (runToken !== generation) return
-
-      let locMode = false
-      let locPin = null
-      let locBusy = false
-      let locNote = ''
-      let latestSt = info0
-
-      const redrawMap = () => {
-        if (!gridData) return
-        gridData.canvas.classList.toggle('pickable', locMode)
-        drawRouteOverlay(gridData, fresh.points, {
-          pose: latestSt.pose,
-          currentIndex: latestSt.run.currentIndex,
-          running: latestSt.active && latestSt.run.routeId === fresh.id,
-          locPin,
-        })
-      }
-
-      const sendLocalize = async (target) => {
-        if (locBusy) return
-        locBusy = true
-        locNote = 'Sending localization to robot…'
-        renderLocBar()
-        try {
-          problem.hidden = true
-          await postRouteApi({ op: 'localize', ...target })
-          locMode = false
-          locPin = null
-          locNote = 'Localization sent — waiting for robot lock…'
-        } catch (e) {
-          locNote = ''
-          error(e)
-        } finally {
-          locBusy = false
-          lastRender = ''
-          renderLocBar()
-          redrawMap()
-        }
-      }
-
-      const renderLocBar = () => {
-        const st = latestSt
-        const isThisRunning = st.active && st.run.routeId === fresh.id
-        const ps = poseSummary(st.pose)
-        if (ps.ok && locNote) locNote = ''
-        const bar = el('div', '', 'loc-bar ' + (ps.ok ? 'ok' : 'lost'))
-        const msg = locMode
-          ? locPin
-            ? 'Tap the direction the robot is facing'
-            : 'Tap where the robot is standing on the map'
-          : locNote || ps.text
-        bar.append(el('strong', msg))
-        const canLoc =
-          !st.active &&
-          !isThisRunning &&
-          st.activeMap === fresh.map &&
-          !st.mapWarning &&
-          ['idle', 'connected', 'finished'].includes(state?.phase || 'idle')
-        if (canLoc && !locBusy) {
-          const actions = el('div', '', 'loc-actions')
-          if (locMode) {
-            if (locPin) {
-              actions.append(
-                button('Apply (0°)', () => sendLocalize({ x: locPin.x, y: locPin.y, yaw: 0 })),
-              )
-            }
-            actions.append(
-              button('Cancel', () => {
-                locMode = false
-                locPin = null
-                renderLocBar()
-                redrawMap()
-              }),
-            )
-          } else {
-            if (gridData) {
-              actions.append(
-                button('Localize robot', () => {
-                  locMode = true
-                  locPin = null
-                  locNote = ''
-                  renderLocBar()
-                  redrawMap()
-                }),
-              )
-            }
-            const sp = startPointPose(fresh.points)
-            if (sp) {
-              actions.append(button('Localize at #1', () => sendLocalize(sp)))
-            }
-          }
-          bar.append(actions)
-        }
-        locHost.replaceChildren(bar)
-      }
-
-      if (gridData) {
-        gridData.canvas.addEventListener('click', (ev) => {
-          if (!locMode || locBusy) return
-          const w = mapClickWorld(ev, gridData)
-          if (!w) return
-          const [wx, wy] = w
-          if (!locPin) {
-            locPin = { x: +wx.toFixed(3), y: +wy.toFixed(3) }
-            renderLocBar()
-            redrawMap()
-          } else {
-            const yaw = Math.atan2(wy - locPin.y, wx - locPin.x)
-            sendLocalize({ x: locPin.x, y: locPin.y, yaw: +yaw.toFixed(4) })
-          }
-        })
-        redrawMap()
-        zoomable(gridData.canvas, mapHost)
-        mapHost.append(el('small', 'Green start · Blue pass · Purple stop · Teal/Red arrow = robot'))
-      } else {
-        mapHost.append(el('p', `Map preview unavailable for ${fresh.map}.`))
-      }
-
-      const wpSection = el('section')
-      wpSection.append(
-        el(
-          'h3',
-          `Waypoints (${fresh.points.length} · ${Math.round(routeLengthM(fresh.points))} m)`,
-        ),
-      )
-      const listEl = el('div', '', 'wp-list')
-      fresh.points.forEach((pt, idx) => {
-        const row = el('div', '', 'wp-row')
-        row.append(
-          el('strong', '#' + (idx + 1)),
-          el(
-            'span',
-            `${kindLabel(pt)} · (${pt.x.toFixed(2)}, ${pt.y.toFixed(2)} m)` +
-              (pt.label ? ' · ' + pt.label : ''),
-          ),
-        )
-        listEl.append(row)
-      })
-      wpSection.append(listEl)
-
-      let lastRender = ''
-      const tick = async () => {
-        if (runToken !== generation) return
-        try {
-          const st = await getRouteApi('status')
-          if (runToken !== generation) return
-          latestSt = st
-          const isThisRunning = st.active && st.run.routeId === fresh.id
-          redrawMap()
-          const sig = JSON.stringify([
-            st.activeMap,
-            st.mapWarning,
-            st.run,
-            st.pose?.loc,
-            st.pose?.reloc,
-            st.pose?.conf ? Math.round(st.pose.conf * 100) : null,
-          ])
-          if (sig !== lastRender) {
-            lastRender = sig
-            renderLocBar()
-            statusHost.replaceChildren()
-            const banner = renderRunBanner(st, {
-              onRefresh: () => {
-                lastRender = ''
-                tick()
-              },
-            })
-            if (banner) statusHost.append(banner)
-
-            controlsHost.replaceChildren()
-            const locOk = !st.pose || st.pose.loc === 0
-            const canStart =
-              !st.active &&
-              st.activeMap === fresh.map &&
-              !st.mapWarning &&
-              locOk &&
-              ['idle', 'connected', 'finished'].includes(state?.phase || 'idle')
-            if (!isThisRunning) {
-              const startBtn = button(
-                'Start route',
-                () =>
-                  confirmRouteStart(fresh, st.activeMap, st.pose, () => routeDetail(fresh, parent)),
-                '',
-              )
-              startBtn.disabled = !canStart
-              controlsHost.append(startBtn)
-              if (!canStart) {
-                const reason = st.active
-                  ? 'Another route is currently running.'
-                  : st.mapWarning
-                    ? 'Blocked: ' + st.mapWarning
-                    : st.activeMap !== fresh.map
-                      ? `Load map “${fresh.map}” in Files first (active: ${st.activeMap || 'none'}).`
-                      : !locOk
-                        ? 'Localization lost — tap Localize robot or Localize at #1 above first.'
-                        : 'Finish mapping first.'
-                controlsHost.append(el('p', reason, 'caution'))
-              }
-              controlsHost.append(
-                line(
-                  button('Edit route', () =>
-                    routeEditor(fresh, { activeMap: fresh.map, pose: st.pose }, () =>
-                      routeDetail(fresh, parent),
-                    ),
-                  ),
-                  button('Reverse', async () => {
-                    const rev = [...fresh.points].reverse().map((p, i, arr) => {
-                      const next = arr[i + 1]
-                      const prev = arr[i - 1]
-                      const yaw = next
-                        ? Math.atan2(next.y - p.y, next.x - p.x)
-                        : prev
-                          ? Math.atan2(p.y - prev.y, p.x - prev.x)
-                          : 0
-                      return { ...p, yaw: +yaw.toFixed(4) }
-                    })
-                    const saved = await postRouteApi({
-                      op: 'save',
-                      route: { ...fresh, points: rev },
-                    })
-                    notice = 'Waypoint order reversed.'
-                    routeDetail(saved.route, parent)
-                  }),
-                  button(
-                    'Delete',
-                    () => {
-                      const prev = () => routeDetail(fresh, parent)
-                      view('Delete route', prev, () => {
-                        body.append(
-                          el('p', `Delete saved route “${fresh.name}”?`),
-                          button(
-                            'Delete route',
-                            async () => {
-                              await postRouteApi({ op: 'delete', id: fresh.id })
-                              notice = `Deleted route “${fresh.name}”.`
-                              routesHome()
-                            },
-                            'danger',
-                          ),
-                          button('Cancel', prev),
-                        )
-                      })
-                    },
-                    'remove',
-                  ),
-                ),
-              )
-            }
-            controlsHost.append(wpSection)
-          }
-        } catch (e) {
-          if (runToken === generation) error(e)
-        }
-        if (runToken === generation) timer = setTimeout(tick, 1200)
-      }
-      await tick()
-    })
-  }
-
-  function routeEditor(existing, info, parent) {
-    const mapName = existing?.map || info.activeMap
-    view(existing ? 'Edit · ' + existing.name : 'New route', parent, async (runToken) => {
-      let points = existing ? existing.points.map((p) => ({ ...p })) : []
-      const defaults = {
-        speed: existing?.defaults?.speed ?? 0,
-        gait: existing?.defaults?.gait ?? 0x3002,
-        navMode: existing?.defaults?.navMode ?? 0,
-        obsMode: existing?.defaults?.obsMode ?? 0,
-        dwellSec: existing?.defaults?.dwellSec ?? 0,
-      }
-
-      const nameInput = el('input')
-      nameInput.id = 'routeName'
-      nameInput.placeholder = 'Route name (e.g. L3 Patrol)'
-      nameInput.maxLength = 48
-      nameInput.value = existing?.name || ''
-      nameInput.setAttribute('aria-label', 'Route name')
-
-      const gridRow = el('div', '', 'form-grid')
-      const mkSel = (labelText, opts, cur, onChange) => {
-        const wrap = el('div')
-        const lbl = el('label', labelText)
-        const s = el('select')
-        for (const [v, t] of opts) {
-          const o = el('option', t)
-          o.value = String(v)
-          s.append(o)
-        }
-        s.value = String(cur)
-        s.onchange = () => onChange(Number(s.value))
-        wrap.append(lbl, s)
-        return wrap
-      }
-      gridRow.append(
-        mkSel(
-          'Speed',
-          [
-            [0, 'Normal'],
-            [1, 'Low'],
-            [2, 'High'],
-          ],
-          defaults.speed,
-          (v) => (defaults.speed = v),
-        ),
-        mkSel(
-          'Navigation',
-          [
-            [0, 'Straight'],
-            [1, 'Auto (slow)'],
-          ],
-          defaults.navMode,
-          (v) => (defaults.navMode = v),
-        ),
-      )
-
-      const locHost = el('div')
-      const modeHost = el('div', '', 'mode-bar')
-      const importHost = el('div')
-      const mapHost = el('div')
-      const wpHost = el('div', '', 'wp-list')
-      const summaryEl = el('p', '')
-
-      let gridData = null
-      let livePose = info.pose || null
-      let mapMode = 'waypoint' // 'waypoint' | 'localize'
-      let locPin = null
-      let locBusy = false
-      let locNote = ''
-
-      const renderLocBar = () => {
-        const ps = poseSummary(livePose)
-        if (ps.ok && locNote) locNote = ''
-        const bar = el('div', '', 'loc-bar ' + (ps.ok ? 'ok' : 'lost'))
-        const msg =
-          mapMode === 'localize'
-            ? locPin
-              ? 'Tap the direction the robot is facing'
-              : 'Tap where the robot is standing on the map'
-            : locNote || ps.text
-        bar.append(el('strong', msg))
-        if (!locBusy) {
-          const actions = el('div', '', 'loc-actions')
-          if (mapMode === 'localize') {
-            if (locPin) {
-              actions.append(
-                button('Apply (0°)', () => sendLocalize({ x: locPin.x, y: locPin.y, yaw: 0 })),
-              )
-            }
-            actions.append(
-              button('Cancel', () => {
-                mapMode = 'waypoint'
-                locPin = null
-                redraw()
-              }),
-            )
-          } else {
-            const sp = startPointPose(points)
-            if (sp) actions.append(button('Localize at #1', () => sendLocalize(sp)))
-          }
-          if (actions.childNodes.length) bar.append(actions)
-        }
-        locHost.replaceChildren(bar)
-      }
-
-      const sendLocalize = async (target) => {
-        if (locBusy) return
-        locBusy = true
-        locNote = 'Sending localization to robot…'
-        renderLocBar()
-        try {
-          problem.hidden = true
-          const res = await postRouteApi({ op: 'localize', ...target })
-          if (res?.pose) livePose = res.pose
-          mapMode = 'waypoint'
-          locPin = null
-          locNote = 'Localization sent — waiting for robot lock…'
-        } catch (e) {
-          locNote = ''
-          error(e)
-        } finally {
-          locBusy = false
-          redraw()
-        }
-      }
-
-      const renderModeBar = () => {
-        const wpBtn = button(
-          'Add waypoints',
-          () => {
-            mapMode = 'waypoint'
-            locPin = null
-            redraw()
-          },
-          mapMode === 'waypoint' ? 'active' : '',
-        )
-        const lcBtn = button(
-          'Localize robot',
-          () => {
-            mapMode = 'localize'
-            locPin = null
-            locNote = ''
-            redraw()
-          },
-          mapMode === 'localize' ? 'active' : '',
-        )
-        modeHost.replaceChildren(wpBtn, lcBtn)
-      }
-
-      const redraw = () => {
-        renderLocBar()
-        renderModeBar()
-        if (gridData) drawRouteOverlay(gridData, points, { pose: livePose, locPin })
-        summaryEl.textContent =
-          mapMode === 'localize'
-            ? locPin
-              ? 'Localize step 2: tap the direction the robot is facing (or tap Apply above).'
-              : 'Localize step 1: tap where the robot is currently standing on the floor plan.'
-            : points.length
-              ? `${points.length} waypoints · ${Math.round(routeLengthM(points))} m · Tap map to add more`
-              : 'Tap the floor plan below to place waypoints in order, or import from a recorded walk.'
-        wpHost.replaceChildren()
-        points.forEach((pt, idx) => {
-          const row = el('div', '', 'wp-row')
-          row.append(
-            el('strong', '#' + (idx + 1)),
-            el('span', `(${pt.x.toFixed(2)}, ${pt.y.toFixed(2)} m)`),
-            button(kindLabel(pt), () => {
-              // Cycle Pass -> Stop -> Stop 3s -> Stop 5s -> Charge -> Pass
-              if (pt.kind === 0) {
-                pt.kind = 1
-                pt.dwellSec = 0
-              } else if (pt.kind === 1 && !pt.dwellSec) {
-                pt.dwellSec = 3
-              } else if (pt.kind === 1 && pt.dwellSec === 3) {
-                pt.dwellSec = 5
-              } else if (pt.kind === 1) {
-                pt.kind = 3
-                pt.dwellSec = 0
-              } else {
-                pt.kind = 0
-                pt.dwellSec = 0
-              }
-              redraw()
-            }),
-            button(
-              '×',
-              () => {
-                points.splice(idx, 1)
-                redraw()
-              },
-              'remove',
-            ),
-          )
-          wpHost.append(row)
-        })
-      }
-
-      const saveBtn = button('Save route', async () => {
-        try {
-          problem.hidden = true
-          const saved = await postRouteApi({
-            op: 'save',
-            route: {
-              id: existing?.id,
-              name: nameInput.value,
-              map: mapName,
-              defaults,
-              points,
-            },
-          })
-          notice = `Saved route “${saved.route.name}”.`
-          routeDetail(saved.route, routesHome)
-        } catch (e) {
-          error(e)
-        }
-      })
-
-      body.append(
-        el('small', `Map · ${mapName}`),
-        locHost,
-        nameInput,
-        gridRow,
-        importHost,
-        modeHost,
-        summaryEl,
-        mapHost,
-        line(
-          button('Undo', () => {
-            points.pop()
-            redraw()
-          }),
-          button('Reverse', () => {
-            points.reverse()
-            redraw()
-          }),
-          button('Clear', () => {
-            points = []
-            redraw()
-          }),
-        ),
-        wpHost,
-        saveBtn,
-      )
-
-      // Load interactive floor plan
-      gridData = await loadRouteGrid(mapName, runToken).catch(() => null)
-      if (runToken !== generation) return
-      if (gridData) {
-        gridData.canvas.classList.add('pickable')
-        gridData.canvas.addEventListener('click', (ev) => {
-          const w = mapClickWorld(ev, gridData)
-          if (!w) return
-          const [wx, wy] = w
-          if (mapMode === 'localize') {
-            if (locBusy) return
-            if (!locPin) {
-              locPin = { x: +wx.toFixed(3), y: +wy.toFixed(3) }
-              redraw()
-            } else {
-              const yaw = Math.atan2(wy - locPin.y, wx - locPin.x)
-              sendLocalize({ x: locPin.x, y: locPin.y, yaw: +yaw.toFixed(4) })
-            }
-            return
-          }
-          points.push({
-            x: +wx.toFixed(3),
-            y: +wy.toFixed(3),
-            z: 0,
-            kind: 0,
-            dwellSec: 0,
-            label: '',
-          })
-          redraw()
-        })
-        zoomable(gridData.canvas, mapHost)
-      } else {
-        mapHost.append(el('p', 'Floor plan grid unavailable. Import a recorded path below.'))
-      }
-
-      // Load importable recorded walks for this map
-      getRouteApi('sources', { map: mapName })
-        .then(({ sources }) => {
-          if (runToken !== generation || !sources?.length) return
-          const sel = el('select')
-          sel.setAttribute('aria-label', 'Import recorded walk')
-          sources.forEach((src, i) => {
-            const o = el('option', src.label)
-            o.value = String(i)
-            sel.append(o)
-          })
-          const btn = button('Import path', () => {
-            const picked = sources[Number(sel.value)]
-            if (!picked) return
-            points = picked.points.map((p) => ({ ...p }))
-            if (!nameInput.value.trim()) nameInput.value = picked.label.split(' (')[0].slice(0, 48)
-            redraw()
-          })
-          importHost.replaceChildren(line(sel, btn))
-        })
-        .catch(() => {})
-
-      redraw()
-      // Poll live pose while editing so localization lock & robot arrow update automatically
-      const pollPose = async () => {
-        if (runToken !== generation) return
-        try {
-          const st = await getRouteApi('status')
-          if (runToken !== generation) return
-          livePose = st.pose
-          renderLocBar()
-          if (gridData) drawRouteOverlay(gridData, points, { pose: livePose, locPin })
-        } catch {
-          /* ignore transient poll error */
-        }
-        if (runToken === generation) timer = setTimeout(pollPose, 1500)
-      }
-      timer = setTimeout(pollPose, 1500)
-    })
-  }
-
   byId('routesButton').onclick = routesHome
   let healthKey
   function checkHealth(s) {
@@ -1855,13 +732,16 @@
       })
       .catch(() => {})
   }
-  window.fieldPanel = {
+  return {
     update(s) {
-      if (state?.phase !== s.phase && ['starting', 'building', 'checking'].includes(s.phase)) {
+      if (
+        panel.state?.phase !== s.phase &&
+        ['starting', 'building', 'checking'].includes(s.phase)
+      ) {
         healthKey = null
         byId('health').hidden = true
       }
-      state = s
+      panel.state = s
       const hasLib = s.hasLibrary !== undefined ? s.hasLibrary : !s.practice
       const hasRoutes = !!s.hasRoutes
       byId('tools').hidden = !hasLib && !hasRoutes
@@ -1882,11 +762,11 @@
     reset() {
       clean()
       dialog.close()
-      state = null
+      panel.state = null
       healthKey = null
       byId('health').hidden = true
-      notice = ''
+      panel.notice = ''
       byId('tools').hidden = true
     },
   }
-})()
+}

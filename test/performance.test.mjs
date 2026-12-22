@@ -10,6 +10,24 @@ import { compareSessions } from '../tools/compare-sessions.mjs'
 import { bodyShift, trackFile, motionFromFile } from '../workshop/lib/bodyshift.mjs'
 import { ProcessingAudit, compareTrack, publishText } from '../workshop/lib/performance.mjs'
 import { decodeCheck, verifyThumbs, writeThumbs } from '../workshop/lib/util.mjs'
+import { findInputs } from '../workshop/lib/session-inputs.mjs'
+
+test('session override wins over a larger X5 recording and selects its own preview', t => {
+  const dir = scratch(t)
+  const x5 = join(dir, 'x5')
+  mkdirSync(x5)
+  const file = 'VID_20261214_100000_00_001.mp4'
+  const preview = 'LRV_20261214_100000_01_001.lrv'
+  const other = 'VID_20261214_110000_00_002.insv'
+  writeFileSync(join(x5, file), 'a')
+  writeFileSync(join(x5, preview), 'b')
+  writeFileSync(join(x5, other), 'larger')
+  assert.equal(findInputs(dir, {}).insv, join(x5, other))
+  const selected = findInputs(dir, { inputs: { insv: join('x5', file) } })
+  assert.equal(selected.insv, join(x5, file))
+  assert.equal(selected.lrv, join(x5, preview))
+  assert.throws(() => findInputs(dir, { inputs: { insv: 'missing' } }), /inputs.insv not found/)
+})
 
 function scratch(t) {
   const folder = mkdtempSync(join(tmpdir(), 'robot360-timing-'))

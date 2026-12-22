@@ -37,9 +37,10 @@ The capture PC runs Wizard. It drives the robot and X5 (`workshop/capture`), col
 | Folder | What it holds |
 |---|---|
 | `app.mjs`, `Robot360.cmd` | Entry point and Windows launcher. `serve` (the default) opens Wizard on the site server. An unknown command prints the list of commands. |
-| `workshop/capture` | Wizard capture steps: robot and X5 control, recording, mapping and collection. |
+| `field/` | The [private entry point](../field/field.js) opens [library and recording](../field/panel.js) and [routes](../field/route-panel.js). They share [one dialog](../field/panel-view.js) so switching screens cancels reads and polling together. [Map coordinates](../field/route-map.js) account for preview downsampling and padding. |
+| `workshop/capture` | [Wizard actions](../workshop/capture/operations.mjs) own the current job. [Connections](../workshop/capture/connections.mjs) tracks both devices and the recording state used to block restarts. [File checks](../workshop/capture/session-files.mjs) inspect a session using the supplied copy job. |
 | `workshop/lib` | Processing and device libraries: X5 (`x5*.mjs`, `insv.mjs`), robot bags and maps, sync, cut, stitch, calibration, QA, LAS and PCD, workspace paths (`paths.mjs`) and private settings (`setup.mjs`). |
-| `workshop/process-session.mjs` | Stitch and process one session into its viewer and QA report. |
+| `workshop/process-session.mjs` | Stitch and process one session into its viewer and QA report. [Input selection](../workshop/lib/session-inputs.mjs) resolves overrides, pairs camera files and chooses a path by clock. Keep this separate from the Wizard’s checks on partial copies. |
 | `workshop/viewer-template` | The 360 and Cloud viewer, notes, measurements, feedback and sharing. Site and the exported viewer share `http.mjs`. Keep exported dependencies inside the template and listed in `VIEWER_FILES` so a copied visit works without this checkout. |
 | `workshop/site-viewer` | Site server, Wizard, Site page, Compare and phone sharing. |
 | `workshop/maps.mjs`, `site.mjs`, `bim.mjs`, `pcd-to-las.mjs` | Map library, site index, IFC import and LAS export. |

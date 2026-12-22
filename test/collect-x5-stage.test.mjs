@@ -6,9 +6,27 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
 process.env.R360_OFFLINE = '1'
-const { withX5s, x5WifiDownload, folderStatus, jobView } = await import(
+const { busyNow, withX5s, x5WifiDownload, folderStatus, jobView } = await import(
   '../workshop/capture/operations.mjs'
 )
+
+test('Wizard restart stays blocked until both recording devices stop', async t => {
+  const { recording, deviceStatus } = await import('../workshop/capture/connections.mjs')
+  t.after(() => {
+    recording.setRobot(null)
+    recording.setX5(false)
+  })
+  recording.setRobot('test-session')
+  assert.ok(busyNow())
+  recording.setX5(true)
+  const snapshot = deviceStatus()
+  recording.setRobot(null)
+  assert.ok(busyNow())
+  recording.setX5(false)
+  assert.ok(!busyNow())
+  assert.equal(snapshot.conn.recording, 'test-session')
+  assert.ok(snapshot.x5.recording)
+})
 
 async function makeSession(t, { name = '2026-12-14_office_l3_route', withRobotFiles = true, x5File = 'VID_20261214_100000_00_001.insv' } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'r360-x5stage-'))
