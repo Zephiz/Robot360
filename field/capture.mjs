@@ -5,6 +5,7 @@ import { readdir, readFile, stat, statfs } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { FieldError, roots } from './storage.mjs'
+import { inSeveralFiles } from './x5.mjs'
 
 const CAMERAS = ['front', 'rear']
 const NAMES = { path: 'path', front: 'front camera', rear: 'rear camera', x5: 'X5' }
@@ -63,25 +64,45 @@ async function stopX5(x5, handles) {
 }
 
 function x5File({ x5: clip }, now) {
+  const { clips, at } = now?.details || {}
+  // A list from before the clip ended says nothing about it
+  const listed = clips && clip.file && clip.stoppedAt && at > clip.stoppedAt
+  const found = listed && clips.find((c) => c.name === clip.file)
+  const several = inSeveralFiles(clip)
   return {
     kind: 'x5',
     name: clip.file || 'X5 clip',
-    bytes: 0,
+    bytes: found?.bytes || 0,
     start: clip.startedAt || clip.sentAt,
     end: clip.stoppedAt,
-    note: clip.early ? 'It had already stopped before Field asked.' : '',
-    state: clip.stoppedAt ? 'oncamera' : now?.recording ? 'recording' : 'unconfirmed',
+    note: clip.early
+      ? 'The X5 had already stopped by itself, so Field does not know the clip name. Look for it under X5 clips.'
+      : several
+        ? 'The X5 starts a new file every 30 minutes, and Field knows the name of only one. Look for the others under X5 clips.'
+        : '',
+    state: !clip.stoppedAt
+      ? now?.recording
+        ? 'recording'
+        : 'unconfirmed'
+      : !listed
+        ? 'oncamera'
+        : found?.bytes
+          ? several
+            ? 'oncamera'
+            : 'oncard'
+          : 'notoncard',
   }
 }
 
-function watchX5(x5) {
+function watchX5(x5, clip) {
   const now = x5?.snapshot(true)
   const battery = now?.battery == null ? '' : ` · battery ${now.battery}%`
   return {
     id: 'x5',
+    since: clip.startedAt || clip.sentAt,
     ok: now?.contact ? now.recording !== false : now?.contact === null ? null : false,
     text: now?.contact
-      ? (now.recording === false ? 'Not recording' : 'Recording') + battery
+      ? (now.recording === false ? 'Stopped by itself' : 'Recording') + battery
       : now?.contact === null
         ? 'Checking…'
         : 'No contact. It may still be recording.',
@@ -184,7 +205,7 @@ export function fieldCapture({
       rows.push({ id, ok, text: ok ? 'Recording' : 'No pictures' })
     }
     if (choice.x5)
-      rows.push(handles.x5 ? watchX5(x5) : { id: 'x5', ok: false, text: 'Not started' })
+      rows.push(handles.x5 ? watchX5(x5, handles.x5) : { id: 'x5', ok: false, text: 'Not started' })
     return rows
   }
 
@@ -301,7 +322,7 @@ export function practiceCapture({ fail = () => [], x5 = null } = {}) {
       return [
         ...(choice.path ? [row('path', !!handles.path)] : []),
         ...choice.cameras.map((id) => row(id, !!handles.cameras?.names.includes(id))),
-        ...(choice.x5 ? [handles.x5 ? watchX5(x5) : row('x5', false)] : []),
+        ...(choice.x5 ? [handles.x5 ? watchX5(x5, handles.x5) : row('x5', false)] : []),
       ]
     },
     async inspect(handles) {
