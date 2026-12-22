@@ -4,6 +4,8 @@
 
 - **Share → Phone or tablet** is now view only. Choose **Can edit notes** to allow changes. That makes a new QR code and ends the previous link.
 - **Feedback** on a shared link can be sent, but the team's feedback can no longer be read, changed or deleted there.
+- **BIM** on a shared link now shows the model where you placed it, with the saved design measurements. Guests can see both but not change them.
+- The **QA report** links no longer show on a shared link. Guests could not open the report, because it names folders on your PC.
 - **Share → Outside this network → Can edit notes** now needs a password of at least 8 characters.
 - **Notes, stops and rooms stay in place when a floor gets a new map.** Accept the alignment between the two maps and visits on both show on the same plan. The original positions are kept. Without an accepted alignment, a note shows on its picture only. Press **Refresh runs** once on each site. If its visits are on two maps that are not lined up, it stops and names them. See [the guide](docs/measuring-check.md#when-a-floor-gets-a-new-map).
 - **Measurements** made before a visit was processed on a new map are listed with their lengths under the earlier map and are not drawn on the new one.

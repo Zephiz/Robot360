@@ -206,6 +206,59 @@ test('a guest can send feedback but not read, change or delete what the team sen
   assert.deepEqual(items.map((i) => i.note).sort(), ['From a guest', 'From a guest', 'Team only'])
 })
 
+test('a guest sees the saved BIM position and measurements but cannot change them', async (t) => {
+  const { root, url, joinPhone } = await site(t)
+  const dir = join(root, 'sites/training/bim/L1')
+  const align = { version: 1, theta: 12, tx: 3, ty: 4, tz: 0.5, storey: 'Ground', pairs: [] }
+  const lengths = { version: 1, items: [{ id: 'm1', num: 1, a: [0, 0, 0], b: [2, 0, 0], frame: 5 }] }
+  await mkdir(dir, { recursive: true })
+  await writeFile(join(dir, 'model.json'), '{"kind":"robot360-bim"}')
+  await writeFile(join(dir, 'align.json'), JSON.stringify(align))
+  await writeFile(join(dir, 'measurements.json'), JSON.stringify(lengths))
+  for (const edit of [false, true]) {
+    const { link, cookie } = await joinPhone(edit)
+    for (const [name, saved] of [
+      ['align', align],
+      ['measurements', lengths],
+    ]) {
+      const path = '/run/First/api/bim/' + name
+      const seen = await ask(link.origin, path, { headers: { cookie } })
+      assert.equal(seen.status, 200, path)
+      assert.deepEqual(JSON.parse(seen.text), await (await fetch(url + path)).json())
+      for (const method of ['PUT', 'POST', 'DELETE']) {
+        const res = await ask(link.origin, path, {
+          method,
+          headers: { cookie, origin: link.origin },
+          body: JSON.stringify({ ...saved, theta: 90, items: [] }),
+        })
+        assert.equal(res.status, 403, method + ' ' + path)
+      }
+      assert.deepEqual(JSON.parse(await readFile(join(dir, name + '.json'), 'utf8')), saved)
+    }
+  }
+})
+
+test('a guest gets no link to the QA report, on Site or in Report', async (t) => {
+  const { url, root, joinPhone } = await site(t)
+  const file = join(root, 'sessions/First/session.json')
+  const session = JSON.parse(await readFile(file, 'utf8'))
+  await writeFile(file, JSON.stringify({ ...session, processed: { ...session.processed, verdict: 'warn', report: 'qa/report.html' } }))
+  await fetch(url + '/api/build', { method: 'POST', headers: { Origin: url } })
+  const first = (text) => JSON.parse(text).runs.find((r) => r.id === 'First')
+  assert.equal(first(await (await fetch(url + '/api/site')).text()).report, 'qa/report.html')
+  assert.match(await (await fetch(url + '/report/First')).text(), /session\/qa\/report\.html/)
+  for (const edit of [false, true]) {
+    const { link, cookie } = await joinPhone(edit)
+    const as = (path) => ask(link.origin, path, { headers: { cookie } })
+    assert.equal(first((await as('/api/site')).text).report, null)
+    const report = await as('/report/First')
+    assert.equal(report.status, 200)
+    assert.match(report.text, /Processing check/)
+    assert.doesNotMatch(report.text, /QA report|session\/qa/)
+    assert.equal((await as('/run/First/session/qa/report.html')).status, 403)
+  }
+})
+
 test('an offline report carries every comment and picture, with the visit each came from', async (t) => {
   const { root, url, send, joinPhone } = await site(t)
   const put = await fetch(url + '/run/First/api/snapshot/n1.jpg', { method: 'PUT', body: picture })

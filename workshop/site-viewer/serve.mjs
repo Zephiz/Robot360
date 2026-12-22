@@ -187,7 +187,12 @@ async function api(req, res, url, visitor) {
   }
   if (p === '/api/site' && M === 'GET' && !visitor) state.syncSite()
   if (!state.site) return json(res, 404, { error: 'Connect a site in Wizard.' })
-  if (p === '/api/site' && M === 'GET') return json(res, 200, state.siteView())
+  if (p === '/api/site' && M === 'GET') {
+    const view = state.siteView()
+    // The QA report names folders on this computer, so a shared link gets no link to it.
+    if (visitor) view.runs = view.runs.map((r) => ({ ...r, report: null }))
+    return json(res, 200, view)
+  }
 
   if (p === '/api/build' && M === 'POST') {
     state.load(true)
@@ -386,6 +391,7 @@ async function handle(req, res, visitor = null) {
       const page = renderReport(state.site, loadIssues(state.dir), m[1], {
         evidence: state.evidence(run),
         complete: url.searchParams.has('offline'),
+        qa: !visitor,
       })
       if (url.searchParams.has('offline')) {
         let report

@@ -33,6 +33,8 @@ export function viewerRoute(path, method, edit, feedback = edit) {
   const rest = run[1] || ''
   if (edit && method === 'POST' && /^api\/notes\/[\w-]{1,64}\/comment$/.test(rest)) return true
   if (/^api\/(?:notes|measurements|camera|rooms|snapshot\/[\w-]+\.jpg)$/.test(rest)) return true
+  // The design model's saved position and measurements: anyone on a link can see them, only this computer changes them.
+  if (/^api\/bim\/(?:align|measurements)$/.test(rest)) return read
   return (
     read &&
     /^(?:|index\.html|[\w.-]+\.(?:js|css|svg|png)|thumb|still(?:\/info)?|(?:data|media)\/[\w. /-]+\.(?:png|jpe?g|webp|json|mp4|las|bin)|data\/track\.js)$/.test(
