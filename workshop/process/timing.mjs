@@ -320,7 +320,10 @@ export async function measureClocks(
     const guess = framesOf(clock),
       room = Math.round(MARGIN * fps)
     span = guess && { c0: Math.max(0, guess.c0 - room), c1: Math.min(total, guess.c1 + room) }
-    const refOf = (c0) => Math.max(0, Math.round((still - clock.Ef / rfps) * rfps) - c0)
+    // The picture the others are compared with: while the robot stood still, or the first one of the route. In the margin
+    // before it the robot may be turning.
+    const refOf = (c0) =>
+      Math.max((guess?.c0 ?? 0) - c0, Math.round((still - clock.Ef / rfps) * rfps) - c0)
     moved = await readMovement(run, { inp, pe, fps, turns, span, refOf })
     const c0 = span?.c0 || 0
     start = await exportStart(run, { inp, fps, fpsStr, sound, expMotion: moved.motion, c0 })
