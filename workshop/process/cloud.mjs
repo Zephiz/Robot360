@@ -53,7 +53,7 @@ export function writeCloud(run, { map, fit, track, pcd, fc, N }) {
   // cloud with the viewer's own code (viewer-template/edges-core.js); older runs work them out in the browser
   audit.stage('Finding measurement edges')
   const edgesOut = join(viewer, 'data', 'edges.json'),
-    edgesKey = `${cloudKey}|edges2|${fc.floorZ}|${fc.ceilZ}`
+    edgesKey = `${cloudKey}|edges3|${fc.floorZ}|${fc.ceilZ}`
   if (done('edges', edgesKey, [edgesOut])) {
     audit.reuse('edges')
     log('  edges for the ruler already found')

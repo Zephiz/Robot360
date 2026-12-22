@@ -90,7 +90,8 @@ function wallAt(p) {
   const P = SC.cloud; if (!P) return null;
   const near = [];
   const zLo = Math.max(p[2] - 0.5, CAM.floorZ + 0.1), zHi = Math.min(p[2] + 0.5, CAM.ceilZ - 0.1);   // floor, ceiling, boxes on the floor are not the wall
-  for (let k = 0; k < P.length; k += 3) {
+  const cells = SC.index.around(p[0], p[1], 0.6);
+  for (let j = 0; j < cells.length; j += 2) for (let k = cells[j]; k < cells[j + 1]; k += 3) {
     const dx = P[k] - p[0], dy = P[k + 1] - p[1], z = P[k + 2];
     if (z > zLo && z < zHi && dx * dx + dy * dy < 0.36) near.push(P[k], P[k + 1]);
   }
@@ -141,8 +142,8 @@ function onSameWall(cam, u, h, first) {
 // Map points straight below q (within r on the floor plan, above the floor): high up near a corner the map is thin, but
 // the wall is there lower down. Only below: a doorway has wall above it (the lintel) but nothing below.
 function wallColumn(q, r) {
-  const P = SC.cloud; if (!P) return 0; let n = 0;
-  for (let k = 0; k < P.length; k += 3) { const dx = P[k] - q[0], dy = P[k + 1] - q[1], z = P[k + 2]; if (dx * dx + dy * dy < r * r && z > CAM.floorZ + 0.1 && z < q[2]) n++; }
+  const P = SC.cloud; if (!P) return 0; let n = 0; const near = SC.index.around(q[0], q[1], r);
+  for (let j = 0; j < near.length; j += 2) for (let k = near[j]; k < near[j + 1]; k += 3) { const dx = P[k] - q[0], dy = P[k + 1] - q[1], z = P[k + 2]; if (dx * dx + dy * dy < r * r && z > CAM.floorZ + 0.1 && z < q[2]) n++; }
   return n;
 }
 // The ray meets the surface it hit at a shallow angle (under about 20 deg): a side wall seen from far down a corridor.

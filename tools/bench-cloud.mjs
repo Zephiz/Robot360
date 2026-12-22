@@ -1,6 +1,6 @@
 // The point cloud viewer and the ruler on a made-up building whose sizes are known (test/building.mjs): how much of the
 // map the viewer keeps, what loading, drawing and pointing cost, and how far the ruler is off.
-//   node tools/bench-cloud.mjs [copies of the building, default 1 5]
+//   node tools/bench-cloud.mjs [copies of the building, default 1 5] [--cost: leave out the ruler]
 // It measures the viewer only. A real site adds the error of the robot's map and of the camera's position, which only a
 // tape measure on site can show (docs/measuring-check.md). Drawing times are for this computer.
 import { spawn } from 'node:child_process'
@@ -14,6 +14,7 @@ import { chromium } from 'playwright'
 import { LENGTHS, lidar, random, visit } from '../test/building.mjs'
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..'),
+  ruler = !process.argv.includes('--cost'),
   sizes = process.argv.slice(2).map(Number).filter(Boolean),
   root = await mkdtemp(join(tmpdir(), 'r360-cloud-')),
   frame = { theta: 0, tx: 0, ty: 0, dz: -0.58 },
@@ -165,7 +166,7 @@ try {
       Object.assign(row, await page.evaluate(cost))
       report.push(row)
       console.log(JSON.stringify(row))
-      if (tiles !== 1 && sizes.length !== 1) return void (await page.close())
+      if (!ruler || (tiles !== 1 && sizes.length !== 1)) return void (await page.close())
       const next = random(7),
         jitter = () => Math.round((next() * 2 - 1) * 3)
       for (const [view, edges] of [
