@@ -1,0 +1,28 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- The clip screen runs in its own process, so a crash inside the camera SDK can't take the robot view down. -->
+    <application
+        android:name=".x5.ClipsApp"
+        android:allowBackup="false"
+        android:label="Robot360 Field"
+        android:largeHeap="true"
+        tools:replace="android:name,android:allowBackup,android:label">
+        <activity
+            android:name=".x5.ClipsActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:exported="false"
+            android:label="X5 clips"
+            android:process=":x5"
+            android:theme="@style/ClipsTheme" />
+        <provider
+            android:name=".x5.ReportProvider"
+            android:authorities="${applicationId}.reports"
+            android:exported="false"
+            android:grantUriPermissions="true"
+            android:process=":x5">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/reports" />
+        </provider>
+    </application>
+</manifest>
