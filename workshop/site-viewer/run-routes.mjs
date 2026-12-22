@@ -152,7 +152,7 @@ export function runRoutes({ state, extract }) {
       if (req.method === 'GET') {
         res.setHeader('ETag', etag())
         return existsSync(F)
-          ? sendFile(req, res, F, 'application/json')
+          ? sendFile(req, res, F, 'application/json', 'no-store', false) // this route's ETag, not the file's
           : json(res, 200, { version: 1, items: [] })
       }
       if (req.method === 'PUT') {
