@@ -59,13 +59,20 @@ export function phone(site = FIELD) {
       },
       seconds,
     )
+  // Newer versions of Field let one device control and the others watch
+  const takeControl = ({ control: { id } }) => ask('/control', { id, confirmed: true })
   return {
     ask,
+    takeControl,
     routes,
     library,
     act,
     phase,
-    signIn: (code = PASSWORD) => ask('/pair', { code }),
+    watch: () => ask('/pair', { code: PASSWORD }),
+    async signIn(code = PASSWORD) {
+      const s = await ask('/pair', { code })
+      return s.control?.mine === false ? takeControl(s) : s
+    },
     see: () => ask('/routes?op=status'),
     maps: async () => (await ask('/library?op=list&id=maps')).files.filter((f) => f.map),
     // Waits until the run is over and its recordings are saved

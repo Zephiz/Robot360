@@ -73,8 +73,10 @@ async function calm() {
   await setPhone(true)
   await setRobot({ ...OK, robot: CALM })
   await setX5({ ...X5_OK, camera: { asleep: false, recording: false, wifi: false } })
-  // Field has one signed-in device at a time. A new sign-in ends the one before.
-  let s = await p.see().catch(async () => (await p.signIn()) && p.see())
+  // Another device may have signed in or taken control
+  const status = await p.ask('/status').catch(() => p.signIn())
+  if (status.control?.mine === false) await p.takeControl(status)
+  let s = await p.see()
   if (s.active) await p.routes('stop')
   s = await p.ended()
   if (s.run.runId) await p.routes('clear')
@@ -274,6 +276,35 @@ const checks = [
       await p.routes('stop')
       must(await still(), 'The robot still moves after Stop')
       return `"${run.lastError}"${moves ? ' The robot itself walked on until Stop was pressed again.' : ''}`
+    },
+  },
+  {
+    name: 'A second device watches a route and can change nothing until it takes control',
+    needs: 'control',
+    async run() {
+      await route()
+      await p.reached(1)
+      const second = phone(HOTSPOT)
+      const seen = await second.watch()
+      must(seen.routing, 'The second device does not see the route')
+      for (const op of ['stop', 'estop', 'start', 'continue', 'manual', 'localize', 'clear'])
+        await refused(() => second.routes(op, { confirmed: true }), 'only watching')
+      await refused(() => second.act('start'), 'only watching')
+      must((await p.see()).active, 'The route stopped')
+      must(!(await still()), 'The robot stopped')
+      await second.takeControl(seen)
+      must(!(await still()), 'Taking control stopped the robot')
+      await refused(() => p.routes('stop'), 'only watching')
+      const { run } = await second.routes('stop')
+      same(run.status, 'stopped', 'Route')
+      must(await still(), 'The robot did not stop')
+      await second.ended()
+      // The first device continues the run that the second one stopped
+      await p.takeControl(await p.ask('/status'))
+      await p.routes('continue', { id: run.runId, confirmed: true })
+      const done = (await p.ended(90)).run
+      same(done.status, 'completed', 'Route')
+      same(done.parts.length, 2, 'Parts of the run')
     },
   },
   ...['stop', 'estop'].map((op) => ({
@@ -542,7 +573,13 @@ checks.push(
 async function functions() {
   // Before the X5 helper, Field had no recordings with a route, no Continue and no list of recorders
   const { recorders } = await p.ask('/routes?op=recorders').catch(() => ({}))
-  return { runs: !!recorders, x5: !!recorders?.x5, details: !!recorders?.x5?.canRead }
+  const { control } = await p.ask('/status')
+  return {
+    runs: !!recorders,
+    x5: !!recorders?.x5,
+    details: !!recorders?.x5?.canRead,
+    control: !!control,
+  }
 }
 
 export async function check(names, say = console.log) {
