@@ -74,6 +74,17 @@ const attended = (host, command, input) =>
     stdio: [input ? 'pipe' : 'inherit', 'inherit', 'inherit'],
   }).status === 0
 
+// Each computer's address on the robot's own network, from this PC's SSH shortcuts
+function address(host) {
+  const settings = String(run('ssh', ['-F', CONFIG, '-G', host]).stdout)
+  const found = /^hostkeyalias ([\d.]+)\s*$/m.exec(settings)?.[1]
+  if (!found)
+    throw new Stop(
+      `The ${host} shortcut on this PC has no HostKeyAlias. Follow the office SSH guide.`,
+    )
+  return found
+}
+
 function connect() {
   mkdirSync(WORK, { recursive: true })
   const own = join(homedir(), '.ssh', 'config')
@@ -107,11 +118,8 @@ function connect() {
     if (remote(host, 'exit 0').status)
       throw new Stop(`The login to ${host} did not work. Start this again to retry.`)
   }
-  for (const [host, address] of [
-    ['m20-nos', '10.21.31.106'],
-    ['m20-gos', '10.21.31.104'],
-  ])
-    if (!must(host, 'ip -br -4 addr').includes(` ${address}/`))
+  for (const host of ['m20-gos', 'm20-nos'])
+    if (!must(host, 'ip -br -4 addr').includes(` ${address(host)}/`))
       throw new Stop(`${host} is not the expected computer.`)
 }
 
@@ -154,16 +162,13 @@ function x5Name() {
 
 // The host key this PC already trusts for GOS
 function gosKey() {
-  const alias = /^hostkeyalias (.+)$/m
-    .exec(String(run('ssh', ['-F', CONFIG, '-G', 'm20-gos']).stdout))?.[1]
-    .trim()
+  const host = address('m20-gos')
   const known = String(
-    run('ssh-keygen', ['-F', alias || '10.21.31.104', '-f', join(homedir(), '.ssh', 'known_hosts')])
-      .stdout,
+    run('ssh-keygen', ['-F', host, '-f', join(homedir(), '.ssh', 'known_hosts')]).stdout,
   )
   const key = /ssh-ed25519 [A-Za-z0-9+/=]+/.exec(known)?.[0]
   if (!key) throw new Stop('This PC has no trusted host key for GOS yet.')
-  return `10.21.31.104 ${key}\n`
+  return `${host} ${key}\n`
 }
 
 function send(host, folder, files, after) {
