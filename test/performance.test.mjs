@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { stageRaw } from '../core/field.mjs'
 import { compareSessions } from '../tools/compare-sessions.mjs'
-import { trackFile, motionFromFile } from '../workshop/lib/bodyshift.mjs'
+import { bodyVerdict, trackFile, motionFromFile } from '../workshop/lib/bodyshift.mjs'
 import { ProcessingAudit, compareTrack, publishText } from '../workshop/lib/performance.mjs'
 import { decodeCheck, verifyThumbs, writeThumbs } from '../workshop/lib/util.mjs'
 import { findInputs } from '../workshop/lib/session-inputs.mjs'
@@ -73,6 +73,14 @@ test('a reference picture that is all one shade does not stall the tracker', asy
   writeFileSync(path, frames)
   const { deg } = await trackFile(path, W, H, 5)
   for (let f = 90; f < N; f += 30) assert.ok(Math.abs(deg[f] - deg[60] - ((f - 60) / 5 / W) * 360) < 1, `frame ${f}: ${deg[f]}`)
+})
+
+test('a track that lost the robot fails the QA check, however well it matches', () => {
+  const good = { nccMean: 0.89, lowShare: 0.05, stablePixels: 31531, of: 92160 }
+  assert.equal(bodyVerdict(good), 'ok')
+  assert.equal(bodyVerdict({ ...good, nccMean: 0.966, lowShare: 0.022, stablePixels: 6 }), 'fail')
+  assert.equal(bodyVerdict({ ...good, nccMean: 0.1 }), 'fail')
+  assert.equal(bodyVerdict({ ...good, lowShare: 0.2 }), 'warn')
 })
 
 test('motion reads across blocks and rejects truncated frames', t => {

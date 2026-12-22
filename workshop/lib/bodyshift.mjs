@@ -256,6 +256,14 @@ function indexOf(W, H, mask) {
   return { pos: Int32Array.from(positions), col: Int32Array.from(columns), full: positions.length === (R1 - R0) * W, st: 0, stt: 0, sum: 0, sumSq: 0 };
 }
 
+// Can the tracked direction be trusted? The match alone cannot tell: once the tracker has lost the robot, what it learned is
+// a blur that fits everything (0.97 on a walk where it was lost). Then hardly a pixel stays the same. On real walks the
+// robot fills 28 to 46% of the strip, with a match of 0.88 to 0.92 and 4 to 7% poor frames.
+export function bodyVerdict({ nccMean, lowShare, stablePixels, of }) {
+  if (nccMean < 0.7 || stablePixels < of * 0.1) return 'fail';
+  return nccMean >= 0.8 && lowShare <= 0.1 && stablePixels >= of * 0.2 ? 'ok' : 'warn';
+}
+
 // Clean the per-frame body yaw: interpolate over poor matches, then median-5 and mean-5. jumps: [{ f, deg }], sudden turns
 // while the camera was off, put in afterwards so they stay sudden.
 export function smoothShift({ deg, ncc, ref = 0, jumps = [] }) {
