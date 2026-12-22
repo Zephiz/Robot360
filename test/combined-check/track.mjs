@@ -16,7 +16,7 @@ function make(name, { N, at, light = () => [1, 0], diff = 12, cover = () => fals
       b[o] = Math.max(0, Math.min(255, c === 'black' ? v : z + g * v)) } }
   const file = join(dir, name + '.gray'); writeFileSync(file, b); return file
 }
-const turnThen = (list) => (f) => { let d = 0, last = [0, 0]; for (const [ff, dd] of list) { if (f < ff) return last[1] + (dd - last[1]) * (f - last[0]) / (ff - last[0]); last = [ff, dd] } return last[1] }
+const turnThen = (list) => (f) => { let last = [0, 0]; for (const [ff, dd] of list) { if (f < ff) return last[1] + (dd - last[1]) * (f - last[0]) / (ff - last[0]); last = [ff, dd] } return last[1] }
 const rooms = f => [[1, 0], [0.45, 60], [1.3, -20]][Math.floor(f / 170) % 3]
 const cases = {
   'short, still light (200 f)': [{ N: 200, at: turnThen([[60, 0], [110, 100], [160, 0], [200, 0]]) }, 10],
