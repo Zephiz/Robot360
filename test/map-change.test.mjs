@@ -75,8 +75,9 @@ function floor(t) {
       join(dirs.sessionsDir, id, 'session.json'),
       JSON.stringify({
         ...{ site: 'demo', floor: 'L1', route: 'loop', start: day + 'T10:00:00' },
+        // as the Wizard and Process write it: the map is only named under "processed"
         processed: { viewer: 'viewer', inputs: { map: '/maps/' + map } },
-        inputs: { map: '/maps/' + map },
+        inputs: {},
       }),
     )
     return { data, tour }
@@ -276,6 +277,7 @@ test('Process sets measurements of the earlier map aside, and brings them back w
   writeFileSync(join(data, 'annotations.json'), JSON.stringify({ items: [crack(A)] }))
   const checks = [],
     run = {
+      id: 'first',
       viewer: join(data, '..'),
       cfg: { site: 'demo', floor: 'L1' },
       check: (...c) => checks.push(c),
@@ -285,6 +287,7 @@ test('Process sets measurements of the earlier map aside, and brings them back w
       run,
       { cloudInfo: { map }, camera: { floorZ: FRAME[map].dz } },
       f.mapsDir,
+      f.sitesDir,
     )
     f.visit('first', map, '2026-01-02') // the new track
     save()
@@ -307,4 +310,125 @@ test('Process sets measurements of the earlier map aside, and brings them back w
   assert.equal(n.was, undefined)
   process(A)
   assert.equal(checks.length, 3, 'the same map again changes nothing')
+})
+
+// What a site saved before anything named its map looks like: every name is null or missing.
+function forgetMaps(f) {
+  const file = join(f.site, 'site.json'),
+    old = read(file),
+    doc = loadIssues(f.site)
+  for (const F of old.floors) {
+    F.map = null
+    delete F.maps
+    for (const q of [...F.rooms, ...F.routes.flatMap((x) => x.stops)]) delete q.map
+  }
+  for (const R of old.runs) R.map = null
+  for (const it of doc.items) delete it.map
+  writeFileSync(file, JSON.stringify(old))
+  save(f, doc)
+  return {
+    site: readFileSync(file, 'utf8'),
+    issues: readFileSync(join(f.site, 'issues.json'), 'utf8'),
+  }
+}
+test('a site saved without map names gets them, and says so when its visits are on two maps', (t) => {
+  const f = floor(t)
+  withCrack(f)
+  f.visit('second', B, '2026-02-02')
+  f.accept([A, B])
+  f.build()
+  const before = forgetMaps(f)
+  f.accept([A, B, false])
+  assert.throws(
+    f.build,
+    /nothing was changed\. second: recorded on another map.*maps\.mjs align demo L1 --from .*0201.* --to .*0101/,
+  )
+  assert.equal(readFileSync(join(f.site, 'site.json'), 'utf8'), before.site)
+  assert.equal(readFileSync(join(f.site, 'issues.json'), 'utf8'), before.issues)
+
+  f.accept([A, B])
+  const site = f.build(),
+    [F] = site.floors
+  assert.deepEqual([F.id, F.map, ...site.runs.map((r) => r.map)], ['L1', A, A, B])
+  assert.equal(F.routes[0].stops.length, 2)
+  const doc = loadIssues(f.site)
+  assert.equal(doc.items[0].map, A)
+  close(
+    notesForRun(site, doc, site.runs[1], f.tour('second')).items[0].world.c,
+    movePoint(FRAME[B], SPOT),
+    0.002,
+    'crack',
+  )
+})
+test('a site saved without map names still knows them after its only visit moves to another map', (t) => {
+  const f = floor(t)
+  withCrack(f)
+  forgetMaps(f)
+  f.accept([A, B])
+  const move = () =>
+    keepFindings(
+      {
+        id: 'first',
+        viewer: join(f.sessionsDir, 'first', 'viewer'),
+        cfg: { site: 'demo', floor: 'L1' },
+        check: () => {},
+      },
+      { cloudInfo: { map: B }, camera: { floorZ: FRAME[B].dz } },
+      f.mapsDir,
+      f.sitesDir,
+    )
+  move() // stopped before the new track was written
+  const done = move()
+  f.visit('first', B, '2026-01-02')
+  done()
+  const site = f.build(),
+    doc = loadIssues(f.site)
+  assert.deepEqual([site.floors[0].map, doc.items[0].map], [B, A])
+  close(
+    doc.items[0].world.c,
+    SPOT.map((v, i) => (i === 2 ? v - 0.58 : v)),
+    0.002,
+    'the saved position',
+  )
+  close(
+    notesForRun(site, doc, site.runs[0], f.tour('first')).items[0].world.c,
+    movePoint(FRAME[B], SPOT),
+    0.002,
+    'crack',
+  )
+  assert.equal(site.floors[0].routes[0].stops.length, 2, 'the same two stops')
+})
+test('a visit that names no floor keeps its floor id', (t) => {
+  const f = floor(t)
+  f.visit('first', A, '2026-01-02')
+  const file = join(f.sessionsDir, 'first', 'session.json'),
+    sess = read(file)
+  delete sess.floor
+  writeFileSync(file, JSON.stringify(sess))
+  assert.deepEqual(
+    f.build().floors.map((F) => [F.id, F.map]),
+    [['main', A]],
+  )
+})
+test('one map kept under two folder names is one map', (t) => {
+  const f = floor(t),
+    copy = 'copied-map'
+  FRAME[copy] = FRAME[A]
+  for (const [id, map, plan] of [
+    ['first', A, 'plan'],
+    ['second', copy, 'plan'],
+    ['third', B, 'another plan'],
+  ]) {
+    const { data } = f.visit(id, map, '2026-01-02')
+    writeFileSync(join(data, 'map.png'), plan)
+  }
+  const site = f.build()
+  assert.deepEqual(
+    site.runs.map((r) => r.id),
+    ['first', 'second'],
+  )
+  assert.deepEqual(
+    site.skipped.map((q) => q.id),
+    ['third'],
+  )
 })

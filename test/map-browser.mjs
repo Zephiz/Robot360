@@ -226,9 +226,10 @@ try {
     hold: 10,
   })
   const finish = keepFindings(
-    { viewer, cfg: { site: 'demo', floor: 'L1' }, check: () => {} },
+    { id: 'first', viewer, cfg: { site: 'demo', floor: 'L1' }, check: () => {} },
     fresh.tour,
     join(root, 'maps'),
+    join(root, 'sites'),
   )
   for (const name of ['track.js', 'cloud.bin', 'edges.json', 'occ_grid.png'])
     writeFileSync(join(viewer, 'data', name), readFileSync(join(fresh.data, name)))

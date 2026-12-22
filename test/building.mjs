@@ -324,8 +324,8 @@ export async function visit(
       floor: 'L1',
       route: 'loop',
       start: day + 'T10:00:00',
-      inputs: { map: '/maps/' + map },
-      processed: { viewer: 'viewer' },
+      inputs: {}, // as the Wizard writes it. Process names the map under "processed"
+      processed: { viewer: 'viewer', inputs: { map: '/maps/' + map } },
     }),
   )
   return { viewer, data, tour, packed }
