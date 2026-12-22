@@ -376,9 +376,10 @@ test('HTTPS requires pairing, one current operator and same-origin actions', asy
   assert.equal((await send('/pair', { code: 'wrong' })).status, 401)
   const first = await send('/pair', { code })
   assert.equal((await send('/status', null, first.cookie)).status, 200)
+  const body = { op: 'connect', version: field.state().version, ...walk }
+  assert.equal((await send('/unpair', {}, first.cookie)).status, 200)
   const second = await send('/pair', { code })
   assert.equal((await send('/status', null, first.cookie)).status, 401)
-  const body = { op: 'connect', version: field.state().version, ...walk }
   assert.equal((await send('/action', body, second.cookie, 'https://other.invalid')).status, 403)
   assert.equal((await send('/action', body, second.cookie)).status, 200)
   await field.settled()

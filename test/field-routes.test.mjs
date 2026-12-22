@@ -28,6 +28,7 @@ import {
 import { createRouteRunner, simplifyPath, validateRoute } from '../field/routes.mjs'
 import { library } from '../field/api.mjs'
 import { serveField } from '../field/server.mjs'
+import { createAccess } from '../field/access.mjs'
 import { createField, journal } from '../field/session.mjs'
 import { practiceDriver } from '../field/driver.mjs'
 import { mapClickWorld, routeGrid } from '../field/route-map.js'
@@ -590,12 +591,81 @@ test('HTTPS /routes API enforces pairing, origin, body limit and autonomous run 
   const del = await send('/routes', { op: 'delete', id: routeId }, cookie)
   assert.equal(del.status, 200)
 
-  // The device that was replaced learns why. A stranger does not.
-  await send('/pair', { code })
-  const replaced = await send('/routes', null, cookie)
-  assert.equal(replaced.status, 401)
-  assert.ok(Date.now() - replaced.json.takenOver < 5000)
-  assert.equal('takenOver' in (await send('/status')).json, false)
+  // A second device sees everything and can change nothing, not even with a stop.
+  const phone = await send('/pair', { code })
+  const watcher = phone.headers['set-cookie'][0].split(';')[0]
+  assert.equal(phone.json.control.mine, false)
+  assert.ok(phone.json.control.other.seen > 0)
+  const running = await send('/routes', { op: 'manual', name: 'Watched' }, cookie)
+  assert.equal(running.json.active, true)
+  for (const url of ['/status', '/routes', '/routes?op=status', '/routes?op=runs'])
+    assert.equal((await send(url, null, watcher)).status, 200, url)
+  const source = readFileSync(new URL('../field/server.mjs', import.meta.url), 'utf8')
+  const ops = [...new Set([...source.matchAll(/op === '(\w+)'/g)].map((m) => m[1]))]
+  assert.ok(ops.includes('stop') && ops.includes('estop') && ops.includes('localize'))
+  for (const op of ops)
+    for (const url of ['/routes', '/action', '/library']) {
+      const refused = await send(url, { op, id: routeId, confirmed: true }, watcher)
+      assert.equal(refused.status, 403, url + ' ' + op)
+      assert.equal(refused.json.watching, true)
+    }
+  assert.equal((await send('/routes?op=status', null, cookie)).json.active, true)
+
+  // Control changes only on purpose, and only from the device that the screen showed.
+  const { id } = phone.json.control
+  assert.equal((await send('/control', { id }, watcher)).status, 409)
+  assert.equal((await send('/control', { id: id - 1, confirmed: true }, watcher)).status, 409)
+  assert.equal((await send('/control', { id, confirmed: true })).status, 401)
+  const taken = await send('/control', { id, confirmed: true }, watcher)
+  assert.deepEqual([taken.status, taken.json.control.mine, taken.json.routing], [200, true, true])
+  const before = await send('/status', null, cookie)
+  assert.equal(before.json.control.mine, false)
+  assert.ok(before.json.control.now - before.json.control.lostAt < 5000)
+  assert.equal((await send('/routes', { op: 'stop' }, cookie)).status, 403)
+  assert.equal((await send('/routes', { op: 'stop' }, watcher)).json.active, false)
+})
+
+test('one device controls and the others watch', () => {
+  let time = 1000
+  const access = createAccess({ now: () => time })
+  const only = access.signIn(true)
+  assert.equal(access.controls(only), false)
+  assert.equal(access.view(only).other, null)
+  // Someone who only wants to watch does not keep the first operator from controlling
+  const g20 = access.signIn()
+  const phone = access.signIn()
+  assert.deepEqual([only, g20, phone].map(access.controls), [false, true, false])
+
+  // Two watchers look at the same screen. The second one must look again.
+  const { id } = access.view(phone)
+  assert.equal(access.take(phone, id), true)
+  assert.equal(access.take(only, id), false)
+  assert.deepEqual([only, g20, phone].map(access.controls), [false, false, true])
+  assert.equal(access.view(g20).lostAt, 1000)
+  assert.equal(access.view(only).lostAt, 0)
+
+  // Nobody controls after a sign-out, and nobody is promoted
+  access.signOut(phone)
+  assert.equal(access.find(phone.token), null)
+  assert.deepEqual([only, g20].map(access.controls), [false, false])
+  assert.equal(access.take(g20, access.view(g20).id), true)
+  assert.equal(access.view(g20).lostAt, 0)
+
+  // A full list drops the watcher that has been silent the longest, never the device in control
+  time += 1000
+  access.find(only.token)
+  const more = Array.from({ length: 7 }, () => access.signIn())
+  assert.equal(access.find(only.token), null)
+  assert.equal(access.controls(access.find(g20.token)), true)
+  assert.equal(
+    more.every((d) => access.find(d.token)),
+    true,
+  )
+
+  time += 12 * 3600000
+  assert.equal(access.find(g20.token), null)
+  assert.equal(access.controls(g20), false)
+  assert.equal(access.controls(access.signIn()), true)
 })
 
 test('a robot that stops answering never counts as stopped', async (t) => {

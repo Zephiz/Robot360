@@ -1,4 +1,16 @@
-import { panel, view, button, byId, body, el, line, zoomable, error } from './panel-view.js'
+import {
+  panel,
+  view,
+  button,
+  control,
+  watching,
+  byId,
+  body,
+  el,
+  line,
+  zoomable,
+  error,
+} from './panel-view.js'
 import { drawMarks, drawRouteOverlay } from './route-map.js'
 import { viewRun } from './run-view.js'
 import {
@@ -275,7 +287,7 @@ export function runBanner(info, { parent, onOpenRoute, onRefresh, onLive }) {
       },
       cls,
     )
-    return b
+    return control(b)
   }
   const actions = line()
   if (running) {
@@ -290,10 +302,12 @@ export function runBanner(info, { parent, onOpenRoute, onRefresh, onLive }) {
   } else {
     if (run.unconfirmed) card.append(line(act('Stop again', 'stop', 'danger', 'Stopping…')))
     if (run.canContinue)
-      actions.append(button('Continue', () => continueRun(run.runId, parent), ''))
+      actions.append(control(button('Continue', () => continueRun(run.runId, parent), '')))
     if (onOpenRoute && run.routeId)
       actions.append(
-        button(run.canContinue ? 'Start again' : 'Open route', () => onOpenRoute(run.routeId)),
+        button(run.canContinue && !watching() ? 'Start again' : 'Open route', () =>
+          onOpenRoute(run.routeId),
+        ),
       )
     const label =
       isManual(run) && run.canContinue ? 'Finish' : run.canContinue ? 'End run' : 'Clear'
@@ -326,7 +340,7 @@ export function unfinished(run, parent) {
       'caution',
     ),
     button('Continue the unfinished run', () => continueRun(run.runId, parent), ''),
-  ]
+  ].map(control)
 }
 
 export function runsList(parent) {
@@ -385,7 +399,9 @@ export function runDetail(id, parent) {
       ),
     )
     if (info.canContinue && !info.active)
-      body.append(button('Continue', () => continueRun(id, () => runDetail(id, parent)), ''))
+      body.append(
+        control(button('Continue', () => continueRun(id, () => runDetail(id, parent)), '')),
+      )
     if (run.parts.length)
       body.append(button('View run', () => viewRun(id, () => runDetail(id, parent))))
     const mapHost = el('div')
@@ -454,6 +470,7 @@ export function markEditor(id, mark, parent) {
     note.maxLength = 500
     note.rows = 4
     note.value = mark.note
+    note.readOnly = watching()
     note.placeholder = 'What did you see here?'
     note.setAttribute('aria-label', 'Description')
     const send = (command) => async () => {
@@ -467,15 +484,19 @@ export function markEditor(id, mark, parent) {
     body.append(
       el('p', when(mark.t) + (mark.pose ? '' : ' · The position is not known.')),
       note,
-      button(
-        'Save',
-        send(() => ({ op: 'describeMark', note: note.value })),
-        '',
+      control(
+        button(
+          'Save',
+          send(() => ({ op: 'describeMark', note: note.value })),
+          '',
+        ),
       ),
-      button(
-        'Remove mark',
-        send(() => ({ op: 'removeMark' })),
-        'remove',
+      control(
+        button(
+          'Remove mark',
+          send(() => ({ op: 'removeMark' })),
+          'remove',
+        ),
       ),
     )
     note.focus()
@@ -500,7 +521,7 @@ function continueRun(id, parent) {
       },
       'danger',
     )
-    body.append(status, mapHost, record.box, stop, go, button('Cancel', parent))
+    body.append(status, mapHost, ...[record.box, stop, go].map(control), button('Cancel', parent))
     const grid = await loadRouteGrid(run.map, token).catch(() => null)
     if (token !== panel.generation) return
     if (grid) zoomable(grid.canvas, mapHost)

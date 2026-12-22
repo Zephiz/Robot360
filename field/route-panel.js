@@ -2,6 +2,7 @@ import {
   panel,
   view,
   button,
+  control,
   byId,
   body,
   el,
@@ -73,10 +74,12 @@ export function routesHome() {
             ),
           )
           const topBar = line(
-            button(
-              '+ New route',
-              () => routeEditor(null, info, routesHome),
-              info.activeMap ? '' : 'secondary',
+            control(
+              button(
+                '+ New route',
+                () => routeEditor(null, info, routesHome),
+                info.activeMap ? '' : 'secondary',
+              ),
             ),
             button('Runs', () => runsList(routesHome)),
             button('Refresh', () => {
@@ -181,8 +184,8 @@ function confirmRouteStart(route, { activeMap, mapWarning, pose, recorders, run 
           ]
         : []),
       ...unfinished(run, parent),
-      record.box,
-      go,
+      control(record.box),
+      control(go),
       button('Cancel', parent),
     )
     // The X5 takes a few seconds to answer
@@ -273,7 +276,7 @@ export function routeDetail(route, parent) {
         st.activeMap === fresh.map &&
         ['idle', 'connected', 'finished'].includes(panel.state?.phase || 'idle')
       if (canLoc && !locBusy) {
-        const actions = el('div', '', 'loc-actions')
+        const actions = control(el('div', '', 'loc-actions'))
         if (locMode) {
           if (locPin) {
             actions.append(
@@ -399,7 +402,7 @@ export function routeDetail(route, parent) {
               '',
             )
             startBtn.disabled = !canStart
-            controlsHost.append(startBtn)
+            controlsHost.append(control(startBtn))
             if (st.mapWarning && st.activeMap === fresh.map)
               controlsHost.append(el('p', st.mapWarning, 'caution'))
             if (!canStart) {
@@ -412,54 +415,58 @@ export function routeDetail(route, parent) {
                     : !locOk
                       ? 'Localization lost — tap Localize robot or Localize at #1 above first.'
                       : 'Finish mapping first.'
-              controlsHost.append(el('p', reason, 'caution'))
+              controlsHost.append(control(el('p', reason, 'caution')))
             }
             controlsHost.append(
-              line(
-                button('Edit route', () =>
-                  routeEditor(fresh, { activeMap: fresh.map, pose: st.pose }, () =>
-                    routeDetail(fresh, parent),
+              control(
+                line(
+                  button('Edit route', () =>
+                    routeEditor(fresh, { activeMap: fresh.map, pose: st.pose }, () =>
+                      routeDetail(fresh, parent),
+                    ),
                   ),
-                ),
-                button('Reverse', async () => {
-                  const rev = [...fresh.points].reverse().map((p, i, arr) => {
-                    const next = arr[i + 1]
-                    const prev = arr[i - 1]
-                    const yaw = next
-                      ? Math.atan2(next.y - p.y, next.x - p.x)
-                      : prev
-                        ? Math.atan2(p.y - prev.y, p.x - prev.x)
-                        : 0
-                    return { ...p, yaw: +yaw.toFixed(4) }
-                  })
-                  const saved = await postRouteApi({
-                    op: 'save',
-                    route: { ...fresh, points: rev },
-                  })
-                  panel.notice = 'Waypoint order reversed.'
-                  routeDetail(saved.route, parent)
-                }),
-                button(
-                  'Delete',
-                  () => {
-                    const prev = () => routeDetail(fresh, parent)
-                    view('Delete route', prev, () => {
-                      body.append(
-                        el('p', `Delete saved route “${fresh.name}”?`),
-                        button(
-                          'Delete route',
-                          async () => {
-                            await postRouteApi({ op: 'delete', id: fresh.id })
-                            panel.notice = `Deleted route “${fresh.name}”.`
-                            routesHome()
-                          },
-                          'danger',
-                        ),
-                        button('Cancel', prev),
-                      )
+                  button('Reverse', async () => {
+                    const rev = [...fresh.points].reverse().map((p, i, arr) => {
+                      const next = arr[i + 1]
+                      const prev = arr[i - 1]
+                      const yaw = next
+                        ? Math.atan2(next.y - p.y, next.x - p.x)
+                        : prev
+                          ? Math.atan2(p.y - prev.y, p.x - prev.x)
+                          : 0
+                      return { ...p, yaw: +yaw.toFixed(4) }
                     })
-                  },
-                  'remove',
+                    const saved = await postRouteApi({
+                      op: 'save',
+                      route: { ...fresh, points: rev },
+                    })
+                    panel.notice = 'Waypoint order reversed.'
+                    routeDetail(saved.route, parent)
+                  }),
+                  button(
+                    'Delete',
+                    () => {
+                      const prev = () => routeDetail(fresh, parent)
+                      view('Delete route', prev, () => {
+                        body.append(
+                          el('p', `Delete saved route “${fresh.name}”?`),
+                          control(
+                            button(
+                              'Delete route',
+                              async () => {
+                                await postRouteApi({ op: 'delete', id: fresh.id })
+                                panel.notice = `Deleted route “${fresh.name}”.`
+                                routesHome()
+                              },
+                              'danger',
+                            ),
+                          ),
+                          button('Cancel', prev),
+                        )
+                      })
+                    },
+                    'remove',
+                  ),
                 ),
               ),
             )
@@ -557,7 +564,7 @@ function routeEditor(existing, info, parent) {
           : locNote || ps.text
       bar.append(el('strong', msg))
       if (!locBusy) {
-        const actions = el('div', '', 'loc-actions')
+        const actions = control(el('div', '', 'loc-actions'))
         if (mapMode === 'localize') {
           if (locPin) {
             actions.append(
@@ -717,7 +724,7 @@ function routeEditor(existing, info, parent) {
         }),
       ),
       wpHost,
-      saveBtn,
+      control(saveBtn),
     )
 
     // Load interactive floor plan

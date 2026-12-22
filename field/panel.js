@@ -2,6 +2,7 @@ import {
   panel,
   view,
   button,
+  control,
   byId,
   body,
   el,
@@ -71,7 +72,7 @@ export function createPanel(beginSection) {
         },
         ['trash', 'stop', 'cameraStop'].includes(command.op) ? 'danger' : '',
       )
-      body.append(el('p', detail), go, button('Cancel', prev))
+      body.append(el('p', detail), control(go), button('Cancel', prev))
     })
   }
   function files() {
@@ -145,10 +146,12 @@ export function createPanel(beginSection) {
           const row = line(main)
           if (f.mutable || f.restore)
             row.append(
-              button(
-                f.restore ? 'Restore' : 'Delete',
-                () => move(f, reload),
-                f.restore ? 'secondary' : 'remove',
+              control(
+                button(
+                  f.restore ? 'Restore' : 'Delete',
+                  () => move(f, reload),
+                  f.restore ? 'secondary' : 'remove',
+                ),
               ),
             )
           rows.append(row)
@@ -268,19 +271,21 @@ export function createPanel(beginSection) {
         )
       if (!f.active && !f.restriction && meta)
         options.append(
-          button(
-            'Load map',
-            () =>
-              confirmOp(
-                'Load map',
-                'Use ' +
-                  f.name +
-                  ' for navigation? Keep the robot stationary. This changes localization. Verify it on the controller before moving.' +
-                  (meta.warning ? ' ' + meta.warning : ''),
-                { op: 'apply', id: f.id, key: f.key, stamp: f.stamp },
-                parent,
-              ),
-            '',
+          control(
+            button(
+              'Load map',
+              () =>
+                confirmOp(
+                  'Load map',
+                  'Use ' +
+                    f.name +
+                    ' for navigation? Keep the robot stationary. This changes localization. Verify it on the controller before moving.' +
+                    (meta.warning ? ' ' + meta.warning : ''),
+                  { op: 'apply', id: f.id, key: f.key, stamp: f.stamp },
+                  parent,
+                ),
+              '',
+            ),
           ),
         )
       else if (f.active) options.append(el('strong', 'Active map'))
@@ -420,18 +425,20 @@ export function createPanel(beginSection) {
           route.append(
             el('h3', 'Robot path'),
             el('p', pathText),
-            button(
-              s.tracking ? 'Stop path' : 'Record path',
-              () =>
-                confirmOp(
-                  s.tracking ? 'Stop path' : 'Record path',
-                  s.tracking
-                    ? 'Close the current path log? Check the saved poses in Files.'
-                    : 'Confirm the robot is localized on the correct map and the Wizard is idle. Field logs poses without driving the robot.',
-                  { op: pathOp },
-                  record,
-                ),
-              s.tracking ? 'danger' : '',
+            control(
+              button(
+                s.tracking ? 'Stop path' : 'Record path',
+                () =>
+                  confirmOp(
+                    s.tracking ? 'Stop path' : 'Record path',
+                    s.tracking
+                      ? 'Close the current path log? Check the saved poses in Files.'
+                      : 'Confirm the robot is localized on the correct map and the Wizard is idle. Field logs poses without driving the robot.',
+                    { op: pathOp },
+                    record,
+                  ),
+                s.tracking ? 'danger' : '',
+              ),
             ),
           )
           if (s.folder && !s.tracking)
@@ -446,7 +453,7 @@ export function createPanel(beginSection) {
           cameras.append(el('h3', 'Robot cameras'))
           if (s.last) cameras.append(el('p', s.last))
           if (!cams.length) {
-            const picker = el('select')
+            const picker = control(el('select'))
             picker.setAttribute('aria-label', 'Select cameras')
             for (const cam of s.configured.length === 2
               ? ['both', ...s.configured]
@@ -486,20 +493,22 @@ export function createPanel(beginSection) {
           }
           if (s.configured.length)
             cameras.append(
-              button(
-                cams.length ? 'Stop cameras' : 'Record cameras',
-                () =>
-                  confirmOp(
-                    cams.length ? 'Stop cameras' : 'Record cameras',
-                    cams.length
-                      ? 'Finish and save the camera clips?'
-                      : 'Record ' +
-                          choice +
-                          ' on the M20? Keep the Wizard idle. The low-rate preview does not set the recording quality.',
-                    { op: cameraOp, choice },
-                    record,
-                  ),
-                cams.length ? 'danger' : '',
+              control(
+                button(
+                  cams.length ? 'Stop cameras' : 'Record cameras',
+                  () =>
+                    confirmOp(
+                      cams.length ? 'Stop cameras' : 'Record cameras',
+                      cams.length
+                        ? 'Finish and save the camera clips?'
+                        : 'Record ' +
+                            choice +
+                            ' on the M20? Keep the Wizard idle. The low-rate preview does not set the recording quality.',
+                      { op: cameraOp, choice },
+                      record,
+                    ),
+                  cams.length ? 'danger' : '',
+                ),
               ),
             )
           cameras.append(feeds)
@@ -552,31 +561,35 @@ export function createPanel(beginSection) {
       if (run !== panel.generation) return
       body.append(
         el('p', 'Group walks by site. Add another section now or come back later.'),
-        button(
-          'New session',
-          () => {
-            view('New session', sessions, () => {
-              const site = input('Site'),
-                floor = input('Floor (optional)')
-              body.append(
-                site,
-                floor,
-                button(
-                  'Create session',
-                  async () => {
-                    const id = await saveSession({
-                      op: 'createSession',
-                      site: site.value,
-                      floor: floor.value,
-                    })
-                    if (id) sessionView(id)
-                  },
-                  '',
-                ),
-              )
-            })
-          },
-          '',
+        control(
+          button(
+            'New session',
+            () => {
+              view('New session', sessions, () => {
+                const site = input('Site'),
+                  floor = input('Floor (optional)')
+                body.append(
+                  site,
+                  floor,
+                  control(
+                    button(
+                      'Create session',
+                      async () => {
+                        const id = await saveSession({
+                          op: 'createSession',
+                          site: site.value,
+                          floor: floor.value,
+                        })
+                        if (id) sessionView(id)
+                      },
+                      '',
+                    ),
+                  ),
+                )
+              })
+            },
+            '',
+          ),
         ),
       )
       for (const g of groups) {
@@ -606,44 +619,50 @@ export function createPanel(beginSection) {
       const edit = async (op, map, label, extra = {}) => {
         if (await saveSession({ op, map, label, id, revision: group.revision, ...extra })) reload()
       }
-      const start = button(
-        'New section',
-        async () => {
-          if (await beginSection(group)) {
-            dialog.close()
-            byId('section').focus()
-          } else error(Error('Finish the current walk first.'))
-        },
-        '',
+      const start = control(
+        button(
+          'New section',
+          async () => {
+            if (await beginSection(group)) {
+              dialog.close()
+              byId('section').focus()
+            } else error(Error('Finish the current walk first.'))
+          },
+          '',
+        ),
       )
       start.disabled = !['finished', 'idle'].includes(panel.state.phase) || panel.state.busy
       body.append(
         line(
           start,
-          button('Add saved map', () => {
-            view('Add saved map', reload, () => {
-              const select = el('select'),
-                label = input('Section name (optional)', 60)
-              select.setAttribute('aria-label', 'Saved map')
-              const maps = files.filter(
-                (f) => f.map && !f.restriction && !group.sections.some((s) => s.map === f.name),
-              )
-              if (!maps.length) return body.append(el('p', 'No other saved maps available.'))
-              for (const f of maps) select.add(new Option(f.name))
-              body.append(
-                select,
-                label,
-                button(
-                  'Add to session',
-                  () => {
-                    const f = maps[select.selectedIndex]
-                    edit('addSection', f.name, label.value, { key: f.key, stamp: f.stamp })
-                  },
-                  '',
-                ),
-              )
-            })
-          }),
+          control(
+            button('Add saved map', () => {
+              view('Add saved map', reload, () => {
+                const select = el('select'),
+                  label = input('Section name (optional)', 60)
+                select.setAttribute('aria-label', 'Saved map')
+                const maps = files.filter(
+                  (f) => f.map && !f.restriction && !group.sections.some((s) => s.map === f.name),
+                )
+                if (!maps.length) return body.append(el('p', 'No other saved maps available.'))
+                for (const f of maps) select.add(new Option(f.name))
+                body.append(
+                  select,
+                  label,
+                  control(
+                    button(
+                      'Add to session',
+                      () => {
+                        const f = maps[select.selectedIndex]
+                        edit('addSection', f.name, label.value, { key: f.key, stamp: f.stamp })
+                      },
+                      '',
+                    ),
+                  ),
+                )
+              })
+            }),
+          ),
         ),
       )
       if (group.preview)
@@ -682,30 +701,32 @@ export function createPanel(beginSection) {
         rows.append(
           line(
             main,
-            button('Edit', () => {
-              view('Edit section', reload, () => {
-                const name = input('Section name', 60)
-                name.value = label
-                body.append(
-                  el('p', map),
-                  name,
-                  button('Save name', () => edit('renameSection', map, name.value), ''),
-                  button('Unlink section', () => {
-                    view('Unlink section?', panel.here, () => {
-                      body.append(
-                        el(
-                          'p',
-                          'Remove ' +
-                            label +
-                            ' from this session? The original map stays in Files.',
-                        ),
-                        button('Unlink', () => edit('unlinkSection', map, ''), 'danger'),
-                      )
-                    })
-                  }),
-                )
-              })
-            }),
+            control(
+              button('Edit', () => {
+                view('Edit section', reload, () => {
+                  const name = input('Section name', 60)
+                  name.value = label
+                  body.append(
+                    el('p', map),
+                    name,
+                    control(button('Save name', () => edit('renameSection', map, name.value), '')),
+                    button('Unlink section', () => {
+                      view('Unlink section?', panel.here, () => {
+                        body.append(
+                          el(
+                            'p',
+                            'Remove ' +
+                              label +
+                              ' from this session? The original map stays in Files.',
+                          ),
+                          control(button('Unlink', () => edit('unlinkSection', map, ''), 'danger')),
+                        )
+                      })
+                    }),
+                  )
+                })
+              }),
+            ),
           ),
         )
       }
@@ -757,7 +778,10 @@ export function createPanel(beginSection) {
         healthKey = null
         byId('health').hidden = true
       }
+      const gained = panel.state?.control.mine === false && s.control.mine
       panel.state = s
+      // Shows what this device may do now. Losing control keeps the screen, so nothing typed is lost.
+      if (gained && dialog.open) panel.here()
       const hasLib = s.hasLibrary !== undefined ? s.hasLibrary : !s.practice
       const hasRoutes = !!s.hasRoutes
       byId('tools').hidden = !hasLib && !hasRoutes

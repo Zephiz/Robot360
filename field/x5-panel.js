@@ -1,4 +1,4 @@
-import { panel, view, button, body, el, line, error } from './panel-view.js'
+import { panel, view, button, control, body, el, line, error } from './panel-view.js'
 import { fmtElapsed, getRouteApi, postRouteApi } from './route-api.js'
 import { runDetail, x5Text } from './run-panel.js'
 
@@ -36,7 +36,7 @@ export function x5Clips(parent) {
     const rows = el('div', '', 'rows')
     body.append(
       status,
-      read,
+      control(read),
       rows,
       el('p', 'Times are by the X5 clock. Clips stay on the card. Field does not change them.'),
     )

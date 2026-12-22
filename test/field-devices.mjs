@@ -56,6 +56,19 @@ const browser = await chromium.launch({
 })
 const errors = []
 
+// Nothing on screen may start, stop, move or change anything
+async function onlyWatches(page) {
+  const visible = await page
+    .locator(':is(#body, #panelWatching) :is(button, select, input):visible')
+    .allInnerTexts()
+  const reads =
+    /^(Take control|Done|‹ Back|View run|Run details|Runs|X5 clips|Refresh|Live view|Live map|Open route|Open|−|Fit|\+|[^]*pts ·[^]*)$/
+  assert.deepEqual(
+    visible.filter((text) => !reads.test(text.trim())),
+    [],
+  )
+}
+
 async function device(width, height) {
   const context = await browser.newContext({
     ignoreHTTPSErrors: true,
@@ -120,21 +133,51 @@ try {
     await controller.page.locator('#panel #dismiss').tap()
     await controller.text(/Last answer at .*: (recording|running route) “/)
 
-    // The phone signs in and sees the run before anything else
+    // The phone signs in, sees the run before anything else, and can only watch
     const phone = await device(390, 844)
     await phone.signIn()
     await phone.text(withRoute ? '● Route running now' : '● Recording now')
     assert.equal(await phone.page.locator('#currentName').textContent(), routeName)
     assert.equal(await phone.page.locator('#setup').isVisible(), false)
     await phone.snap(withRoute ? 'route-running' : 'running')
+    const { page } = phone
+    const stop = page.getByRole('button', { name: withRoute ? 'Stop route' : 'Stop recording' })
     await phone.tap('Open')
-    await phone.tap(withRoute ? 'Stop route' : 'Stop recording')
+    await page.locator('.route-card.running').waitFor()
+    await onlyWatches(page)
+    assert.equal(await stop.isVisible(), false)
+    await phone.snap(withRoute ? 'route-watching' : 'watching')
+
+    // Taking control needs a second tap, and Cancel changes nothing
+    await page.locator('#panelTake').tap()
+    await phone.text(withRoute ? /is walking the route/ : /is recording\. It goes on/)
+    await phone.snap(withRoute ? 'route-take' : 'take')
+    await phone.tap('Cancel')
+    assert.equal(await page.locator('#panelWatching').isVisible(), true)
+    await page.locator('#panelTake').tap()
+    await page.locator('#ask #confirm').tap()
+    await page.locator('#panelWatching').waitFor({ state: 'hidden' })
+    assert.equal(routes.active(), true)
+    await stop.tap()
     await phone.page.locator('button:enabled').getByText('Continue', { exact: true }).waitFor()
 
-    // The controller returns: it says who took over, and stopped nothing
+    // The controller returns: it says what happened, and now it only watches
     await controller.offline(false)
-    await controller.text(/Another device signed in at .* and took over/)
+    await controller.text(/Another device took control at .* That did not stop anything/)
     await controller.snap('taken-over')
+    for (const name of ['Capture', 'Routes']) {
+      await controller.tap(name)
+      await controller.page.locator('#body .route-card').waitFor()
+      await onlyWatches(controller.page)
+      await controller.snap('watching-' + name.toLowerCase())
+      if (name === 'Routes') {
+        await controller.page.getByRole('button', { name: /Example Patrol Loop.*pts/ }).tap()
+        await controller.page.locator('.wp-list').waitFor()
+        await onlyWatches(controller.page)
+        await controller.snap('watching-route')
+      }
+      await controller.page.locator('#panel #dismiss').tap()
+    }
     await controller.close()
 
     // An unfinished run is offered before a second one is started
@@ -160,6 +203,10 @@ try {
       runs.map((r) => [r.runId, r.parts, r.status]),
       [[runId, 2, 'completed']],
     )
+    await phone.page.locator('#panel #dismiss').tap()
+    await phone.tap('Unpair')
+    await phone.page.locator('#ask #confirm').tap()
+    await phone.page.locator('#pair').waitFor()
     await phone.close()
     if (withRoute) await routes.clearHistory()
     console.log(withRoute ? 'with a route' : 'without a route', 'handed over as one run')

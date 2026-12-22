@@ -1023,7 +1023,8 @@ export function createRouteRunner({
   }
 
   // What Continue would do from where the robot stands now. Moves nothing.
-  async function previewContinue(id) {
+  // `refresh` asks the X5 again. A device that only watches gets the last known state.
+  async function previewContinue(id, refresh = true) {
     const record = findRun(id)
     const [mapInfo, pose, moving] = await Promise.all([
       currentMapInfo(),
@@ -1041,7 +1042,7 @@ export function createRouteRunner({
       moving,
       active: active(),
       saving: !!saving,
-      recorders: await recorders(true),
+      recorders: await recorders(refresh),
     }
   }
 
@@ -1097,8 +1098,8 @@ export function createRouteRunner({
   }
 
   // What is on the X5 card, with the run each clip belongs to. Matched by name, never by the camera's clock.
-  async function x5Clips() {
-    const { x5 } = (await recorders(true)) || {}
+  async function x5Clips(refresh = true) {
+    const { x5 } = (await recorders(refresh)) || {}
     if (!x5) throw new FieldError('The X5 is not set up on this robot.')
     const { clips } = (await capture.options()).x5.details || {}
     const runs = x5Runs()

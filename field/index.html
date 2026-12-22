@@ -91,6 +91,11 @@
             robot. Check the robot before continuing.
             <p id="lastKnown"></p>
           </div>
+          <section id="watching" aria-label="Watching" hidden>
+            <strong>Only watching</strong>
+            <span id="watchText"></span>
+            <button id="takeControl">Take control</button>
+          </section>
           <section id="current" aria-label="Current run" hidden>
             <span id="currentState"></span>
             <strong id="currentName"></strong>
@@ -99,15 +104,21 @@
           </section>
           <form id="pair" hidden>
             <h2>Pair this device</h2>
-            <p>Sign in on the robot’s private page. Pairing replaces the previous operator.</p>
+            <p>
+              The first device to sign in controls the robot. Others only watch until someone taps
+              <b>Take control</b> on them.
+            </p>
             <label for="code">Pairing code</label>
             <input id="code" type="password" autocomplete="off" required maxlength="256" />
+            <label class="tick"
+              ><input id="watch" type="checkbox" /> Only watch on this device</label
+            >
             <button>Pair device</button>
           </form>
           <div id="controls" hidden>
             <h2 id="phase" role="status"></h2>
             <p id="detail"></p>
-            <form id="setup">
+            <form id="setup" data-control>
               <button id="standalone" type="button" class="secondary" hidden>
                 Switch to standalone walk
               </button>
@@ -132,7 +143,7 @@
               <button>Check connection</button>
             </form>
             <div id="mapName" hidden><span id="mapLabel">Map prefix</span><b id="prefix"></b></div>
-            <div id="actions"></div>
+            <div id="actions" data-control></div>
           </div>
           <p role="alert" id="error" hidden></p>
           <button class="secondary" id="retry" hidden>Reconnect</button>
@@ -158,6 +169,9 @@
         <button class="secondary" id="dismiss">Done</button>
       </div>
       <div id="panelOffline" role="alert" hidden></div>
+      <div id="panelWatching" hidden>
+        <span>Only watching</span><button id="panelTake" class="secondary">Take control</button>
+      </div>
       <div id="panelError" role="alert" hidden></div>
       <div id="body"></div>
     </dialog>
