@@ -94,7 +94,7 @@ On a laptop on the office Wi-Fi with the `m20-gos` and `m20-nos` shortcuts, doub
 4. It backs up the current version to `/var/backups/field-before-install-…` and installs the new one. If the new one does not answer, the old one goes back by itself. The window shows the command to go back later.
 5. On GOS it installs the X5 helper, wakes the X5 and records about 10 seconds as a test.
 
-Run it with `--copy-only` to copy and check the files without installing anything. The full install has not run on the M20 yet.
+Run it with `--copy-only` to copy and check the files without installing anything. The full install ran on the team's M20 on 22 December 2026.
 
 ## Installed M20 service
 
