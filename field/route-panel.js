@@ -253,9 +253,9 @@ export function routesHome() {
   })
 }
 
-function confirmRouteStart(route, mapName, pose, parent) {
+function confirmRouteStart(route, mapName, mapWarning, pose, parent) {
   view('Start route', parent, () => {
-    const go = button('Start route now', async () => {
+    const go = button(mapWarning ? 'Start route anyway' : 'Start route now', async () => {
       if (panel.pending) return
       panel.pending = true
       go.disabled = byId('dismiss').disabled = byId('up').disabled = true
@@ -266,6 +266,7 @@ function confirmRouteStart(route, mapName, pose, parent) {
           op: 'start',
           id: route.id,
           confirmed: true,
+          acceptWarning: !!mapWarning,
           version: panel.state?.version,
         })
         if (runToken !== panel.generation) return
@@ -291,6 +292,16 @@ function confirmRouteStart(route, mapName, pose, parent) {
         'Confirm the path is clear and robot position matches the map. Keep the physical E-stop ready. Once started, the robot keeps executing onboard even if this browser disconnects.',
         'caution',
       ),
+      ...(mapWarning
+        ? [
+            el(
+              'p',
+              mapWarning +
+                ' The robot will move by itself on this map and could leave the planned path.',
+              'caution',
+            ),
+          ]
+        : []),
       go,
       button('Cancel', parent),
     )
@@ -371,7 +382,6 @@ function routeDetail(route, parent) {
         !st.active &&
         !isThisRunning &&
         st.activeMap === fresh.map &&
-        !st.mapWarning &&
         ['idle', 'connected', 'finished'].includes(panel.state?.phase || 'idle')
       if (canLoc && !locBusy) {
         const actions = el('div', '', 'loc-actions')
@@ -486,28 +496,29 @@ function routeDetail(route, parent) {
           const canStart =
             !st.active &&
             st.activeMap === fresh.map &&
-            !st.mapWarning &&
             locOk &&
             ['idle', 'connected', 'finished'].includes(panel.state?.phase || 'idle')
           if (!isThisRunning) {
             const startBtn = button(
               'Start route',
               () =>
-                confirmRouteStart(fresh, st.activeMap, st.pose, () => routeDetail(fresh, parent)),
+                confirmRouteStart(fresh, st.activeMap, st.mapWarning, st.pose, () =>
+                  routeDetail(fresh, parent),
+                ),
               '',
             )
             startBtn.disabled = !canStart
             controlsHost.append(startBtn)
+            if (st.mapWarning && st.activeMap === fresh.map)
+              controlsHost.append(el('p', st.mapWarning, 'caution'))
             if (!canStart) {
               const reason = st.active
                 ? 'Another route is currently running.'
-                : st.mapWarning
-                  ? 'Blocked: ' + st.mapWarning
-                  : st.activeMap !== fresh.map
-                    ? `Load map “${fresh.map}” in Files first (active: ${st.activeMap || 'none'}).`
-                    : !locOk
-                      ? 'Localization lost — tap Localize robot or Localize at #1 above first.'
-                      : 'Finish mapping first.'
+                : st.activeMap !== fresh.map
+                  ? `Load map “${fresh.map}” in Files first (active: ${st.activeMap || 'none'}).`
+                  : !locOk
+                    ? 'Localization lost — tap Localize robot or Localize at #1 above first.'
+                    : 'Finish mapping first.'
               controlsHost.append(el('p', reason, 'caution'))
             }
             controlsHost.append(

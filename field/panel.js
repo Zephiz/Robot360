@@ -265,7 +265,7 @@ export function createPanel(beginSection) {
         body.append(
           el('p', 'Cannot verify map coordinates. Check the map files before loading.', 'caution'),
         )
-      if (!f.active && !f.restriction && meta && !meta.warning)
+      if (!f.active && !f.restriction && meta)
         options.append(
           button(
             'Load map',
@@ -274,7 +274,8 @@ export function createPanel(beginSection) {
                 'Load map',
                 'Use ' +
                   f.name +
-                  ' for navigation? Keep the robot stationary. This changes localization. Verify it on the controller before moving.',
+                  ' for navigation? Keep the robot stationary. This changes localization. Verify it on the controller before moving.' +
+                  (meta.warning ? ' ' + meta.warning : ''),
                 { op: 'apply', id: f.id, key: f.key, stamp: f.stamp },
                 parent,
               ),

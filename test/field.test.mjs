@@ -270,8 +270,9 @@ test('file actions protect active, stale, unconfirmed and unreliable map selecti
   await assert.rejects(send(linked), /protected/)
   await assert.rejects(send({ ...selected, key: 'stale' }))
   await assert.rejects(send({ ...selected, confirmed: false }))
-  await assert.rejects(send({ ...selected, op: 'apply' }), /Tracking jump/)
-  assert.equal(commands.length, 0)
+  // A tracking jump is shown to the operator but does not block loading.
+  await send({ ...selected, op: 'apply' })
+  assert.equal(commands.shift()[0], 'apply')
   await send(selected)
   assert.deepEqual(commands[0].slice(0, 3), ['trash', 'maps', name])
   writeFileSync(join(session, 'poses.txt'), '0 0 0 0\n1 0 1 0')

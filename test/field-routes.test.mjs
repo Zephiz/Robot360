@@ -268,7 +268,7 @@ test('simplifyPath and validateRoute enforce bounds, names, point counts and aut
 })
 
 test('route runner blocks unsafe maps, lost localization, conflicts, and recovers interrupted runs safely', async (t) => {
-  // 1. Unreliable map (tracking jump > 5m) must be hard-blocked
+  // 1. A tracking jump over 5 m needs an explicit yes to the warning
   const badEnv = makeMapEnv(t, { name: 'substation-l1-20261217-123425', jump: true })
   const badConfig = join(badEnv.root, 'cfg')
   const badRunner = createRouteRunner({
@@ -285,6 +285,10 @@ test('route runner blocks unsafe maps, lost localization, conflicts, and recover
   })
   await assert.rejects(badRunner.startRoute(savedBad.id, { confirmed: false }), /Confirm/)
   await assert.rejects(badRunner.startRoute(savedBad.id, { confirmed: true }), /Tracking jump/)
+  await badRunner.localize({ x: 0, y: 0 })
+  const accepted = await badRunner.startRoute(savedBad.id, { confirmed: true, acceptWarning: true })
+  assert.ok(accepted.run.log.some((entry) => /map warning: Tracking jump/.test(entry.text)))
+  await badRunner.stopRoute()
 
   // 2. Good map + lost localization block + wrong map block + mapping conflict block
   const goodEnv = makeMapEnv(t)
@@ -322,7 +326,10 @@ test('route runner blocks unsafe maps, lost localization, conflicts, and recover
     nav: { queryPose: async () => null },
     field: { state: () => ({ phase, version: '1' }) },
   })
-  await assert.rejects(offlineRunner.startRoute(route.id, { confirmed: true }), /Cannot read the robot position/)
+  await assert.rejects(
+    offlineRunner.startRoute(route.id, { confirmed: true }),
+    /Cannot read the robot position/,
+  )
 
   // 3. Autonomous execution completes all points + blocks Load map while active
   const nav = practiceNavClient({ speedMps: 12, tickMs: 15 })

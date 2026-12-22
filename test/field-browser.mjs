@@ -17,7 +17,9 @@ const server = serveField({ host: '127.0.0.1', port: 0, field, routes })
 await once(server, 'listening')
 const url = 'http://127.0.0.1:' + server.address().port
 const browser = await chromium.launch({
-  channel: process.platform === 'win32' ? 'msedge' : undefined,
+  ...(process.env.BROWSER_PATH
+    ? { executablePath: process.env.BROWSER_PATH }
+    : { channel: process.platform === 'win32' ? 'msedge' : undefined }),
 })
 const errors = []
 try {
@@ -184,8 +186,23 @@ try {
       await snap('completed')
       await click('Clear')
     } else {
-      // Desktop: open sample route, start it, verify live progress and one-tap Stop route
+      // A tracking jump warns on both screens and leaves the choice to the operator
+      const warning = 'Tracking jump of 34.0 m between saved poses.'
+      const warned = (u) => u.pathname === '/routes' && u.searchParams.get('op') === 'status'
+      await page.route(warned, async (r) => {
+        const response = await r.fetch()
+        await r.fulfill({ response, json: { ...(await response.json()), mapWarning: warning } })
+      })
       await page.getByText('Example Patrol Loop').click()
+      await page.getByText(warning, { exact: true }).waitFor()
+      await click('Start route')
+      await page.getByText('could leave the planned path').waitFor()
+      await page.getByRole('button', { name: 'Start route anyway' }).waitFor()
+      await snap('warning')
+      await page.unroute(warned)
+      await click('Cancel')
+
+      // Desktop: start the sample route, verify live progress and one-tap Stop route
       await click('Start route')
       await click('Start route now')
       await page.getByText('Running onboard', { exact: true }).waitFor()
