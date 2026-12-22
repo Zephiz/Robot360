@@ -425,7 +425,7 @@ main:has(#tools:not([hidden])) {
   min-height: 44px;
   margin: 0;
 }
-#panel .record-choice input {
+#panel #body .record-choice input {
   width: 22px;
   height: 22px;
   min-height: 0;
@@ -434,6 +434,9 @@ main:has(#tools:not([hidden])) {
 }
 #panel .run-part {
   margin-top: 14px;
+}
+#panel .run-details {
+  margin-top: 8px;
 }
 #panel .run-file {
   display: flex;

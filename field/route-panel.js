@@ -126,32 +126,36 @@ export function routesHome() {
 function confirmRouteStart(route, { activeMap, mapWarning, pose, recorders }, parent) {
   view('Start route', parent, () => {
     const record = recordChoice(recorders)
-    const go = button(mapWarning ? 'Start route anyway' : 'Start route now', async () => {
-      if (panel.pending) return
-      panel.pending = true
-      go.disabled = byId('dismiss').disabled = byId('up').disabled = true
-      go.textContent = 'Starting on robot…'
-      const runToken = panel.generation
-      try {
-        await postRouteApi({
-          op: 'start',
-          id: route.id,
-          confirmed: true,
-          acceptWarning: !!mapWarning,
-          record: record.value(),
-          version: panel.state?.version,
-        })
-        if (runToken !== panel.generation) return
-        panel.notice = `Route "${route.name}" started onboard. The robot will continue even if this device disconnects.`
-      } catch (e) {
-        if (runToken !== panel.generation) return
-        panel.notice = e.message
-      } finally {
-        panel.pending = false
-        byId('dismiss').disabled = byId('up').disabled = false
-        if (runToken === panel.generation) routeDetail(route, routesHome)
-      }
-    })
+    const go = button(
+      mapWarning ? 'Start route anyway' : 'Start route now',
+      async () => {
+        if (panel.pending) return
+        panel.pending = true
+        go.disabled = byId('dismiss').disabled = byId('up').disabled = true
+        go.textContent = 'Starting on robot…'
+        const runToken = panel.generation
+        try {
+          await postRouteApi({
+            op: 'start',
+            id: route.id,
+            confirmed: true,
+            acceptWarning: !!mapWarning,
+            record: record.value(),
+            version: panel.state?.version,
+          })
+          if (runToken !== panel.generation) return
+          panel.notice = `Route "${route.name}" started onboard. The robot will continue even if this device disconnects.`
+        } catch (e) {
+          if (runToken !== panel.generation) return
+          panel.notice = e.message
+        } finally {
+          panel.pending = false
+          byId('dismiss').disabled = byId('up').disabled = false
+          if (runToken === panel.generation) routeDetail(route, routesHome)
+        }
+      },
+      '',
+    )
     const ps = poseSummary(pose)
     body.append(
       el('div', ps.text, 'loc-bar ' + (ps.ok ? 'ok' : 'lost')),

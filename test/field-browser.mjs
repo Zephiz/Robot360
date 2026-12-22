@@ -8,11 +8,18 @@ import { createField } from '../field/session.mjs'
 import { practiceDriver } from '../field/driver.mjs'
 import { createRouteRunner } from '../field/routes.mjs'
 import { practiceNavClient } from '../field/nav.mjs'
+import { practiceCapture } from '../field/capture.mjs'
 
 const store = { read: () => null, write: () => {} }
 const field = createField({ connect: practiceDriver, practice: true, store })
 const nav = practiceNavClient({ speedMps: 2.4, tickMs: 60 })
-const routes = createRouteRunner({ practice: true, nav, field, pollMs: 120 })
+const routes = createRouteRunner({
+  practice: true,
+  nav,
+  field,
+  capture: practiceCapture(),
+  pollMs: 120,
+})
 const server = serveField({ host: '127.0.0.1', port: 0, field, routes })
 await once(server, 'listening')
 const url = 'http://127.0.0.1:' + server.address().port
@@ -185,6 +192,7 @@ try {
       await page.getByText('Completed', { exact: true }).waitFor()
       await snap('completed')
       await click('Clear')
+      await page.getByText('Completed', { exact: true }).waitFor({ state: 'detached' })
     } else {
       // A tracking jump warns on both screens and leaves the choice to the operator
       const warning = 'Tracking jump of 34.0 m between saved poses.'
@@ -209,9 +217,55 @@ try {
       await click('Stop route')
       await page.getByText('Stopped', { exact: true }).waitFor()
       await snap('stopped')
+      await click('‹ Back')
     }
+
+    // Stop halfway, move the robot off the route, then continue the same run
+    await page.getByRole('button', { name: /^Example Patrol Loop/ }).click()
+    await nav.initLocation({ x: -1.8, y: -1.2 })
+    await click('Start route')
+    await page.getByLabel('Rear camera').waitFor()
+    await snap('record')
+    await page.getByLabel('Rear camera').uncheck()
+    await click('Start route now')
+    await page.getByText('Point 2 of 4 ·').waitFor()
+    await click('Stop route')
+    await page.getByText('Stopped', { exact: true }).waitFor()
+    await snap('halfway')
+    await nav.initLocation({ x: 0, y: 1 })
+    await click('Continue')
+    await page.getByText('m from the unfinished part of the route').waitFor()
+    assert.equal(await page.getByLabel('Rear camera').isChecked(), false)
+    await page.locator('#body canvas').waitFor()
+    await snap('continue-away')
+    await nav.initLocation({ x: 0, y: -1.2 })
+    await page.getByRole('button', { name: 'Continue run', exact: true }).waitFor()
+    await snap('continue')
+    await page.getByRole('button', { name: 'Continue run', exact: true }).scrollIntoViewIfNeeded()
+    await snap('continue-button')
+    await click('Continue run')
+    await page.getByText('Running onboard', { exact: true }).waitFor()
+    await routes.settled()
+    await page.getByText('All 4 points reached').waitFor()
+    await click('Run details')
+    await page.getByRole('heading', { name: 'Part 2' }).waitFor()
+    assert.equal(await page.locator('.run-file.saved').count(), 4)
+    await page.locator('#body canvas').waitFor()
+    await snap('run')
+    await click('‹ Back')
+    await click('‹ Back')
+    await click('Runs')
+    await page.getByText('4 of 4 points').first().waitFor()
+    await snap('runs')
+    await click('‹ Back')
+    await click('Clear')
+    await page.getByText('Completed', { exact: true }).waitFor({ state: 'detached' })
     await page.close()
-    console.log(width, height, 'autonomous routes create, start, offline-continue and stop passed')
+    console.log(
+      width,
+      height,
+      'autonomous routes create, start, stop, continue and run record passed',
+    )
   }
 
   assert.deepEqual(errors, [])

@@ -43,8 +43,7 @@ export function recordChoice(recorders, previous) {
 const progressText = (run) =>
   run.status === 'completed'
     ? `All ${run.total} points reached`
-    : `${run.done} of ${run.total} points done` +
-      (run.done < run.total ? `. Stopped before finishing point ${run.done + 1}.` : '')
+    : `${run.done} of ${run.total} points done`
 
 export function runBanner(info, { parent, onOpenRoute, onRefresh }) {
   const { run, pose } = info
@@ -72,6 +71,7 @@ export function runBanner(info, { parent, onOpenRoute, onRefresh }) {
           : 'Robot localization lost — check controller',
       ),
     )
+  if (run.canContinue) card.append(el('p', `Stopped before finishing point ${run.done + 1}.`))
   if (run.lastError) card.append(el('p', run.lastError, 'caution'))
   if (info.unsaved)
     card.append(
@@ -291,7 +291,7 @@ function continueRun(id, parent) {
       const nodes = [
         el('div', ps.text, 'loc-bar ' + (ps.ok ? 'ok' : 'lost')),
         el('h3', run.routeName),
-        el('p', `${progressText(run)}${run.lastError ? ' ' + run.lastError : ''}`),
+        el('p', `${progressText(run)}. ${run.lastError}`),
       ]
       if (plan && !blocked)
         nodes.push(

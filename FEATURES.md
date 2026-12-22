@@ -75,7 +75,7 @@ Open [field.robot360.dev](https://field.robot360.dev/) online once to cache the 
 
 ### Autonomous routes
 
-Field includes waypoint editing, path import, position and heading initialization, localization status, route progress, **Stop route** and **Soft E-stop**. Waypoints include pass, stop, timed stops and charge. The runner checks the active map, tracking warnings, mapping state and localization.
+Field includes waypoint editing, path import, position and heading initialization, localization status, route progress, **Stop route** and **Soft E-stop**. Waypoints include pass, stop, timed stops and charge. The runner checks the active map, tracking warnings, mapping state and localization. A route can record the path and robot cameras as it runs. Each run is saved with the points reached and its files, and a stopped run can **Continue** from where it left off.
 
 **A route can continue when the browser disconnects.** The onboard service does not automatically resume motion after its own restart. Simulation and communication tests have passed. Physical route execution and charging still require supervised validation. Keep the physical controller available. [Route details](field/README.md#autonomous-onboard-routes)
 
