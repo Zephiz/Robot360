@@ -10,7 +10,7 @@ import https from 'node:https'
 const CA = '/tmp/field-ca.pem' // public part of the pretend certificate, copied here by sim.mjs
 const PAGE = new URL('control.html', import.meta.url)
 const ROUTES = { 8388: '192.168.77.10', 8389: '10.21.41.1' }
-const BOARDS = { robot: 'http://10.21.31.103:9100/', x5: 'http://10.21.31.104:9100/' }
+const BOARDS = { robot: process.env.ROBOT_CONTROL, x5: process.env.X5_CONTROL } // compose.yaml has the addresses
 const phone = { online: true }
 const open = new Set()
 

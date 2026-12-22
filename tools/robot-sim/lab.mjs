@@ -161,7 +161,8 @@ export async function start(version, say = () => {}) {
   const certificate = await on('nos', 'cat /var/lib/robot360-field/.robot360-field/local-ca.pem')
   await on('desk', 'cat > /tmp/field-ca.pem', { input: certificate.out })
   await waitFor('Field', async () => (await fetch(FIELD)).ok, 40)
-  await laptop()
+  const key = await on('gos', 'cut -d" " -f1,2 /etc/ssh/ssh_host_ed25519_key.pub')
+  await on('laptop', `/opt/robot-sim/laptop-setup.sh '${key.text}'`)
   await installed(first)
   if (installable && (await install(version, { say })).code)
     throw new Stop('The installer did not finish. Its own words are above.')
@@ -170,37 +171,6 @@ export async function start(version, say = () => {}) {
 // Remembers the version, for the checks
 const installed = (commit) => on('laptop', `echo ${commit} > ~/installed`)
 export const running = async () => (await on('laptop', 'cat ~/installed')).text
-
-// The operator's laptop as the office guide sets it up, with a made-up X5 name and Wi-Fi password
-async function laptop() {
-  const key = (await on('gos', 'cut -d" " -f1,2 /etc/ssh/ssh_host_ed25519_key.pub')).text
-  const files = {
-    '.ssh/config': `Host m20-gos
-  HostName 192.168.77.10
-  HostKeyAlias 10.21.31.104
-  User user
-Host m20-nos
-  HostName 10.21.31.106
-  HostKeyAlias 10.21.31.106
-  ProxyJump m20-gos
-  User user
-`,
-    '.ssh/known_hosts': `10.21.31.104 ${key}\n10.21.31.106 ${key}\n`,
-    '.robot360/workspace.json': JSON.stringify({ root: '/home/laptop/Sync_Workspace' }),
-    'Sync_Workspace/Tools/Robot360/x5.local.json': JSON.stringify({
-      ssid: 'X5 SIM001.OSC',
-      password: 'simulated-only',
-    }),
-  }
-  for (const [name, text] of Object.entries(files))
-    await on('laptop', `umask 077; mkdir -p ~/"$(dirname '${name}')"; cat > ~/'${name}'`, {
-      input: text,
-    })
-  await on(
-    'laptop',
-    'mkdir -p ~/robot360-field-install; cp -r /opt/wheels ~/robot360-field-install/x5-wheels',
-  )
-}
 
 // Runs the repository's real installer on the laptop. The installer itself comes from what is checked out on the PC,
 // normally main, and can differ from the Field that it installs.

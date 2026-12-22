@@ -1,4 +1,4 @@
-"""Stands in for the robot's front and rear cameras: rtsp://10.21.31.103:8554/video1 and /video2.
+"""Stands in for the robot's front and rear cameras: RTSP on port 8554 of AOS, /video1 and /video2.
 
 Repeats a short H.265 test picture over RTSP inside TCP, the way Field's FFmpeg asks for it.
 """

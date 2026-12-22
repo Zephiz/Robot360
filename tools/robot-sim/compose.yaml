@@ -12,7 +12,7 @@ x-board: &board
 services:
   aos:
     <<: *board
-    build: { context: ., network: host }
+    build: { context: ., network: '${SIM_BUILD_NETWORK:-default}' }
     hostname: aos
     environment: { BOARD: aos }
     sysctls: { net.ipv4.ip_forward: 1 }
@@ -46,6 +46,7 @@ services:
     hostname: desk
     user: laptop
     command: node /opt/robot-sim/desk/front.mjs
+    environment: { ROBOT_CONTROL: 'http://10.21.31.103:9100/', X5_CONTROL: 'http://10.21.31.104:9100/' }
     init: true
     ports: ['127.0.0.1:8388:8388', '127.0.0.1:8389:8389', '127.0.0.1:8390:8390']
     networks:
