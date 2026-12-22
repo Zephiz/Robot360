@@ -1062,19 +1062,24 @@ function normalize(j) {
   return d;
 }
 let saveTimer = 0, pending = false;
-function save() { pending = true; clearTimeout(saveTimer); saveTimer = setTimeout(flush, 250); }
+// Every note this page has held. A save names the ones it no longer has as removed, so a note someone else added
+// meanwhile, which this page has never seen, is not taken for a deleted one.
+const known = new Set();
+const remember = () => { for (const n of doc.items) known.add(n.id); };
+function save() { remember(); pending = true; clearTimeout(saveTimer); saveTimer = setTimeout(flush, 250); }
 async function flush(keepalive = false) {
   clearTimeout(saveTimer); if (!pending) return; pending = false;
-  doc.updated = nowIso();
+  doc.updated = nowIso(); remember();
+  const have = new Set(doc.items.map(n => n.id)), removed = [...known].filter(id => !have.has(id));
   try { localStorage.setItem(LS_NOTES, JSON.stringify({ ...doc, storage })); } catch (e) { console.warn('local copy failed', e); }
   if (storage !== 'file') { refreshList(); return; }
   try {
-    const r = await fetch('api/notes', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(doc), keepalive });
+    const r = await fetch('api/notes', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...doc, removed }), keepalive });
     if (!r.ok) throw new Error('HTTP ' + r.status);
   } catch (e) {
     console.warn('save failed', e); storage = 'browser';
     try { localStorage.setItem(LS_NOTES, JSON.stringify({ ...doc, storage })); } catch { }
-    toast('Could not write the notes file - notes are kept in this browser for now', 4000); refreshList();
+    toast('Could not save. New notes are only in this browser: copy their text before you close this page.', 8000); refreshList();
   }
 }
 addEventListener('pagehide', () => { if (pending) flush(true); });
@@ -1084,9 +1089,13 @@ async function load() {
     const r = await fetch('api/notes', { cache: 'no-store' });
     if (!r.ok || !(r.headers.get('content-type') || '').includes('json')) throw new Error('no notes api');
     const j = await r.json(); if (!j || !Array.isArray(j.items)) throw new Error('bad notes file');
-    doc = normalize(j); storage = 'file';
-    if (local && local.storage === 'browser' && Array.isArray(local.items)) {   // notes made while the old server was running
-      const extra = normalize(local).items.filter(n => !doc.items.some(x => x.id === n.id));
+    doc = normalize(j); storage = 'file'; remember();
+    if (local && local.storage === 'browser' && Array.isArray(local.items)) {   // notes made or edited while they could not be saved
+      const mine = normalize(local).items, extra = mine.filter(n => !doc.items.some(x => x.id === n.id));
+      for (const n of mine) {
+        const i = doc.items.findIndex(x => x.id === n.id), x = doc.items[i];
+        if (x && String(n.updated || '') > String(x.updated || '')) doc.items[i] = { ...n, num: x.num, comments: x.comments, history: x.history };
+      }
       for (const c of local.categories || []) if (c && c.name && !doc.categories.some(x => x.name === c.name)) doc.categories.push(c);
       for (const n of extra) {
         if (doc.items.some(x => x.num === n.num)) n.num = doc.items.reduce((m, x) => Math.max(m, x.num), 0) + 1;
@@ -1112,6 +1121,6 @@ addEventListener('hashchange', openFromHash);
 
 window.__notes = { get doc() { return doc; }, occluded, get storage() { return storage; }, get shown() { return shown; }, get card() { return card; }, get drawing() { return drawing; },
   refresh: refreshAll, refreshCard, listedItems, printReport, get filter() { return filter; }, roomName,
-  startDrawing, finishDrawing, addVertex, jumpTo, openCard, commitCard, toggleList, attachInspect, setDrawerTab, setInspectBadge, get activeTab() { return activeTab; }, get drawerOpen() { return !panel.classList.contains('hidden'); }, exportCsv, render, flush };
+  startDrawing, finishDrawing, addVertex, jumpTo, openCard, commitCard, toggleList, attachInspect, setDrawerTab, setInspectBadge, get activeTab() { return activeTab; }, get drawerOpen() { return !panel.classList.contains('hidden'); }, exportCsv, render, save, flush };
 load();
 })();

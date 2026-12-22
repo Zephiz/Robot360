@@ -1,7 +1,4 @@
-import { chromium } from 'playwright'
-import { once } from 'node:events'
-import { spawn, execFileSync } from 'node:child_process'
-import { createServer } from 'node:net'
+import { execFileSync } from 'node:child_process'
 import { mkdtemp, rm, readFile, writeFile, mkdir, copyFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,6 +7,7 @@ import { serve } from '../server.mjs'
 import { lock, library, ingest } from '../core/store.mjs'
 import { mobilePath } from '../workshop/lib/mobile-video.mjs'
 import { fixture } from './fixtures.mjs'
+import { launchBrowser, withServer } from './launch.mjs'
 import { writeReport, LAYOUT_CSS } from '../workshop/lib/qa.mjs'
 
 const root = await mkdtemp(join(tmpdir(), 'robot360-browser-')),
@@ -17,16 +15,7 @@ const root = await mkdtemp(join(tmpdir(), 'robot360-browser-')),
   inbox = join(root, 'sessions')
 const release = await lock(home)
 const { server, origin } = await serve(home, inbox)
-// BROWSER_PATH: a Chromium binary to use instead of an installed Chrome or Edge (a cloud container)
-const browser = await chromium.launch({
-  ...(process.env.BROWSER_PATH
-    ? { executablePath: process.env.BROWSER_PATH }
-    : {
-        channel:
-          process.env.BROWSER_CHANNEL || (process.platform === 'win32' ? 'msedge' : 'chrome'),
-      }),
-  args: ['--enable-unsafe-swiftshader'],
-})
+const browser = await launchBrowser()
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
 const errors = []
 page.on('pageerror', (e) => {
@@ -204,45 +193,7 @@ async function qaReport(url) {
   }
 }
 
-async function advanced(file, args, run, env = {}) {
-  const socket = createServer().listen(0, '127.0.0.1')
-  await once(socket, 'listening')
-  const { port } = socket.address()
-  socket.close()
-  await once(socket, 'close')
-  const child = spawn(
-    process.execPath,
-    [file, ...(file === 'app.mjs' ? ['serve'] : []), '--port', String(port), ...args],
-    {
-      env: {
-        ...process.env,
-        R360_PROJECT: root,
-        R360_HOME: home,
-        R360_FEEDBACK: join(root, 'feedback'),
-        R360_OFFLINE: '1',
-        R360_SHARE_TEST: '1',
-        ...env,
-      },
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'inherit'],
-    },
-  )
-  const exited = once(child, 'exit')
-  try {
-    let log = ''
-    // Keep draining terminal output after startup. Closing the pipe breaks the next collection log.
-    for await (const b of child.stdout.iterator({ destroyOnReturn: false })) {
-      log += b.toString()
-      if (log.includes('http://127.0.0.1:' + port)) break
-    }
-    assert.ok(log.includes('http://127.0.0.1:' + port), log)
-    child.stdout.on('data', (chunk) => { log = (log + chunk).slice(-32768) })
-    await run('http://127.0.0.1:' + port, () => log)
-  } finally {
-    child.kill()
-    await exited
-  }
-}
+const advanced = (file, args, run, env) => withServer({ root, home }, file, args, run, env)
 try {
   const { dir, media, t } = await fixture(inbox, 'First', true)
   await page.goto(origin)
