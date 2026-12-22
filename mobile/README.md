@@ -18,7 +18,7 @@ When the robot stops answering, the app says how old the last answer is and hide
 
 ## Connect to the robot
 
-1. Copy the robot's public certificate, `local-ca.pem`, to the phone. Never copy `key.pem`.
+1. Copy the robot's public certificate, `local-ca.pem` or the same certificate as a `.cer` file, to the phone. Never copy `key.pem`.
 2. Join the office Wi-Fi or the robot hotspot in the phone's settings. Mobile data can stay on.
 3. Enter the robot's address or paste Field's link, choose the certificate and compare its fingerprint with the one in the team's private notes.
 4. Enter the robot account password. The app does not save it.
@@ -76,7 +76,7 @@ With the SDK login in place, `./gradlew :app:testX5DebugUnitTest` in `android` c
 
 | Checked | How |
 | --- | --- |
-| Reading from Field, sign-in, a wrong password, a wrong certificate, another device taking over, only watching, a robot out of reach | 9 tests against the real Field server with made-up data, for Field on `main` and pull requests 42, 49 and 64 |
+| Reading from Field, sign-in, a wrong password, a wrong certificate, another device taking over, only watching, a robot out of reach | 10 tests against the real Field server with made-up data, for Field on `main` and pull requests 42, 49 and 64 |
 | All robot screens, a small phone, dark mode, the G20's landscape size, an old answer, a stop the robot did not confirm | 8 screen tests with sample data |
 | The installed app on a simulated Android 11 phone with Wi-Fi and mobile data on | Signed in to the real Field server with made-up data. It refused to sign in without Wi-Fi. When Wi-Fi dropped, it said so, hid the position and sent nothing over mobile data. It carried on when Wi-Fi came back |
 | The `plain` build | From a clean clone with no SDK login |

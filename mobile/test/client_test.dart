@@ -180,6 +180,16 @@ void main() {
       expect(other.requests, isEmpty);
     });
 
+    test('the binary .cer form of the certificate works the same', () async {
+      final text = robot.certificate.pem.split('\n').where((l) => !l.startsWith('-')).join();
+      final binary = RobotCertificate.read(base64.decode(text));
+      expect(binary.fingerprint, robot.certificate.fingerprint);
+      final field = FieldClient('127.0.0.1', binary, port: robot.port);
+      addTearDown(field.close);
+      await field.signIn(robot.password);
+      expect((await field.state()).activeMap, isNotEmpty);
+    });
+
     test('an address outside the certificate is refused', () async {
       final before = robot.requests.length;
       final field = FieldClient(
