@@ -277,6 +277,7 @@ export function runBanner(info, { parent, onOpenRoute, onRefresh, onLive }) {
     if (onOpenRoute && run.routeId)
       actions.append(button('Live map', () => onOpenRoute(run.routeId)))
   } else {
+    if (run.unconfirmed) actions.append(act('Stop again', 'stop', 'danger', 'Stopping…'))
     if (run.canContinue)
       actions.append(button('Continue', () => continueRun(run.runId, parent), ''))
     if (onOpenRoute && run.routeId)

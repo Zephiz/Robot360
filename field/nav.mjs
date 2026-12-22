@@ -337,6 +337,7 @@ export function createNavClient({ host = DEFAULT_ROBOT_HOST, port = DEFAULT_TCP_
         want: (it) => it && 'ErrorCode' in it,
       },
     )
+    if (r.timedOut) return { ok: false, timedOut: true }
     if (r.statusError) return { ok: false, errorCode: r.code }
     const code = num(r.msg?.items?.ErrorCode ?? r.callStatus?.ErrorCode ?? 0)
     return { ok: code === 0, errorCode: code }
@@ -350,7 +351,7 @@ export function createNavClient({ host = DEFAULT_ROBOT_HOST, port = DEFAULT_TCP_
       { MotionParam: MOTION_PARAM.SOFT_ESTOP },
       { timeoutMs, acceptCallStatus: true, allowTimeout: true },
     )
-    return { ok: !r.statusError }
+    return { ok: !r.timedOut && !r.statusError }
   }
 
   function close() {
