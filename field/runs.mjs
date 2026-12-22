@@ -2,6 +2,7 @@
 // recordings of each part. A run that stops and continues stays one record with several parts.
 import { randomUUID } from 'node:crypto'
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -66,6 +67,29 @@ export function runStore(configDir) {
       : [...memory.values()]
     return runs.sort((a, b) => lastActive(b) - lastActive(a))
   }
+  // The robot's position during the run: part, time in seconds, x, y, heading, 1 when position was lost
+  const tracks = new Map()
+  function addPose(id, part, pose) {
+    const row = [part, +pose.t.toFixed(2), +pose.x.toFixed(3), +pose.y.toFixed(3)]
+    row.push(+pose.yaw.toFixed(3), pose.loc === 0 ? 0 : 1)
+    if (root) appendFileSync(join(root, id + '.track'), JSON.stringify(row) + '\n', { mode: 0o600 })
+    else tracks.set(id, [...(tracks.get(id) || []), row])
+  }
+  function track(id) {
+    read(id)
+    if (!root) return tracks.get(id) || []
+    const file = join(root, id + '.track')
+    if (!existsSync(file)) return []
+    return readFileSync(file, 'utf8')
+      .split('\n')
+      .flatMap((text) => {
+        try {
+          return [JSON.parse(text)]
+        } catch {
+          return [] // a line cut off by a crash
+        }
+      })
+  }
   // Earlier versions kept only the latest run, without the route it used.
   function takeLegacy() {
     const file = configDir && join(configDir, 'route-run.json')
@@ -89,7 +113,7 @@ export function runStore(configDir) {
     rmSync(file)
     return run
   }
-  return { save, read, list, takeLegacy }
+  return { save, read, list, takeLegacy, addPose, track }
 }
 
 export function summary(run) {

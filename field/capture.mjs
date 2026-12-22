@@ -1,7 +1,7 @@
 // Starts and stops the recordings that belong to one part of a run, and reports what is on disk.
 // A part keeps small handles (path folder, camera start time). The files are looked up from those,
 // so a run can still find its recordings after Field restarts.
-import { readdir, stat } from 'node:fs/promises'
+import { readdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { FieldError, roots } from './storage.mjs'
@@ -107,15 +107,22 @@ export function fieldCapture({ recording, dirs = roots, readyMs = 15000, pollMs 
         const found = names.filter((n) => n.startsWith(prefix) && /\.mkv(\.part)?$/.test(n)).sort()
         for (const name of found) {
           const open = name.endsWith('.part')
+          const info = await stat(join(dirs.cameras, name)).catch(() => null)
+          const start = Number(
+            await readFile(
+              join(dirs.cameras, name.replace(/\.mkv(\.part)?$/, '.start')),
+              'utf8',
+            ).catch(() => 0),
+          )
           files.push({
             kind: 'camera',
             camera,
             id: 'cameras/' + name,
             name,
-            bytes: await stat(join(dirs.cameras, name)).then(
-              (s) => s.size,
-              () => 0,
-            ),
+            bytes: info?.size || 0,
+            // Robot clock at the first frame. Without it, the end of the file gives an estimate.
+            start: start || 0,
+            end: Math.round(info?.mtimeMs || 0),
             state: !open ? 'saved' : active ? 'recording' : 'incomplete',
           })
         }

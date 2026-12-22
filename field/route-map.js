@@ -62,7 +62,15 @@ export function startPointPose(points) {
 export function drawRouteOverlay(
   g,
   points,
-  { pose = null, currentIndex = -1, running = false, locPin = null, done = 0, back = null } = {},
+  {
+    pose = null,
+    currentIndex = -1,
+    running = false,
+    locPin = null,
+    done = 0,
+    back = null,
+    under = null,
+  } = {},
 ) {
   const { ctx, img, width, worldToPx } = g
   ctx.putImageData(img, 0, 0)
@@ -90,6 +98,7 @@ export function drawRouteOverlay(
     ctx.stroke()
     ctx.restore()
   }
+  under?.()
   const rad = Math.max(6, width / 38)
   points.forEach((pt, i) => {
     const [x, y] = worldToPx(pt.x, pt.y)
@@ -135,25 +144,27 @@ export function drawRouteOverlay(
     ctx.stroke()
     ctx.restore()
   }
-  if (pose && Number.isFinite(pose.x) && Number.isFinite(pose.y)) {
-    const [rx, ry] = worldToPx(pose.x, pose.y)
-    const yaw = Number(pose.yaw) || 0
-    const sz = Math.max(8, width / 26)
-    ctx.save()
-    ctx.translate(rx, ry)
-    // Canvas Y increases downward while map Y increases upward
-    ctx.rotate(-yaw)
-    ctx.fillStyle = pose.loc === 0 ? '#00c49a' : '#d93d32'
-    ctx.strokeStyle = '#0a1c2b'
-    ctx.lineWidth = Math.max(1.5, sz / 6)
-    ctx.beginPath()
-    ctx.moveTo(sz, 0)
-    ctx.lineTo(-sz * 0.7, -sz * 0.65)
-    ctx.lineTo(-sz * 0.35, 0)
-    ctx.lineTo(-sz * 0.7, sz * 0.65)
-    ctx.closePath()
-    ctx.fill()
-    ctx.stroke()
-    ctx.restore()
-  }
+  if (pose && Number.isFinite(pose.x) && Number.isFinite(pose.y)) drawRobot(g, pose)
+}
+
+export function drawRobot({ ctx, width, worldToPx }, pose) {
+  const [rx, ry] = worldToPx(pose.x, pose.y)
+  const yaw = Number(pose.yaw) || 0
+  const sz = Math.max(8, width / 26)
+  ctx.save()
+  ctx.translate(rx, ry)
+  // Canvas Y increases downward while map Y increases upward
+  ctx.rotate(-yaw)
+  ctx.fillStyle = pose.loc === 0 ? '#00c49a' : '#d93d32'
+  ctx.strokeStyle = '#0a1c2b'
+  ctx.lineWidth = Math.max(1.5, sz / 6)
+  ctx.beginPath()
+  ctx.moveTo(sz, 0)
+  ctx.lineTo(-sz * 0.7, -sz * 0.65)
+  ctx.lineTo(-sz * 0.35, 0)
+  ctx.lineTo(-sz * 0.7, sz * 0.65)
+  ctx.closePath()
+  ctx.fill()
+  ctx.stroke()
+  ctx.restore()
 }

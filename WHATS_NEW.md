@@ -3,6 +3,7 @@
 ## 22 Dec 2026
 
 - **Field → Routes** can record the path and robot cameras with a route. They start before the robot moves and stop with it.
+- **Field → Routes → View run** plays the map, the walked path and the robot cameras together right after the robot stops. Tap a point to jump to it.
 - **Field → Routes → Continue** finishes a stopped route from where it left off. **Runs** lists each run with the points reached and its recordings. Tested in simulation only. Needs a Field update on the robot.
 - **Field** now warns about a tracking jump over 5 m instead of blocking the map. You can load it and set the robot's position. Starting a route shows the warning and asks you to accept it. Needs a Field update on the robot.
 - **Collect** now asks what to do when a file path set for a session is missing. Fix the path and check again, or collect everything else now.

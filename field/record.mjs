@@ -1,7 +1,7 @@
 import { spawn, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { existsSync, readFileSync } from 'node:fs'
-import { statfs, stat, rename, readFile, unlink } from 'node:fs/promises'
+import { statfs, stat, rename, readFile, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
 import { roots, FieldError } from './storage.mjs'
@@ -50,6 +50,12 @@ export function robotLogin(password) {
     })
     p.on('close', (code) => resolve(prompted && code === 0))
   })
+}
+
+// FFmpeg names the robot clock time of the first frame once, when it opens the stream.
+export function firstFrame(log) {
+  const seconds = Number(/\bstart: (\d{10}\.\d+)/.exec(log)?.[1])
+  return seconds ? Math.round(seconds * 1000) : 0
 }
 
 async function property(unit, key) {
@@ -104,8 +110,10 @@ export function recorder(config) {
       '/usr/bin/ffmpeg',
       [
         '-nostdin',
+        '-hide_banner',
+        '-nostats',
         '-loglevel',
-        'error',
+        'info',
         '-stimeout',
         '5000000',
         '-rtsp_transport',
@@ -139,9 +147,13 @@ export function recorder(config) {
         '-y',
         live(name),
       ],
-      { stdio: 'ignore' },
+      { stdio: ['ignore', 'ignore', 'pipe'] },
     )
     r.child = child
+    let log = ''
+    child.stderr.on('data', (data) => {
+      if (log.length < 16384) log += data
+    })
     await new Promise((done) => {
       child.once('error', done)
       child.once('close', done)
@@ -153,6 +165,9 @@ export function recorder(config) {
     if (size > 1024) {
       await rename(file + '.part', file)
       r.saved++
+      // Lines the video up with the path. The video itself only counts from its first frame.
+      const start = firstFrame(log)
+      if (start) await writeFile(file.replace(/\.mkv$/, '.start'), String(start)).catch(() => {})
     } else if (size === 0) await unlink(file + '.part').catch(() => {})
   }
   async function loop(name, r) {

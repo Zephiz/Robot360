@@ -1,5 +1,6 @@
 import { panel, view, button, byId, body, el, line, zoomable, error } from './panel-view.js'
 import { drawRouteOverlay } from './route-map.js'
+import { viewRun } from './run-view.js'
 import {
   fmtElapsed,
   getRouteApi,
@@ -115,8 +116,11 @@ export function runBanner(info, { parent, onOpenRoute, onRefresh }) {
     actions.append(clear)
   }
   card.append(actions)
-  if (!running)
-    card.append(button('Run details', () => runDetail(run.runId, parent), 'secondary run-details'))
+  if (!running) {
+    const more = line(button('Run details', () => runDetail(run.runId, parent)))
+    if (run.parts.length) more.prepend(button('View run', () => viewRun(run.runId, parent)))
+    card.append(more)
+  }
   if (run.log?.length) {
     const box = el('div', '', 'route-log')
     for (const entry of [...run.log].reverse().slice(0, 8))
@@ -179,6 +183,8 @@ function runDetail(id, parent) {
     )
     if (info.canContinue && !info.active)
       body.append(button('Continue', () => continueRun(id, () => runDetail(id, parent)), ''))
+    if (run.route && run.parts.length)
+      body.append(button('View run', () => viewRun(id, () => runDetail(id, parent))))
     const mapHost = el('div')
     body.append(mapHost)
     for (const part of run.parts) {

@@ -179,7 +179,7 @@ export function createRouteRunner({
   capture = null,
   sessions = null,
   practice = false,
-  pollMs = 1000,
+  pollMs = 500,
 } = {}) {
   const routesDir = configDir ? join(configDir, 'routes') : null
   if (routesDir) mkdirSync(routesDir, { mode: 0o700, recursive: true })
@@ -548,8 +548,18 @@ export function createRouteRunner({
   function execute(choice, via) {
     const abort = new AbortController()
     activeAbort = abort
-    const poller = setInterval(() => {
-      pollPoseSafe().catch(() => {})
+    const { runId } = run
+    const part = run.parts.at(-1).n
+    let written = 0
+    const poller = setInterval(async () => {
+      const pose = await pollPoseSafe()
+      if (!pose || pose.t === written || run.runId !== runId) return
+      written = pose.t
+      try {
+        store.addPose(runId, part, pose)
+      } catch {
+        unsaved = true
+      }
     }, pollMs)
     poller.unref?.()
     // Detached from the HTTP request so the robot keeps moving if the browser disconnects.
@@ -790,6 +800,12 @@ export function createRouteRunner({
     return { run: record }
   }
 
+  // Everything the run view plays: the route, where the robot was and the recordings.
+  async function viewRun(id) {
+    const { run: record } = await runDetail(id)
+    return { run: record, track: store.track(id), saving: !!saving, active: active() }
+  }
+
   const recorders = async () => (await capture?.options().catch(() => null)) || null
 
   async function stopRoute() {
@@ -896,6 +912,7 @@ export function createRouteRunner({
     continueRun,
     previewContinue,
     listRuns: () => store.list().map(summary),
+    viewRun,
     runDetail,
     stopRoute,
     emergencyStop,

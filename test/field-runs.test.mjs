@@ -2,7 +2,11 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { execFileSync } from 'node:child_process'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
 import {
+  appendFileSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -16,7 +20,10 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { practiceNavClient } from '../field/nav.mjs'
 import { createRouteRunner } from '../field/routes.mjs'
 import { fieldCapture, practiceCapture } from '../field/capture.mjs'
-import { FieldError } from '../field/storage.mjs'
+import { poseAt, timeline } from '../field/run-time.js'
+import { clipPlayer } from '../field/clips.mjs'
+import { firstFrame } from '../field/record.mjs'
+import { catalog, FieldError } from '../field/storage.mjs'
 
 const MAP = 'yard-20261222-100000'
 const OTHER = 'yard-20261222-110000'
@@ -252,7 +259,8 @@ test('a run survives a Field restart, and starting again makes a new run', async
     next.listRuns().map((r) => r.status),
     ['completed', 'completed'],
   )
-  assert.deepEqual(readdirSync(join(e.config, 'runs')).length, 2)
+  const saved = readdirSync(join(e.config, 'runs')).filter((name) => name.endsWith('.json'))
+  assert.equal(saved.length, 2)
 })
 
 test('recordings start before the robot moves, stop with it and belong to their part', async (t) => {
@@ -379,4 +387,103 @@ test('live capture closes only its own recordings and reports what is on disk', 
   )
   assert.equal(unsure.path.folder, 'route-20261222-121212')
   assert.deepEqual(await states({ path: { folder: 'route-20260101-000000' } }), ['missing'])
+})
+
+test('the robot path is saved with the run and survives a cut-off line', async (t) => {
+  const e = env(t, { points: line })
+  const { run } = await e.runner.startRoute(e.route.id, yes)
+  await e.runner.settled()
+  const { track } = await e.runner.viewRun(run.runId)
+  assert.ok(track.length > 5)
+  assert.ok(track.every((row) => row[0] === 1 && row.length === 6))
+  assert.ok(track.at(-1)[2] > 3.5)
+  appendFileSync(join(e.config, 'runs', run.runId + '.track'), '[1,17')
+  assert.equal((await e.open().viewRun(run.runId)).track.length, track.length)
+  assert.equal(e.runner.listRuns().length, 1)
+})
+
+test('the run timeline skips the time between parts and follows the robot clock', () => {
+  const run = {
+    parts: [
+      { n: 1, startedAt: 10_000, endedAt: 14_000 },
+      { n: 2, startedAt: 90_000, endedAt: 96_000 },
+    ],
+  }
+  const line1 = timeline(run)
+  assert.equal(line1.length, 10_000)
+  assert.deepEqual(line1.clock(3_000), { part: 1, t: 13_000 })
+  assert.deepEqual(line1.clock(4_000), { part: 2, t: 90_000 })
+  assert.deepEqual(line1.clock(10_000), { part: 2, t: 96_000 })
+  assert.equal(line1.position(92_000, 2), 6_000)
+  // Turning through 180 degrees takes the short way round
+  const track = [
+    [1, 10, 0, 0, 3, 0],
+    [1, 12, 2, 0, -3, 0],
+    [2, 90, 9, 9, 0, 0],
+  ]
+  const pose = poseAt(track, 1, 11_000)
+  assert.equal(pose.x, 1)
+  assert.ok(Math.abs(Math.abs(pose.yaw) - Math.PI) < 0.001)
+  assert.equal(poseAt(track, 1, 99_000).x, 2)
+  assert.equal(poseAt(track, 3, 0), null)
+})
+
+test('camera clips become seekable MP4s without touching the original', async (t) => {
+  const log =
+    "Input #0, rtsp, from 'rtsp://x':\n  Duration: N/A, start: 1766381234.567890, bitrate: N/A"
+  assert.equal(firstFrame(log), 1766381234568)
+  assert.equal(firstFrame('Duration: 00:00:02.00, start: 0.000000'), 0)
+
+  const e = env(t, { points: line })
+  const clip = join(e.dirs.cameras, 'front_t77_p01.mkv')
+  const encode = (codec, file) =>
+    execFileSync('ffmpeg', [
+      ...['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=160x120:rate=15:duration=2'],
+      ...['-c:v', codec, ...(codec === 'libx265' ? ['-x265-params', 'log-level=error'] : [])],
+      ...['-pix_fmt', 'yuv420p', file],
+    ])
+  encode('libx265', clip)
+  const original = readFileSync(clip)
+  const player = clipPlayer({ dirs: e.dirs })
+  const ready = async (format, id = 'cameras/front_t77_p01.mkv') => {
+    let state
+    await until(async () => (state = await player.prepare(id, format)).ready, 'the clip')
+    return state.format
+  }
+  assert.equal(await ready('copy'), 'copy')
+  assert.equal(await ready('auto'), 'h264')
+  encode('libx264', join(e.dirs.cameras, 'rear_t77_p01.mkv'))
+  assert.equal(await ready('auto', 'cameras/rear_t77_p01.mkv'), 'copy')
+  const made = (name) => readFileSync(join(e.dirs.cameras, '.playback', name))
+  assert.ok(made('front_t77_p01.copy.mp4').includes('hvc1'))
+  assert.ok(made('front_t77_p01.h264.mp4').includes('avc1'))
+  assert.deepEqual(readFileSync(clip), original)
+  // The playback copies stay out of Files
+  const { files } = await catalog('cameras', e.dirs)
+  assert.deepEqual(files.map((f) => f.name).sort(), ['front_t77_p01.mkv', 'rear_t77_p01.mkv'])
+
+  const server = createServer((req, res) =>
+    player.send('cameras/front_t77_p01.mkv', 'copy', req, res).catch(() => res.destroy()),
+  )
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  const whole = made('front_t77_p01.copy.mp4')
+  const get = async (range) => {
+    const r = await fetch('http://127.0.0.1:' + server.address().port, { headers: { range } })
+    return [r.status, r.headers.get('content-range'), Buffer.from(await r.arrayBuffer())]
+  }
+  assert.deepEqual(await get('bytes=10-19'), [
+    206,
+    `bytes 10-19/${whole.length}`,
+    whole.subarray(10, 20),
+  ])
+  assert.deepEqual((await get('bytes=-5'))[2], whole.subarray(-5))
+  assert.equal((await get(`bytes=${whole.length}-`))[0], 416)
+
+  await assert.rejects(player.prepare('maps/' + MAP + '/occ_grid.yaml', 'copy'), /finished camera/)
+  await assert.rejects(player.prepare('cameras/../x.mkv', 'copy'), /Unknown folder/)
+  await assert.rejects(player.prepare('cameras/front_t77_p01.mkv', 'exe'), /Unknown video/)
+  writeFileSync(join(e.dirs.cameras, 'rear_t78_p01.mkv'), 'not a video')
+  await assert.rejects(ready('copy', 'cameras/rear_t78_p01.mkv'), /could not be prepared/)
 })

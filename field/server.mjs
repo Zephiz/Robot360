@@ -5,6 +5,7 @@ import { library, gridReply } from './api.mjs'
 import { activeMap, FieldError, location, mapTrace, roots } from './storage.mjs'
 import { createRouteRunner, PRACTICE_META } from './routes.mjs'
 import { practiceCapture } from './capture.mjs'
+import { clipPlayer } from './clips.mjs'
 import { practiceNavClient } from './nav.mjs'
 import http from 'node:http'
 import https from 'node:https'
@@ -17,6 +18,8 @@ const assets = new Map(
     ['/panel-view.js', ['text/javascript', 'panel-view.js']],
     ['/route-panel.js', ['text/javascript', 'route-panel.js']],
     ['/route-api.js', ['text/javascript', 'route-api.js']],
+    ['/run-view.js', ['text/javascript', 'run-view.js']],
+    ['/run-time.js', ['text/javascript', 'run-time.js']],
     ['/run-panel.js', ['text/javascript', 'run-panel.js']],
     ['/route-map.js', ['text/javascript', 'route-map.js']],
     ['/panel.js', ['text/javascript', 'panel.js']],
@@ -62,6 +65,7 @@ export function serveField({
     recording && !practice
       ? library({ field, recording, sessions, routes: routeService, dirs: mapDirs, command })
       : null
+  const clips = clipPlayer({ dirs: mapDirs })
   let loggingIn = false
   if (!practice && (!tls?.cert || !tls?.key || (!code && !login)))
     throw new Error('Live mode requires TLS and pairing.')
@@ -172,6 +176,11 @@ export function serveField({
             })
           }
           if (op === 'runs') return send(200, { runs: routeService.listRuns() })
+          if (op === 'view') return send(200, await routeService.viewRun(query.get('id')))
+          if (op === 'clip')
+            return send(200, await clips.prepare(query.get('id'), query.get('format')))
+          if (op === 'video')
+            return await clips.send(query.get('id'), query.get('format'), req, res)
           if (op === 'run') return send(200, await routeService.runDetail(query.get('id')))
           if (op === 'resume') return send(200, await routeService.previewContinue(query.get('id')))
           if (op === 'sources') {
