@@ -4,7 +4,7 @@ See the [roadmap](README.md#roadmap) for priorities and [GitHub checks](https://
 
 ## Field and device evidence
 
-**Last deployment record reviewed 21 December 2026.** The [selector](https://github.com/Zephiz/Robot360/commit/8fa331f) was published to Cloudflare. The last recorded onboard application revision was [dbb6a4d](https://github.com/Zephiz/Robot360/commit/dbb6a4d), followed by network and certificate changes. Verify installed versions before maintenance. See the [connection map](field/README.md#connection-map-and-evidence) for paths and device trust.
+**Last deployment record reviewed 23 December 2026.** The [selector](https://github.com/Zephiz/Robot360/commit/8fa331f) was published to Cloudflare. Since 22 December the M20 runs Field [d2a6df6](https://github.com/Zephiz/Robot360/commit/d2a6df6) from the branch of draft [PR 42](https://github.com/Zephiz/Robot360/pull/42), not `main`. Every installed file matched that commit. The version before it was [dbb6a4d](https://github.com/Zephiz/Robot360/commit/dbb6a4d). Later commits on that branch are not installed. Verify installed versions before maintenance. See the [connection map](field/README.md#connection-map-and-evidence) for paths and device trust.
 
 | Area | Evidence | Still open |
 | --- | --- | --- |
