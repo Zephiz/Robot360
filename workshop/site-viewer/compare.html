@@ -355,16 +355,21 @@ function makeVideo(p) {
   const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.preload = 'auto'; v.crossOrigin = 'anonymous';
   v.setAttribute('playsinline', ''); v.style.display = 'none'; document.body.append(v); p.video = v;
   const upload = () => {
-    if (v.readyState < 2 || !v.videoWidth) return;
+    if (v.readyState < 2 || !v.videoWidth) return false;
     if (!p.vtex || p.vW !== v.videoWidth) { if (p.vtex) gl.deleteTexture(p.vtex); p.vtex = newTex(); p.vW = v.videoWidth; gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, v.videoWidth, v.videoHeight, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); }
     gl.bindTexture(gl.TEXTURE_2D, p.vtex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, v);
     p.vRun = p.run; view.dirty = true;
+    return true;
   };
+  // vFrame is the frame in the texture, so the picture, its heading and the position beside it always belong together.
+  // A frame callback during a seek can arrive before the picture can be copied. 'seeked' copies it then.
+  const frameAt = (t, time, isPts) => clamp(isPts ? Math.round(time * t.fps) : Math.floor(time * t.fps + 1e-3), 0, t.frames - 1);
   const onFrame = (time, isPts) => {
     const t = trk(p); if (!t) return;
-    p.vFrame = clamp(isPts ? Math.round(time * t.fps) : Math.floor(time * t.fps + 1e-3), 0, t.frames - 1);
-    if (!v.paused && !v.seeking && p.pendingSeek === null) p.frame = p.vFrame;
-    upload(); p.ready = p.ready || p.vRun === p.run;
+    const f = frameAt(t, time, isPts);
+    if (!v.paused && !v.seeking && p.pendingSeek === null) p.frame = f;
+    if (upload()) p.vFrame = f;
+    p.ready = p.ready || p.vRun === p.run;
   };
   p.upload = upload; p.onFrame = onFrame; p.rvfc = 'requestVideoFrameCallback' in HTMLVideoElement.prototype;
   if (p.rvfc) { const cb = (now, meta) => { p.lastVFC = performance.now(); onFrame(meta.mediaTime, true); v.requestVideoFrameCallback(cb); }; v.requestVideoFrameCallback(cb); }
@@ -372,7 +377,8 @@ function makeVideo(p) {
   v.addEventListener('loadeddata', () => onFrame(v.currentTime));
   v.addEventListener('seeked', () => {
     if (p.pendingSeek !== null) { const f = p.pendingSeek; p.pendingSeek = null; seekPane(p, f); return; }
-    if (!p.rvfc || performance.now() - (p.lastVFC || 0) > 250) onFrame(v.currentTime); else { const t = trk(p); if (t) p.vFrame = clamp(Math.floor(v.currentTime * t.fps + 1e-3), 0, t.frames - 1); }
+    const t = trk(p);
+    if (t && (p.vRun !== p.run || p.vFrame !== frameAt(t, v.currentTime))) onFrame(v.currentTime);
   });
   v.addEventListener('play', transport); v.addEventListener('pause', transport);
   v.addEventListener('ended', () => {
