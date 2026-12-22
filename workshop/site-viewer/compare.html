@@ -198,11 +198,16 @@ async function switchRoute(nextRoute) {
   transport();
 }
 async function startAlongRoute() {
+  const request = ++selection, ids = panes.map(p => p.run);
+  for (const p of panes) p.assignment = Symbol();
   for (const r of runsHere) r._at = null;
-  const [tb, ta] = await Promise.all([track(panes[1].run), track(panes[0].run)]);
-  if (!tb || !ta) return;
-  tracks.set(panes[1].run, tb); panes[1]._t = tb;
-  tracks.set(panes[0].run, ta); panes[0]._t = ta;
+  const [ta, tb] = await Promise.all(ids.map(track));
+  if (request !== selection) return;   // another route or stop was chosen meanwhile
+  [ta, tb].forEach((t, i) => {
+    if (t) { tracks.set(ids[i], t); panes[i]._t = t; }
+    else { tracks.delete(ids[i]); panes[i].miss = 'Track unavailable. Select the run to retry.'; panes[i].frame = -1; }
+  });
+  if (!ta || !tb) { labels(); view.dirty = true; return; }
   view.where = 'route';
   view.leader = 1;
   panes[1].miss = ''; panes[1].preview = false; panes[1].notice = ''; panes[1].away = null;
@@ -801,7 +806,7 @@ addEventListener('keydown', ev => {
   else if (k === 'h' || k === 'H' || k === '?') help($('help').hidden); else if (k === 'Escape') help(false);
   else if (k === '+' || k === '=' || k === '-') { stopCoast(); for (const L of view.b && !view.locked ? [view, view.b] : [view]) L.fov = clamp(k === '-' ? L.fov * 1.15 : L.fov / 1.15, 30, 120); view.dirty = true; }
 });
-window.__compare = { view, panes, draw, shown, get runsHere() { return runsHere; }, setMode, setLock, goStop, assign, pick, playPane, pausePane, togglePlay, seekPane,
+window.__compare = { view, panes, trk, draw, shown, get runsHere() { return runsHere; }, setMode, setLock, goStop, assign, pick, playPane, pausePane, togglePlay, seekPane,
   state: () => ({ where: view.where, leader: view.leader, locked: view.locked, az: view.az, stop, looks: [0, 1].map(i => { const l = lookOf(i); return { az: l.az, pitch: l.pitch, fov: l.fov }; }), panes: panes.map(p => { const t = trk(p); return { run: p.run, frame: p.frame, vFrame: p.vFrame, playing: playing(p), rate: p.video.playbackRate, miss: p.miss, notice: p.notice, pos: t && p.frame >= 0 ? posAt(t, p.frame) : null, heading: t && p.frame >= 0 ? headOf(t, p.frame) : null, still: p.ready && p.stillRun === p.run && p.stillFrame === p.frame }; }) }) };
 // The Robot360 bar (nav.js, ): ‹ Back · Wizard · Site · 360 · Compare · Report. 360 and Report are for the
 // side you last played or dragged, at its moment and looking the same way; Back to this page returns to these two

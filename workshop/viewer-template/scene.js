@@ -34,7 +34,7 @@ function loadCloud() {
     cloud = points;
     st.dirty = true;
     return points;
-  })().catch(e => { console.warn('Could not load the point cloud', e); return null; });
+  })().catch(e => { console.warn('Could not load the point cloud', e); cloudTask = null; return null; });   // the next use tries again
   return cloudTask;
 }
 // On a slow link, leave the connection free for video until a tool needs geometry.

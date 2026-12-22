@@ -1,7 +1,7 @@
 // One Process run of one session: its folders, step cache, checks, timing and verified outputs.
 // Stages receive this object plus the values they need, and return what later stages use.
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync, statfsSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, rmdirSync, rmSync, statSync, statfsSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { ProcessingAudit } from '../lib/performance.mjs'
 import { partDir } from '../lib/paths.mjs'
@@ -25,17 +25,30 @@ export const part = (f) =>
 const dropParts = (...files) => {
   for (const f of files) rmSync(part(f), { force: true })
 } // a failed step leaves nothing
-// parts left by a run that was stopped (Stop, or the window closed): not written to for 30 min, so no run is using them
-export function clearOldParts() {
+const isRunning = (pid) => {
   try {
-    for (const e of readdirSync(PART_DIR)) {
-      const f = join(PART_DIR, e)
-      if (Date.now() - statSync(f).mtimeMs > 30 * 60e3) {
-        rmSync(f, { force: true })
-        log(`  removed a leftover part of a stopped run: ${e}`)
-      }
-    }
+    process.kill(pid, 0)
+    return true
+  } catch (e) {
+    return e.code !== 'ESRCH'
+  }
+}
+// Parts left by a run that was stopped (Stop, or the window closed). Every run has its own folder here, named after its
+// process, so a folder whose process has gone belongs to nobody. Two quiet minutes let an ffmpeg that outlived it finish.
+export function clearOldParts(root = partDir()) {
+  let names = []
+  try {
+    names = readdirSync(root).filter((name) => /^\d+$/.test(name) && !isRunning(Number(name)))
   } catch {}
+  for (const name of names) {
+    const dir = join(root, name)
+    try {
+      const files = readdirSync(dir)
+      if (files.some((f) => Date.now() - statSync(join(dir, f)).mtimeMs < 2 * 60e3)) continue
+      rmSync(dir, { recursive: true, force: true })
+      if (files.length) log(`  removed what a stopped run left in the temp folder: ${files.join(', ')}`)
+    } catch {} // still in use: the next run tries again
+  }
 }
 export const freeBytes = (p) => {
   try {
@@ -53,6 +66,11 @@ export const commit = (...files) => {
 
 /** @param {{ flag: (name: string) => boolean, opt: (name: string) => string | undefined }} options */
 export function startRun(sess, { flag, opt }) {
+  process.once('exit', () => {
+    try {
+      rmdirSync(PART_DIR) // only when nothing is left in it
+    } catch {}
+  })
   const id = basename(sess)
   const cfgFile = join(sess, 'session.json'),
     cfg = existsSync(cfgFile) ? readJson(cfgFile) : {}
