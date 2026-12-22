@@ -57,6 +57,7 @@ function matchingPreview(insv, x5) {
 export function sessionSources(sess, cfg) {
   const inputs = cfg.inputs || {}
   const issues = []
+  const unresolved = []
   const explicit = Object.create(null)
   for (const [key, value] of Object.entries(inputs)) {
     const paths = []
@@ -64,7 +65,10 @@ export function sessionSources(sess, cfg) {
       if (!p) continue
       const path = isAbsolute(p) ? p : join(sess, p)
       if (existsSync(path)) paths.push(path)
-      else issues.push(`session.json inputs.${key} not found: ${path}`)
+      else {
+        issues.push(`session.json inputs.${key} not found: ${path}`)
+        unresolved.push(key)
+      }
     }
     if (value) explicit[key] = paths
   }
@@ -72,8 +76,10 @@ export function sessionSources(sess, cfg) {
   const robot = join(sess, 'robot')
   const x5 = join(sess, 'x5')
   const map = findMapDir(choose('map', () => robot))
-  if (explicit.map?.length && !map)
+  if (explicit.map?.length && !map) {
     issues.push('session.json inputs.map has no occ_grid.yaml: ' + explicit.map[0])
+    unresolved.push('map')
+  }
   const insv = choose('insv', () => {
     // A Wi-Fi original can be an MP4 containing the same two lens streams and motion trailer.
     const originals = listFiles(x5, /\.insv$|^VID_.*_00_.*\.mp4$/i)
@@ -85,6 +91,7 @@ export function sessionSources(sess, cfg) {
   })
   return {
     issues,
+    unresolved,
     map,
     insv,
     lrv: choose('lrv', () => matchingPreview(insv, x5)),
@@ -97,7 +104,7 @@ export function sessionSources(sess, cfg) {
 }
 
 function findInputs(sess, cfg) {
-  const { issues, ...sources } = sessionSources(sess, cfg)
+  const { issues, unresolved: _unresolved, ...sources } = sessionSources(sess, cfg)
   if (issues.length) throw new Error(issues[0])
   const cams = join(sess, 'robot', 'cams.json')
   return { ...sources, camsJson: existsSync(cams) ? readJson(cams) : null }

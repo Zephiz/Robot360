@@ -18,7 +18,7 @@ On each PC, Robot360 automatically looks for the shared workspace across Google 
 
 ## Session file checks
 
-The Wizard and Process use the same rules to find maps, cameras, path recordings and exports. A path in `session.json` under `inputs` takes precedence. If it is missing, automatic collection pauses. Restore the specified file or correct the path before trying again. Relative paths start in the session folder. Absolute paths must work on the PC doing the processing.
+The Wizard and Process use the same rules to find maps, cameras, path recordings and exports. A path in `session.json` under `inputs` takes precedence. If it is missing, **Collect** pauses and asks. Restore the file or correct the path and choose **Check again**, or choose **Collect everything else**. The missing file is never replaced by another one, and Process still needs it or a corrected path. Relative paths start in the session folder. Absolute paths must work on the PC doing the processing.
 
 - Check the original X5 filename when the folder contains multiple attempts. Without an override the preferred original is the largest matching `VID_..._00_....insv`, followed by other INSV files and then Wi-Fi MP4 originals.
 - Collect flags a missing LRV preview so you can recover it from the card. Process can run without that timing cross-check. Processing still needs the original even when there is a stitched export.

@@ -2,6 +2,8 @@
 
 ## 22 Dec 2026
 
+- **Collect** now asks what to do when a file path set for a session is missing. Fix the path and check again, or collect everything else now.
+- **Map a floor** saves the map that session recorded, or the one with the newest date in its name. Google Drive changing a folder's date no longer affects the choice.
 - **Wizard** checks the recordings and map that Process will use. Missing saved inputs are flagged. An X5 preview alone can no longer count as a successful Wi-Fi download.
 - **Load map** in the Wizard now blocks stitched review exports, just as Field does. Field also checks for a review marker beyond the first page of a long alignment file.
 - **Process** now matches the X5 to the robot path when the robot moves off right after the X5 starts. Such runs could be placed at the wrong moment and fail the QA report. Reprocess an affected visit to correct it.

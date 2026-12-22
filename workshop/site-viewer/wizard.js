@@ -124,20 +124,22 @@ addEventListener('pageshow',e=>{if(e.persisted)refresh()})
 // COL_ON: the session the operator pressed Collect for. Collecting goes on whichever step is open (and after a reload)
 // until every file of the run is in (COL_DONE).
 let COL = null, colBusy = null, COL_ON = sessionStorage.getItem('r360Collect'), COL_DONE = null;
+// COL_SKIP: the session the operator chose to collect without the files whose typed path is missing.
+let COL_SKIP = sessionStorage.getItem('r360CollectSkip');
 let collectHistory = [];
 async function collectPass() {
-  const session = S.session;
-  if (colBusy || !session || COL_ON !== session || COL_DONE === session) return;
+  const session = S.session, skipMissing = COL_SKIP === session;
+  if (colBusy || !session || COL_ON !== session || COL_DONE === session || COL?.paused) return;
   colBusy = session;
   let result;
-  try { result = await api('collect', { session }); }
+  try { result = await api('collect', { session, skipMissing }); }
   catch (e) { result = { ok: false, error: e.message }; }
   finally { colBusy = null; }
   if (COL_ON !== session) return;
   COL = result;
   collectHistory = collectHistory.concat(COL.log || []).slice(-32);
   const need = COL.status?.rows.filter(r => r.need);
-  if (need?.length && need.every(r => r.ok) && COL.job?.state !== 'copying') COL_DONE = session;
+  if (need?.length && need.every(r => r.ok || (skipMissing && r.unresolved)) && COL.job?.state !== 'copying') COL_DONE = session;
   drawCollect(); header();
 }
 setInterval(collectPass, 5000);
@@ -184,7 +186,7 @@ function header() {
   }
   if (COL_ON && COL_DONE !== COL_ON && COL_ON === S.session) {
     const mj = ST.job && ST.job.state === 'copying' && (!ST.job.session || ST.job.session === S.session) ? ST.job : null;
-    J.push([mj ? (mj.total > 0 ? `Collecting · copying ${mj.pct}%` : `Collecting · ${mj.stage || 'preparing copy…'}`) : 'Collecting the files', 'collect', COL_ON]);
+    J.push([mj ? (mj.total > 0 ? `Collecting · copying ${mj.pct}%` : `Collecting · ${mj.stage || 'preparing copy…'}`) : COL?.paused ? 'Collect needs your choice' : 'Collecting the files', 'collect', COL_ON]);
   }
   jp.style.display = J.length && !ST.offline ? '' : 'none';
   jp.innerHTML = J.map(([t, step, s]) => `<span style="cursor:pointer" onclick="goStep('${step}')" title="${esc(s)}: runs on while other steps are open. Click to see it.">● ${esc(t)}</span>`).join(' · ');
@@ -370,9 +372,14 @@ function drawCollect() {
   const mineJob = COL.job && (!COL.job.session || COL.job.session === S.session) ? COL.job : null;
   const copying = mineJob?.state === 'copying';
   const done = COL_DONE === S.session;
-  const headline = searching || (done ? (mapOnly ? 'Map collected and saved' : 'All files of the run are in the session')
+  const issues = COL.status.issues;
+  const choice = !issues?.length ? '' : `<div class="warnbox">${issues.map(esc).join('<br>')}<br>${COL.paused
+    ? 'Collecting is paused. Put the file back or correct its path in session.json, then check again. You can also collect everything else now.'
+    : 'Collecting everything else. Process still needs this file or a corrected path.'}
+    <div class="row"><button class="b" onclick="startCollect()">Check again</button>${COL.paused ? '<button class="b primary" onclick="continueCollect()">Collect everything else</button>' : ''}</div></div>`;
+  const headline = searching || (COL.paused ? 'Your choice is needed' : done ? issues?.length ? 'Everything else is in the session' : (mapOnly ? 'Map collected and saved' : 'All files of the run are in the session')
     : copying && mineJob.stage ? mineJob.stage : 'Collecting… (checks every 5 s)');
-  setBox(el, `<div class="verdict ${done ? 'ok' : 'warn'}">${esc(headline)}</div>
+  setBox(el, `${choice}<div class="verdict ${done && !issues?.length ? 'ok' : 'warn'}">${esc(headline)}</div>
     ${mapOnly ? '' : `<div class="note">Run: ${w.known ? `${f(w.from)} – ${f(w.to)} (from the on-board recording)` : `since the session was made, ${f(w.from)} (no recording start noted)`}</div>`}
     ${statusTable(COL.status)}${jobHtml(mineJob)}`, text);
 }
@@ -388,7 +395,8 @@ const goStep = id => {
   const i = steps().findIndex(s => s.id === id); if (i >= 0) go(i);
 };
 function go(i) { S.step = Math.max(0, Math.min(steps().length - 1, i)); save(); render(); window.scrollTo(0, 0); if ((cur() || {}).kind === 'collect' && COL_ON === S.session) collectPass(); }
-function startCollect() { collectHistory = []; COL_ON = S.session; COL_DONE = null; sessionStorage.setItem('r360Collect', COL_ON); COL = null; drawCollect(); collectPass(); }
+function continueCollect() { COL_SKIP = S.session; sessionStorage.setItem('r360CollectSkip', COL_SKIP); COL = null; drawCollect(); collectPass(); }
+function startCollect() { COL_SKIP = null; sessionStorage.removeItem('r360CollectSkip'); collectHistory = []; COL_ON = S.session; COL_DONE = null; sessionStorage.setItem('r360Collect', COL_ON); COL = null; drawCollect(); collectPass(); }
 function copyText(t, btn) {
   const done = () => { const o = btn.textContent; btn.textContent = 'Copied'; setTimeout(() => btn.textContent = o, 1200); };
   if (navigator.clipboard) navigator.clipboard.writeText(t).then(done, () => fallback()); else fallback();

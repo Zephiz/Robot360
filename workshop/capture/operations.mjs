@@ -53,7 +53,10 @@ function library(fresh) {
 // the session's map, saved into the library (a mapping run's new map; done by Collect, again by the Save the map step)
 function saveSessionMap(dir) {
   const meta = readJson(join(dir, 'session.json')) || {}, robot = join(dir, 'robot');
-  const { map: source } = sessionSources(dir, meta);
+  // Drive can change folder times. Use the map this session recorded, else the newest date in the name.
+  const maps = safeList(robot).filter(e => e.isDirectory() && existsSync(join(robot, e.name, 'occ_grid.yaml'))).map(e => e.name).sort();
+  const made = meta.run?.mapping?.name;
+  const source = meta.inputs?.map ? sessionSources(dir, meta).map : maps.length ? join(robot, maps.includes(made) ? made : maps.at(-1)) : null;
   if (source && dirname(source) !== robot)
     return {ok:false, status:'none', out:'Only a map copied into this session robot folder can be saved to the library.'};
   const m = source && basename(source);
@@ -320,7 +323,7 @@ function x5WifiDownload(dir, name, opts = {}) {
 
 // One pass at a time (controller INFLIGHT). Status can show the current search while a copy is awaiting I/O.
 let collecting = null;
-async function collect(dir, robot, progress) {
+async function collect(dir, robot, progress, skipMissing = false) {
   const { session: sess, log } = progress;
   function report(message) {
     const line = `[${fmtTime(Date.now())}] ${message}`.replace(/[\x00-\x1f\x7f]/g, ' ');
@@ -332,7 +335,7 @@ async function collect(dir, robot, progress) {
     const required = status.rows.filter(row => row.need);
     const labels = rows => rows.map(row => row.name.split('\\ ').at(-1)).join(', ');
     const found = labels(required.filter(row => row.ok));
-    const missing = labels(required.filter(row => !row.ok));
+    const missing = labels(required.filter(row => !row.ok && !row.unresolved));
     if (found) report('Found in session: ' + found);
     if (missing) report('Still needed: ' + missing);
   }
@@ -343,19 +346,25 @@ async function collect(dir, robot, progress) {
   report('Checking the session folder…');
   const fs = folderStatus(dir), w = runWindow(dir);
   describe(fs);
-  if (fs.issues.length) { fs.issues.forEach(report); return snapshot(fs); }
+  // A path typed into session.json always wins, so a missing one is never replaced here. The operator can fix it
+  // or collect everything else.
+  fs.issues.forEach(report);
+  if (fs.issues.length && !skipMissing) return { ...snapshot(fs), paused: true };
+  const left = new Set(fs.unresolved);
+  if (left.size) report('Collecting everything else.');
+  const robotLeft = status => status.robotMissing.filter(key => !left.has(key));
   const now = Date.now(), run = (readJson(join(dir, 'session.json')) || {}).run || {};
   const mapping = isMapping(dir);
   const retryMs = 60000 - (now - (lastRobotTry.get(sess) || 0));
   const copying = job && job.state === 'copying';
   if (copying) report(job.session === sess ? job.stage || 'Copy in progress…' : 'Waiting for another session to finish copying.');
-  const camsMissing = !!run.cams && (!fs.has.front || !fs.has.rear);
-  const needsRobot = mapping ? !fs.has.map : !fs.robotDone;
+  const fromRobot = robotLeft(fs), needsRobot = fromRobot.length > 0;
+  const camsMissing = fromRobot.includes('frontcam') || fromRobot.includes('rearcam');
   if (robot && needsRobot && !copying && retryMs > 0) report(`Waiting to retry the robot in ${Math.ceil(retryMs / 1000)} s.`);
   const tryRobot = robot && needsRobot && !copying && retryMs <= 0;
   if (tryRobot) {
     lastRobotTry.set(sess, now);
-    if (!fs.has.map) {
+    if (fromRobot.includes('map')) {
       report('Looking for the map on the robot and copying it if available…');
       const r = await actions.copyMap({ session: sess });
       report(r.ok ? `Map ${r.name} copied, sizes match.` : `Map not copied: ${(r.out || '').split('\n')[0] || 'robot not reachable'}`);
@@ -370,7 +379,7 @@ async function collect(dir, robot, progress) {
     return snapshot(folderStatus(dir));
   }
   if (tryRobot) {
-    if (!fs.has.bag) {
+    if (!fs.has.bag && fromRobot.includes('bag')) {
       report('Looking for the on-board recording and copying it if available…');
       const r = await actions.bagCopy({ session: sess });
       report(r.ok ? 'On-board recording copied, sizes match.' : `On-board recording not copied: ${(r.out || '').split('\n')[0]}`);
@@ -384,12 +393,12 @@ async function collect(dir, robot, progress) {
       } else report(`Robot cameras: ${(r.out || '').split('\n').find(l => l.trim()) || 'not copied yet'}`);
     }
   }
-  const { robotDone } = folderStatus(dir);
+  const robotDone = !robotLeft(folderStatus(dir)).length;
   const busy = job && job.state === 'copying';
   // 2. X5 originals from the card: the VID whose name time falls in the run (X5 recording starts just after the
   //    on-board recording; 3 min slack before for clock differences). Several in the window: the longest one.
   //    Started over Wi-Fi and no card in: download it over the X5 Wi-Fi once everything from the robot is in.
-  if (!fs.has.insv && !busy) {
+  if (!fs.has.insv && !left.has('insv') && !busy) {
     report('Searching the X5 card for this run…');
     const x = await actions.findX5(), inRun = x.found.filter(f => { const t = nameTime(f.name); return t && t >= w.from - 180000 && t <= w.to + 60000; });
     const pick = inRun.sort((a, b) => b.size - a.size)[0];
@@ -400,7 +409,7 @@ async function collect(dir, robot, progress) {
   }
   // 3. front camera: ShareMe drops the robot app's recording into Downloads; its name is when it started
   //    (not when the robot recorded its own cameras: those come with the robot files above)
-  if (!run.cams && !fs.has.front && !(job && job.state === 'copying')) {
+  if (!run.cams && !fs.has.front && !left.has('frontcam') && !(job && job.state === 'copying')) {
     report('Searching Downloads for the front camera recording…');
     const v = (await actions.recentVideos(30)).list.map(f => ({ ...f, t: nameTime(f.name) ?? Date.parse(f.mtime) }))
       .filter(f => f.t >= w.from - 300000 && f.t <= w.to + 60000 && !/^VID_|_360_/i.test(f.name)).sort((a, b) => b.size - a.size)[0];
@@ -450,7 +459,7 @@ export const actions = {
     const m = r.out.match(/RESULT: (PASS|WARN|FAIL)/);
     return { ok: !!m && m[1] === 'PASS', result: m ? m[1] : 'FAIL', out: r.out };
   },
-  async collect({ session, robot = true }) {
+  async collect({ session, robot = true, skipMissing = false }) {
     const dir = sessionDir(session);
     collecting = { session, log: [], started: Date.now() };
     const heartbeat = setInterval(() => {
@@ -458,7 +467,7 @@ export const actions = {
         Math.floor((Date.now() - collecting.started) / 1000), collecting.log.at(-1));
     }, 15000);
     try {
-      return await collect(dir, robot, collecting);
+      return await collect(dir, robot, collecting, skipMissing === true);
     } catch (e) {
       console.log('[Collect %s] Check failed. See Wizard for details.', session);
       return { ok: false, error: e.message, log: collecting.log };
