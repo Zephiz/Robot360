@@ -376,7 +376,8 @@ function makeVideo(p) {
   v.addEventListener('loadedmetadata', () => { if (p.pendingSeek !== null) { const f = p.pendingSeek; p.pendingSeek = null; seekPane(p, f); } });
   v.addEventListener('loadeddata', () => onFrame(v.currentTime));
   v.addEventListener('seeked', () => {
-    p.seekTime = Math.min(3, (performance.now() - p.seekT) / 1000);
+    if (p.seekT) p.seekTime = Math.min(3, (performance.now() - p.seekT) / 1000);
+    p.seekT = 0;
     const t = trk(p);
     if (t && (p.vRun !== p.run || p.vFrame !== frameAt(t, v.currentTime))) onFrame(v.currentTime);
     if (p.pendingSeek !== null) { const f = p.pendingSeek; p.pendingSeek = null; seekPane(p, f); }

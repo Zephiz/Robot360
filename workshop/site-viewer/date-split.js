@@ -126,7 +126,7 @@ void main(){
     vid.requestVideoFrameCallback(cb);
   } else useRaf = true;
   vid.addEventListener('loadeddata', () => { if (on) { uploadVid(); schedStill(); } });
-  vid.addEventListener('seeked', () => { seekTime = Math.min(3, (performance.now() - seekT) / 1000); if (on) { uploadVid(); schedStill(); } });
+  vid.addEventListener('seeked', () => { if (seekT) seekTime = Math.min(3, (performance.now() - seekT) / 1000); seekT = 0; if (on) { uploadVid(); schedStill(); } });
 
   function syncFrame(force = false) {
     if (!on || !trk) return;
