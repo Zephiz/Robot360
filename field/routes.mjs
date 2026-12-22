@@ -1103,6 +1103,10 @@ export function createRouteRunner({
     describeMark,
     removeMark,
     recorders,
+    wakeX5() {
+      if (!capture) throw new FieldError('Recording is not set up on this robot.')
+      return { x5: capture.wakeX5() }
+    },
     previewContinue,
     listRuns: () => store.list().map(summary),
     viewRun,

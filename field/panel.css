@@ -576,3 +576,10 @@ main:has(#tools:not([hidden])) {
 #panel .run-file.unconfirmed strong {
   color: #b5382a;
 }
+#panel .record-choice label button {
+  width: auto;
+  min-height: 40px;
+  margin: 0 0 0 auto;
+  padding: 6px 14px;
+  flex: none;
+}

@@ -47,19 +47,16 @@ Open **Capture** to record while you drive with the controller, or to pick a rou
 - **One recorder fails:** Without a route, the others keep going and the screen names the one that failed. With a route, the robot stays still. If a recorder stops later, the screen turns it red and the run keeps the times of the gap.
 - **Mark location:** Saves the time and the robot's position with one tap. Add a description now or later under **Run details**. **View run** can jump to each mark. Marks are not yet carried over to the 360 viewer.
 - **Stop, continue, finish:** **Continue** records into the same run, also after a Field restart. **Finish** closes it.
+- **Wake X5:** Wakes the camera from standby, which can take over a minute. Starting a recording also wakes it. **Bluetooth Wakeup** must be on in the X5 settings.
 - **X5:** Field starts and stops the X5 and shows its battery and recording state. The clip stays on the X5 card, and the run saves its file name and start time. Field never stops a clip it did not start. If contact is lost, the X5 may keep recording. The run says so, and Field asks again when you continue, finish or start the next run.
 
 ### Connect the X5 to Field
 
 This has only been tested with a stand-in camera. Nothing is installed on the M20 yet.
 
-The Bluetooth adapter is on GOS and Field runs on NOS. Field therefore starts a helper program and speaks to it in JSON lines. [x5ble.py](../workshop/lib/x5ble.py) `serve` already speaks this format and needs Python with `bleak` on GOS. Create `~/.robot360-field/x5.json` (owner-only) with the command that starts it, for example over SSH with a key that can run nothing else:
+The Bluetooth adapter is on GOS and Field runs on NOS. Field starts a small helper on GOS over the robot's internal network, with an SSH key that can start nothing else. The helper uses the Wizard's [x5ble.py](../workshop/lib/x5ble.py) and can also wake a sleeping X5. A private file on NOS turns it on. [Install and test steps](host/X5.md)
 
-```json
-{ "name": "Bluetooth", "command": ["ssh", "-T", "-o", "BatchMode=yes", "x5-helper"] }
-```
-
-Without this file Field hides the X5. The same file can later name a program that uses a USB cable. The X5 accepts one Bluetooth device at a time, so close the Insta360 phone app first. Field only contacts the X5 from the Capture, start and Continue screens and while it records. Bluetooth does not report the space left on the X5 card. Waking the X5 from standby, its card space, its settings, its files and a live 360 picture are not part of this yet.
+Without this file Field hides the X5. The same file can later name a program that uses a USB cable. The X5 accepts one Bluetooth device at a time, so close the Insta360 phone app first. Field only contacts the X5 from the Capture, start and Continue screens and while it records. Bluetooth does not report the space left on the X5 card. Its card space, settings, files and a live 360 picture are not part of this yet.
 
 ## Autonomous onboard routes
 

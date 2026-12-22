@@ -3,6 +3,7 @@
 //   status() -> { recording: true | false | null, battery: percent or null }
 //   start()
 //   stop() -> { file: name on the camera, or '' }
+// and, where the link can do it, wake() for a sleeping camera, which answers like status().
 import { spawn } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { FieldError } from './storage.mjs'
@@ -10,19 +11,23 @@ import { FieldError } from './storage.mjs'
 const NO_CONTACT =
   'No contact with the X5. Check that it is on, near the robot and not in use by a phone.'
 
-export function x5Camera(link, { staleMs = 8000, answerMs = 45000, settleMs = 500 } = {}) {
+export function x5Camera(
+  link,
+  { staleMs = 8000, answerMs = 45000, wakeMs = 120000, settleMs = 500 } = {},
+) {
   let last = { contact: null, recording: null, battery: null, checkedAt: 0, problem: '' }
   let tail = Promise.resolve()
   let checking = null
+  let waking = null
 
   // The camera takes one command at a time. A command without an answer must not block Stop for good.
-  function ask(command) {
+  function ask(command, limit = answerMs) {
     const answer = tail.then(async () => {
       const timer = new AbortController()
       try {
         return await Promise.race([
           command(),
-          delay(answerMs, null, { signal: timer.signal, ref: false }).then(() => {
+          delay(limit, null, { signal: timer.signal, ref: false }).then(() => {
             throw new FieldError('The X5 did not answer in time.')
           }),
         ])
@@ -34,9 +39,9 @@ export function x5Camera(link, { staleMs = 8000, answerMs = 45000, settleMs = 50
     return answer
   }
 
-  async function check() {
+  async function check(command = link.status, limit = answerMs) {
     try {
-      const now = await ask(() => link.status())
+      const now = await ask(command, limit)
       last = {
         contact: true,
         recording: now.recording ?? null,
@@ -60,16 +65,28 @@ export function x5Camera(link, { staleMs = 8000, answerMs = 45000, settleMs = 50
   // Answers at once with the last known state. With `refresh`, the camera is asked again in the background.
   // The X5 takes one Bluetooth device at a time, so Field only asks while a screen or a recording needs it.
   function snapshot(refresh = false) {
-    if (refresh && !checking && Date.now() - last.checkedAt > staleMs)
+    if (refresh && !checking && !waking && Date.now() - last.checkedAt > staleMs)
       checking = check()
         .catch(() => {})
         .finally(() => (checking = null))
-    return { ...last, link: link.name }
+    return { ...last, link: link.name, waking: !!waking, canWake: !!link.wake }
+  }
+
+  // Can take over a minute. A camera that is already awake answers at once.
+  function wake() {
+    if (!link.wake) return check()
+    return (waking ||= check(link.wake, wakeMs).finally(() => (waking = null)))
   }
 
   // `sent` runs just before the start command. From then on the clip belongs to the caller.
   async function start(sent, signal) {
-    if ((await check()).recording)
+    // Nothing has been sent to the camera yet, so Stop does not have to wait for it to wake up.
+    const stopped = new Promise((resolve) =>
+      signal?.addEventListener('abort', () => resolve(null), { once: true }),
+    )
+    const now = await Promise.race([wake(), stopped])
+    if (!now) return 0
+    if (now.recording)
       throw new FieldError('The X5 is already recording. Stop it on the camera first.')
     if (signal?.aborted) return 0
     sent()
@@ -95,12 +112,18 @@ export function x5Camera(link, { staleMs = 8000, answerMs = 45000, settleMs = 50
     }
   }
 
-  return { snapshot, check, start, stop, close: () => link.close?.() }
+  return { snapshot, check, wake, start, stop, close: () => link.close?.() }
 }
 
 // A helper program that reads one JSON request per line and answers with one JSON line, as workshop/lib/x5ble.py
 // does. On the robot it runs on the computer that has the Bluetooth adapter.
-export function helperLink({ command, name = 'Bluetooth', answerMs = 40000 }) {
+export function helperLink({
+  command,
+  name = 'Bluetooth',
+  canWake = false,
+  answerMs = 40000,
+  wakeMs = 110000,
+}) {
   let child = null
   let next = 1
   const waiting = new Map()
@@ -134,11 +157,11 @@ export function helperLink({ command, name = 'Bluetooth', answerMs = 40000 }) {
     return (child = p)
   }
 
-  async function ask(op, again = false) {
+  async function ask(op, { again = false, limit = answerMs } = {}) {
     const id = next++
     const p = open()
     const reply = await new Promise((resolve) => {
-      const timer = setTimeout(() => resolve({ ok: false }), answerMs)
+      const timer = setTimeout(() => resolve({ ok: false }), limit)
       waiting.set(id, (r) => {
         clearTimeout(timer)
         resolve(r)
@@ -155,7 +178,8 @@ export function helperLink({ command, name = 'Bluetooth', answerMs = 40000 }) {
 
   return {
     name,
-    status: () => ask('status', true),
+    status: () => ask('status', { again: true }),
+    ...(canWake ? { wake: () => ask('wake', { limit: wakeMs }) } : {}),
     start: () => ask('start'),
     stop: () => ask('stop'),
     close: () => child?.kill(),
@@ -167,13 +191,19 @@ export function practiceX5({ battery = 98 } = {}) {
   let recording = false
   let count = 0
   let reach = true
+  let asleep = false
   const answer = (value) => {
-    if (!reach) throw new FieldError(NO_CONTACT)
+    if (!reach || asleep) throw new FieldError(NO_CONTACT)
     return value
   }
   return {
     name: 'Simulation',
     status: async () => answer({ recording, battery }),
+    async wake() {
+      if (asleep) await delay(300)
+      asleep = false
+      return answer({ recording, battery })
+    },
     async start() {
       answer()
       recording = true
@@ -187,6 +217,7 @@ export function practiceX5({ battery = 98 } = {}) {
     set: (state) => {
       recording = state.recording ?? recording
       reach = state.reach ?? reach
+      asleep = state.asleep ?? asleep
     },
   }
 }

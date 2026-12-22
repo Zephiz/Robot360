@@ -145,10 +145,10 @@ const recording = practice ? null : recorder(config)
 function liveX5() {
   const file = join(config, 'x5.json')
   if (!existsSync(file)) return null
-  const { command, name } = JSON.parse(readFileSync(file, 'utf8'))
+  const { command, name, canWake } = JSON.parse(readFileSync(file, 'utf8'))
   if (!Array.isArray(command) || !command.length || command.some((c) => typeof c !== 'string'))
     throw new Error('Check the X5 helper command in the private configuration.')
-  return x5Camera(helperLink({ command, name }))
+  return x5Camera(helperLink({ command, name, canWake: canWake === true }))
 }
 const x5 = practice ? x5Camera(practiceX5()) : liveX5()
 const routes = createRouteRunner({

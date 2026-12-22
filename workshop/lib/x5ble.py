@@ -255,8 +255,8 @@ async def once(op, name):
         await x.disconnect()
 
 
-async def serve(name):
-    x, loop, q = X5(name), asyncio.get_running_loop(), asyncio.Queue()
+async def serve(name, camera=X5):
+    x, loop, q = camera(name), asyncio.get_running_loop(), asyncio.Queue()
     last, hold_until = time.time(), 0.0
 
     def reader():

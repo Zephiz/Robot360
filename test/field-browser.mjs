@@ -292,7 +292,10 @@ try {
     }
     const click = (name) => page.getByRole('button', { name, exact: true }).click()
     await page.goto(url)
+    x5Link.set({ asleep: true })
     await page.locator('#captureButton').click()
+    await click('Wake X5')
+    assert.ok(await page.getByLabel('X5 360° camera').isChecked())
     await page.getByText('Battery 98%').waitFor()
     await snap('new')
     await page

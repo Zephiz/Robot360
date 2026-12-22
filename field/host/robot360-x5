@@ -1,0 +1,50 @@
+#!/usr/bin/python3 -I
+"""The X5 helper on the computer with the Bluetooth adapter (GOS). Field starts it over SSH.
+
+One JSON request per line in, one JSON answer per line out, as in x5ble.py. It adds `wake` for a sleeping camera.
+When Field closes the connection the Bluetooth link ends too. A recording on the X5 goes on.
+"""
+import asyncio
+import json
+import sys
+from pathlib import Path
+
+HOME = Path('/opt/robot360-x5')
+CONFIG = Path('/etc/robot360-x5.json')
+WAKE = ('/usr/bin/sudo', '-n', '/usr/local/sbin/robot360-x5-wake')
+TRIES = 3
+
+sys.path[:0] = [str(HOME), str(HOME / 'lib')]
+import x5ble  # noqa: E402
+
+
+class RobotX5(x5ble.X5):
+    async def op(self, op, **kw):
+        if op != 'wake':
+            return await super().op(op, **kw)
+        # Only an answer to a status request proves that the camera is awake and ready.
+        try:
+            return dict(await super().op('status'), woke=False)
+        except Exception:
+            await self.disconnect()
+        problem = await self.signal()
+        if problem:
+            return {'ok': False, 'error': problem}
+        for left in reversed(range(TRIES)):
+            try:
+                return dict(await super().op('status'), woke=True)
+            except Exception:
+                await self.disconnect()
+                if not left:
+                    return {'ok': False, 'error': 'The X5 did not wake up. Check that Bluetooth Wakeup is on in its '
+                                                  'settings, or press its power button.'}
+
+    async def signal(self):
+        p = await asyncio.create_subprocess_exec(*WAKE, stdin=asyncio.subprocess.DEVNULL,
+                                                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        out, _ = await p.communicate()
+        return '' if p.returncode == 0 else out.decode('utf-8', 'replace').strip() or 'The wake signal could not be sent.'
+
+
+if __name__ == '__main__':
+    asyncio.run(x5ble.serve(json.loads(CONFIG.read_text())['name'], RobotX5))

@@ -653,3 +653,30 @@ test('the helper link speaks to the Bluetooth program and survives its end', asy
   const silent = x5Camera({ name: 'Silent', status: () => new Promise(() => {}) }, { answerMs: 20 })
   await assert.rejects(silent.check(), /did not answer/)
 })
+
+test('Stop does not wait for a camera that is still waking up', async (t) => {
+  const link = practiceX5()
+  link.set({ asleep: true })
+  let finish
+  const awake = link.wake
+  link.wake = () => new Promise((resolve) => (finish = resolve)).then(awake)
+  const x5 = x5Camera(link, quick)
+  const e = env(t, { points: line, capture: practiceCapture({ x5 }) })
+  await e.runner.startManual({ record: { x5: true } })
+  await until(() => finish, 'the wake signal')
+  assert.equal(x5.snapshot().waking, true)
+  await e.runner.stopRoute()
+  await e.runner.settled()
+  assert.equal(e.runner.statusSnapshot().run.status, 'stopped')
+  finish()
+  await until(() => !x5.snapshot().waking, 'the camera')
+  await delay(20)
+  assert.equal((await link.status()).recording, false)
+  link.wake = awake
+  // Awake now, so the same run records
+  const { run } = e.runner.statusSnapshot()
+  await e.runner.continueRun(run.runId, { record: { x5: true } })
+  await until(async () => (await link.status()).recording, 'the X5 recording')
+  await e.runner.stopRoute()
+  await e.runner.settled()
+})

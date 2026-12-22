@@ -88,6 +88,13 @@ function watchX5(x5) {
   }
 }
 
+// Field answers at once and shows the progress. The camera can take over a minute.
+function wakeX5(x5) {
+  if (!x5) throw new FieldError('The X5 is not set up on this robot.')
+  x5.wake().catch(() => {})
+  return x5.snapshot()
+}
+
 export function fieldCapture({
   recording,
   x5 = null,
@@ -244,7 +251,7 @@ export function fieldCapture({
     if (handles.x5) files.push(x5File(handles, x5?.snapshot()))
     return files
   }
-  return { options, start, stop, watch, inspect }
+  return { options, start, stop, watch, inspect, wakeX5: () => wakeX5(x5) }
 }
 
 // Practice mode writes nothing. The names say so.
@@ -267,6 +274,7 @@ export function practiceCapture({ fail = () => [], x5 = null } = {}) {
       save()
       return [...problems, ...(await startAll(choice.x5 ? [x5Job(x5, handles, save, signal)] : []))]
     },
+    wakeX5: () => wakeX5(x5),
     async stop(handles) {
       open.delete(handles.practice)
       return stopX5(x5, handles).then(
