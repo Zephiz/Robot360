@@ -46,6 +46,14 @@ android {
     }
 }
 
+androidComponents {
+    // The Insta360 SDK only comes for 64-bit ARM. Leftover parts for other processors would make
+    // Android install the app where it cannot start.
+    onVariants(selector().withFlavor("clips" to "x5")) { variant ->
+        variant.packaging.jniLibs.excludes.addAll("lib/armeabi-v7a/**", "lib/x86/**", "lib/x86_64/**")
+    }
+}
+
 kotlin {
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
