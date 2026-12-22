@@ -59,7 +59,7 @@ For a local training visit without equipment, use [standalone review](README.md#
 
 - **Compare** supports two visits on a compatible route and map, including routes without stops. Play linked by position or independently, drag either timeline, or use the touch-friendly **Reveal** divider.
 - At a missed stop, the other recording can show a labeled first-frame preview while it waits for a positional match. A warning appears when the nearest match exceeds half a metre. A shorter clip holds its final frame.
-- **Report** brings visit details, inspection findings, photographs and comments together. Print to PDF or download a self-contained HTML report. Check private evidence before sharing it.
+- **Report** brings visit details, inspection findings, photographs and comments together. Print to PDF or download a self-contained HTML report with every comment and picture, marked with the visit and video time each finding came from. Check private evidence before sharing it.
 
 ## Field on the robot
 
@@ -100,7 +100,7 @@ The office link and direct X5 transfer share one GOS Wi-Fi adapter. Switching th
 
 ## Sharing and feedback
 
-- **Private review** — Share a site or a viewing position through a QR code or link. Local Wi-Fi and outside sharing are separate actions. A link to a moment can grant access to the wider site and its reports. Stop sharing when finished.
+- **Private review** — Share a site or a viewing position through a QR code or link. Local Wi-Fi and outside sharing are separate actions. A link to a moment gives access to every visit, floor and report of that site. Stop sharing when finished.
 - **Team feedback** — Two teammates use a shared Drive workspace for numbered submissions, replies and status updates. Drafts stay local. Inspection notes belong to the visit. Coordinate edits while Drive syncs.
 - **[Public demo](https://demo.robot360.dev/)** — Five published visits, a six-step tour, original X5 audio, mobile playback, measurement, linked views, date comparison, notes and printable reports. The hosting PC can be off. Demo edits stay in the browser tab. Visitor feedback goes to a separate inbox. Published media is downloadable.
 

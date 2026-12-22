@@ -48,7 +48,7 @@
           ? `Anyone with the link can view, edit notes and send feedback${st.password ? ' (password required)' : ''}`
           : `View only${st.password ? ' (password required)' : ', no password'}`;
         sec.append(
-          el('div', '', `Scan on any network. ${accessNote}. Keep this PC on and awake until you stop sharing or quit Robot360.`),
+          el('div', '', `Scan on any network. It opens what you see now, and the same link gives access to every visit, floor and report of this site. ${accessNote}. Keep this PC on and awake until you stop sharing or quit Robot360.`),
           code,
           row,
         );
@@ -69,7 +69,7 @@
         poll();
       } else {
         if (!here) { sec.remove(); return; }
-        sec.append(el('div', '', 'Share this site through Cloudflare. Keep this PC on and awake while people use the link.'));
+        sec.append(el('div', '', 'Share this whole site, with every visit, floor and report, through Cloudflare. Keep this PC on and awake while people use the link.'));
         const mode = el('div', 'r360o-modes');
         mode.setAttribute('role', 'radiogroup'); mode.setAttribute('aria-label', 'Link access');
         const field = el('label', 'r360o-pass'), label = el('span'), pin = el('input');
@@ -94,6 +94,10 @@
         };
         sec.append(mode, field, go);
         if (st.phase === 'error' && st.error) sec.append(el('div', 'r360o-e', st.error));
+      }
+      if (net.lan && here) {
+        const also = el('div', 'share-also', 'The Wi-Fi link is also on, and people using it can edit notes. Stop it under Phone or tablet.');
+        sec.append(also);
       }
       opts.onLayout && opts.onLayout();
     }

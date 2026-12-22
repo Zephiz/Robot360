@@ -8,6 +8,7 @@ export async function portable(page, id, { state, extract }) {
   page = page.replace(/<div class="bar">.*?<\/div>/g, '').replace(/<\/?a(?:\s[^>]*)?>/g, '')
   const urls = new Set([...page.matchAll(/<img [^>]*src="([^"]+)"/g)].map((m) => m[1]))
   for (const url of urls) {
+    if (url.startsWith('data:')) continue
     const thumb = /^\/thumb\/([^/]+)\/(\d+)\.jpg$/.exec(url)
     const snap = /^\/run\/([^/]+)\/data\/snapshots\/([\w-]{1,64}\.jpg)$/.exec(url)
     const file =
@@ -16,8 +17,14 @@ export async function portable(page, id, { state, extract }) {
         : snap?.[1] === id
           ? state.snapFile(state.runs.get(id), snap[2])
           : null
-    if (!file || !existsSync(file))
-      throw new Error('Missing evidence. Restore the snapshot and retry.')
+    if (!file || !existsSync(file)) {
+      const issue = snap && /#(\d+)/.exec(page.slice(page.indexOf(url)))
+      throw new Error(
+        issue
+          ? `The picture for issue #${issue[1]} is missing. Restore it, or open the issue in the 360 view and use Edit points to take a new one.`
+          : 'A picture in this report is missing. Restore it and try again.',
+      )
+    }
     bytes += statSync(file).size
     if (bytes > 24 * 1024 * 1024)
       throw new Error('Report exceeds 24 MB of evidence. Print it to PDF instead.')
@@ -30,6 +37,12 @@ export async function portable(page, id, { state, extract }) {
     '<head>',
     '<head><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'">',
   )
+}
+// A download that would leave evidence out is refused, with the reason and a way back to the report.
+export function notReady(id, error) {
+  const text = String(error.message || error).replace(/[&<>]/g, (c) => '&#' + c.charCodeAt(0) + ';')
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Offline report not saved</title></head>
+<body style="font:16px/1.5 system-ui,sans-serif;margin:60px auto;max-width:520px;padding:0 20px"><h1 style="font-size:20px">Offline report not saved</h1><p>${text}</p><p><a href="/report/${encodeURIComponent(id)}">Back to the report</a></p></body></html>`
 }
 // The Robot360 bar (viewer-template/nav.js) on a served run report: ‹ Back · Wizard · Site · 360 · Compare · Report,
 // top left like every other page. The saved copy in sites\<site>\reports keeps its own row of links instead.
