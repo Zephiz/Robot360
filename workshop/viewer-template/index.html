@@ -447,7 +447,8 @@ function draw(fullDetail = false) {
     requestAnimationFrame(syncCtrl);
   }
   if (frameReady()) {
-    if (seekStart !== null) { sampleTime(seeks, now - seekStart); seekStart = null; }
+    // A slow PC can draw the frame after the still timer has already given up on it.
+    if (seekStart !== null) { sampleTime(seeks, now - seekStart); seekStart = null; schedStill(); }
     clearTimeout(seekNotice);
     if (!msg.classList.contains('hidden')) msg.className = 'hidden';
     if (hooks.afterSeekDraw) hooks.afterSeekDraw(seekId);
@@ -481,8 +482,9 @@ if (initialView) {
 }
 const rearV = $('rearVid'), CAMS = [];
 if (T.controller) CAMS.push({ name:'front', src:T.controller, el:ctrl, off:()=>T.ctrlOffset, note:$('camNote'), box:$('ctrlBox') });
-if (T.rear) CAMS.push({ name:'rear', src:T.rear, el:rearV, off:()=>T.rearOffset, note:$('camNote'), box:$('rearBox') });
+if (T.rear) CAMS.push({ name:'rear', src:T.rear, el:rearV, off:()=>T.rearOffset, note:$('rearNote'), box:$('rearBox') });
 st.camShow = T.controller ? 'front' : 'rear';
+if (!T.controller) $('ctrlBox').style.display = 'none';
 let mainCam = st.camShow;
 function showCams() {
   if (st.camShow !== 'both') mainCam = st.camShow;
