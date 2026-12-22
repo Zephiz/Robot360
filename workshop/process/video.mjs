@@ -70,7 +70,7 @@ export async function readMovement(run, { inp, pe, fps, turns, span, refOf }) {
   const held = turns.map((p) => ({ ...p, turn: p.held ?? p.turn })),
     out = join(work, 'movement.json'),
     ref = span ? `${span.c0}-${span.c1}` : 'all',
-    key = `${VERSION}|${fileSig(inp.export)}${turnKey(turns)}|${ref}|${refOf(span?.c0 || 0)}|refs2`
+    key = `${VERSION}|body 2|${fileSig(inp.export)}${turnKey(turns)}|${ref}|${refOf(span?.c0 || 0)}|refs2`
   if (done('body_movement', key, [out])) {
     audit.reuse('movement')
     log('  already done')

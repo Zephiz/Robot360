@@ -51,19 +51,23 @@ export function motionFromFile(file, w, h) {
 // against a template gives how the export's yaw moves relative to the robot. Output: degrees per frame
 // relative to the reference frame (+ = body moved right), plus the match quality (NCC) per frame.
 //
-// Each frame is searched near the one before it, so the walk is split into blocks that run at the same time. A quick
-// first pass over a few pixels says where each block starts, and each one follows the body for a second before that.
+// 1. findBody looks all the way round in a small copy of one frame in WIDE_EVERY, and learns there what the body looks
+//    like. So a frame where the body is lost cannot spoil the ones after it, however long the walk is.
+// 2. Every frame is followed at full size from there, in blocks that run at the same time: once with a template from those
+//    frames, and once more with a sharper one.
 export const BLOCK = 300; // frames, a multiple of WIDE_EVERY
 const WIDE_EVERY = 30;
 export async function trackFile(file, W, H, REF, onProgress = () => { }) {
-  const N = fstatFrames(file, W * H), F = W * H, degPerPx = 360 / W, { R0, R1 } = rowsOf(H);
-  // follows the body through every frame; starts: where to look first in each block
-  async function track(T, mask, starts, pass) {
-    const blocks = Array.from({ length: Math.ceil(N / BLOCK) }, (_, i) => ({ from: i * BLOCK, to: Math.min(N, (i + 1) * BLOCK), prev: starts[i] }));
+  const N = fstatFrames(file, W * H), degPerPx = 360 / W, { R0, R1 } = rowsOf(H);
+  const keys = findBody(file, W, H, REF, N);
+  // follows the body through every frame
+  async function track({ T, mask }, pass) {
+    const blocks = Array.from({ length: Math.ceil(N / BLOCK) }, (_, i) => ({ from: i * BLOCK, to: Math.min(N, (i + 1) * BLOCK),
+      keys: keys.slice(i * BLOCK / WIDE_EVERY, (i + 1) * BLOCK / WIDE_EVERY) }));
     const shared = { file, W, H, T, mask };
     const parts = blocks.length === 1 ? [trackBlock(shared, blocks[0])]
-      : await inPool('body', shared, blocks, n => onProgress((pass - 1 + n / blocks.length) / 3));
-    if (blocks.length === 1) onProgress(pass / 3);
+      : await inPool('body', shared, blocks, n => onProgress((pass - 1 + n / blocks.length) / 2));
+    if (blocks.length === 1) onProgress(pass / 2);
     const sh = new Float64Array(N), sc = new Float64Array(N);
     parts.forEach((p, i) => {
       // a block can start whole turns away from where the one before it ended
@@ -72,55 +76,130 @@ export async function trackFile(file, W, H, REF, onProgress = () => { }) {
     });
     return { sh, sc };
   }
-  // pass 1: template = reference frame; passes 2-3: per-pixel median of aligned frames, keeping only pixels that stay
-  // the same (the robot body), so the floor moving past no longer disturbs the match
-  const first = withFrames(file, F, frame => Float32Array.from(frame(REF)));
-  let T = first, mask = null, stable = (R1 - R0) * W;
-  let { sh, sc } = await track(T, mask, N > BLOCK ? blockStarts(file, W, H, first, N) : [0], 1);
-  // Gray values are bytes. A histogram gives the exact upper median without
-  // sorting per pixel. MAD < 10 iff more than half lie within 9 of the median.
-  const count = Math.ceil(N / 7), mid = count >> 1;
-  const Counter = count <= 255 ? Uint8Array : count <= 65535 ? Uint16Array : Uint32Array;
-  const bins = new Counter((R1 - R0) * W * 256);
-  for (let pass = 2; pass <= 3; pass++) {
-    bins.fill(0);
-    withFrames(file, F, frame => {
-      for (let n = 0; n < N; n += 7) {
-        const f = frame(n), shift = ((Math.round(sh[n]) % W) + W) % W;
-        let base = 0;
-        for (let r = R0; r < R1; r++) {
-          let x = shift;
-          for (let c = 0; c < W; c++, base += 256) {
-            bins[base + f[r * W + x]]++;
-            if (++x === W) x = 0;
-          }
+  const rough = Array.from(keys, (sh, i) => ({ f: i * WIDE_EVERY, sh }));
+  let look = bodyPicture(file, W, H, rough, null), { sh, sc } = await track(look, 1);
+  const good = quantile(sc, 0.25), exact = [];
+  for (let f = 0; f < N; f += 7) if (sc[f] >= good) exact.push({ f, sh: sh[f] });
+  look = bodyPicture(file, W, H, exact, look.mask);
+  ({ sh, sc } = await track(look, 2));
+  const ref = sh[REF], deg = Array.from(sh, v => +((v - ref) * degPerPx).toFixed(3)), ncc_ = Array.from(sc, v => +v.toFixed(3));
+  let mean = 0, low = 0; for (const v of sc) { mean += v / N; if (v < POOR) low++; }
+  return { ref: REF, frames: N, deg, ncc: ncc_, nccMean: mean, lowShare: low / N, stablePixels: look.stable, of: (R1 - R0) * W };
+}
+
+// Below this match a frame's direction is not used. On a real walk, frames from 0.6 to 0.7 were within 2.7 deg 95% of the
+// time, and those under 0.5 up to 16 deg off.
+export const POOR = 0.6;
+const quantile = (values, p) => Float64Array.from(values).sort()[Math.floor((values.length - 1) * p)];
+const EVEN = 40, NEAR = 6; // gray levels: the spread every frame is brought to, and how close a pixel of the body stays
+
+// What the body looks like: the median of frames turned to lie on each other, and the pixels that stay the same in more
+// than half of them. Rooms differ in brightness, so every frame is first brought to the same middle and spread, measured
+// on the body (mask), or on the lower half while that is not known. use: [{ f, sh (px) }].
+function bodyPicture(file, W, H, use, mask) {
+  const { R0, R1 } = rowsOf(H), F = W * H, low = Math.round(H / 2), at = [];
+  for (let i = (mask ? R0 : low) * W; i < R1 * W; i++) if (!mask || mask[i]) at.push(i);
+  // Gray values are bytes. A histogram gives the exact upper median without sorting per pixel.
+  const mid = use.length >> 1, Counter = use.length <= 255 ? Uint8Array : use.length <= 65535 ? Uint16Array : Uint32Array;
+  const bins = new Counter((R1 - R0) * W * 256), even = new Uint8Array(256);
+  withFrames(file, F, frame => {
+    for (const { f: n, sh } of use) {
+      const f = frame(n), shift = ((Math.round(sh) % W) + W) % W;
+      let sum = 0, squares = 0;
+      for (const i of at) { const v = f[i + shift - (i % W + shift >= W ? W : 0)]; sum += v; squares += v * v; }
+      const mean = sum / at.length, k = EVEN / Math.sqrt(Math.max(1, squares / at.length - mean * mean));
+      for (let v = 0; v < 256; v++) even[v] = Math.max(0, Math.min(255, Math.round(128 + (v - mean) * k)));
+      let base = 0;
+      for (let r = R0; r < R1; r++) {
+        let x = shift;
+        for (let c = 0; c < W; c++, base += 256) {
+          bins[base + even[f[r * W + x]]]++;
+          if (++x === W) x = 0;
         }
       }
-    });
-    const Tm = new Float32Array(F), Mm = new Uint8Array(F);
-    stable = 0;
-    for (let i = R0 * W, b = 0; i < R1 * W; i++, b += 256) {
-      let med = 0, below = 0, close = 0;
-      while (below + bins[b + med] <= mid) below += bins[b + med++];
-      for (let j = Math.max(0, med - 9); j <= Math.min(255, med + 9); j++) close += bins[b + j];
-      Tm[i] = med; Mm[i] = close > mid ? 1 : 0; stable += Mm[i];
     }
-    T = Tm; mask = Mm;
-    const starts = Array.from({ length: Math.ceil(N / BLOCK) }, (_, i) => i ? Math.round(sh[i * BLOCK - WIDE_EVERY]) : 0);
-    ({ sh, sc } = await track(T, mask, starts, pass));
+  });
+  const T = new Float32Array(F), M = new Uint8Array(F);
+  let stable = 0;
+  for (let i = R0 * W, b = 0; i < R1 * W; i++, b += 256) {
+    let med = 0, below = 0, close = 0;
+    while (below + bins[b + med] <= mid) below += bins[b + med++];
+    for (let j = Math.max(0, med - NEAR); j <= Math.min(255, med + NEAR); j++) close += bins[b + j];
+    T[i] = med; M[i] = close > mid ? 1 : 0; stable += M[i];
   }
-  const ref = sh[REF], deg = Array.from(sh, v => +((v - ref) * degPerPx).toFixed(3)), ncc_ = Array.from(sc, v => +v.toFixed(3));
-  let mean = 0, low = 0; for (const v of sc) { mean += v / N; if (v < 0.7) low++; }
-  return { ref: REF, frames: N, deg, ncc: ncc_, nccMean: mean, lowShare: low / N, stablePixels: stable, of: (R1 - R0) * W };
+  // too little to go by (a very short clip): everything counts
+  return stable >= W ? { T, mask: M, stable } : { T, mask: null, stable };
+}
+
+// Front and back of the robot look alike. In a dark or covered frame the wrong one can match a little better, so the turns
+// are chosen together: a half turn from one to the next has to be worth TURN_COST of match. scores: [turns] per frame.
+const TURN_COST = 0.3;
+function steadiest(scores) {
+  const w = scores[0].length, cost = Float64Array.from({ length: w }, (_, d) => TURN_COST * Math.min(d, w - d) / (w / 2)), from = [];
+  let total = Float64Array.from(scores[0]);
+  for (const r of scores.slice(1)) {
+    const next = new Float64Array(w), back = new Uint16Array(w);
+    for (let s = 0; s < w; s++) {
+      let best = -Infinity;
+      for (let p = 0; p < w; p++) { const v = total[p] - cost[Math.abs(s - p)]; if (v > best) { best = v; back[s] = p; } }
+      next[s] = best + r[s];
+    }
+    total = next; from.push(back);
+  }
+  let s = total.indexOf(Math.max(...total));
+  const path = [s]; for (const back of from.reverse()) path.push(s = back[s]);
+  return path.reverse().map((s, i) => ({ s, r: scores[i][s] }));
+}
+
+// Where the body is (px) in one frame of every WIDE_EVERY, searched all the way round in a copy of 1/SMALL the size.
+const SMALL = 4;
+function findBody(file, W, H, REF, N) {
+  const { R0, R1 } = rowsOf(H), w = Math.floor(W / SMALL), rows = Math.floor((R1 - R0) / SMALL), size = w * rows;
+  const shrink = f => {
+    const o = new Float32Array(size);
+    for (let r = 0; r < rows * SMALL; r++) for (let x = 0; x < w * SMALL; x++) o[((r / SMALL) | 0) * w + ((x / SMALL) | 0)] += f[(R0 + r) * W + x];
+    let m = 0, s = 0; for (const v of o) m += v / size; for (const v of o) s += (v - m) ** 2 / size;
+    const k = 1 / Math.sqrt(s || 1); return o.map(v => (v - m) * k);
+  };
+  const { small, first } = withFrames(file, W * H, frame => {
+    const small = []; for (let n = 0; n < N; n += WIDE_EVERY) small.push(shrink(frame(n)));
+    return { small, first: shrink(frame(REF)) };
+  });
+  // how well one small frame matches the template at every turn, on the pixels that stay the same
+  const search = (f, T, weight) => {
+    let sw = 0, st = 0; for (let i = 0; i < size; i++) { sw += weight[i]; st += weight[i] * T[i]; }
+    const scores = new Float32Array(w), mt = st / sw; let vt = 0; for (let i = 0; i < size; i++) vt += weight[i] * (T[i] - mt) ** 2;
+    for (let s = 0; s < w; s++) {
+      let sf = 0, sff = 0, stf = 0;
+      for (let r = 0; r < size; r += w) for (let c = 0; c < w; c++) {
+        const g = weight[r + c]; if (!g) continue;
+        const v = f[r + (c + s >= w ? c + s - w : c + s)]; sf += g * v; sff += g * v * v; stf += g * v * (T[r + c] - mt);
+      }
+      scores[s] = stf / Math.sqrt(vt * Math.max(1e-9, sff - sf * sf / sw));
+    }
+    return scores;
+  };
+  // Starts from the reference frame. The better half of the matches then shows which pixels belong to the body.
+  let T = first, weight = new Float32Array(size).fill(1), found;
+  for (let round = 0; round < 4; round++) {
+    found = steadiest(small.map(f => search(f, T, weight)));
+    if (round === 3 || small.length < 8) break;
+    const good = quantile(found.map(m => m.r), 0.5), use = small.map((f, i) => ({ f, ...found[i] })).filter(m => m.r >= good);
+    const mean = new Float32Array(size), spread = new Float32Array(size);
+    for (const { f, s } of use) for (let i = 0; i < size; i++) { const c = i % w, v = f[i - c + (c + s) % w]; mean[i] += v / use.length; spread[i] += v * v / use.length; }
+    const sd = spread.map((v, i) => Math.sqrt(Math.max(0, v - mean[i] ** 2))), steady = quantile(sd, 0.4);
+    T = mean; weight = sd.map(v => v <= steady ? 1 : 0);
+  }
+  return Float64Array.from(found, m => m.s * SMALL);
 }
 
 const rowsOf = H => ({ R0: Math.round(H * 22 / 120), R1: H - 2 });
 const fstatFrames = (file, size) => withFrames(file, size, (_, count) => count);
 
-// One pass over frames from..to against the template T: follows the body frame to frame (+/-14 px), with a wider
-// re-search (+/-70 deg) around the last position every WIDE_EVERY frames. mask: the pixels that count (null = all).
-export function trackBlock({ file, W, H, T, mask }, { from, to, prev }) {
-  const { R0, R1 } = rowsOf(H), I = indexOf(W, H, mask), wide = Math.round(70 * W / 360), N = to - from;
+// One pass over frames from..to against the template T: follows the body frame to frame (+/-14 px). Every WIDE_EVERY frames
+// keys says where it was found all the way round, and the better of the two counts. mask: the pixels that count (null = all).
+export function trackBlock({ file, W, H, T, mask }, { from, to, keys }) {
+  const { R0, R1 } = rowsOf(H), I = indexOf(W, H, mask), N = to - from;
   // Template sums are identical for every shift in a pass.
   I.st = I.stt = 0;
   for (let k = 0; k < I.pos.length; k++) {
@@ -150,17 +229,18 @@ export function trackBlock({ file, W, H, T, mask }, { from, to, prev }) {
   }
   return withFrames(file, W * H, frame => {
     const sh = new Float64Array(N), sc = new Float64Array(N);
-    for (let j = from ? -WIDE_EVERY : 0; j < N; j++) {
-      const n = from + j, f = frame(n), full = n % WIDE_EVERY === 0, lo = full ? prev - wide : prev - 14, hi = full ? prev + wide : prev + 14, step = full ? 3 : 1;
+    let prev = keys[0];
+    for (let j = 0; j < N; j++) {
+      const f = frame(from + j);
       if (I.full) {
         let sum = 0, squares = 0;
         for (let i = R0 * W; i < R1 * W; i++) { sum += f[i]; squares += f[i] * f[i]; }
         I.sum = sum; I.sumSq = squares;
       }
       let best = -9, bs = prev;
-      for (let s = lo; s <= hi; s += step) { const r = ncc(f, s); if (r > best) { best = r; bs = s; } }
-      if (step > 1) for (let s = bs - 3; s <= bs + 3; s++) { const r = ncc(f, s); if (r > best) { best = r; bs = s; } }
-      if (j < 0) { prev = bs; continue; }
+      const near = (middle, reach) => { for (let s = middle - reach; s <= middle + reach; s++) { const r = ncc(f, s); if (r > best) { best = r; bs = s; } } };
+      near(prev, 14);
+      if (j % WIDE_EVERY === 0) { const key = keys[j / WIDE_EVERY]; near(key + Math.round((prev - key) / W) * W, 2 * SMALL); }
       const a = ncc(f, bs - 1), c = ncc(f, bs + 1), den = a - 2 * best + c, d = den < 0 ? 0.5 * (a - c) / den : 0;
       sh[j] = bs + Math.max(-0.5, Math.min(0.5, d)); sc[j] = best; prev = bs;
     }
@@ -176,35 +256,10 @@ function indexOf(W, H, mask) {
   return { pos: Int32Array.from(positions), col: Int32Array.from(columns), full: positions.length === (R1 - R0) * W, st: 0, stt: 0, sum: 0, sumSq: 0 };
 }
 
-// Follows the body through the whole walk on one pixel in 16, only to know about where it is when each block starts.
-function blockStarts(file, W, H, T, N) {
-  const { R0, R1 } = rowsOf(H), pos = [], starts = [0], wide = Math.round(70 * W / 360);
-  for (let r = R0 + 2; r < R1; r += 4) for (let c = 0; c < W; c += 4) pos.push(r, c);
-  const n = pos.length / 2;
-  let st = 0, stt = 0; for (let k = 0; k < pos.length; k += 2) { const t = T[pos[k] * W + pos[k + 1]]; st += t; stt += t * t; }
-  withFrames(file, W * H, frame => {
-    let prev = 0;
-    for (let i = 0; i < N; i++) {
-      if ((i + WIDE_EVERY) % BLOCK === 0 && i + WIDE_EVERY < N) starts.push(prev);
-      const f = frame(i), full = i % WIDE_EVERY === 0, reach = full ? wide : 14, step = full ? 3 : 1;
-      const score = s => {
-        const s0 = ((s % W) + W) % W; let sf = 0, sff = 0, stf = 0;
-        for (let k = 0; k < pos.length; k += 2) { const r = pos[k] * W, c = pos[k + 1]; let x = c + s0; if (x >= W) x -= W; const b = f[r + x]; sf += b; sff += b * b; stf += T[r + c] * b; }
-        return (stf - st * sf / n) / Math.sqrt((stt - st * st / n) * (sff - sf * sf / n) + 1e-9);
-      };
-      let best = -9, bs = prev;
-      for (let s = prev - reach; s <= prev + reach; s += step) { const r = score(s); if (r > best) { best = r; bs = s; } }
-      if (full) for (let s = bs - 3; s <= bs + 3; s++) { const r = score(s); if (r > best) { best = r; bs = s; } }
-      prev = bs;
-    }
-  });
-  return starts;
-}
-
 // Clean the per-frame body yaw: interpolate over poor matches, then median-5 and mean-5. jumps: [{ f, deg }], sudden turns
 // while the camera was off, put in afterwards so they stay sudden.
 export function smoothShift({ deg, ncc, ref = 0, jumps = [] }) {
-  const N = deg.length, good = i => ncc[i] >= 0.7, e = new Float64Array(N);
+  const N = deg.length, good = i => ncc[i] >= POOR, e = new Float64Array(N);
   for (let i = 0; i < N; i++) {
     if (good(i)) { e[i] = deg[i]; continue; }
     let a = i - 1; while (a >= 0 && !good(a)) a--;

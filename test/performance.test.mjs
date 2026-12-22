@@ -1,6 +1,5 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, cpSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -35,24 +34,34 @@ function scratch(t) {
   return folder
 }
 
-test('body tracking matches the original tracker across wraps and histogram sizes', async t => {
-  const path = join(scratch(t), 'band.gray')
-  // Digests from the original sort-based matcher at 0e54a8c. Include all
-  // per-frame shifts, NCC values, mean, stable pixel and low-quality counts.
-  for (const [w, h, n, ref, hash] of [
-    [48, 24, 41, 7, 'e7d75d126ebba127b45bfa8b80fc4088075c1aa65b57695fea9b10e678708f2b'],
-    [32, 16, 1801, 3, 'ef0da7eecbb5d27edc33268434c220af7334ddd3e582122028579481adcf7c1d'],
-    [48, 24, 80, 37, '328b3aafa51c82d75e3a6aaba7d521ae6ac0e6b9f456ff11219ddc1400d52389'],
-  ]) {
-    const bytes = Buffer.alloc(w * h * n)
-    for (let i = 0; i < bytes.length; i++) {
-      const f = Math.floor(i / (w * h)), x = (i % w + f * 3) % w, y = Math.floor(i / w) % h
-      bytes[i] = (x * 63 + y * 19 + (y < 8 ? f * 17 : i % 17)) % 256
+test('the robot body is followed through bright and dark rooms and found again after it was covered', async t => {
+  const path = join(scratch(t), 'band.gray'), W = 240, H = 60, N = 1500
+  const at = f => Math.round(60 * Math.sin(f / 90) + f / 12) // where the body is, px
+  const frames = Buffer.alloc(W * H * N), floor = Math.round(H * 0.45)
+  let seed = 5
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  for (let f = 0, o = 0; f < N; f++) {
+    // every room has its own light; twice something covers the robot while it turns half round
+    const light = [1, 0.45, 1.3][Math.floor(f / 170) % 3], base = [0, 60, -20][Math.floor(f / 170) % 3]
+    const covered = (f > 400 && f < 425) || (f > 1000 && f < 1025)
+    const back = f >= 412 && f < 1012 ? W / 2 : 0
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++, o++) {
+      // front and back differ only by the small last term
+      const a = ((x - at(f) - back) / W) * 2 * Math.PI
+      const robot = 110 + 40 * Math.sin(2 * a) + 25 * Math.sin(6 * a + y / 9) + 12 * Math.sin(a + 1)
+      frames[o] = Math.max(0, Math.min(255, base + light * (covered || y < floor ? 200 * random() : robot)))
     }
-    writeFileSync(path, bytes)
-    const result = await trackFile(path, w, h, ref)
-    assert.equal(createHash('sha256').update(JSON.stringify(result)).digest('hex'), hash)
   }
+  writeFileSync(path, frames)
+  const { deg, ncc, stablePixels, of } = await trackFile(path, W, H, 20)
+  for (let f = 0; f < N; f++) {
+    if ((f > 385 && f < 440) || (f > 985 && f < 1040)) continue
+    const want = ((at(f) - at(20)) / W) * 360 + (f >= 412 && f < 1012 ? 180 : 0)
+    const off = ((((deg[f] - want + 180) % 360) + 360) % 360) - 180
+    assert.ok(Math.abs(off) < 3, `frame ${f}: ${deg[f]}, expected ${want}`)
+    assert.ok(ncc[f] > 0.8, `match of frame ${f}: ${ncc[f]}`)
+  }
+  assert.ok(stablePixels > of * 0.3 && stablePixels < of * 0.8, `${stablePixels} of ${of} pixels belong to the robot`)
 })
 
 test('motion reads across blocks and rejects truncated frames', t => {
