@@ -872,7 +872,7 @@ try {
       const pts = window.__tools.pathPoints(), z = (window.__viewer.T.camera?.floorZ ?? 0) + 0.015
       for (let k = pts.length - 1; k >= 0; k--) {
         const p = pts[k]; if (!p || !p.seen || p.i < 8) continue
-        const s = window.__notes.project([p.x, p.y, z])
+        const s = window.__scene.project([p.x, p.y, z])
         if (s && s[0] > 200 && s[0] < innerWidth - 200 && s[1] > 100 && s[1] < innerHeight - 120) return { x: s[0], y: s[1], i: p.i, wx: p.x, wy: p.y }
       }
       return null
@@ -881,7 +881,7 @@ try {
       const offPt = await page.evaluate(({ wx, wy }) => {
         const z = (window.__viewer.T.camera?.floorZ ?? 0) + 0.015
         for (const dy of [0.58, -0.58]) {
-          const s = window.__notes.project([wx, wy + dy, z])
+          const s = window.__scene.project([wx, wy + dy, z])
           if (s && s[0] > 120 && s[0] < innerWidth - 120 && s[1] > 80 && s[1] < innerHeight - 120) return { x: s[0], y: s[1], wx, wy }
         }
         return null
@@ -899,7 +899,7 @@ try {
       const farPt = await page.evaluate(({ wx, wy }) => {
         const z = (window.__viewer.T.camera?.floorZ ?? 0) + 0.015
         for (const dy of [1.3, -1.3]) {
-          const s = window.__notes.project([wx, wy + dy, z])
+          const s = window.__scene.project([wx, wy + dy, z])
           if (s && s[0] > 80 && s[0] < innerWidth - 80 && s[1] > 60 && s[1] < innerHeight - 100) return { x: s[0], y: s[1] }
         }
         return null

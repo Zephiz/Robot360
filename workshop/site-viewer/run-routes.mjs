@@ -28,6 +28,11 @@ export function mobileVideo(r) {
 }
 const RUN_PANEL =
   '<link rel="stylesheet" href="/site.css"><script src="/_tpl/reveal.js"></script><script src="/run-panel.js"></script>'
+// The picture waits for these, so they travel inside the page. Fetching each one took a phone on a slow link up to
+// half a second longer to show the first preview.
+const CORE = new Set(['viewer-state.js', 'pano.js', 'playback.js', 'floorplan.js', 'controls.js'])
+const inline = (file) =>
+  `<script>\n${readFileSync(join(TEMPLATE, file), 'utf8')}//# sourceURL=/_tpl/${file}\n</script>`
 export function runRoutes({ state, extract }) {
   return async function runRoute(req, res, url, id, rest) {
     const r = state.runs.get(id)
@@ -46,7 +51,9 @@ export function runRoutes({ state, extract }) {
       }
       const page = readFileSync(join(TEMPLATE, 'index.html'), 'utf8')
         .replace('/* site opening */ null', () => JSON.stringify(opening))
-        .replace(/<script src="([a-z0-9_-]+\.js)"><\/script>/g, '<script src="/_tpl/$1"></script>')
+        .replace(/<script src="([a-z0-9_-]+\.js)"><\/script>/g, (_, file) =>
+          CORE.has(file) ? inline(file) : `<script src="/_tpl/${file}"></script>`,
+        )
         .replace(
           /<link rel="stylesheet" href="([a-z0-9_-]+\.css)">/g,
           '<link rel="stylesheet" href="/_tpl/$1">',
