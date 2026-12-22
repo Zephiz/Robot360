@@ -195,3 +195,16 @@ export function smoothYaw(samples, N, fps, { minSharp = 1.08, win = 2 } = {}) {
   }
   return { corr: out, used: ok.length };
 }
+
+// The n views that differ most in place (m) and heading (deg; 90 deg counts as 1 m), in order of time. On a long walk
+// frames at even times can all fall in one spot, where the camera could be in several places. views: [{ f, x, y, h }].
+export function spreadOut(views, n) {
+  const apart = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) + Math.abs(((((a.h - b.h + 180) % 360) + 360) % 360) - 180) / 90;
+  const picks = [views[0]], away = views.map(v => apart(v, views[0]));
+  while (picks.length < Math.min(n, views.length)) {
+    const next = views[away.indexOf(Math.max(...away))];
+    picks.push(next);
+    views.forEach((v, i) => { away[i] = v === next ? -1 : Math.min(away[i], apart(v, next)); });
+  }
+  return picks.sort((a, b) => a.f - b.f);
+}

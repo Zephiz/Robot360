@@ -90,6 +90,24 @@ One real walk on the gaming PC (Ryzen 7 7800X3D and RTX 4070 SUPER, 150.8 s reco
 
 The clocks are measured on small streams first, so the route is cut once. The graphics card encodes the 4K copy. On 20 seconds of a real walk it took 3.5 s where the processor took 10.7 s, at 47.0 and 45.6 MB and a VMAF score of 97.3 and 96.5. Without an NVIDIA card, or if it fails, the processor makes the copy. Heading checks, body tracking and the camera fit run on all cores, a few frames at a time, so their memory does not grow with the length of the walk.
 
+### A walk of an hour
+
+The same walk was repeated 24 times in two X5 files of 30 minutes (12 GB each, 86,832 frames), with a robot clock that drifts by 0.14 s. Other tests ran at the same time, so the times are upper bounds.
+
+| Stage | Time |
+|---|---:|
+| Stitch both files, join and decode them | 27.5 min |
+| 4K playback copy | 11.9 min |
+| Movement and body tracking | 6.3 min |
+| Front and rear camera copies | 7.3 min |
+| Heading check and edge alignment | 3.2 min |
+| Everything else | 2 to 4 min |
+| Whole run | about 60 min |
+
+Insta360's stitcher takes the longest, about 10 minutes for each file, and its speed is outside this code. Memory did not grow with time: the stitcher stayed near 1.05 GB, ffmpeg under 1.03 GB and Node under 2.2 GB. The temporary folder needs up to three times the size of the X5 files. The finished visit holds about 24 GB more than its recordings, which Google Drive then uploads: a 13.7 GB export, an 8.3 GB 4K copy and 1.7 GB of camera copies. Every repeat matched the short walk: position 0 cm apart in the middle case and 18 cm at most, heading within 1.4°, and the same camera height.
+
+The first run of this walk found two faults that a short walk hides. The body tracker lost the robot when the light changed and never found it again. The camera position was measured on frames that all showed the same place. Both are fixed, and `test/performance.test.mjs` and `test/x5-recording.test.mjs` cover them.
+
 ## Repeat the synthetic checks
 
 ```sh
