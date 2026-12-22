@@ -1,0 +1,91 @@
+// Collect when a path typed into session.json is missing, and which map a mapping session saves (offline, synthetic).
+import test, { after } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const root = await mkdtemp(join(tmpdir(), 'r360-collect-'))
+Object.assign(process.env, {
+  R360_OFFLINE: '1',
+  R360_HOME: join(root, 'home'),
+  R360_PROJECT: join(root, 'data'),
+  R360_TEMP: join(root, 'tmp'),
+})
+after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }))
+const { actions } = await import('../workshop/capture/operations.mjs')
+const data = join(root, 'data')
+
+async function session(name, files, meta) {
+  const dir = join(data, 'sessions', name)
+  await mkdir(dir, { recursive: true })
+  for (const file of files) {
+    await mkdir(join(dir, file, '..'), { recursive: true })
+    await writeFile(join(dir, file), 'fixture')
+  }
+  await writeFile(
+    join(dir, 'session.json'),
+    JSON.stringify({ site: 'office', floor: 'l3', route: 'l3-route', ...meta }),
+  )
+  return dir
+}
+const wanted = (r) => r.status.rows.filter((x) => x.need && !x.ok && !x.unresolved)
+
+test('Collect pauses on a missing typed path and can collect everything else', async () => {
+  const files = ['robot/map/occ_grid.yaml', 'robot/bag/path.db3', 'x5/clip.insv', 'x5/clip.lrv']
+  const inputs = { frontcam: 'elsewhere/front.mp4' }
+  const dir = await session('missing-front', files, { inputs })
+  const collect = (skipMissing) => actions.collect({ session: 'missing-front', skipMissing })
+
+  const paused = await collect()
+  assert.equal(paused.paused, true)
+  assert.match(paused.status.issues[0], /inputs\.frontcam not found/)
+  assert.ok(!paused.log.some((line) => line.includes('Searching Downloads')))
+
+  // The missing front camera is left for the operator. Nothing else is outstanding.
+  const rest = await collect(true)
+  assert.equal(rest.paused, undefined)
+  assert.ok(rest.log.some((line) => line.includes('Collecting everything else')))
+  assert.ok(!rest.log.some((line) => line.includes('Searching Downloads')))
+  assert.equal(rest.status.ok, false)
+  assert.deepEqual(wanted(rest), [])
+
+  // A file nobody typed a path for is still collected and still counts as missing.
+  await rm(join(dir, 'robot', 'bag'), { recursive: true })
+  const bag = await collect(true)
+  assert.ok(bag.log.some((line) => line.includes('Looking for the on-board recording')))
+
+  await mkdir(join(dir, 'robot', 'bag'))
+  await writeFile(join(dir, 'robot', 'bag', 'path.db3'), 'fixture')
+  await mkdir(join(dir, 'elsewhere'))
+  await writeFile(join(dir, 'elsewhere', 'front.mp4'), 'fixture')
+  const fixed = await collect()
+  assert.equal(fixed.paused, undefined)
+  assert.equal(fixed.status.ok, true)
+})
+
+test('a missing X5 path does not start an X5 search', async () => {
+  const files = ['robot/map/occ_grid.yaml', 'robot/bag/path.db3', 'frontcam/front.mp4']
+  await session('missing-x5', files, { inputs: { insv: 'elsewhere/VID.insv' } })
+  const rest = await actions.collect({ session: 'missing-x5', skipMissing: true })
+  assert.ok(!rest.log.some((line) => line.includes('Searching the X5 card')))
+  assert.deepEqual(wanted(rest), [])
+})
+
+test('a mapping session saves its own map, whatever the folder times say', async () => {
+  const names = ['office-l3-20261214-100000', 'office-l3-20261215-100000']
+  const files = names.flatMap((n) =>
+    ['occ_grid.yaml', 'occ_grid.pgm', 'full_cloud.pcd'].map((f) => `robot/${n}/${f}`),
+  )
+  const saved = async (name, run) => {
+    const dir = await session(name, files, { route: 'l3-mapping', run })
+    await utimes(join(dir, 'robot', names[0]), new Date('2026-12-20'), new Date('2026-12-20'))
+    await utimes(join(dir, 'robot', names[1]), new Date('2026-12-16'), new Date('2026-12-16'))
+    return (await actions.collect({ session: name, robot: false })).log.find((l) =>
+      l.includes('map library'),
+    )
+  }
+  // No recorded name: the newest date in the name.
+  assert.match(await saved('two-maps', {}), new RegExp(names[1]))
+  assert.match(await saved('recorded-map', { mapping: { name: names[0] } }), new RegExp(names[0]))
+})

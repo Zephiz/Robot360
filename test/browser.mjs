@@ -1633,6 +1633,19 @@ try {
       await writeFile(join(collectDir, 'x5', 'clip.lrv'), 'fixture')
       await collection.evaluate(() => window.collectPass())
       await collection.getByText('All files of the run are in the session').waitFor()
+      // A typed path that is missing pauses collection until the operator chooses.
+      const choiceFile = join(collectDir, 'session.json')
+      await writeFile(choiceFile, JSON.stringify({ inputs: { frontcam: 'elsewhere/front.mp4' } }))
+      await collection.evaluate(() => window.startCollect())
+      await collection.getByText('Your choice is needed').waitFor()
+      assert.match(await collection.locator('#jobPill').innerText(), /Collect needs your choice/)
+      await shot(collection, 'collection-choice')
+      await collection.getByRole('button', { name: 'Collect everything else' }).click()
+      await collection.getByText('Everything else is in the session').waitFor()
+      assert.match(await collection.locator('#collectBox').innerText(), /Process still needs this file/)
+      await writeFile(choiceFile, '{}')
+      await collection.getByRole('button', { name: 'Check again' }).click()
+      await collection.getByText('All files of the run are in the session').waitFor()
     } finally {
       await collection.close()
     }

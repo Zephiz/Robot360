@@ -62,6 +62,7 @@ function folderStatus(dir, activeJob = null) {
     poselog,
     bags,
     issues,
+    unresolved,
   } = sessionSources(dir, meta)
   const poseLogs = poselog.map((f) => basename(f))
   const bagDirs = [...new Set(bags.map((f) => basename(dirname(f))))]
@@ -74,7 +75,14 @@ function folderStatus(dir, activeJob = null) {
     hasLrv = !!lrv,
     hasFront = !!frontcam,
     hasRear = !!rearcam
-  const robotDone = hasMap && bags.length > 0 && (!runInfo.cams || (hasFront && hasRear))
+  // session.json input names still to come from the robot
+  const robotMissing = [
+    !hasMap && 'map',
+    !mapping && !bags.length && 'bag',
+    !mapping && runInfo.cams && !hasFront && 'frontcam',
+    !mapping && runInfo.cams && !hasRear && 'rearcam',
+  ].filter(Boolean)
+  const robotDone = !robotMissing.length
   const x5Active = !!(
     activeJob &&
     activeJob.state === 'copying' &&
@@ -205,7 +213,20 @@ function folderStatus(dir, activeJob = null) {
           false,
         ),
       ]
-  for (const issue of issues) rows.push(row('Session input', false, issue))
+  // Collect can go on without these when the operator chooses to. The preview follows a missing original.
+  const inputOf = {
+    'robot\\ map': 'map',
+    'robot\\ path (on-board recording)': 'bag',
+    'x5\\ 360 original': 'insv',
+    'x5\\ .lrv': unresolved.includes('insv') ? 'insv' : 'lrv',
+    'frontcam\\ front camera': 'frontcam',
+    'rearcam\\ rear camera': 'rearcam',
+  }
+  for (const r of rows)
+    if (!r.ok && unresolved.includes(inputOf[r.name]))
+      Object.assign(r, { unresolved: true, detail: 'missing: check the path set for this session' })
+  for (const issue of issues)
+    rows.push(row('Session input', false, issue, true, { unresolved: true }))
   const has = mapping
     ? { map: rows[0].ok, bag: false, insv: false, front: false, rear: false, export: false }
     : {
@@ -223,7 +244,8 @@ function folderStatus(dir, activeJob = null) {
     insvName: !mapping && insv ? basename(insv) : null,
     insvFile: mapping ? null : insv,
     issues,
-    robotDone,
+    unresolved,
+    robotMissing,
     exportFile: mapping ? null : exportFile,
     dir,
   }
@@ -329,10 +351,7 @@ async function checkFiles(dir) {
       'Map',
       !missing,
       !missing
-        ? basename(map) +
-            ' · grid + point cloud ' +
-            Math.round(statSync(pcd).size / 1e6) +
-            ' MB'
+        ? basename(map) + ' · grid + point cloud ' + Math.round(statSync(pcd).size / 1e6) + ' MB'
         : basename(map) + ': map incomplete (' + missing + ' missing or empty): copy the map again',
     )
   }
