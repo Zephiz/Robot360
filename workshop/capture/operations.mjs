@@ -279,6 +279,12 @@ const nameTime = name => {            // VID_20261207_111225 / 2026-12-07-11-12-
   const m = /(\d{4})-?(\d{2})-?(\d{2})[-_ T](\d{2})[-_:]?(\d{2})[-_:]?(\d{2})/.exec(name);
   return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime() : null;
 };
+// The X5's clock can be minutes off, so its own file name decides whenever the run has one. Another clip from about
+// the same time is not a substitute.
+export function pickX5Clip(found, w, name) {
+  if (name) return found.find(f => f.name.toLowerCase() === name.toLowerCase());
+  return found.filter(f => { const t = nameTime(f.name); return t && t >= w.from - 180000 && t <= w.to + 60000; }).sort((a, b) => b.size - a.size)[0];
+}
 const fmtTime = ms => new Date(ms).toLocaleTimeString('en-GB', { hour12: false });
 
 // ---------- collect: everything of the run into the session, by itself ----------
@@ -395,13 +401,13 @@ async function collect(dir, robot, progress, skipMissing = false) {
   }
   const robotDone = !robotLeft(folderStatus(dir)).length;
   const busy = job && job.state === 'copying';
-  // 2. X5 originals from the card: the VID whose name time falls in the run (X5 recording starts just after the
-  //    on-board recording; 3 min slack before for clock differences). Several in the window: the longest one.
+  // 2. X5 originals from the card: the clip the X5 named when it stopped. Without that name, the VID whose name time
+  //    falls in the run (X5 recording starts just after the on-board recording; 3 min slack before for clock
+  //    differences). Several in the window: the longest one.
   //    Started over Wi-Fi and no card in: download it over the X5 Wi-Fi once everything from the robot is in.
   if (!fs.has.insv && !left.has('insv') && !busy) {
     report('Searching the X5 card for this run…');
-    const x = await actions.findX5(), inRun = x.found.filter(f => { const t = nameTime(f.name); return t && t >= w.from - 180000 && t <= w.to + 60000; });
-    const pick = inRun.sort((a, b) => b.size - a.size)[0];
+    const x = await actions.findX5(), pick = pickX5Clip(x.found, w, run.x5File);
     if (pick) { report('Found on X5 card: ' + pick.name); await actions.copyIn({ session: sess, what: 'x5', path: pick.path }); report(`X5: copying ${pick.name}${pick.lrv ? ' + ' + pick.lrv : ''} (recorded ${fmtTime(nameTime(pick.name))})`); }
     else if (run.x5File && robot && robotDone) { x5WifiDownload(dir, run.x5File); report(`X5: downloading ${run.x5File} over the X5 Wi-Fi`); }
     else if (run.x5File) report(`X5: ${run.x5File} downloads over the X5 Wi-Fi once the robot files are in (or put the X5 card in a card reader)`);

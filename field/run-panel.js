@@ -32,14 +32,12 @@ function x5Text(x5) {
   if (x5.waking) return 'Waking up. This can take over a minute.'
   if (x5.contact === null) return 'Checking…'
   if (!x5.contact) return x5.problem || 'No contact'
-  return (
-    [
-      x5.battery === null ? '' : `Battery ${x5.battery}%`,
-      x5.recording ? 'Already recording. Stop it on the camera first.' : '',
-    ]
-      .filter(Boolean)
-      .join(' · ') || 'Connected'
-  )
+  return [
+    x5.battery === null ? 'Connected · battery unknown' : `Battery ${x5.battery}%`,
+    x5.recording ? 'Already recording. Stop it on the camera first.' : '',
+  ]
+    .filter(Boolean)
+    .join(' · ')
 }
 
 // Free space on the robot. The time comes from earlier recordings, so it is left out until there are some.

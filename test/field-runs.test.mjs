@@ -615,6 +615,14 @@ test('a route does not start the robot while the X5 is busy, and never stops a c
   assert.equal((await link.status()).recording, true)
 })
 
+test('a camera without a battery reading says so and still records', async () => {
+  const capture = practiceCapture({ x5: x5Camera(practiceX5({ battery: null }), quick) })
+  const handles = {}
+  assert.deepEqual(await capture.start({ x5: true, cameras: [] }, handles, () => {}), [])
+  const [row] = await capture.watch({ x5: true, cameras: [] }, handles)
+  assert.deepEqual([row.ok, row.text], [true, 'Recording · battery unknown'])
+})
+
 test('the helper link speaks to the Bluetooth program and survives its end', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'robot360-x5-'))
   t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }))

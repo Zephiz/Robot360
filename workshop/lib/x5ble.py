@@ -17,7 +17,7 @@ Protocol: written from the public description in soul667/insta360-x5-toolkit doc
 
 Use (Python 3.10+ with `pip install bleak`; close the Insta360 phone app first, the X5 takes one BLE client):
   python x5ble.py scan
-  python x5ble.py status | start | stop | wifi-on | wifi-off       [--name "X5 6K4PBQ"]
+  python x5ble.py status | start | stop | wifi-on | wifi-off       [--name "X5 ABC123"]
   python x5ble.py serve      JSON lines on stdin/stdout, for the wizard (keeps the link and its keep-alive):
                              {"id":1,"op":"status"} -> {"id":1,"ok":true,"recording":false,"battery":87,"out":"..."}
                              ops: status, start, stop, wifi-on, wifi-off, hold {"secs":N}, disconnect
@@ -195,6 +195,7 @@ class X5:
                 self.pending.pop(self.seq, None)
                 raise RuntimeError(f"The X5 did not answer command 0x{code:02X} over Bluetooth within {timeout:.0f} s")
 
+    # None where Bluetooth hides it. BlueZ 5.53 on the M20's GOS takes this service for itself and shows no value.
     async def battery(self):
         try: return int((await self.client.read_gatt_char(BATTERY))[0])
         except Exception: return None

@@ -92,8 +92,8 @@ Field can display a combined preview. Adding another section does not rebuild it
 | --- | --- | --- |
 | Office Wi-Fi | The M20's GOS adapter scanned both bands and reconnected automatically. SSH to all three computers and private Field HTTPS worked from the setup PC. | Cold startup, another PC and a physical phone after certificate renewal |
 | Robot hotspot | Operators mapped from a browser without a laptop. The gateway remains configured. | Repeat end-to-end access after the certificate change |
-| Bluetooth wake | The M20 woke the X5 from standby without pairing it directly to GOS. | Repeatability after long standby. Field has a **Wake X5** button, tested with stand-ins only |
-| Bluetooth control in Field | Field started and stopped a stand-in camera through the Wizard's Bluetooth program. | The helper on GOS, a real X5 and range while walking |
+| Bluetooth wake | The M20 woke the X5 from standby without pairing it directly to GOS. The installed helper repeated this in 36.7 s. | Repeatability after long standby. The **Wake X5** button in Field with a real X5 |
+| Bluetooth control in Field | The helper on GOS started and stopped a real X5 and got the clip's file name. The Field screens were tested with a stand-in camera. | The Field screens with a real X5, its battery level and range while walking |
 | X5 Wi-Fi | GOS queried camera status, listed media and read matching video samples directly. Two larger 32 MiB reads averaged 2.17 MB/s combined. | Complete file validation, interrupted transfers and automatic reconnection |
 
 The office link and direct X5 transfer share one GOS Wi-Fi adapter. Switching that adapter to the camera interrupts office SSH and Field access. The robot hotspot provides a separate access path. The measured sample speed is specific to those trials.

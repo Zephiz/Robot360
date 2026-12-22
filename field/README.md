@@ -48,11 +48,11 @@ Open **Capture** to record while you drive with the controller, or to pick a rou
 - **Mark location:** Saves the time and the robot's position with one tap. Add a description now or later under **Run details**. **View run** can jump to each mark. Marks are not yet carried over to the 360 viewer.
 - **Stop, continue, finish:** **Continue** records into the same run, also after a Field restart. **Finish** closes it.
 - **Wake X5:** Wakes the camera from standby, which can take over a minute. Starting a recording also wakes it. **Bluetooth Wakeup** must be on in the X5 settings.
-- **X5:** Field starts and stops the X5 and shows its battery and recording state. The clip stays on the X5 card, and the run saves its file name and start time. Field never stops a clip it did not start. If contact is lost, the X5 may keep recording. The run says so, and Field asks again when you continue, finish or start the next run.
+- **X5:** Field starts and stops the X5 and shows its recording state. The battery shows as unknown, because the robot's Bluetooth software does not pass it on. The clip stays on the X5 card, and the run saves its file name and start time. Field never stops a clip it did not start. If contact is lost, the X5 may keep recording. The run says so, and Field asks again when you continue, finish or start the next run.
 
 ### Connect the X5 to Field
 
-This has only been tested with a stand-in camera. Nothing is installed on the M20 yet.
+The helper is installed on the team's M20. On 22 December 2026 it woke the X5 in 36.7 s, started and stopped a 10-second clip and got its file name. Recording from the **Capture** screen, range while walking and long standby are still to be tested.
 
 The Bluetooth adapter is on GOS and Field runs on NOS. Field starts a small helper on GOS over the robot's internal network, with an SSH key that can start nothing else. The helper uses the Wizard's [x5ble.py](../workshop/lib/x5ble.py) and can also wake a sleeping X5. A private file on NOS turns it on. [Install and test steps](host/X5.md)
 
@@ -117,7 +117,7 @@ On a laptop on the office Wi-Fi with the `m20-gos` and `m20-nos` shortcuts, doub
 4. It backs up the current version to `/var/backups/field-before-install-…` and installs the new one. If the new one does not answer, the old one goes back by itself. The window shows the command to go back later.
 5. On GOS it installs the X5 helper, wakes the X5 and records about 10 seconds as a test.
 
-Run it with `--copy-only` to copy and check the files without installing anything. The full install has not run on the M20 yet.
+Run it with `--copy-only` to copy and check the files without installing anything. The full install ran on the team's M20 on 22 December 2026.
 
 ## Installed M20 service
 

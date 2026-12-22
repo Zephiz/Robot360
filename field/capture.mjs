@@ -76,7 +76,7 @@ function x5File({ x5: clip }, now) {
 
 function watchX5(x5) {
   const now = x5?.snapshot(true)
-  const battery = now?.battery == null ? '' : ` · battery ${now.battery}%`
+  const battery = ` · battery ${now?.battery == null ? 'unknown' : now.battery + '%'}`
   return {
     id: 'x5',
     ok: now?.contact ? now.recording !== false : now?.contact === null ? null : false,
