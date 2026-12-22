@@ -128,6 +128,24 @@ try {
   }
   console.log('A recording split over two files gives the same route')
 
+  // Stopped at 20 s and continued five minutes later with new recordings: still one run, with the stop on its timeline.
+  const paused = await processFixture(sessions, 'stopped', { split: 20, stop: 300 })
+  ;({ code, log } = await processed(paused))
+  assert.equal(code, 0, log)
+  const whole = tourOf(paused),
+    first = Math.round((whole.cut?.from || 0) * whole.fps),
+    same = Math.round(tour.cut.from * tour.fps) - first
+  const mark = whole.events.find((e) => /^Stopped for 5 min 0 s/.test(e.label))
+  assert.ok(mark, JSON.stringify(whole.events))
+  near(mark.t + first / whole.fps, 20, 0.05, 'time of the stop')
+  for (let i = 0; i < tour.frames; i += 10) {
+    if (!whole.rows[4 * (i + same)] || i + same < 0) continue
+    near(whole.rows[4 * (i + same)], tour.rows[4 * i], 4, 'x after a stop, frame ' + i)
+    near(whole.rows[4 * (i + same) + 1], tour.rows[4 * i + 1], 4, 'y after a stop, frame ' + i)
+  }
+  near(whole.ctrlOffset - first / whole.fps, tour.ctrlOffset - tour.cut.from, 0.05, 'front camera')
+  console.log('A stopped and continued route is one run')
+
   // Stopped while the playback copy is made again: the finished one stays, and the next run clears up and completes.
   const video = join(visit, 'viewer/media/pano_4k.mp4')
   const kept = [hash(video), hash(join(visit, 'viewer/data/track.js'))]

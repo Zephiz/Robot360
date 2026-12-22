@@ -1,7 +1,7 @@
 // A made-up room, robot walk and X5 recording, complete enough for the real Process to run on it.
 // The camera, gyro, path and lidar all describe the same walk, so timing and fitting have a right answer.
 import { mkdirSync, writeFileSync, appendFileSync, openSync, writeSync, closeSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { spawn, execFileSync } from 'node:child_process'
 import { once } from 'node:events'
 import { x5Settings, x5Trailer } from './x5-trailer.mjs'
@@ -165,11 +165,12 @@ async function panorama(file, sound) {
 }
 
 // 1 kHz motion samples and frame times, in the trailer an X5 writes after the video.
-function motionTrailer(file, { from = 0, to = 0, index } = {}) {
+// later: seconds added to the clock, for a part that was recorded after a stop.
+function motionTrailer(file, { from = 0, to = 0, index, later = 0 } = {}) {
   const random = noise(7)
   const count = LENGTH * 1000
   const motion = Buffer.alloc(count * 20)
-  const zero = 5_000_000
+  const zero = 5_000_000 + later * 1e6
   for (let i = 0; i < count; i++) {
     const p = poseAt(i / 1000)
     const o = i * 20
@@ -196,7 +197,14 @@ function motionTrailer(file, { from = 0, to = 0, index } = {}) {
     [3, motion.subarray(m0 * 20, m1 * 20)],
   ]
   if (index !== undefined)
-    records.push([1, x5Settings({ first: zero + (from / FPS + GYRO_LAG) * 1e6, index })])
+    records.push([
+      1,
+      x5Settings({
+        first: zero + (from / FPS + GYRO_LAG) * 1e6,
+        index,
+        ...(later ? { group: 'later' } : {}),
+      }),
+    ])
   appendFileSync(file, x5Trailer(records))
 }
 
@@ -266,8 +274,8 @@ function mapFolder(dir) {
   writeFileSync(join(dir, '.sessions/session_0/poses.txt'), rows.join('\n') + '\n')
 }
 
-// ros2 bag with the localised pose at 10 Hz, as recorded on the robot.
-async function robotRecording(file) {
+// ros2 bag with the localised pose at 10 Hz, as recorded on the robot. from..to: s; later: added to its clock.
+async function robotRecording(file, { from = 0, to = LENGTH, later = 0 } = {}) {
   const { DatabaseSync } = await import('node:sqlite')
   const db = new DatabaseSync(file)
   db.exec('CREATE TABLE topics(id INTEGER, name TEXT)')
@@ -275,7 +283,7 @@ async function robotRecording(file) {
   db.exec("INSERT INTO topics VALUES (1, '/ODOM')")
   const insert = db.prepare('INSERT INTO messages VALUES (?, 1, ?, ?)')
   db.exec('BEGIN')
-  for (let i = 0; i < LENGTH * 10; i++) {
+  for (let i = Math.round(from * 10); i < Math.round(to * 10); i++) {
     const p = poseAt(i / 10)
     const half = (p.yaw * Math.PI) / 360
     const text = (b, o, s) => {
@@ -283,7 +291,7 @@ async function robotRecording(file) {
       b.write(s, o + 4)
     }
     const b = Buffer.alloc(4 + 88)
-    b.writeInt32LE(START + Math.floor(i / 10), 4)
+    b.writeInt32LE(START + later + Math.floor(i / 10), 4)
     b.writeUInt32LE((i % 10) * 1e8, 8)
     text(b, 12, 'map') // body offsets 8 to 16
     text(b, 20, 'base_link') // body offsets 16 to 30, then padding to 32
@@ -312,8 +320,9 @@ function navigationLog(file) {
 }
 
 // A crop of the 360 picture. It moves when the 360 picture moves, starting `early` seconds before it.
-function robotCamera(source, file, early) {
-  const args = ['-v', 'error', '-y', '-i', source, '-an', '-vf']
+function robotCamera(source, file, early, from = 0, to = LENGTH) {
+  const args = ['-v', 'error', '-y', ...(from ? ['-ss', String(from)] : []), '-i', source]
+  args.push(...(to < LENGTH ? ['-t', String(to - from + early)] : []), '-an', '-vf')
   args.push(
     `crop=${WIDTH / 2}:${HEIGHT / 2}:80:80,scale=160:120,tpad=start_duration=${early}:start_mode=clone`,
   )
@@ -324,15 +333,17 @@ function robotCamera(source, file, early) {
 /**
  * kind 'mapping': the path comes from the map. kind 'route': from the robot's recording, cut to the route.
  * split: the time (s) at which the X5 went on in a second file, or 0 for one file.
+ * stop: the route was stopped at `split` and continued this many seconds later, with new recordings.
  * cameras: 'none', 'app' (phone recording, matched by picture) or 'robot' (front and rear with robot times).
  */
 export async function processFixture(
   root,
   name,
-  { kind = 'mapping', cameras = 'none', split = 0 } = {},
+  { kind = 'mapping', cameras = 'none', split = 0, stop = 0 } = {},
 ) {
   const dir = join(root, name)
   const clip = '20260105_100000'
+  let run
   for (const sub of ['robot', 'x5', 'export', 'frontcam', 'rearcam'])
     mkdirSync(join(dir, sub), { recursive: true })
   mapFolder(join(dir, 'robot/map-20260105-095000'))
@@ -393,19 +404,52 @@ export async function processFixture(
       small(x5File(2, preview), split)
     }
     motionTrailer(x5File(1), { to: at, index: 0 })
-    motionTrailer(x5File(2), { from: at, index: 1 })
+    motionTrailer(x5File(2), { from: at, index: stop ? 0 : 1, later: stop })
   } else {
     small(x5File(1))
     small(x5File(1, true))
     motionTrailer(x5File(1))
   }
-  if (kind === 'route') {
+  if (stop) {
+    // the robot's recordings start a little before the video of their part and end a little after it
+    const at = split + GYRO_LAG,
+      parts = [
+        { part: 1, from: 0, to: at + 1, later: 0 },
+        { part: 2, from: at - 1, to: LENGTH, later: stop },
+      ],
+      files = []
+    for (const p of parts) {
+      p.bag = `run_part${p.part}`
+      p.cams = []
+      mkdirSync(join(dir, 'robot', p.bag))
+      await robotRecording(join(dir, 'robot', p.bag, p.bag + '_0.db3'), p)
+      for (const [camera, early] of [
+        ['front', 2],
+        ['rear', 1],
+      ]) {
+        const file = `${camera}_part${p.part}.mkv`,
+          from = p.part === 1 ? 0 : p.from - GYRO_LAG,
+          to = p.part === 1 ? p.to - GYRO_LAG : LENGTH
+        robotCamera(pano, join(dir, camera + 'cam', file), p.part === 1 ? early : 0, from, to)
+        files.push({
+          file,
+          first_frame_epoch: START + stop * (p.part - 1) + GYRO_LAG + from - (from ? 0 : early),
+        })
+        p.cams.push(file)
+      }
+    }
+    writeFileSync(join(dir, 'robot/cams.json'), JSON.stringify({ files }))
+    run = {
+      parts: parts.map(({ part, bag, cams }) => ({ part, bag, cams })),
+      x5Files: [1, 2].map((part) => ({ name: basename(x5File(part)), part, complete: true })),
+    }
+  } else if (kind === 'route') {
     mkdirSync(join(dir, 'robot/run'))
     await robotRecording(join(dir, 'robot/run/run_0.db3'))
     navigationLog(join(dir, 'robot/navstate.jsonl'))
   }
   if (cameras === 'app') robotCamera(pano, join(dir, 'frontcam/2026-01-05-09-59-56.mp4'), 4)
-  if (cameras === 'robot') {
+  if (cameras === 'robot' && !stop) {
     robotCamera(pano, join(dir, 'frontcam/front.mkv'), 2)
     robotCamera(pano, join(dir, 'rearcam/rear.mkv'), 1)
     // Picture frame 0 is robot time START + GYRO_LAG.
@@ -427,6 +471,7 @@ export async function processFixture(
       floor: 'L1',
       route: 'loop',
       start: '2026-01-05T10:00:00',
+      ...(run ? { run } : {}),
     }),
   )
   return dir

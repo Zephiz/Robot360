@@ -3,8 +3,21 @@ import { basename, join } from 'node:path'
 import { robotCamClock } from '../lib/session-inputs.mjs'
 import { xcorrMotion } from '../lib/sync.mjs'
 import { ffmpeg, fileSig, log, probe, warn } from '../lib/util.mjs'
+import { cameraFiles } from './parts.mjs'
 import { VERSION, fmtT, part } from './run.mjs'
 import { cachedMotion } from './timing.mjs'
+
+// Several files after each other as one video that counts from the first one's first frame. at: s, a file's first frame.
+function onePicture(files, zero, toVideo) {
+  const chains = files.map(({ at, from, to }, i) => {
+    const own = (t) => Math.max(0, t - zero - at).toFixed(4),
+      kept = [i && `start=${own(from)}`, to < Infinity && `end=${own(to)}`]
+        .filter(Boolean)
+        .join(':')
+    return `[${i}:v:0]trim=${kept},setpts=(PTS+${at.toFixed(4)}/TB)*${toVideo.toFixed(9)}[p${i}]`
+  })
+  return `${chains.join(';')};${files.map((_, i) => `[p${i}]`).join('')}interleave=nb_inputs=${files.length}[v]`
+}
 
 // Returns front_t = video_t + ctrlOffset when hasFront, and rear_t = video_t + rearOffset unless that is null.
 export async function syncCameras(
@@ -26,7 +39,12 @@ export async function syncCameras(
   // Seconds on the robot's clock to seconds of the 360 video, whose frames are 0.014% closer together than it says.
   const toVideo = rfps / fps,
     exact = toVideo === 1 ? '' : `|clock ${toVideo.toFixed(7)}`
-  const robotCam = async (name, file, outName) => {
+  const robotCam = async (name, only, outName) => {
+    // a continued route has a file for each part, on a clock that was moved with the part
+    const [first, ...later] = plog?.joins
+        ? cameraFiles(inp, plog.clocks, name)
+        : [{ file: only, shift: 0 }],
+      { file } = first
     const clk = robotCamClock(inp, file)
     if (!clk) return null
     if (!onRobotClock) {
@@ -35,10 +53,25 @@ export async function syncCameras(
       )
       return null
     }
-    const off = R0 + fit.D + Eg - clk.epoch0,
-      pf = probe(file)
-    const m = await cachedMotion(run, name, file, 80, 60, exact ? rfps.toFixed(6) : fpsStr),
-      ref = lrvMotion || expMotion,
+    const zero = clk.epoch0 - first.shift, // clock without stops at this file's first frame
+      off = R0 + fit.D + Eg - zero,
+      pf = probe(file),
+      rest = later.flatMap((f) => {
+        const c = robotCamClock(inp, f.file)
+        return c ? [{ ...f, at: c.epoch0 - f.shift - zero }] : []
+      }),
+      motion = (f, as) => cachedMotion(run, as, f, 80, 60, exact ? rfps.toFixed(6) : fpsStr)
+    let m = await motion(file, name)
+    for (const [i, f] of rest.entries()) {
+      const own = await motion(f.file, `${name}_file${i + 2}`),
+        at = Math.round(f.at * rfps),
+        from = Math.max(at, Math.round((f.from - zero) * rfps)),
+        all = new Float32Array(Math.max(from, at + own.length))
+      all.set(m.slice(0, from))
+      all.set(own.slice(from - at), from)
+      m = all
+    }
+    const ref = lrvMotion || expMotion,
       refOff = lrvMotion ? Ef + c0 : 0
     const L0 = Math.round(off * rfps) - refOff,
       near = xcorrMotion(ref, m, { range: [L0 - Math.round(2 * fps), L0 + Math.round(2 * fps)] })
@@ -57,19 +90,25 @@ export async function syncCameras(
       'Recorded on the robot with the robot clock, the same clock as the on-board pose recording. The picture comparison is only a check; a still robot gives a weak match.',
     )
     const out = join(viewer, 'media', outName),
-      key = `${VERSION}|${fileSig(file)}|vfr-ms${exact}`
+      key = [
+        ...[VERSION, fileSig(file), 'vfr-ms' + exact],
+        ...rest.map((f) => `${fileSig(f.file)} ${f.at.toFixed(4)} ${(f.from - zero).toFixed(4)}`),
+      ].join('|')
     // frames keep their own times (passthrough): the rear camera runs at ~13 fps with gaps, and the robot-clock offset
     // only holds if no frame is added or dropped
     await videoStep(`${name}_video`, key, [out], () =>
       ffmpeg(
         [
-          '-y',
-          '-i',
-          file,
-          '-map',
-          '0:v:0',
+          ...['-y', '-i', file, ...rest.flatMap((f) => ['-i', f.file])],
+          ...(rest.length
+            ? [
+                '-filter_complex',
+                onePicture([{ ...first, at: 0 }, ...rest], zero, toVideo),
+                '-map',
+                '[v]',
+              ]
+            : ['-map', '0:v:0', ...(exact ? ['-vf', `setpts=PTS*${toVideo.toFixed(9)}`] : [])]),
           '-an',
-          ...(exact ? ['-vf', `setpts=PTS*${toVideo.toFixed(9)}`] : []),
           '-fps_mode',
           'passthrough',
           '-enc_time_base',

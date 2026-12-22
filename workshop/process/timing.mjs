@@ -23,6 +23,7 @@ import {
   warn,
   writeJson,
 } from '../lib/util.mjs'
+import { bridgeTurns, continuousPath, spell } from './parts.mjs'
 import { VERSION, fmtT } from './run.mjs'
 import { readMovement } from './video.mjs'
 
@@ -37,7 +38,10 @@ const AAC_FRAME = 1024 / 48000 // s - one AAC frame of the X5's 48 kHz audio (th
 export async function readPath(run, inp, { x5Start, duration }) {
   const { viewer, qa, check, images, head } = run
   head('Reading the robot map and path')
-  const plog = await choosePath(inp, x5Start, duration)
+  const plog = inp.parts
+    ? await continuousPath(inp, readRecordingImu(inp.clips).fps)
+    : await choosePath(inp, x5Start, duration)
+  if (inp.parts) inp.joins = plog.joins
   const map = readMap(inp.map, { needPoses: !plog })
   const KIND = plog ? 'Route' : 'Mapping',
     mappingPoses = map.poses
@@ -123,7 +127,8 @@ export function syncGyro(run, { inp, map, plog }) {
   const imu = readRecordingImu(inp.clips)
   let act = activity(imu)
   const gb_ = gyroBias(imu, act),
-    W = yawRate(imu, gb_.bias)
+    seen = yawRate(imu, gb_.bias),
+    W = plog?.joins ? bridgeTurns(imu, seen, plog) : seen
   log(`  ${imu.n} motion samples (${imu.rate.toFixed(0)} per s); gyro zero from ${gb_.from}`)
   let fit = fitRobot(imu, W, map.poses),
     routeCover = null
@@ -233,7 +238,7 @@ export function syncGyro(run, { inp, map, plog }) {
       (t.camera - t.robot).toFixed(1),
     ]),
   })
-  return { imu, act, gb_, W, fit }
+  return { imu, act, gb_, W, seen, fit }
 }
 
 // The viewer keeps only the route itself: from the moment the robot reaches point 1 to the moment it stops at the
@@ -244,7 +249,7 @@ function routeWindow({ sess, cfg, flag }, plog) {
   // the wizard's navigation log first, else the planner path in the on-board recording (runs before 14:30)
   const nav =
     plog.clock === 'robot'
-      ? navSpan(join(sess, 'robot', 'navstate.jsonl')) || plannerSpan(plog.planner)
+      ? (!plog.joins && navSpan(join(sess, 'robot', 'navstate.jsonl'))) || plannerSpan(plog.planner)
       : null
   const w = cutWindow({ samples: plog.samples, nav })
   if (!w) log('  could not tell where the route starts and ends: the whole video is kept')
@@ -293,7 +298,7 @@ const MARGIN = 2 // s read on both sides of the expected route, for a clock that
 // what was read (an export whose start was trimmed, without sound) is it read again.
 export async function measureClocks(
   run,
-  { inp, pi, pe, turns, map, plog, imu, W, gb_, fit, fps, fpsStr },
+  { inp, pi, pe, turns, map, plog, imu, seen, gb_, fit, fps, fpsStr },
 ) {
   const { head, check } = run,
     rfps = cameraRate(imu, pi, fps),
@@ -327,8 +332,9 @@ export async function measureClocks(
     moved = await readMovement(run, { inp, pe, fps, turns, span, refOf })
     const c0 = span?.c0 || 0
     start = await exportStart(run, { inp, fps, fpsStr, sound, expMotion: moved.motion, c0 })
-    const sm = smoothShift(moved.body)
-    lag = gyroLag({ imu, W, sm, fps: rfps, E: (start.Ef + c0) / rfps })
+    // neither the picture nor the gyro saw what happened while a route was stopped
+    const sm = smoothShift({ ...moved.body, jumps: [] })
+    lag = gyroLag({ imu, W: seen, sm, fps: rfps, E: (start.Ef + c0) / rfps })
     clock = { Ef: start.Ef, G: lagOf(lag, imu) }
     frames = framesOf(clock)
     if (contains(span, frames)) break
@@ -392,7 +398,13 @@ function keepFrames(body, cut, span) {
     ncc = body.ncc.slice(from, from + N),
     zero = body.deg[from + ref]
   return {
-    ...{ ...body, ref, ncc, frames: N },
+    ...{
+      ...body,
+      ref,
+      ncc,
+      frames: N,
+      jumps: (body.jumps || []).map((j) => ({ ...j, f: j.f - from })),
+    },
     deg: body.deg.slice(from, from + N).map((v) => +(v - zero).toFixed(3)),
     nccMean: ncc.reduce((s, v) => s + v, 0) / N,
     lowShare: ncc.filter((v) => v < 0.7).length / N,
@@ -525,7 +537,7 @@ function checkCutEnds(run, { map, fit, cut, N, rfps, Eg }) {
   )
 }
 
-export function robotTrack(run, { imu, W, act, map, plog, KIND, fit, N, fps, rfps, Eg }) {
+export function robotTrack(run, { imu, W, act, map, plog, KIND, fit, cut, N, fps, rfps, Ef, Eg }) {
   const { check, head } = run,
     toVideo = rfps / fps // seconds of the camera's clock to seconds of the video
   head('Building the robot track')
@@ -550,6 +562,14 @@ export function robotTrack(run, { imu, W, act, map, plog, KIND, fit, N, fps, rfp
       const t = (e.t - r0 - fit.D - Eg) * toVideo
       if (e.status === 4 && t >= 0 && t <= N / fps)
         events.push({ t: +t.toFixed(2), label: `Task point ${e.point} reached` })
+    }
+    for (const j of plog.joins || []) {
+      const t = (j.frame - Ef - (cut?.c0 || 0)) / fps
+      if (t > 0 && t < N / fps)
+        events.push({
+          t: +t.toFixed(2),
+          label: `Stopped for ${spell(j.lost)}, then part ${j.part}`,
+        })
     }
     events.sort((a, b) => a.t - b.t)
   }

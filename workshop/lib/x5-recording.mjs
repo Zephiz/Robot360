@@ -95,11 +95,12 @@ export function recordingOf(clips, seed) {
 }
 
 // Seconds from the first file's frame 0 to each file's frame 0. The camera drops no frame, so frame counts decide.
-export function startsOf(clips) {
+// fps: the camera's real frame rate, which is not quite what the files say (insv.mjs)
+export function startsOf(clips, fps = 0) {
   let t = 0
   return clips.map((c) => {
     const at = t
-    t += c.frames / c.fps
+    t += c.frames / (Math.abs(fps / c.fps - 1) < 0.001 ? fps : c.fps)
     return at
   })
 }
@@ -108,16 +109,20 @@ export function startsOf(clips) {
 // fps: frames per second of that clock. lag: its time at video frame 0, or null when the camera did not write it.
 export function readRecordingImu(clips) {
   const parts = clips.map((c) => readImu(c.file))
-  const starts = startsOf(clips),
-    first = parts[0].t0,
+  const first = parts[0].t0,
     lag = clips[0].firstFrame === null ? null : clips[0].firstFrame - first,
     fps = parts.reduce((sum, imu) => sum + imu.fps, 0) / parts.length,
-    shifts = clips.map((c, i) => {
-      // on one running clock nothing has to be moved; a clock that starts again is placed by the frame counts
-      const wanted = (clips[0].firstFrame ?? first) + starts[i]
-      const off = wanted - (c.firstFrame ?? parts[i].t0)
-      return Math.abs(off) <= JOIN_S ? 0 : off
-    })
+    starts = startsOf(clips, fps)
+  let shift = 0
+  const shifts = clips.map((c, i) => {
+    // on one running clock nothing has to be moved; after a stop, or when the clock starts again, the frame counts
+    // place the file. (`part`: which part of a continued route it belongs to)
+    const wanted = (clips[0].firstFrame ?? first) + starts[i]
+    const off = wanted - (c.firstFrame ?? parts[i].t0)
+    const sameClock = c.part === clips[i - 1]?.part || !i
+    if (!sameClock || Math.abs(off - shift) > JOIN_S) shift = off
+    return shift
+  })
   let n = 0
   const ranges = []
   let last = -Infinity

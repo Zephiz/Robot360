@@ -98,10 +98,10 @@ function waitingRoom(id) {
   return join(partDir(), WAIT + createHash('sha1').update(id).digest('hex').slice(0, 10))
 }
 
-const lastPicture = (file, frame, fps) =>
+const lastPicture = (file, frame, fps, crop = '') =>
   ffBuffer([
     ...['-ss', Math.max(0, (frame - 0.5) / fps).toFixed(4), '-i', file, '-frames:v', '1'],
-    ...['-vf', 'scale=3840:1920:flags=area,format=gray', '-f', 'rawvideo'],
+    ...['-vf', `${crop}scale=3840:-1:flags=area,format=gray`, '-f', 'rawvideo'],
   ])
 
 // Several files of one recording: each is stitched on its own, cut to the frames its original holds (the stitcher can
@@ -133,13 +133,20 @@ async function stitchParts(run, { exe, clips, size, output, turnsFile, dir }) {
     frame0 = starts.map((s) => Math.round(s * clips[0].fps)),
     parts = [{ frame: 0, turn: 0, clear: null }]
   for (let i = 1; i < clips.length; i++) {
-    const { turn, clear } = turnBetween(
-      lastPicture(made[i - 1], clips[i - 1].frames - 1, clips[i - 1].fps),
-      lastPicture(made[i], 0, clips[i].fps),
-      3840,
-      1920,
-    )
-    parts.push({ frame: frame0[i], turn: (parts[i - 1].turn + turn) % 1, clear: +clear.toFixed(2) })
+    // While a route was stopped the surroundings can change and the robot can be turned. Only its own body, at the bottom
+    // of the picture, is sure to look the same.
+    const stopped = clips[i].part !== clips[i - 1].part,
+      crop = stopped ? 'crop=iw:ih/4:0:ih*3/4,' : '',
+      { turn, clear } = turnBetween(
+        lastPicture(made[i - 1], clips[i - 1].frames - 1, clips[i - 1].fps, crop),
+        lastPicture(made[i], 0, clips[i].fps, crop),
+        3840,
+        stopped ? 480 : 1920,
+      )
+    parts.push({
+      ...{ frame: frame0[i], turn: (parts[i - 1].turn + turn) % 1, clear: +clear.toFixed(2) },
+      ...(stopped ? { stopped } : {}),
+    })
     log(
       `  file ${i + 1} starts turned ${(turn > 0.5 ? turn * 360 - 360 : turn * 360).toFixed(1)} deg from the end of file ${i} (${clear.toFixed(1)}x clearer than other directions)`,
     )
@@ -175,9 +182,16 @@ async function stitchParts(run, { exe, clips, size, output, turnsFile, dir }) {
 export const TURNS = 'stitch_parts.json'
 function exportTurns(run, inp) {
   const file = join(run.work, TURNS)
-  return inp.clips.length > 1 && sdkExportSize(inp.export) && existsSync(file)
-    ? readJson(file).parts
-    : []
+  if (!(inp.clips.length > 1 && sdkExportSize(inp.export) && existsSync(file))) return []
+  // A join after a stop was measured on the robot's body. What the robot was turned meanwhile comes from its path.
+  let away = 0
+  return readJson(file).parts.map(({ stopped, ...p }) => {
+    const stop = stopped && inp.joins?.find((j) => j.frame === p.frame)?.turn
+    away += (stop || 0) / 360
+    return away || stop
+      ? { ...p, held: p.turn, turn: (((p.turn + away) % 1) + 1) % 1, stop: stop || 0 }
+      : p
+  })
 }
 
 // The MediaSDK stitches an export into export\\ when there is none. Returns who stitched it and how long it took,
