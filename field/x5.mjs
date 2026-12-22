@@ -5,7 +5,8 @@
 //   stop() -> { file: name on the camera, or '' }
 // and, where the link can do it,
 //   wake() for a sleeping camera, which answers like status()
-//   details() -> { battery, card, free, total } for a camera that gives these only over its Wi-Fi (bytes)
+//   details() -> { battery, card, free, total, clips } for a camera that gives these only over its Wi-Fi. Sizes are
+//   in bytes. A clip is { name, bytes, preview: bytes of its small preview file }.
 import { spawn } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { FieldError } from './storage.mjs'
@@ -13,16 +14,33 @@ import { FieldError } from './storage.mjs'
 const NO_CONTACT =
   'No contact with the X5. Check that it is on, near the robot and not in use by a phone.'
 
+const NOTHING_READ = { battery: null, card: '', free: null, total: null, clips: null, at: 0 }
+const finite = (n) => (Number.isFinite(n) ? n : null)
+
+// The X5 closes its file every 29 min 59 s and goes on in a new one, but names only one file when it stops.
+// Five seconds of slack, because Field's times include the command's own delay.
+const FILE_MS = (29 * 60 + 54) * 1000
+export const inSeveralFiles = ({ startedAt, sentAt, stoppedAt }) =>
+  stoppedAt - (startedAt || sentAt) > FILE_MS
+
 export function x5Camera(
   link,
-  { staleMs = 8000, answerMs = 45000, wakeMs = 120000, detailsMs = 200000, settleMs = 500 } = {},
+  {
+    staleMs = 8000,
+    answerMs = 45000,
+    wakeMs = 120000,
+    detailsMs = 220000,
+    settleMs = 500,
+    // Keeps the last reading, so the clip list survives a Field restart
+    keep = { read: () => null, write: () => {} },
+  } = {},
 ) {
   let last = { contact: null, recording: null, battery: null, checkedAt: 0, problem: '' }
   let tail = Promise.resolve()
   let checking = null
   let waking = null
   let reading = null
-  let details = null
+  let details = keep.read()
 
   // The camera takes one command at a time. A command without an answer must not block Stop for good.
   function ask(command, limit = answerMs) {
@@ -89,20 +107,24 @@ export function x5Camera(
     if (!link.details) throw new FieldError('This X5 link cannot read the battery and card.')
     return (reading ||= ask(link.details, detailsMs)
       .then(
-        ({ battery, card, free, total, back }) =>
+        ({ battery, card, free, total, clips, back }) =>
           (details = {
-            battery: Number.isFinite(battery) ? battery : null,
+            battery: finite(battery),
             card: typeof card === 'string' ? card : '',
-            free: Number.isFinite(free) ? free : null,
-            total: Number.isFinite(total) ? total : null,
+            free: finite(free),
+            total: finite(total),
+            clips: Array.isArray(clips) ? clips.filter((c) => typeof c?.name === 'string') : null,
             at: Date.now(),
             problem: back === false ? 'The robot did not get back on the office Wi-Fi.' : '',
           }),
       )
       .catch((e) => {
+        // The last good reading stays, with its own time
         const problem = e instanceof FieldError ? e.message : NO_CONTACT
-        details = { battery: null, card: '', free: null, total: null, at: Date.now(), problem }
+        details = { ...NOTHING_READ, ...details, problem }
       })
+      .then(() => keep.write(details))
+      .catch(() => {})
       .finally(() => (reading = null)))
   }
 
@@ -124,6 +146,7 @@ export function x5Camera(
       throw new FieldError('The X5 is already recording. Stop it on the camera first.')
     if (signal?.aborted) return 0
     sent()
+    if (details) details = { ...details, outdated: true }
     await ask(() => link.start())
     const startedAt = Date.now()
     if (settleMs) await delay(settleMs)
@@ -158,7 +181,7 @@ export function helperLink({
   canRead = false,
   answerMs = 40000,
   wakeMs = 110000,
-  detailsMs = 190000,
+  detailsMs = 210000,
 }) {
   let child = null
   let next = 1
@@ -229,6 +252,8 @@ export function practiceX5({ battery = 98, details = null } = {}) {
   let count = 0
   let reach = true
   let asleep = false
+  let startedAt = 0
+  const clips = []
   const answer = (value) => {
     if (!reach || asleep) throw new FieldError(NO_CONTACT)
     return value
@@ -245,18 +270,22 @@ export function practiceX5({ battery = 98, details = null } = {}) {
       ? {
           async details() {
             await delay(300)
-            return answer(details)
+            return answer({ ...details, clips: [...clips] })
           },
         }
       : {}),
     async start() {
       answer()
       recording = true
+      startedAt = Date.now()
     },
     async stop() {
       answer()
       recording = false
-      return { file: `example-x5-${++count}.insv` }
+      const name = `example-x5-${++count}.insv`
+      const bytes = Math.round(((Date.now() - startedAt) / 1000) * 20e6)
+      clips.unshift({ name, bytes, preview: Math.round(bytes / 50) })
+      return { file: name }
     },
     // For tests: the camera stops by itself or goes out of reach
     set: (state) => {

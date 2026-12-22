@@ -16,7 +16,7 @@ Robot360 turns a robot walk into a site inspection you can revisit. Follow the r
 | [Field](#field-on-the-robot) | Phone, tablet, G20 controller or laptop browser | Operate the onboard service without a laptop at the site |
 | [Routes](#autonomous-routes) | Field → Routes | Implemented and tested in simulation. Physical navigation awaits supervised validation |
 | [Demo and feedback](#sharing-and-feedback) | Public website or private workspace | Guided demonstrations and separate visitor and team feedback |
-| [Map stitching](#partial-map-stitching) | Offline engineering tools | Experimental combinations of previously recorded maps |
+| [Map stitching](#partial-map-stitching) | Offline command line tool | Add a new walk to an accepted map without moving it, with revisions and rollback. Review only |
 | [Wireless integration](#wireless-connections) | M20 onboard computers | Office access deployed. Direct X5 transfer tested with partial files |
 | [Mobile companion](VISION.md#should-we-build-a-flutter-app) | Proposed Flutter app | No native app is included yet |
 
@@ -69,7 +69,7 @@ Open [field.robot360.dev](https://field.robot360.dev/) online once to cache the 
 - **Sessions** — Divide a site into sections, add existing walks, rename or unlink sections and return later to fill a gap. Sessions preserve original map folders.
 - **Files** — Search, filter by date, preview plans and paths, browse map files and download PGM grids or clouds. Move eligible inactive items to Trash and restore them. Moving to Trash does not reclaim storage.
 - **Maps** — View the active plan separately from the last walk. Load eligible maps while stationary under operator supervision. Field blocks incomplete maps and flags tracking jumps. Confirm localization independently on the controller.
-- **Capture** — Record the X5, both robot cameras and the path together, with or without a route. Tap **Mark location** to save a spot with a description. The X5 has only been tested with a stand-in camera.
+- **Capture** — Record the X5, both robot cameras and the path together, with or without a route. An alert names a recorder that drops out. **X5 clips** lists the camera's card and the run each clip belongs to. Tap **Mark location** to save a spot with a description. The X5 has only been tested with a stand-in camera.
 - **Record** — Save front, rear or both robot cameras onboard. View periodic snapshots, preview completed clips and download originals. Stop recording separately from mapping. Clips recorded on the controller remain on that controller.
 - **Paths** — Log a localized path against an existing map or review poses saved during mapping. View older Wizard tracks with a map when a verified association exists.
 - **Recovery** — Reconnect to an interrupted session and check the result before retrying. A second sign-in replaces the previous operator's session.
@@ -81,6 +81,8 @@ Field includes waypoint editing, path import, position and heading initializatio
 **A route can continue when the browser disconnects.** The onboard service does not automatically resume motion after its own restart. Simulation and communication tests have passed. Physical route execution and charging still require supervised validation. Keep the physical controller available. [Route details](field/README.md#autonomous-onboard-routes)
 
 ### Partial map stitching
+
+[Add a section](docs/map-sections.md) joins a new walk to an accepted map from the command line. The accepted map stays fixed and only the new walk moves. Unclear matches are refused or saved as drafts, and every earlier revision is kept. Objects that a later walk looks straight through are left out and listed. It has joined two indoor walks in both directions. In a first outdoor trial it refused the walks because too little matched. It is not connected to Field or the Wizard yet.
 
 Offline trials used a custom initial alignment search, [RKO-SLAM](https://github.com/PRBonn/rko_slam) refinement and pose graph optimization. The team also tested trimming an unreliable tail from a derived map, combining trajectories and exporting transparent overlays. One experimental package could be activated on the M20. Its localization accuracy remains unverified.
 
@@ -94,7 +96,7 @@ Field can display a combined preview. Adding another section does not rebuild it
 | Robot hotspot | Operators mapped from a browser without a laptop. The gateway remains configured. | Repeat end-to-end access after the certificate change |
 | Bluetooth wake | The M20 woke the X5 from standby without pairing it directly to GOS. The installed helper repeated this in 36.7 s. | Repeatability after long standby. The **Wake X5** button in Field with a real X5 |
 | Bluetooth control in Field | The helper on GOS started and stopped a real X5 and got the clip's file name. The Field screens were tested with a stand-in camera. | The Field screens with a real X5 and range while walking |
-| X5 battery and card space in Field | Field reads both over the X5's Wi-Fi and returns to the office Wi-Fi, against made-up network tools. | On the M20 with a real X5 |
+| X5 battery, card space and clip list in Field | Field reads them over the X5's Wi-Fi and returns to the office Wi-Fi, against made-up network tools. | On the M20 with a real X5 |
 | X5 Wi-Fi | GOS queried camera status, listed media and read matching video samples directly. Two larger 32 MiB reads averaged 2.17 MB/s combined. | Complete file validation, interrupted transfers and automatic reconnection |
 
 The office link and direct X5 transfer share one GOS Wi-Fi adapter. Switching that adapter to the camera interrupts office SSH and Field access. The robot hotspot provides a separate access path. The measured sample speed is specific to those trials.
@@ -111,6 +113,6 @@ The longer-term goal is **schedule → navigate → capture → transfer → pro
 
 1. **Proposed mobile companion.** Prove an Android phone and G20 can reach the existing Field UI through a Flutter WebView, including a hotspot with no internet and mobile data enabled. Keep a manual fallback. Evaluate iPhone support later.
 2. **Field validation.** Verify cold startup, reconnection, moving recordings, full X5 transfers and supervised navigation before relying on unattended operation.
-3. **Mapping and inspection.** Explore repeatable incremental stitching, scheduled capture and automated change detection. AI defect detection, automated BIM comparison and a hosted production workspace remain ideas.
+3. **Mapping and inspection.** Bring the add a section step into Field or the Wizard, and explore scheduled capture and automated change detection. AI defect detection, automated BIM comparison and a hosted production workspace remain ideas.
 
 See the [product vision](VISION.md) for the proposed inspection workflow, the [roadmap](README.md#roadmap) for engineering priorities, [release notes](WHATS_NEW.md) for changes and the [engineering handoff](STARTING_PROMPT.md) for project context. Update this inventory when a capability ships or its evidence changes.
