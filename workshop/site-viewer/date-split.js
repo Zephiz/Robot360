@@ -6,7 +6,7 @@
 (() => {
 'use strict';
 window.makeDateSplit = ({ V, say, parseRunDate, goRun, runs }) => {
-  const { SAME_SPOT_M, NEAR_SPOT_M, matchPass } = window.R360Link;
+  const { SAME_SPOT_M, NEAR_SPOT_M, matchPass, newLink, linkTo, keepUp } = window.R360Link;
   const $ = id => document.getElementById(id);
   const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -34,6 +34,7 @@ window.makeDateSplit = ({ V, say, parseRunDate, goRun, runs }) => {
   let gl = null, uRes = null, uYaw = null, uPitch = null, uTan = null, uReady = null, uGain = null, uGamma = null;
   let vidTex = null, vidReady = false, stillTex = null, stillFrame = -1, stillTimer = 0, stillAbort = null, maxTex = 4096;
   let lastVfc = 0, useRaf = false;
+  let link = newLink(matchPass), vidFrame = -1, seekT = 0, seekTime = 0;   // vidFrame: the frame in vidTex
   const trackCache = new Map();
 
   const peers = () => {
@@ -84,13 +85,16 @@ void main(){
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     return t;
   }
-  function uploadVid() {
-    if (!gl || vid.readyState < 2 || !vid.videoWidth) return;
+  function uploadVid(mediaTime) {
+    if (!gl || !trk || vid.readyState < 2 || !vid.videoWidth) return;
     if (!vidTex) vidTex = makeTex(vid.videoWidth, vid.videoHeight);
     gl.bindTexture(gl.TEXTURE_2D, vidTex);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, vid);
+    vidFrame = Number.isFinite(mediaTime) ? Math.round(mediaTime * trk.fps) : Math.floor(vid.currentTime * trk.fps + 1e-3);
+    vidFrame = clamp(vidFrame, 0, trk.frames - 1);
     vidReady = true; dirty = true;
   }
+  function seekVid(t) { seekT = performance.now(); vid.currentTime = t; }
   function cancelStill() { clearTimeout(stillTimer); if (stillAbort) { stillAbort.abort(); stillAbort = null; } }
   function schedStill() {
     cancelStill();
@@ -118,19 +122,19 @@ void main(){
     }, 350);
   }
   if ('requestVideoFrameCallback' in HTMLVideoElement.prototype) {
-    const cb = () => { lastVfc = performance.now(); if (on) uploadVid(); vid.requestVideoFrameCallback(cb); };
+    const cb = (now, meta) => { lastVfc = performance.now(); if (on) uploadVid(meta.mediaTime); vid.requestVideoFrameCallback(cb); };
     vid.requestVideoFrameCallback(cb);
   } else useRaf = true;
   vid.addEventListener('loadeddata', () => { if (on) { uploadVid(); schedStill(); } });
-  vid.addEventListener('seeked', () => { if (on) { uploadVid(); schedStill(); } });
+  vid.addEventListener('seeked', () => { if (seekT) seekTime = Math.min(3, (performance.now() - seekT) / 1000); seekT = 0; if (on) { uploadVid(); schedStill(); } });
 
   function syncFrame(force = false) {
     if (!on || !trk) return;
     const lf = V.st.frame;
     if (!force && lf === lastLeftF) return;
     lastLeftF = lf;
-    const m = matchPass(trk, V.fx(lf), V.fy(lf), force ? -1 : rf);
-    const prevRf = rf;
+    if (force) link = newLink(matchPass);
+    const m = linkTo(link, V.T, trk, lf, force ? -1 : rf, () => null);
     rf = m.frame; rDist = m.d;
     const targetT = (rf + 0.5) / trk.fps;
     if (rDist > NEAR_SPOT_M) {
@@ -144,17 +148,20 @@ void main(){
     }
     if (!V.pv.paused && rDist <= NEAR_SPOT_M) {
       cancelStill();
-      if (vid.playbackRate !== V.pv.playbackRate) vid.playbackRate = V.pv.playbackRate;
-      const forward = rf >= prevRf && (rf - prevRf) <= trk.fps * 2;
-      if (vid.readyState >= 1) {
-        if (!forward || Math.abs(vid.currentTime - targetT) > 0.35) vid.currentTime = targetT;
-        if (vid.paused) vid.play().catch(() => { });
+      const next = vid.readyState >= 1 && keepUp(link, performance.now(), { shown: vid.paused ? Math.floor(vid.currentTime * trk.fps + 1e-3) : vidFrame,
+        loaded: vid.readyState >= 2, leadRate: V.pv.playbackRate, seeking: vid.seeking, seekTime });
+      if (next?.rate) {
+        vid.playbackRate = next.rate;
+        if (vid.paused && !vid.ended) vid.play().catch(() => { });
+      } else if (next) {
+        if (next.pause) vid.pause();
+        if (next.seek != null) seekVid((next.seek + 0.5) / trk.fps);
       }
     } else {
       if (!vid.paused) vid.pause();
       if (vid.readyState >= 1 && (force || Math.abs(vid.currentTime - targetT) > 0.04)) {
         stillFrame = -1;
-        vid.currentTime = targetT;
+        seekVid(targetT);
       }
       schedStill();
     }
@@ -172,7 +179,7 @@ void main(){
     if (tex) gl.bindTexture(gl.TEXTURE_2D, tex);
     let yaw = 0;
     if (trk && trk.rows && rf >= 0 && rf < trk.frames) {
-      const f = !V.pv.paused && vid.readyState >= 2 ? clamp(Math.round(vid.currentTime * trk.fps), 0, trk.frames - 1) : rf;
+      const f = useStill || vidFrame < 0 ? rf : vidFrame;   // the picture turns with its own heading
       const K = trk.rows[4 * f + 2] / 10 + trk.rows[4 * f + 3] / 10 + (trk.dyaw || 0);
       const az = locked ? V.viewMapHeading() : V.wrap180(V.viewMapHeading() + daz);
       yaw = V.wrap180(K - az) * V.D2R;
@@ -257,7 +264,7 @@ void main(){
   async function loadRight(r) {
     if (!r) return;
     rightRun = r; paintBar();
-    cancelStill(); stillFrame = -1; vidReady = false;
+    cancelStill(); stillFrame = -1; vidReady = false; vidFrame = -1;
     if (vidTex && gl) { gl.deleteTexture(vidTex); vidTex = null; }
     notice.textContent = `Loading ${r.label}…`; notice.classList.remove('hidden');
     let t = trackCache.get(r.id);
@@ -408,7 +415,6 @@ void main(){
   V.hooks.afterDraw = () => { if (prevAfterDraw) prevAfterDraw(); if (on) { syncFrame(false); dirty = true; } };
   V.pv.addEventListener('play', () => { if (on) syncFrame(true); });
   V.pv.addEventListener('pause', () => { if (on) syncFrame(true); });
-  V.pv.addEventListener('ratechange', () => { if (on && !vid.paused) vid.playbackRate = V.pv.playbackRate; });
   window.addEventListener('resize', () => { if (on) dirty = true; });
 
   return {
