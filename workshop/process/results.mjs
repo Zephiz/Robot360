@@ -158,6 +158,10 @@ export function writeViewer(run, r) {
         height: pe.video.height,
         fps,
         masterFrame0: cut ? cut.c0 : 0,
+        // a joined export: from which export frame each X5 file starts, and how far the viewer's copy turned it
+        ...(r.turns.length
+          ? { masterParts: r.turns.map(({ frame, turn }) => ({ frame, turn })) }
+          : {}),
         pipeline: PIPELINE,
       },
       null,
@@ -292,7 +296,11 @@ export function writeResults(run, r) {
           },
         ]
       : []),
-    { what: 'X5 original', file: inp.insv, details: `${pi.duration.toFixed(1)} s, ${gb(pi.size)}` },
+    {
+      what: 'X5 original',
+      file: inp.clips.map((c) => c.file).join(', '),
+      details: `${pi.duration.toFixed(1)} s, ${gb(pi.size)}`,
+    },
     {
       what: 'X5 preview (LRV)',
       file: inp.lrv,
@@ -392,6 +400,7 @@ export function writeResults(run, r) {
       map: inp.map,
       poselog: plog ? plog.files : [],
       insv: inp.insv,
+      ...(inp.clips.length > 1 ? { insvFiles: inp.clips.map((c) => c.file) } : {}),
       lrv: inp.lrv,
       frontcam: inp.frontcam,
       rearcam: inp.rearcam,

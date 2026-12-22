@@ -4,14 +4,12 @@ import { interp } from './util.mjs';
 // Robot <-> X5: find D (robot_t = x5_t + D) and the gyro scale k by matching the yaw change between consecutive
 // robot keyframes (poses.txt) with the X5 gyro yaw integrated over the same interval. Searches the whole recording.
 export function fitRobot(imu, W, poses) {
-  const T = imu.T, n = T.length, C = new Float64Array(n);
-  for (let i = 1; i < n; i++) C[i] = C[i - 1] + (-W[i]) * (T[i] - T[i - 1]);
-  const at = t => interp(T, C, t);
+  const T = imu.T, n = T.length, C = turned(imu, W);
   const r0 = poses[0].t, K = poses.map(p => ({ t: p.t - r0, yaw: p.yaw }));
   const pairs = [];
   for (let i = 1; i < K.length; i++) { let d = K[i].yaw - K[i - 1].yaw; if (d > 180) d -= 360; if (d < -180) d += 360; pairs.push({ a: K[i - 1].t, b: K[i].t, d }); }
   const turn = Math.sqrt(pairs.reduce((s, p) => s + p.d * p.d, 0) / pairs.length);
-  const evalD = D => {
+  const at = t => interp(T, C, t), evalD = D => {
     const x = pairs.map(p => at(p.b - D) - at(p.a - D));
     let sxy = 0, sxx = 0; pairs.forEach((p, i) => { sxy += x[i] * p.d; sxx += x[i] * x[i]; });
     // the camera turns with the robot, never against it: a mirrored match (k < 0) is no match
@@ -19,14 +17,65 @@ export function fitRobot(imu, W, poses) {
     return { D, k, rms: Math.sqrt(r / pairs.length), x };
   };
   const lo = -(T[n - 1]) - 2, hi = K.at(-1).t + 2, coarse = [];
+  // The first search tries every offset, so its work grows with the square of the length. An even table of the camera's
+  // turning answers each look-up at once, and the sums need no second pass: rest = Σd² - k (2 Σxd - k Σx²).
+  const table = evenly(T, C), A = Float64Array.from(pairs, p => p.a), B = Float64Array.from(pairs, p => p.b), d = Float64Array.from(pairs, p => p.d);
+  const sdd = d.reduce((s, v) => s + v * v, 0);
+  const quick = D => {
+    let sxy = 0, sxx = 0; for (let i = 0; i < d.length; i++) { const x = table(B[i] - D) - table(A[i] - D); sxy += x * d[i]; sxx += x * x; }
+    const k = sxx > 0 ? Math.max(0, sxy / sxx) : 0; return { D, rms: Math.sqrt(Math.max(0, sdd - k * (2 * sxy - k * sxx)) / d.length) };
+  };
   let best = null;
-  for (let D = lo; D <= hi; D += 0.05) { const e = evalD(D); coarse.push({ D, rms: e.rms }); if (!best || e.rms < best.rms) best = e; }
-  let fine = best; for (let D = best.D - 0.1; D <= best.D + 0.1; D += 0.002) { const e = evalD(D); if (e.rms < fine.rms) fine = e; }
+  for (let D = lo; D <= hi; D += 0.05) { const e = quick(D); coarse.push({ D, rms: e.rms }); if (!best || e.rms < best.rms) best = e; }
+  let fine = evalD(best.D); for (let D = best.D - 0.1; D <= best.D + 0.1; D += 0.002) { const e = evalD(D); if (e.rms < fine.rms) fine = e; }
   const runner = coarse.filter(e => Math.abs(e.D - fine.D) > 2).sort((a, b) => a.rms - b.rms)[0] || { D: NaN, rms: NaN };
   const turns = pairs.map((p, i) => ({ i, a: p.a, b: p.b, robot: p.d, camera: fine.k * fine.x[i] })).filter(p => Math.abs(p.robot) > 20);
   const inVideo = pairs.filter(p => p.a - fine.D >= T[0] && p.b - fine.D <= T[n - 1]).length / pairs.length;
   return { D: fine.D, k: fine.k, lsbPerDps: 1 / fine.k, rms: fine.rms, runnerUp: { D: runner.D, rms: runner.rms }, keyframeTurnRms: turn,
     pairs: pairs.length, inVideo, robotT0: r0, turns };
+}
+
+// How far the camera has turned at each motion sample (raw gyro units x s).
+function turned({ T }, W) {
+  const C = new Float64Array(T.length);
+  for (let i = 1; i < C.length; i++) C[i] = C[i - 1] + (-W[i]) * (T[i] - T[i - 1]);
+  return C;
+}
+function evenly(T, V, step = 0.005) {
+  const t0 = T[0], out = new Float64Array(Math.ceil((T.at(-1) - t0) / step) + 2);
+  for (let i = 0, k = 0; i < out.length; i++) {
+    const t = Math.min(T.at(-1), t0 + i * step); while (k < T.length - 2 && T[k + 1] < t) k++;
+    const d = T[k + 1] - T[k]; out[i] = d > 0 ? V[k] + (V[k + 1] - V[k]) * (t - T[k]) / d : V[k];
+  }
+  const last = out.length - 1;
+  return t => { const p = (t - t0) / step; if (p <= 0) return out[0]; if (p >= last) return out[last]; const i = Math.floor(p); return out[i] + (out[i + 1] - out[i]) * (p - i); };
+}
+
+// Two clocks never run at quite the same rate, and one offset for a long walk is then wrong at both ends. This fits the
+// offset again in every 5 minutes, near the one found for the whole walk, and draws a line through the answers.
+// Returns null for a walk that is too short or turns too little to tell, else { rate (robot seconds per X5 second,
+// minus 1), parts: [{ t, D }], spread (s, furthest part from the line) }.
+export function clockDrift(imu, W, poses, fit, { part = 300, reach = 1 } = {}) {
+  const r0 = poses[0].t, length = poses.at(-1).t - r0, count = Math.floor(length / part);
+  if (count < 3) return null;
+  const at = evenly(imu.T, turned(imu, W)), sums = Array.from({ length: count }, () => []);
+  for (let i = 1; i < poses.length; i++) {
+    const d = (poses[i].yaw - poses[i - 1].yaw + 540) % 360 - 180;
+    sums[Math.min(count - 1, Math.floor((poses[i].t - r0) / length * count))].push({ a: poses[i - 1].t - r0, b: poses[i].t - r0, d });
+  }
+  const parts = [];
+  for (const pairs of sums) {
+    const rms = D => Math.sqrt(pairs.reduce((s, p) => s + (p.d - fit.k * (at(p.b - D) - at(p.a - D))) ** 2, 0) / Math.max(1, pairs.length));
+    let best = { D: NaN, r: Infinity };
+    for (let D = fit.D - reach; D <= fit.D + reach; D += 0.01) { const r = rms(D); if (r < best.r) best = { D, r }; }
+    // a straight stretch fits any offset: use only parts where half a second away is clearly worse
+    if (Math.min(rms(best.D - 0.5), rms(best.D + 0.5)) < 1.5 * best.r || Math.abs(best.D - fit.D) > reach - 0.05) continue;
+    parts.push({ t: pairs.reduce((s, p) => s + Math.abs(p.d) * p.a, 0) / pairs.reduce((s, p) => s + Math.abs(p.d), 1e-9), D: best.D });
+  }
+  if (parts.length < 3) return null;
+  const mean = k => parts.reduce((s, p) => s + p[k], 0) / parts.length, mt = mean('t'), mD = mean('D');
+  const rate = parts.reduce((s, p) => s + (p.t - mt) * (p.D - mD), 0) / parts.reduce((s, p) => s + (p.t - mt) ** 2, 0);
+  return { rate, parts, spread: Math.max(...parts.map(p => Math.abs(p.D - mD - rate * (p.t - mt)))) };
 }
 
 const prep = a => {

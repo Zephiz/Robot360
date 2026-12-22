@@ -1,7 +1,8 @@
 // Stage 4: the stitched 360 export, from the Insta360 MediaSDK or Insta360 Studio.
-import { mkdirSync, rmSync, statSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
-import { driveOf } from '../lib/paths.mjs'
+import { driveOf, partDir } from '../lib/paths.mjs'
 import { findInputs, listFiles } from '../lib/session-inputs.mjs'
 import {
   DEFAULT_STITCH,
@@ -14,9 +15,21 @@ import {
   sdkSearched,
   stitch,
 } from '../lib/stitch.mjs'
-import { decodeCheck, fileSig, log, probe, progress } from '../lib/util.mjs'
+import {
+  decodeCheck,
+  ffBuffer,
+  ffmpeg,
+  fileSig,
+  log,
+  probe,
+  progress,
+  readJson,
+  writeJson,
+} from '../lib/util.mjs'
+import { startsOf, turnBetween } from '../lib/x5-recording.mjs'
 import { PART_DIR, clearOldParts, fmtT, freeBytes, gb, mb, part } from './run.mjs'
 
+const CLEAR_TURN = 1.3
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 async function waitForExport(sess, cfg) {
@@ -54,6 +67,133 @@ function studioInstructions(sess, insv, lrv) {
   ].join('\n')
 }
 
+async function stitchFile(exe, input, output, size) {
+  log(`  stitching ${basename(input)} at ${size.toUpperCase()} with ${exe}`)
+  const r = await stitch(exe, input, output, size, {
+    onProgress: (f) => progress('stitching', f),
+  }).catch((e) => {
+    if (e.log && e.log.length)
+      e.message +=
+        '\nLast lines from the stitcher:\n' +
+        e.log
+          .slice(-8)
+          .map((l) => '  ' + l)
+          .join('\n')
+    throw e
+  })
+  log(`  stitched in ${(r.seconds / 60).toFixed(1)} min`)
+  return r.seconds
+}
+
+// Finished files of a recording wait here until all are stitched, so a stopped run goes on with the next file.
+// It is on this computer's disk, not in the session, so Google Drive does not upload them.
+const WAIT = 'stitched_',
+  WAIT_DAYS = 7
+function waitingRoom(id) {
+  for (const name of existsSync(partDir()) ? readdirSync(partDir()) : []) {
+    const dir = join(partDir(), name)
+    if (name.startsWith(WAIT) && Date.now() - statSync(dir).mtimeMs > WAIT_DAYS * 864e5)
+      rmSync(dir, { recursive: true, force: true })
+  }
+  return join(partDir(), WAIT + createHash('sha1').update(id).digest('hex').slice(0, 10))
+}
+
+const lastPicture = (file, frame, fps, crop = '') =>
+  ffBuffer([
+    ...['-ss', Math.max(0, (frame - 0.5) / fps).toFixed(4), '-i', file, '-frames:v', '1'],
+    ...['-vf', `${crop}scale=3840:-1:flags=area,format=gray`, '-f', 'rawvideo'],
+  ])
+
+// Several files of one recording: each is stitched on its own, cut to the frames its original holds (the stitcher can
+// add one) and joined without encoding again. turns: how far each part has to be turned to go on facing the same way.
+async function stitchParts(run, { exe, clips, size, output, turnsFile, dir }) {
+  const made = []
+  let seconds = 0
+  for (const [i, clip] of clips.entries()) {
+    const file = join(dir, `${i + 1}_${size}.mp4`)
+    log(`  file ${i + 1} of ${clips.length}`)
+    await run.videoStep(
+      `stitch_file${i + 1}`,
+      `${STITCH_VERSION}|${fileSig(clip.file)}|${size}`,
+      [file],
+      async () => {
+        seconds += await stitchFile(exe, clip.file, part(file), size)
+      },
+      async (f) => {
+        const frames = probe(f).video?.frames || 0
+        return {
+          ok: frames >= clip.frames && frames <= clip.frames + 2,
+          first: `${frames} frames, the original has ${clip.frames}`,
+        }
+      },
+    )
+    made.push(file)
+  }
+  const starts = startsOf(clips),
+    frame0 = starts.map((s) => Math.round(s * clips[0].fps)),
+    parts = [{ frame: 0, turn: 0, clear: null }]
+  for (let i = 1; i < clips.length; i++) {
+    // While a route was stopped the surroundings can change and the robot can be turned. Only its own body, at the bottom
+    // of the picture, is sure to look the same.
+    const stopped = clips[i].part !== clips[i - 1].part,
+      crop = stopped ? 'crop=iw:ih/4:0:ih*3/4,' : '',
+      { turn, clear } = turnBetween(
+        lastPicture(made[i - 1], clips[i - 1].frames - 1, clips[i - 1].fps, crop),
+        lastPicture(made[i], 0, clips[i].fps, crop),
+        3840,
+        stopped ? 480 : 1920,
+      )
+    parts.push({
+      ...{ frame: frame0[i], turn: (parts[i - 1].turn + turn) % 1, clear: +clear.toFixed(2) },
+      ...(stopped ? { stopped } : {}),
+    })
+    log(
+      `  file ${i + 1} starts turned ${(turn > 0.5 ? turn * 360 - 360 : turn * 360).toFixed(1)} deg from the end of file ${i} (${clear.toFixed(1)}x clearer than other directions)`,
+    )
+  }
+  const list = join(dir, 'list.txt')
+  writeFileSync(
+    list,
+    made
+      .map((file, i) => {
+        const { frames, fps } = clips[i]
+        return [
+          `file '${file.replaceAll('\\', '/').replaceAll("'", "'\\''")}'`,
+          `outpoint ${((frames - 0.5) / fps).toFixed(6)}`,
+          `duration ${(frames / fps).toFixed(6)}`,
+        ].join('\n')
+      })
+      .join('\n') + '\n',
+  )
+  await ffmpeg([
+    ...['-y', '-f', 'concat', '-safe', '0', '-i', list, '-map', '0:v:0', '-map', '0:a:0?'],
+    // -copyts: without it the picture starts 21 ms late, after the sound's encoder delay, and a seek lands a frame early
+    ...['-c', 'copy', '-copyts', '-movflags', '+faststart', part(output)],
+  ])
+  const want = clips.reduce((n, c) => n + c.frames, 0),
+    { frames: got, start } = probe(part(output)).video
+  if (start) throw new Error(`The joined export starts at ${start} s, not at 0.`)
+  if (got !== want) throw new Error(`The joined export has ${got} frames, expected ${want}.`)
+  writeJson(part(turnsFile), { parts })
+  return seconds
+}
+
+// How the parts of a joined export are turned: [{ frame (first export frame), turn (share of the width) }].
+export const TURNS = 'stitch_parts.json'
+function exportTurns(run, inp) {
+  const file = join(run.work, TURNS)
+  if (!(inp.clips.length > 1 && sdkExportSize(inp.export) && existsSync(file))) return []
+  // A join after a stop was measured on the robot's body. What the robot was turned meanwhile comes from its path.
+  let away = 0
+  return readJson(file).parts.map(({ stopped, ...p }) => {
+    const stop = stopped && inp.joins?.find((j) => j.frame === p.frame)?.turn
+    away += (stop || 0) / 360
+    return away || stop
+      ? { ...p, held: p.turn, turn: (((p.turn + away) % 1) + 1) % 1, stop: stop || 0 }
+      : p
+  })
+}
+
 // The MediaSDK stitches an export into export\\ when there is none. Returns who stitched it and how long it took,
 // and sets inp.export.
 async function sdkStitch(run, inp) {
@@ -72,8 +212,11 @@ async function sdkStitch(run, inp) {
     : null
   if (stitchWant !== 'studio') {
     const out = join(sess, 'export', sdkExportName(id, stitchWant)),
-      key = `${STITCH_VERSION}|${fileSig(inp.insv)}|${stitchWant}`
-    if (!inp.export || (madeSize && (madeSize !== stitchWant || !done('stitch', key, [out])))) {
+      many = inp.clips.length > 1,
+      turnsFile = join(run.work, TURNS),
+      outs = many ? [out, turnsFile] : [out],
+      key = `${STITCH_VERSION}|${inp.clips.map((c) => fileSig(c.file)).join('|')}|${stitchWant}`
+    if (!inp.export || (madeSize && (madeSize !== stitchWant || !done('stitch', key, outs)))) {
       const exe = findStitcher({ log })
       if (!exe)
         log(
@@ -85,29 +228,27 @@ async function sdkStitch(run, inp) {
         // (Google Drive keeps a copy on this disk too). Twice the X5 file is a safe estimate (4K: 0.56 GB for a 0.7 GB file).
         mkdirSync(PART_DIR, { recursive: true })
         clearOldParts()
-        const need = 2 * statSync(inp.insv).size + 1e9,
+        // Several files are also joined there, which needs a second copy.
+        const need = (many ? 3 : 2) * inp.clips.reduce((n, c) => n + c.size, 0) + 1e9,
           free = freeBytes(PART_DIR)
-        if (!done('stitch', key, [out]) && free != null && free < need)
+        if (!done('stitch', key, outs) && free != null && free < need)
           throw new Error(
-            `Not enough free space to stitch: ${gb(free)} free on ${driveOf(PART_DIR)} (the temp folder ${PART_DIR}), it needs about ${gb(need)} (twice the X5 file plus 1 GB). Nothing was written. Free space there, or in the wizard's Process step set the temp folder to a drive with more room (Change, beside Free space).`,
+            `Not enough free space to stitch: ${gb(free)} free on ${driveOf(PART_DIR)} (the temp folder ${PART_DIR}), it needs about ${gb(need)} (${many ? 'three times the X5 files' : 'twice the X5 file'} plus 1 GB). Nothing was written. Free space there, or in the wizard's Process step set the temp folder to a drive with more room (Change, beside Free space).`,
           )
-        await videoStep('stitch', key, [out], async () => {
-          log(`  stitching ${basename(inp.insv)} at ${stitchWant.toUpperCase()} with ${exe}`)
-          const r = await stitch(exe, inp.insv, part(out), stitchWant, {
-            onProgress: (f) => progress('stitching', f),
-          }).catch((e) => {
-            if (e.log && e.log.length)
-              e.message +=
-                '\nLast lines from the stitcher:\n' +
-                e.log
-                  .slice(-8)
-                  .map((l) => '  ' + l)
-                  .join('\n')
-            throw e
-          })
-          stitchSecs = r.seconds
-          log(`  stitched in ${(r.seconds / 60).toFixed(1)} min`)
+        const dir = waitingRoom(id)
+        await videoStep('stitch', key, outs, async () => {
+          stitchSecs = many
+            ? await stitchParts(run, {
+                exe,
+                clips: inp.clips,
+                size: stitchWant,
+                output: out,
+                turnsFile,
+                dir,
+              })
+            : await stitchFile(exe, inp.insv, part(out), stitchWant)
         })
+        rmSync(dir, { recursive: true, force: true })
         // an export of the other size that this pipeline made earlier is replaced (never a Studio export)
         for (const f of listFiles(join(sess, 'export'), /_360_sdk_\w+\.mp4$/i))
           if (f !== out) {
@@ -130,7 +271,9 @@ export async function stitchOnly(run, inp) {
     throw new Error(
       `No X5 video in this session: there is no VID_…_00_….insv (or .mp4) in ${join(sess, 'x5')}. Collect the X5 clip first.`,
     )
-  log(`  X5 original:  ${inp.insv} (${gb(statSync(inp.insv).size)})`)
+  log(
+    `  X5 original:  ${inp.clips.map((c) => c.file).join(', ')} (${gb(inp.clips.reduce((n, c) => n + c.size, 0))})`,
+  )
   const had = inp.export,
     { stitchedBy: by, stitchSecs } = await sdkStitch(run, inp)
   if (!inp.export)
@@ -207,5 +350,19 @@ export async function getExport(run, inp, original) {
       `${fps.toFixed(3)} fps vs. ${original.video.fps.toFixed(3)} fps original`,
       'Export with frame rate "match source".',
     )
-  return { pe, fps, fpsStr, stitchedBy }
+  const turns = exportTurns(run, inp),
+    unclear = turns.filter((p) => p.clear !== null && p.clear < CLEAR_TURN)
+  if (turns.length)
+    check(
+      'Files joined',
+      unclear.length ? 'warn' : 'ok',
+      `${turns.length} X5 files, ${turns
+        .slice(1)
+        .map((p) => `joined at ${fmtT(p.frame / fps)}`)
+        .join(', ')}`,
+      unclear.length
+        ? 'The picture was too plain at a join to tell which way it faces. Look at the video there: it may turn suddenly.'
+        : 'The X5 starts a new file every 30 minutes. The files are shown as one recording, turned to face the same way.',
+    )
+  return { pe, fps, fpsStr, stitchedBy, turns }
 }
