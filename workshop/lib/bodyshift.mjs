@@ -201,8 +201,9 @@ function blockStarts(file, W, H, T, N) {
   return starts;
 }
 
-// Clean the per-frame body yaw: interpolate over poor matches, then median-5 and mean-5.
-export function smoothShift({ deg, ncc }) {
+// Clean the per-frame body yaw: interpolate over poor matches, then median-5 and mean-5. jumps: [{ f, deg }], sudden turns
+// while the camera was off, put in afterwards so they stay sudden.
+export function smoothShift({ deg, ncc, ref = 0, jumps = [] }) {
   const N = deg.length, good = i => ncc[i] >= 0.7, e = new Float64Array(N);
   for (let i = 0; i < N; i++) {
     if (good(i)) { e[i] = deg[i]; continue; }
@@ -212,5 +213,6 @@ export function smoothShift({ deg, ncc }) {
   }
   const cl = i => Math.min(N - 1, Math.max(0, i));
   const med = Float64Array.from(e, (_, i) => [e[cl(i - 2)], e[cl(i - 1)], e[i], e[cl(i + 1)], e[cl(i + 2)]].sort((x, y) => x - y)[2]);
-  return Float64Array.from(med, (_, i) => (med[cl(i - 2)] + med[cl(i - 1)] + med[i] + med[cl(i + 1)] + med[cl(i + 2)]) / 5);
+  const jumped = i => jumps.reduce((sum, j) => i >= j.f ? sum + j.deg : sum, 0), zero = jumped(ref);
+  return Float64Array.from(med, (_, i) => (med[cl(i - 2)] + med[cl(i - 1)] + med[i] + med[cl(i + 1)] + med[cl(i + 2)]) / 5 + jumped(i) - zero);
 }

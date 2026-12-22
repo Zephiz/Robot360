@@ -51,7 +51,9 @@ const turnKey = (turns) =>
 // 134 KB a frame, about 6 GB for 30 minutes, so they stay in the temp folder and go once they are read.
 export async function readMovement(run, { inp, pe, fps, turns, span, refOf }) {
   const { work, steps, done, audit } = run
-  const out = join(work, 'movement.json'),
+  // After a stop the robot can face any way. The body is followed in a picture turned to keep it in place.
+  const held = turns.map((p) => ({ ...p, turn: p.held ?? p.turn })),
+    out = join(work, 'movement.json'),
     ref = span ? `${span.c0}-${span.c1}` : 'all',
     key = `${VERSION}|${fileSig(inp.export)}${turnKey(turns)}|${ref}|${refOf(span?.c0 || 0)}`
   if (done('body_movement', key, [out])) {
@@ -78,7 +80,7 @@ export async function readMovement(run, { inp, pe, fps, turns, span, refOf }) {
           ...['-y', '-threads', String(os.cpus().length)],
           ...(span ? cutInputArgs(span, fps) : []),
           ...['-i', inp.export, '-filter_complex'],
-          `[0:v]${clipFilter(span)}${turnFilter(turns, span?.c0 || 0, pe.video.width)}split[b][c];[b]scale=${MOTION.join(':')}:flags=area,format=gray[m];[c]crop=iw:ih/4:0:ih*3/4,scale=${BAND.join(':')}:flags=area,format=gray[band]`,
+          `[0:v]${clipFilter(span)}${turnFilter(held, span?.c0 || 0, pe.video.width)}split[b][c];[b]scale=${MOTION.join(':')}:flags=area,format=gray[m];[c]crop=iw:ih/4:0:ih*3/4,scale=${BAND.join(':')}:flags=area,format=gray[band]`,
           ...raw('[m]', motRaw),
           ...raw('[band]', bandRaw),
         ],
@@ -98,6 +100,9 @@ export async function readMovement(run, { inp, pe, fps, turns, span, refOf }) {
         progress('tracking the robot body', f),
       ),
     )
+    body.jumps = turns
+      .filter((p) => p.stop)
+      .map((p) => ({ f: p.frame - (span?.c0 || 0), deg: -p.stop }))
     writeJson(out, { motion, body })
     steps.mark('body_movement', key)
     return { motion, body, key }

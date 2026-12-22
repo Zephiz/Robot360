@@ -26,6 +26,7 @@ import {
   writeResults,
   writeViewer,
 } from './process/results.mjs'
+import { routeParts } from './process/parts.mjs'
 import { gb, startRun } from './process/run.mjs'
 import { measureClocks, readPath, robotTrack, syncGyro } from './process/timing.mjs'
 import { makePlaybackCopy } from './process/video.mjs'
@@ -70,6 +71,8 @@ async function chooseSession() {
 // on from the chosen one belong to the same recording. Files named in session.json are used as they are.
 function readRecording(run, inp) {
   const { check, sess } = run
+  const route = routeParts(sess, run.cfg)
+  if (route) return readParts(run, inp, route)
   if (!inp.insv) return
   const chosen = inp.insvFiles,
     stem = (file) =>
@@ -118,6 +121,35 @@ function readRecording(run, inp) {
       `not used: ${rec.others.map((c) => basename(c.file)).join(', ')}`,
       'They do not go on from the recording that was used. Process shows one recording for each visit.',
     )
+}
+
+// A route that was stopped and continued: the X5 files of every part, one after the other.
+function readParts({ check, sess }, inp, { parts, missing }) {
+  inp.parts = parts.map((p) => {
+    const clips = p.x5.map((file) => ({
+        file,
+        ...probe(file),
+        ...probe(file).video,
+        ...readX5Info(file),
+      })),
+      rec = recordingOf(clips, p.x5[0])
+    return { ...p, clips: rec.clips.map((c) => ({ ...c, part: p.part })) }
+  })
+  inp.clips = inp.parts.flatMap((p) => p.clips)
+  inp.previews = inp.clips.map((c) => matchingPreview(c.file, join(sess, 'x5')))
+  inp.lrv = inp.previews[0]
+  inp.insv = inp.clips[0].file
+  inp.bags = parts.map((p) => p.bag)
+  for (const cam of ['front', 'rear'])
+    inp[cam + 'cam'] = parts.flatMap((p) => p.cams[cam])[0] || null
+  check(
+    'Stopped and continued',
+    missing.length ? 'warn' : 'ok',
+    `one run in ${parts.length} parts${missing.length ? `; not shown: part ${missing.join(', ')}` : ''}`,
+    missing.length
+      ? 'A part needs its robot path and its X5 video. Collect them and process again.'
+      : 'The timeline marks each stop and how long it was.',
+  )
 }
 
 // Stage 1: which files this run uses. Everything later reads them from here.

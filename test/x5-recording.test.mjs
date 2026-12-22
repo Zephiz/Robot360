@@ -1,7 +1,7 @@
 // One walk over several X5 files, the X5's real frame rate, and clocks that run at different rates.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -11,6 +11,8 @@ import {
   recordingOf,
   turnBetween,
 } from '../workshop/lib/x5-recording.mjs'
+import { smoothShift } from '../workshop/lib/bodyshift.mjs'
+import { routeParts, spell } from '../workshop/process/parts.mjs'
 import { clockDrift, fitRobot } from '../workshop/lib/sync.mjs'
 import { turnPart } from '../workshop/viewer-template/preview.mjs'
 import { x5Settings, x5Trailer } from './x5-trailer.mjs'
@@ -169,4 +171,38 @@ test('a robot clock that runs faster is found on a long walk', () => {
   for (let i = 0; i < n; i++) imu.T[i] *= 1 + drift.rate
   assert.ok(fitRobot(imu, W, poses).rms < fit.rms / 3)
   assert.equal(clockDrift(imu, W, poses.slice(0, 600), fit), null)
+})
+
+test('a stopped route keeps the parts that have both a path and a video', (t) => {
+  const dir = folder(t),
+    put = (...at) => {
+      mkdirSync(join(dir, ...at.slice(0, -1)), { recursive: true })
+      writeFileSync(join(dir, ...at), 'x')
+    }
+  for (const n of [1, 2, 3]) put('robot', 'run' + n, `run${n}_0.db3`)
+  for (const n of [1, 3]) put('x5', `VID_${n}.insv`)
+  put('frontcam', 'front_1.mkv')
+  const run = {
+    parts: [1, 2, 3].map((part) => ({ part, bag: 'run' + part, cams: [`front_${part}.mkv`] })),
+    x5Files: [1, 2, 3].map((part) => ({ name: `VID_${part}.insv`, part })),
+  }
+  const route = routeParts(dir, { run })
+  assert.deepEqual([route.parts.map((p) => p.part), route.missing], [[1, 3], [2]])
+  assert.deepEqual(
+    route.parts.map((p) => [p.cams.front.length, p.cams.rear.length]),
+    [
+      [1, 0],
+      [0, 0],
+    ],
+  )
+  // one part, or files chosen by hand: processed as before
+  assert.equal(routeParts(dir, { run: { ...run, parts: run.parts.slice(0, 1) } }), null)
+  assert.equal(routeParts(dir, { run, inputs: { insv: 'x' } }), null)
+  assert.deepEqual([spell(299.996), spell(42.2)], ['5 min 0 s', '42 s'])
+})
+
+test('a turn made while the camera was off stays sudden in the tracked direction', () => {
+  const deg = Array(20).fill(1),
+    out = smoothShift({ deg, ncc: Array(20).fill(1), jumps: [{ f: 8, deg: 167 }] })
+  assert.deepEqual([out[7], out[8], out[19]], [1, 168, 168])
 })
