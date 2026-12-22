@@ -20,6 +20,7 @@ import {
 
 const STILL_WALKING =
   'The robot did not confirm the stop. It may still be walking to its point. Stop it with the controller or the physical E-stop.'
+const CONFIRMED = 'The robot confirmed the stop.'
 const NO_SOFT_STOP =
   'The robot did not confirm the Soft E-stop. Use the controller or the physical E-stop.'
 
@@ -199,6 +200,8 @@ export function createRouteRunner({
   practice = false,
   pollMs = 500,
   watchMs = 2000,
+  stopAgainMs = 2000,
+  keepAskingMs = 180000,
 } = {}) {
   const routesDir = configDir ? join(configDir, 'routes') : null
   if (routesDir) mkdirSync(routesDir, { mode: 0o700, recursive: true })
@@ -241,6 +244,7 @@ export function createRouteRunner({
     startedAt: 0,
     endedAt: 0,
     lastError: '',
+    unconfirmed: '',
     visits: [],
     marks: [],
     parts: [],
@@ -253,6 +257,8 @@ export function createRouteRunner({
   let motion = null
   // The robot has a point from Field and has not said that it is done with it
   let walking = false
+  // Set while Field keeps asking for a stop that the robot has not confirmed
+  let asking = null
   let saving = null
   let x5Rate = { at: 0, value: 0 }
   let unsaved = false
@@ -283,10 +289,10 @@ export function createRouteRunner({
         .finally(() => (saving = null))
   }
 
-  function persistRun() {
-    if (!run.runId) return
+  function persistRun(record = run) {
+    if (!record.runId) return
     try {
-      store.save(run)
+      store.save(record)
       unsaved = false
     } catch {
       // The robot may already be moving. Tell the operator instead of stopping it.
@@ -472,12 +478,37 @@ export function createRouteRunner({
     return !!answer?.ok || (await robotMoving()) === false
   }
 
+  // The run ended without the robot confirming that it stopped
   function warn(text) {
-    run.unconfirmed = true
+    run.unconfirmed = text
     run.lastError = [text, run.lastError].filter(Boolean).join(' ')
-    if (run.parts.length) run.parts.at(-1).reason = run.lastError
+    run.parts.at(-1).reason = run.lastError
     pushLog(text)
     persistRun()
+    if (text === STILL_WALKING) void keepAsking()
+  }
+
+  function confirmed() {
+    // The operator may have cleared the run from the screen by now
+    const record = asking?.record || run
+    asking = null
+    if (!record.unconfirmed) return
+    record.lastError = record.lastError.replace(record.unconfirmed, '').trim()
+    record.parts.at(-1).reason = [CONFIRMED, record.lastError].filter(Boolean).join(' ')
+    record.unconfirmed = ''
+    record.log = [...record.log.slice(-199), { t: Date.now(), text: CONFIRMED }]
+    persistRun(record)
+  }
+
+  // Only cancels the task. A late Soft E-stop could drop the robot while someone drives it with the controller.
+  async function keepAsking() {
+    const own = (asking = { record: run })
+    const until = Date.now() + keepAskingMs
+    while (asking === own && Date.now() < until) {
+      await delay(stopAgainMs, null, { ref: false })
+      if (asking !== own) return
+      if (!launching && (await halt()) && asking === own) return confirmed()
+    }
   }
 
   // Returns true when the robot reports the point as reached. Otherwise the run has ended.
@@ -489,7 +520,8 @@ export function createRouteRunner({
       walking = false
     } catch (err) {
       if (err?.aborted || stopRequested) {
-        finish('stopped', 'cancelled', `Stopped on the way to ${name}`)
+        const text = walking ? 'Gave up on the way to' : 'Stopped on the way to'
+        finish('stopped', 'cancelled', `${text} ${name}`)
         return false
       }
       // No answer about the point does not mean that the robot stands still
@@ -757,6 +789,7 @@ export function createRouteRunner({
   }
 
   function openPart(next, { choice, pose, via = null, text, warning = '' }) {
+    asking = null
     run = {
       ...next,
       status: 'starting',
@@ -764,7 +797,7 @@ export function createRouteRunner({
       pointStatus: 'starting',
       endedAt: 0,
       lastError: '',
-      unconfirmed: false,
+      unconfirmed: '',
       closed: false,
       parts: [
         ...next.parts,
@@ -1086,11 +1119,7 @@ export function createRouteRunner({
   function settle(ok, text) {
     if (launching) return
     if (!ok) throw new FieldError(text)
-    if (!run.unconfirmed) return
-    run.unconfirmed = false
-    run.lastError = ''
-    pushLog('The robot confirmed the stop.')
-    persistRun()
+    confirmed()
   }
 
   async function stopRoute() {
@@ -1106,8 +1135,9 @@ export function createRouteRunner({
     pushLog(isManual(run) ? 'Stop requested.' : 'Stop requested — cancelling navigation task.')
     persistRun()
     const halted = !nav || isManual(run) || (await halt())
-    // The robot may have ended the task by itself while Field was asking
-    const unconfirmed = walking && !halted
+    // The robot may also have ended the task by itself while Field was asking
+    if (halted) walking = false
+    const unconfirmed = walking
     activeAbort?.abort()
     await motion
     if (unconfirmed) warn(STILL_WALKING)
@@ -1126,6 +1156,7 @@ export function createRouteRunner({
     pushLog('Soft Emergency Stop requested.')
     persistRun()
     const answer = nav && (await nav.softStop(2000).catch(() => null))
+    if (!nav || answer?.ok) walking = false
     const text = !nav || answer?.ok ? '' : walking ? STILL_WALKING : NO_SOFT_STOP
     activeAbort?.abort()
     await motion

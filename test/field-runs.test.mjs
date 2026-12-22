@@ -119,55 +119,78 @@ test('a run stopped on a leg continues to the same point and stays one record', 
   await assert.rejects(e.runner.continueRun(run.runId, yes), /nothing left/)
 })
 
-test('a stop that the robot does not confirm is never shown as a plain stop', async (t) => {
+test('a stop is only reported as done when the robot confirms it, and Field keeps asking', async (t) => {
   const e = env(t, { points: line })
-  const { cancelTask, queryNavState, issuePoint } = e.nav
+  const runner = e.open({ stopAgainMs: 10 })
+  const { cancelTask, queryNavState } = e.nav
+  let asked = 0
+  let soft = 0
   // The robot keeps walking and answers nothing
   const deaf = () => {
-    e.nav.cancelTask = async () => ({ ok: false, timedOut: true })
-    e.nav.softStop = async () => ({ ok: false })
+    e.nav.cancelTask = async () => ({ ok: !++asked, timedOut: true })
+    e.nav.softStop = async () => ({ ok: !++soft })
     e.nav.queryNavState = async () => Promise.reject(new Error('No response'))
   }
+  const answers = () => Object.assign(e.nav, { cancelTask, queryNavState })
+  // Like the real client, giving up on a point says nothing about the robot
+  e.nav.issuePoint = (point, value, { signal }) =>
+    new Promise((resolve, reject) => {
+      const stop = () => reject(Object.assign(new Error('Cancelled'), { aborted: true }))
+      signal.addEventListener('abort', stop, { once: true })
+    })
+  const now = () => runner.statusSnapshot().run
   const start = async () => {
-    Object.assign(e.nav, { cancelTask, queryNavState })
-    const { run } = await e.runner.startRoute(e.route.id, yes)
-    assert.equal(run.unconfirmed, false)
-    await until(() => e.runner.statusSnapshot().run.pointStatus === 'navigating', 'the first leg')
+    answers()
+    const { run } = await runner.startRoute(e.route.id, yes)
+    assert.equal(run.unconfirmed, '')
+    await until(() => now().pointStatus === 'navigating', 'the first leg')
     deaf()
+    asked = soft = 0
+    return run.runId
   }
+  const reason = async (id) => (await runner.runDetail(id)).run.parts[0].reason
   for (const stop of ['stopRoute', 'emergencyStop']) {
-    await start()
-    const { run } = await e.runner[stop]()
-    assert.equal(run.status, 'stopped')
-    assert.equal(run.unconfirmed, true)
-    assert.match(run.lastError, /may still be walking/)
-    assert.match((await e.runner.runDetail(run.runId)).run.parts[0].reason, /may still be walking/)
-    // Asking again says the same until the robot answers
-    await assert.rejects(e.runner.stopRoute(), /may still be walking/)
-    e.nav.cancelTask = cancelTask
-    const { run: after } = await e.runner.stopRoute()
-    assert.deepEqual([after.unconfirmed, after.lastError], [false, ''])
-    await e.runner.settled()
+    const id = await start()
+    const { run } = await runner[stop]()
+    assert.match(run.unconfirmed, /may still be walking/)
+    assert.match(run.lastError, /controller/)
+    assert.equal(
+      run.log.some((l) => /^(Stopped|Cancelled)/.test(l.text)),
+      false,
+    )
+    assert.match(await reason(id), /may still be walking/)
+    await assert.rejects(runner.stopRoute(), /may still be walking/)
+    const before = asked
+    await until(() => asked > before + 2, 'Field to ask again')
+    // Someone may be driving by now, so only the task is cancelled again
+    assert.equal(soft, stop === 'emergencyStop' ? 1 : 0)
+    if (stop === 'emergencyStop') await runner.clearHistory()
+    answers()
+    await until(() => !runner.listRuns()[0].unconfirmed, 'the robot to confirm')
+    assert.equal(now().lastError, '')
+    assert.match(await reason(id), /confirmed the stop/)
+    await runner.settled()
   }
 
   // The robot does not answer the stop, but says that it has no task
   await start()
   e.nav.queryNavState = async () => ({ status: 0 })
-  assert.equal((await e.runner.stopRoute()).run.lastError, '')
-  await e.runner.settled()
+  assert.equal((await runner.stopRoute()).run.lastError, '')
+  await runner.settled()
 
   // The connection drops on the way to a point
+  answers()
   e.nav.issuePoint = async () => {
     deaf()
     throw new Error('Robot protocol connection closed.')
   }
-  Object.assign(e.nav, { cancelTask, queryNavState })
-  await e.runner.startRoute(e.route.id, yes)
-  await e.runner.settled()
-  const lost = e.runner.statusSnapshot().run
-  assert.equal(lost.status, 'failed')
-  assert.match(lost.lastError, /may still be walking.*connection closed/)
-  e.nav.issuePoint = issuePoint
+  await runner.startRoute(e.route.id, yes)
+  await runner.settled()
+  assert.equal(now().status, 'failed')
+  assert.match(now().lastError, /may still be walking.*connection closed/)
+  answers()
+  await until(() => !now().unconfirmed, 'the robot to confirm')
+  assert.equal(now().lastError, 'Point 1: Robot protocol connection closed.')
 })
 
 test('a stop during a wait returns to that point and waits again', async (t) => {

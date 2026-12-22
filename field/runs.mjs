@@ -130,6 +130,7 @@ export function summary(run) {
     site: run.site || '',
     floor: run.floor || '',
     status: run.status,
+    unconfirmed: run.unconfirmed || '',
     closed: !!run.closed,
     done: run.done,
     total: run.total,
