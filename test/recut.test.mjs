@@ -78,12 +78,20 @@ test('a moment outside the cut is reported and comes back with a wider cut', (t)
   assert.deepEqual(report.outside, ['Measurement 1'])
   assert.equal(remapCheck(report).status, 'warn')
   let [m] = v.measurements().items
-  assert.deepEqual([m.frame, m.cutAway, m.rays, m.cutRays], [0, 110, { b: click(40) }, { a: click(110) }])
+  assert.deepEqual([m.frame, m.cutAway, m.rays, m.cutRays], [0, { x5: 110, shown: 0 }, { b: click(40) }, { a: click(110) }])
   v.track(150, 900)
   assert.deepEqual(v.run(150, 900).outside, ['Measurement 1'], 'still said on the next Process')
   v.run(100, 1000)
   ;[m] = v.measurements().items
   assert.deepEqual([m.frame, m.cutAway, m.rays, m.cutRays], [10, undefined, { a: click(10), b: click(90) }, undefined])
+})
+
+test('an item given another frame while its own was cut away keeps the new one', () => {
+  const cut = { to: 150, frames: 900, fps: FPS }
+  const away = moveItem({ id: 'm1', frame: 10 }, { ...cut, from: 100 }).item
+  assert.deepEqual([away.frame, away.cutAway], [0, { x5: 110, shown: 0 }])
+  const placed = moveItem({ ...away, frame: 200 }, { from: 150, to: 100, frames: 1000, fps: FPS }).item
+  assert.deepEqual([placed.frame, placed.cutAway], [250, undefined])
 })
 
 test('a changed clock is reported even when the cut starts at the same frame', (t) => {

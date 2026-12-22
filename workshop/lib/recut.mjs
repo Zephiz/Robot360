@@ -4,7 +4,8 @@
 //
 // Each moved item keeps the start it now counts from (cutBase). A Process that stops halfway can then run again
 // without moving anything twice. An item without cutBase was saved with the track that is on disk.
-// A moment the new cut leaves out keeps its X5 frame in cutAway and comes back if a later cut includes it.
+// A moment the new cut leaves out waits in cutAway: its X5 frame (x5) and the end it opens at meanwhile (shown). It
+// comes back if a later cut includes it, unless someone has given the item another frame since.
 import { existsSync, readFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { readTour } from './performance.mjs'
@@ -16,37 +17,39 @@ export const MOVED_DEG = 1
 
 const round3 = (v) => Math.round(v * 1000) / 1000
 const isFrame = (v) => Number.isInteger(v)
+const isAway = (item) => isFrame(item?.cutAway?.x5) && item.cutAway.shown === item.frame
 
 // One saved item, counted from `from` before and `to` now. Returns the item as it should be stored.
 export function moveItem(item, { from, to, frames, fps }) {
   if (!isFrame(item?.frame)) return { item, moved: false, outside: false }
   const base = isFrame(item.cutBase) ? item.cutBase : from
   const place = (source) => ({ frame: source - to, inside: source >= to && source - to < frames })
-  const source = isFrame(item.cutAway) ? item.cutAway : item.frame + base
+  const away = isAway(item),
+    source = away ? item.cutAway.x5 : item.frame + base
   const { frame, inside } = place(source)
-  if (base === to && inside === !isFrame(item.cutAway))
+  if (base === to && inside === !away && away === !!item.cutAway)
     return { item, moved: false, outside: !inside }
   const next = { ...item, frame: Math.max(0, Math.min(frames - 1, frame)), cutBase: to }
   if ('t' in item) next.t = round3(next.frame / fps)
   if (inside) delete next.cutAway
-  else next.cutAway = source
+  else next.cutAway = { x5: source, shown: next.frame }
   // The clicks of a measurement are cast again from their own frames by the tape check. A click whose picture is cut
   // away must not be cast from another one, so it waits in cutRays with its X5 frame.
   if (item.rays || item.cutRays) {
     const rays = {},
-      away = {}
+      waiting = {}
     for (const end of ['a', 'b']) {
-      const ray = item.cutRays?.[end] || item.rays?.[end]
+      const ray = item.rays?.[end] || item.cutRays?.[end]
       if (!ray) continue
-      const x5 = item.cutRays?.[end] ? ray.f : ray.f + base
+      const x5 = item.rays?.[end] ? ray.f + base : ray.f
       const at = place(x5)
       if (at.inside) rays[end] = { ...ray, f: at.frame }
-      else away[end] = { ...ray, f: x5 }
+      else waiting[end] = { ...ray, f: x5 }
     }
     delete next.rays
     delete next.cutRays
     if (Object.keys(rays).length) next.rays = rays
-    if (Object.keys(away).length) next.cutRays = away
+    if (Object.keys(waiting).length) next.cutRays = waiting
   }
   return { item: next, moved: true, outside: !inside }
 }
@@ -81,7 +84,7 @@ function moveList(items, move, { old: last, next }, name, report) {
     if (moved) report.moved++
     if (outside) report.outside.push(label)
     const known = !isFrame(old?.cutBase) || old.cutBase === move.from
-    if (last && known && !outside && isFrame(old?.frame) && !isFrame(old.cutAway)) {
+    if (last && known && !outside && isFrame(old?.frame) && !isAway(old)) {
       const a = cameraOf(last.rows, last.camera, old.frame),
         b = cameraOf(next.rows, next.camera, item.frame)
       if (a && b) {
