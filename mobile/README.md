@@ -20,7 +20,7 @@ When the robot stops answering, the app says how old the last answer is and hide
 
 1. Copy the robot's public certificate, `local-ca.pem`, to the phone. Never copy `key.pem`.
 2. Join the office Wi-Fi or the robot hotspot in the phone's settings. Mobile data can stay on.
-3. Enter the robot's address, choose the certificate and compare its fingerprint with the one in the team's private notes.
+3. Enter the robot's address or paste Field's link, choose the certificate and compare its fingerprint with the one in the team's private notes.
 4. Enter the robot account password. The app does not save it.
 
 **Signing in signs out the device that used Field before**, such as the G20. Field accepts one device at a time. A run or recording on the robot carries on.
@@ -70,4 +70,18 @@ The tests start the real Field server with made-up data, through [tool/test_robo
 
 ## What has been checked
 
-_To be filled in._
+22 December 2026.
+
+| Checked | How |
+| --- | --- |
+| Reading from Field, sign-in, a wrong password, a wrong certificate, another device taking over, a robot out of reach | 8 tests against the real Field server with made-up data, for Field on `main` and pull requests 42 and 49 |
+| All robot screens, a small phone, dark mode, the G20's landscape size, an old answer, a stop the robot did not confirm | 8 screen tests with sample data |
+| The installed app on a simulated Android 11 phone with Wi-Fi and mobile data on | Signed in to the real Field server with made-up data. It refused to sign in without Wi-Fi. When Wi-Fi dropped, it said so, hid the position and sent nothing over mobile data. It carried on when Wi-Fi came back |
+| The `plain` build | From a clean clone with no SDK login |
+| The `x5` build | It builds. The X5 clip screen has not been opened in this app |
+
+**Not checked yet:**
+
+- a real phone and a real robot, on office Wi-Fi and on the hotspot
+- choosing the certificate from the phone's files, because the simulated phone had no file picker
+- opening, stitching and saving an X5 clip in this app. The clip screen comes from the test app that did this on a real phone.
