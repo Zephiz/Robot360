@@ -78,10 +78,9 @@ The tests start the real Field server with made-up data, through [tool/test_robo
 | All robot screens, a small phone, dark mode, the G20's landscape size, an old answer, a stop the robot did not confirm | 8 screen tests with sample data |
 | The installed app on a simulated Android 11 phone with Wi-Fi and mobile data on | Signed in to the real Field server with made-up data. It refused to sign in without Wi-Fi. When Wi-Fi dropped, it said so, hid the position and sent nothing over mobile data. It carried on when Wi-Fi came back |
 | The `plain` build | From a clean clone with no SDK login |
-| The `x5` build | It builds. The X5 clip screen has not been opened in this app |
+| The `x5` build | The installed app opened on a simulated Android 12 phone. A certificate chosen from its files showed the right fingerprint. The X5 clip screen opened and the Insta360 SDK loaded. No clip was opened |
 
 **Not checked yet:**
 
 - a real phone and a real robot, on office Wi-Fi and on the hotspot
-- choosing the certificate from the phone's files, because the simulated phone had no file picker
 - opening, stitching and saving an X5 clip in this app. The clip screen comes from the test app that did this on a real phone.
