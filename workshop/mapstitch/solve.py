@@ -130,53 +130,63 @@ def inner_links(walk, patches):
     return out
 
 
-def solve(walk, start, inner, fixed, up=None, rounds=40):
-    """Place every piece. `fixed` links tie pieces to the unmoving map. Returns n x 4 x 4 poses."""
-    centres, count = walk.centres, len(start)
-    pieces = start.copy()
+def equations(walk, pieces, inner, fixed, up):
+    """The pull of every link on every piece: a matrix and a vector for one solving step."""
+    centres, count = walk.centres, len(pieces)
+    H, b = np.eye(6 * count) * 1e-9, np.zeros(6 * count)
     chain = []
     for index in range(count - 1):
         if index not in walk.breaks:
             chain.append(dict(i=index, j=index + 1, measured=at(centres[index + 1] - centres[index]), weight=CHAIN))
-    piece_up = None
+    for item in (*chain, *inner):
+        i, j = item['i'], item['j']
+        relative = np.linalg.inv(pieces[i]) @ pieces[j]
+        error = log(np.linalg.inv(item['measured']) @ relative)
+        left = -adjoint(np.linalg.inv(relative))
+        weight = item['weight'] / (1 + (error @ item['weight'] @ error) / 9)
+        a, c = slice(6 * i, 6 * i + 6), slice(6 * j, 6 * j + 6)
+        H[a, a] += left.T @ weight @ left
+        H[c, c] += weight
+        H[a, c] += left.T @ weight
+        H[c, a] += weight @ left
+        b[a] -= left.T @ weight @ error
+        b[c] -= weight @ error
+    for item in fixed:
+        c = slice(6 * item['piece'], 6 * item['piece'] + 6)
+        error = log(np.linalg.inv(item['measured']) @ at(-item['centre']) @ pieces[item['piece']])
+        weight = item['weight'] / (1 + (error @ item['weight'] @ error) / 9)
+        H[c, c] += weight
+        b[c] -= weight @ error
     if walk.up is not None and up is not None:
-        piece_up = np.array([walk.up[group].mean(0) for group in walk.groups])
-        piece_up /= np.linalg.norm(piece_up, axis=1, keepdims=True)
+        for index, group in enumerate(walk.groups):
+            own = walk.up[group].mean(0)
+            own /= np.linalg.norm(own)
+            error = pieces[index, :3, :3] @ own - up
+            slope = -pieces[index, :3, :3] @ skew(own)
+            weight = GRAVITY / (1 + (error @ error) * GRAVITY / 4)
+            a = slice(6 * index, 6 * index + 3)
+            H[a, a] += weight * slope.T @ slope
+            b[a] -= weight * slope.T @ error
+    return H, b
+
+
+def solve(walk, start, inner, fixed, up=None, rounds=40):
+    """Place every piece. `fixed` links tie pieces to the unmoving map. Returns n x 4 x 4 poses."""
+    pieces = start.copy()
     for _ in range(rounds):
-        H, b = np.eye(6 * count) * 1e-9, np.zeros(6 * count)
-        for item in (*chain, *inner):
-            i, j = item['i'], item['j']
-            relative = np.linalg.inv(pieces[i]) @ pieces[j]
-            error = log(np.linalg.inv(item['measured']) @ relative)
-            left = -adjoint(np.linalg.inv(relative))
-            weight = item['weight'] / (1 + (error @ item['weight'] @ error) / 9)
-            a, c = slice(6 * i, 6 * i + 6), slice(6 * j, 6 * j + 6)
-            H[a, a] += left.T @ weight @ left
-            H[c, c] += weight
-            H[a, c] += left.T @ weight
-            H[c, a] += weight @ left
-            b[a] -= left.T @ weight @ error
-            b[c] -= weight @ error
-        for item in fixed:
-            c = slice(6 * item['piece'], 6 * item['piece'] + 6)
-            error = log(np.linalg.inv(item['measured']) @ at(-item['centre']) @ pieces[item['piece']])
-            weight = item['weight'] / (1 + (error @ item['weight'] @ error) / 9)
-            H[c, c] += weight
-            b[c] -= weight @ error
-        if piece_up is not None:
-            for index in range(count):
-                error = pieces[index, :3, :3] @ piece_up[index] - up
-                slope = -pieces[index, :3, :3] @ skew(piece_up[index])
-                weight = GRAVITY / (1 + (error @ error) * GRAVITY / 4)
-                a = slice(6 * index, 6 * index + 3)
-                H[a, a] += weight * slope.T @ slope
-                b[a] -= weight * slope.T @ error
-        step = np.linalg.solve(H, b)
-        for index in range(count):
+        step = np.linalg.solve(*equations(walk, pieces, inner, fixed, up))
+        for index in range(len(pieces)):
             pieces[index] = pieces[index] @ exp(step[6 * index: 6 * index + 6])
         if abs(step).max() < 1e-6:
             break
     return pieces
+
+
+def expected_error(walk, pieces, inner, fixed, up=None):
+    """How far off each piece could still be, in metres. It grows with the distance to the nearest match."""
+    spread = np.linalg.inv(equations(walk, pieces, inner, fixed, up)[0])
+    places = [slice(6 * index + 3, 6 * index + 6) for index in range(len(pieces))]
+    return np.array([2 * np.sqrt(np.trace(spread[place, place])) for place in places])
 
 
 def miss(pieces, fixed):

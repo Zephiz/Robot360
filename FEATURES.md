@@ -81,7 +81,7 @@ Field includes waypoint editing, path import, position and heading initializatio
 
 ### Partial map stitching
 
-[Add a section](docs/map-sections.md) joins a new walk to an accepted map from the command line. The accepted map stays fixed and only the new walk moves. Unclear matches are refused or saved as drafts, and every earlier revision is kept. Objects that a later walk looks straight through are left out and listed. It has joined two indoor walks in both directions. In a first outdoor trial it refused the walks because too little matched. It is not connected to Field or the Wizard yet.
+[Add a section](docs/map-sections.md) joins a new walk to an accepted map from the command line. The accepted map stays fixed and only the new walk moves. Unclear matches are refused or saved as drafts, and every earlier revision is kept. Objects that a later walk looks straight through are left out and listed. It has joined two indoor walks. In a first outdoor trial it refused the walks because too little matched. It is not connected to Field or the Wizard yet.
 
 Offline trials used a custom initial alignment search, [RKO-SLAM](https://github.com/PRBonn/rko_slam) refinement and pose graph optimization. The team also tested trimming an unreliable tail from a derived map, combining trajectories and exporting transparent overlays. One experimental package could be activated on the M20. Its localization accuracy remains unverified.
 
