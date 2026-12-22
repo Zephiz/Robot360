@@ -297,6 +297,7 @@ try {
     await page.goto(url)
     x5Link.set({ asleep: true })
     await page.locator('#captureButton').click()
+    await page.getByText(/Unavailable\. No contact with the X5/).waitFor()
     await click('Wake X5')
     assert.ok(await page.getByLabel('X5 360° camera').isChecked())
     // The second layout still shows the earlier reading

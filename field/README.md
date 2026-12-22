@@ -48,7 +48,7 @@ Open **Capture** to record while you drive with the controller, or to pick a rou
 - **Mark location:** Saves the time and the robot's position with one tap. Add a description now or later under **Run details**. **View run** can jump to each mark. Marks are not yet carried over to the 360 viewer.
 - **Stop, continue, finish:** **Continue** records into the same run, also after a Field restart. **Finish** closes it.
 - **Wake X5:** Wakes the camera from standby, which can take over a minute. Starting a recording also wakes it. **Bluetooth Wakeup** must be on in the X5 settings.
-- **Check battery:** Reads the X5's battery and card space over the camera's Wi-Fi, as the Wizard does. Field over the office Wi-Fi drops out for up to about a minute. The robot hotspot is not affected. It works only while nothing is recording. So far it has only run in simulation.
+- **Check battery:** Reads the X5's battery and card space over the camera's Wi-Fi, as the Wizard does. Field over the office Wi-Fi drops out for up to about a minute. To avoid that, open Field on the robot hotspot or another of the robot's own addresses. It works only while nothing is recording. So far it has only run in simulation.
 - **X5:** Field starts and stops the X5 and shows its recording state. The clip stays on the X5 card, and the run saves its file name and start time. Field never stops a clip it did not start. If contact is lost, the X5 may keep recording. The run says so, and Field asks again when you continue, finish or start the next run.
 
 ### Connect the X5 to Field

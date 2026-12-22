@@ -28,18 +28,26 @@ const SPARE = 2 ** 30 // The robot stops its cameras at this much free space.
 const clockTime = (t) => new Date(t).toLocaleTimeString()
 const when = (t) => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
 
+// On the robot's own addresses, Field does not depend on the office Wi-Fi that the battery check interrupts.
+const onRobotNetwork = location.hostname.startsWith('10.21.')
+
 function x5Text(x5) {
   if (x5.waking) return 'Waking up. This can take over a minute.'
   if (x5.contact === null) return 'Checking…'
   if (x5.reading)
-    return 'Reading battery and card. Over the office Wi-Fi, Field drops out for up to a minute.'
-  if (!x5.contact) return x5.problem || 'No contact'
+    return (
+      'Reading battery and card. ' +
+      (onRobotNetwork ? 'This can take a minute.' : 'Field may drop out for up to a minute.')
+    )
+  if (!x5.contact) return ['Unavailable.', x5.problem].filter(Boolean).join(' ')
   if (x5.recording) return 'Already recording. Stop it on the camera first.'
   const { details } = x5
   if (details?.problem && details.battery === null) return details.problem
   const battery = x5.battery ?? details?.battery ?? null
   if (battery === null && !details && x5.canRead)
-    return 'Connected. Check battery drops the office Wi-Fi for up to a minute.'
+    return onRobotNetwork
+      ? 'Connected · battery not read yet'
+      : 'Connected. Check battery drops the office Wi-Fi for up to a minute.'
   return [
     battery === null ? 'Connected · battery unknown' : `Battery ${battery}%`,
     details?.free == null ? '' : cardText(details),
