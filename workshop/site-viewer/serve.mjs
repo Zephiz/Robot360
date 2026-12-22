@@ -34,6 +34,7 @@ import {
   listSites,
   loadIssues,
   nearestFrame,
+  spotOnRun,
   observe,
   renderReport,
   reopenIssue,
@@ -274,18 +275,21 @@ async function api(req, res, url, visitor) {
       video: T.video ? `run/${r.R.id}/${T.video}` : null,
     })
   }
-  // same spot in other runs: nearest frame within 0.5 m of a map position (or a stop's frame)
+  // same spot in other runs: nearest frame within 0.5 m of a map position (or a stop's frame). from: the run whose map
+  // the position is on, when that is not the floor's own map
   if (p === '/api/spot' && M === 'GET') {
     const x = +url.searchParams.get('x'),
       y = +url.searchParams.get('y'),
       floor = url.searchParams.get('floor'),
+      from = state.runs.get(url.searchParams.get('from'))?.R || null,
       max = +url.searchParams.get('max') || SAME_SPOT_M
     return json(res, 200, {
       items: state.site.runs
         .filter((R) => R.floor === floor)
         .map((R) => {
-          const T = state.runs.get(R.id).T,
-            nf = nearestFrame(T, x, y, max)
+          const { T, R: here } = state.runs.get(R.id),
+            at = spotOnRun(state.site, here, [x, y], from),
+            nf = at ? nearestFrame(T, at[0], at[1], max) : { frame: -1, dist: null }
           return {
             run: R.id,
             frame: nf.frame,

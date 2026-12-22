@@ -11,8 +11,11 @@ import {
   addComment,
   applyCameraHeight,
   applyNotesFromRun,
+  applyRoomsFromRun,
   loadIssues,
   notesForRun,
+  placementForRun,
+  roomsForRun,
   writeJsonAtomic,
 } from '../lib/site.mjs'
 import { APP, appHome } from '../viewer-template/feedback-store.mjs'
@@ -196,20 +199,12 @@ export function runRoutes({ state, extract }) {
       const F = state.site.floors.find((f) => f.id === r.R.floor)
       if (!F) return json(res, 404, { error: 'no floor' })
       if (req.method === 'GET')
-        return json(res, 200, { version: 1, floor: F.id, items: F.rooms || [] })
+        return json(res, 200, { version: 1, floor: F.id, items: roomsForRun(F, r.R) })
       if (req.method === 'PUT') {
         const data = await bodyJson(req)
         if (!data || !Array.isArray(data.items))
           return json(res, 400, { error: 'expected {items: [...]}' })
-        F.rooms = data.items
-          .filter((q) => q && q.id && Array.isArray(q.pts) && q.pts.length >= 3)
-          .map((q) => ({
-            id: String(q.id).slice(0, 32),
-            name: String(q.name || '')
-              .trim()
-              .slice(0, 60),
-            pts: q.pts.map((p) => [+p[0], +p[1]]),
-          }))
+        applyRoomsFromRun(F, r.R, data.items)
         state.saveSite()
         return json(res, 200, { ok: true, count: F.rooms.length })
       }
@@ -227,6 +222,13 @@ export function runRoutes({ state, extract }) {
           ? sendFile(req, res, join(D, bimF[1]))
           : json(res, 404, { error: 'no design model for this floor' })
       const F = join(D, bimF[2] + '.json')
+      const floor = state.site.floors.find((f) => f.id === r.R.floor)
+      if (req.method === 'GET' && bimF[2] === 'align' && floor && existsSync(F))
+        return json(
+          res,
+          200,
+          placementForRun(floor, r.R, JSON.parse(readFileSync(F, 'utf8'))) || {},
+        )
       if (req.method === 'GET')
         return existsSync(F)
           ? sendFile(req, res, F, 'application/json')
@@ -241,6 +243,7 @@ export function runRoutes({ state, extract }) {
           return json(res, 400, { error: 'bad ' + bimF[2] })
         if (!existsSync(join(D, 'model.json')))
           return json(res, 404, { error: 'no design model for this floor' })
+        if (bimF[2] === 'align') data.map = r.R.map
         writeJsonAtomic(F, data, { backup: true })
         return json(res, 200, { ok: true })
       }

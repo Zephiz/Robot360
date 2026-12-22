@@ -233,6 +233,9 @@ async function selectFloor(id,run) {
   for (const c of issues.categories) { const o = mk('option', '', c.name); o.value = c.name; cats.append(o); } cats.value = cur;
   const track=selected ? await fetch('/api/track?run='+encodeURIComponent(selected.id)).then(r=>r.json()) : null;
   if(attempt!==loadId)return;
+  // a run on another map than this plan's: its path is drawn where the plan has it, headings stay the run's own
+  const L=selected?.toPlan, c=L&&Math.cos(L.theta*Math.PI/180), s=L&&Math.sin(L.theta*Math.PI/180);
+  if(L)for(let i=0;i<track.rows.length;i+=4){const x=track.rows[i], y=track.rows[i+1]; track.rows[i]=c*x-s*y+100*L.tx; track.rows[i+1]=s*x+c*y+100*L.ty;}
   tour=track; planImg=null;
   const img = new Image(); img.onload = () => { if(attempt!==loadId)return; planImg = recolor(img); drawPlan(); }; img.src = F.plan.png;
   renderFocus(); renderStops(); renderIssues(); drawPlan();

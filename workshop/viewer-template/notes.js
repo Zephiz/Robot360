@@ -457,7 +457,8 @@ function buildCard() {
   c1.append(mk('div', 'nc-lab', 'Assigned to'), as); c2.append(mk('div', 'nc-lab', 'Due date'), du); row2.append(c1, c2); cardEl.append(row2);
   const meta = mk('div', 'nc-meta');
   const where = n.anchor === 'world' && n.world
-    ? `📍 Pinned to the building: ${surfaceText(n)}, ${n.world.dist.toFixed(1)} m away. Stays on it as the robot moves; hidden behind walls.`
+    ? `📍 Pinned to the building: ${surfaceText(n)}, ${n.world.dist.toFixed(1)} m away. Stays on it as the robot moves; hidden behind walls.${n.placedFrom ? ` Placed from the earlier map ${n.placedFrom.map}, using the alignment you accepted.` : ''}`
+    : n.placedFrom ? `🕑 Shown on its picture around ${fmt(n.t)}. It was pinned on the earlier map ${n.placedFrom.map}, which is not lined up with this one.`
     : `🕑 Pinned to this moment only (no lidar surface in that direction), so it shows around ${fmt(n.t)}.`;
   meta.append(mk('div', '', where));
   const ptsRow = mk('div', 'nc-pts'), ptsBtn = mk('button', 'nc-ptsbtn'), ptsHint = mk('span', 'nc-ptshint');

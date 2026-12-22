@@ -156,7 +156,8 @@ function hitCloud(x, y) { const h = C && C.pick(x, y); return h ? { p: h.p.map(r
 const dist = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
 // Tape-check scale (tapecheck.js): when it is switched on, every length the ruler shows is multiplied by it. The ends
 // stay where they are on the map; rawParts is what the map itself says.
-const K = () => doc.calib && doc.calib.on && Number.isFinite(doc.calib.scale) ? doc.calib.scale : 1;
+const scaleOf = c => c && c.on && Number.isFinite(c.scale) ? c.scale : 1, K = () => scaleOf(doc.calib);
+const earlier = () => (doc.earlier || []).filter(e => e.items.length);
 const rawParts = (a, b) => ({ d: dist(a, b), h: Math.hypot(b[0] - a[0], b[1] - a[1]), v: Math.abs(b[2] - a[2]) });
 const parts = (a, b) => { const p = rawParts(a, b), k = K(); return k === 1 ? p : { d: p.d * k, h: p.h * k, v: p.v * k }; };
 const cm = m => `${Math.round(m * 100)} cm`;
@@ -305,7 +306,7 @@ async function clickAt(x, y, view, ev) {
   const a = mode.a, ray = (q, f) => q.view === '360' && q.dir && q.snapped !== 'end' && q.snapped !== 'edge' ? { f, dir: q.dir.map(v => Math.round(v * 1e4) / 1e4), p: q.p } : null;
   remember('new measurement');
   const m = {
-    id: Math.random().toString(36).slice(2, 10), num: (doc.items.reduce((s, q) => Math.max(s, q.num || 0), 0) + 1),
+    id: Math.random().toString(36).slice(2, 10), num: ([...doc.items, ...earlier().flatMap(e => e.items)].reduce((s, q) => Math.max(s, q.num || 0), 0) + 1),
     a: a.p, b: h.p, ea: a.err, eb: h.err, srcA: a.src, srcB: h.src, view: a.view === view ? view : 'both', frame: a.view === '360' ? a.frame : st.frame,
     label: '', created: new Date().toISOString(), ...(h.snapped === true ? { snapB: 'wall' } : {}), ...(h.lock ? { lock: h.lock } : {}),
     ...(a.snapped === 'edge' ? { edgeA: a.kind } : {}), ...(h.snapped === 'edge' ? { edgeB: h.kind } : {}),
@@ -775,7 +776,7 @@ function refreshList() {
   bShow.textContent = showAll ? 'Show: all' : 'Show: selected'; paintClear();
   bNew.classList.toggle('on', !!mode);
   list.innerHTML = '';
-  if (!doc.items.length) list.append(mk('div', 'ms-empty', 'No measurements yet. Press D (or + Measure), then click two points on the 360 view or the cloud.'));
+  if (!doc.items.length && !earlier().length) list.append(mk('div', 'ms-empty', 'No measurements yet. Press D (or + Measure), then click two points on the 360 view or the cloud.'));
   for (const m of [...doc.items].reverse()) {
     const p = parts(m.a, m.b), sel = m.id === selected, row = mk('div', 'ms-item' + (sel ? ' sel' : ''));
     const top = mk('div', 'ms-top');
@@ -803,6 +804,12 @@ function refreshList() {
     row.onclick = () => jump(m);
     list.append(row);
   }
+  // measured before this visit was processed on another map (lib/mapframe.mjs): the lengths hold, the ends would land in
+  // the wrong place here, so they are listed and never drawn
+  for (const e of earlier()) {
+    list.append(mk('div', 'ms-origin', `Measured on the earlier map ${e.map}. Not drawn on this one.`));
+    for (const m of e.items) { const top = mk('div', 'ms-top'), row = mk('div', 'ms-item ms-earlier'); top.append(mk('span', 'ms-num', '#' + m.num), mk('b', 'ms-d', fmtLen(dist(m.a, m.b) * scaleOf(e.calib))), mk('span', 'ms-pm', plusMinus(m)), mk('span', 'ms-name', m.label || '')); row.append(top); list.append(row); }
+  }
 }
 // the tape length typed in the tape check (tapecheck.js) and how far the viewer is off from it
 const offCm = m => Math.round((parts(m.a, m.b).d - m.tape_m) * 1000) / 10;
@@ -829,6 +836,8 @@ bCsv.onclick = () => {
     'ax', 'ay', 'az', 'bx', 'by', 'bz', 'a_on', 'b_on', 'created', 'cloud_source', 'tape_m', 'viewer_minus_tape_m', 'map_distance_m', 'scale_applied']];
   for (const m of doc.items) { const p = parts(m.a, m.b), t = Number.isFinite(m.tape_m); rows.push([m.num, q(m.label || ''), p.d.toFixed(3), errOf(m).toFixed(3), p.h.toFixed(3), p.v.toFixed(3), fmt(m.frame / FPS), m.frame, m.view, ...m.a, ...m.b, m.srcA, m.srcB, m.created, q(SOURCE),
     t ? m.tape_m.toFixed(3) : '', t ? (p.d - m.tape_m).toFixed(3) : '', dist(m.a, m.b).toFixed(3), K()]); }
+  for (const e of earlier()) for (const m of e.items) { const k = scaleOf(e.calib), d = dist(m.a, m.b), p = rawParts(m.a, m.b), t = Number.isFinite(m.tape_m); rows.push([m.num, q(m.label || ''), (d * k).toFixed(3), errOf(m).toFixed(3), (p.h * k).toFixed(3), (p.v * k).toFixed(3), fmt(m.frame / FPS), m.frame, m.view, ...m.a, ...m.b, m.srcA, m.srcB, m.created, q('Earlier map ' + e.map),
+    t ? m.tape_m.toFixed(3) : '', t ? (d * k - m.tape_m).toFixed(3) : '', d.toFixed(3), k]); }
   const a = mk('a'); a.href = URL.createObjectURL(new Blob([rows.map(r => r.join(',')).join('\r\n')], { type: 'text/csv' }));
   a.download = `${T.id || 'session'}_measurements.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 };
@@ -920,7 +929,7 @@ async function load() {
       statusLine.append(restore);
     }
   } catch { storage = 'browser'; if (local && Array.isArray(local.items)) doc = local; }
-  refreshList(); if (doc.items.length || !statusLine.hidden) openPanel(); redraw();
+  refreshList(); if (doc.items.length || earlier().length || !statusLine.hidden) openPanel(); redraw();
 }
 addEventListener('pagehide',()=>{ clearTimeout(saveTimer); flush(true); });
 
