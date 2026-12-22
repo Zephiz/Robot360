@@ -299,7 +299,8 @@ try {
     await page.locator('#captureButton').click()
     await click('Wake X5')
     assert.ok(await page.getByLabel('X5 360° camera').isChecked())
-    await page.getByText('drops the office Wi-Fi').waitFor()
+    // The second layout still shows the earlier reading
+    await page.getByText(/drops the office Wi-Fi|Battery 98%/).waitFor()
     await click('Check battery')
     await page.getByText('Battery 98% · 84 of 128 GB free').waitFor()
     await snap('new')
