@@ -1,0 +1,6 @@
+[Unit]
+Description=Robot simulator: pretend Insta360 X5
+
+[Service]
+ExecStart=/usr/bin/python3 /opt/robot-sim/x5.py
+Restart=on-failure
