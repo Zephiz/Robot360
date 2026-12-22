@@ -57,23 +57,9 @@ class Clips(private val context: Context) {
             if (row.moveToFirst()) {
                 val name = row.getString(row.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME))
                 val size = row.getColumnIndex(OpenableColumns.SIZE).takeIf { it >= 0 }?.let(row::getLong) ?: 0L
-                return Info(name, size)
+                return Info(cardName(name), size)
             }
         }
         error("Android could not read the picked file's name.")
-    }
-
-    companion object {
-        /**
-         * The SDK treats LRV_ files as companions of a full recording and won't open one alone.
-         * A preview holds the same two-lens picture and lens data, so on its own it is offered as the recording.
-         */
-        fun asMainRecording(name: String): String {
-            val parts = name.substringBeforeLast('.').split('_').toMutableList()
-            if (parts.size != 5 || !parts[0].equals("LRV", ignoreCase = true)) return name
-            parts[0] = "VID"
-            parts[3] = "0" + parts[3].last().let { if (it == '1') '0' else it }
-            return parts.joinToString("_") + ".insv"
-        }
     }
 }

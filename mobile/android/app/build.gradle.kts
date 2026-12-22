@@ -68,6 +68,7 @@ dependencies {
     // 2.3.2 is the version that opened and exported a clip on a real phone.
     "x5Implementation"("com.arashivision.sdk:sdk-camera:2.3.2")
     "x5Implementation"("com.arashivision.sdk:sdk-media:2.3.2")
+    "testX5Implementation"("junit:junit:4.13.2")
 }
 
 flutter {

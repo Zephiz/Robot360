@@ -56,6 +56,8 @@ flutter test
 
 The tests start the real Field server with made-up data, through [tool/test_robot.mjs](tool/test_robot.mjs). They need Node.js and OpenSSL. Set `FIELD_DIR` to the `field` folder of another checkout to test against that version. Run `node tool/test_robot.mjs` on its own to get an address, a certificate and a password to try the app with.
 
+With the SDK login in place, `./gradlew :app:testX5DebugUnitTest` in `android` checks how clip names are read.
+
 `node tool/record_sample.mjs <field folder>` saves the sample data again from a Field version that keeps runs.
 
 ## Where things are
