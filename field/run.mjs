@@ -18,6 +18,7 @@ import { practiceDriver, localDriver } from './driver.mjs'
 import { recorder, robotLogin } from './record.mjs'
 import { createNavClient, practiceNavClient } from './nav.mjs'
 import { createRouteRunner } from './routes.mjs'
+import { fieldCapture, practiceCapture } from './capture.mjs'
 import { serveField } from './server.mjs'
 
 const args = process.argv.slice(2)
@@ -137,10 +138,13 @@ const nav = practice
       host: process.env.FIELD_ROBOT_HOST || undefined,
       port: process.env.FIELD_ROBOT_PORT ? Number(process.env.FIELD_ROBOT_PORT) : undefined,
     })
+const recording = practice ? null : recorder(config)
 const routes = createRouteRunner({
   configDir: practice ? null : config,
   nav,
   field,
+  capture: practice ? practiceCapture() : fieldCapture({ recording }),
+  sessions,
   practice,
 })
 const server = serveField({
@@ -152,7 +156,7 @@ const server = serveField({
   tls,
   code,
   login: useRobot ? robotLogin : null,
-  recording: practice ? null : recorder(config),
+  recording,
   routes,
 })
 server.on('listening', () => {

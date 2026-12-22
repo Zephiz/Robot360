@@ -62,7 +62,7 @@ export function startPointPose(points) {
 export function drawRouteOverlay(
   g,
   points,
-  { pose = null, currentIndex = -1, running = false, locPin = null } = {},
+  { pose = null, currentIndex = -1, running = false, locPin = null, done = 0, back = null } = {},
 ) {
   const { ctx, img, width, worldToPx } = g
   ctx.putImageData(img, 0, 0)
@@ -78,11 +78,23 @@ export function drawRouteOverlay(
     })
     ctx.stroke()
   }
+  // The way back to the route when a stopped run continues
+  if (back && pose) {
+    ctx.save()
+    ctx.lineWidth = lw
+    ctx.strokeStyle = '#f07c19'
+    ctx.setLineDash([lw * 3, lw * 2])
+    ctx.beginPath()
+    ctx.moveTo(...worldToPx(pose.x, pose.y))
+    ctx.lineTo(...worldToPx(back.x, back.y))
+    ctx.stroke()
+    ctx.restore()
+  }
   const rad = Math.max(6, width / 38)
   points.forEach((pt, i) => {
     const [x, y] = worldToPx(pt.x, pt.y)
     const activePt = running && i === currentIndex
-    const donePt = running && i < currentIndex
+    const donePt = i < done || (running && i < currentIndex)
     ctx.fillStyle = activePt
       ? '#f07c19'
       : donePt

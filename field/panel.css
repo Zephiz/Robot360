@@ -405,3 +405,59 @@ main:has(#tools:not([hidden])) {
     padding-top: max(10px, env(safe-area-inset-top));
   }
 }
+#panel .record-choice {
+  margin: 14px 0;
+  padding: 10px 14px;
+  border: 1px solid #c9d9e6;
+  border-radius: 12px;
+  background: white;
+}
+#panel .record-choice legend {
+  padding: 0 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #31485e;
+}
+#panel .record-choice label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  margin: 0;
+}
+#panel .record-choice input {
+  width: 22px;
+  height: 22px;
+  min-height: 0;
+  margin: 0;
+  flex: none;
+}
+#panel .run-part {
+  margin-top: 14px;
+}
+#panel .run-file {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  margin-top: 6px;
+  border: 1px solid #dbe4ec;
+  border-radius: 10px;
+  background: white;
+  font-size: 14px;
+}
+#panel .run-file span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#panel .run-file strong {
+  flex: none;
+  color: #147a61;
+}
+#panel .run-file.incomplete strong,
+#panel .run-file.missing strong {
+  color: #b5382a;
+}
+#panel .run-file.recording strong {
+  color: #0d72b8;
+}

@@ -6,154 +6,20 @@ import {
   body,
   el,
   line,
-  gridImage,
   zoomable,
   problem,
   error,
 } from './panel-view.js'
-import { routeGrid, drawRouteOverlay, startPointPose, mapClickWorld } from './route-map.js'
-
-const routeUrl = (op = 'overview', extra = {}) => '/routes?' + new URLSearchParams({ op, ...extra })
-async function getRouteApi(op = 'overview', extra = {}) {
-  const r = await fetch(routeUrl(op, extra), { cache: 'no-store', signal: panel.abort.signal })
-  if (!r.ok) throw Error((await r.json()).error || 'Could not load routes.')
-  return op === 'grid' ? r : r.json()
-}
-async function postRouteApi(payload) {
-  const r = await fetch('/routes', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Field': 'mapping' },
-    body: JSON.stringify(payload),
-  })
-  const data = await r.json()
-  if (!r.ok) throw Error(data.error || 'Route action failed.')
-  return data
-}
-const fmtElapsed = (sec) => {
-  const s = Math.max(0, Number(sec) || 0)
-  return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0')
-}
-const routeLengthM = (pts) => {
-  let d = 0
-  for (let i = 1; i < pts.length; i++)
-    d += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y)
-  return d
-}
-const kindLabel = (pt) => {
-  if (pt.kind === 3) return 'Charge'
-  if (pt.kind === 1) return pt.dwellSec ? `Stop ${pt.dwellSec}s` : 'Stop'
-  return 'Pass'
-}
-const runStatusLabel = (st) =>
-  ({
-    starting: 'Starting',
-    running: 'Running onboard',
-    stopping: 'Stopping',
-    completed: 'Completed',
-    stopped: 'Stopped',
-    failed: 'Failed',
-    interrupted: 'Interrupted',
-  })[st] || st
-
-async function loadRouteGrid(mapName, run) {
-  const r = await getRouteApi('grid', { map: mapName })
-  const data = new Uint8Array(await r.arrayBuffer())
-  if (run !== panel.generation) return null
-  return routeGrid(r.headers, gridImage(r, data))
-}
-function poseSummary(pose) {
-  if (!pose) return { ok: false, text: 'Waiting for robot pose…' }
-  if (pose.reloc === 0) return { ok: false, text: 'Relocalizing on map…' }
-  if (pose.loc === 0) {
-    const pct = Number.isFinite(pose.conf) ? ` · ${Math.round(pose.conf * 100)}%` : ''
-    return { ok: true, text: `Localized${pct}` }
-  }
-  return { ok: false, text: 'Localization lost' }
-}
-
-function renderRunBanner(info, { onOpenRoute, onRefresh }) {
-  const { run, pose } = info
-  if (!run || run.status === 'idle') return null
-  const isAct = ['starting', 'running', 'stopping'].includes(run.status)
-  const card = el('div', '', 'route-card ' + (isAct ? 'running' : run.status))
-  card.append(el('span', runStatusLabel(run.status), 'route-pill'))
-  card.append(el('h3', run.routeName || 'Active route'))
-  const progress =
-    run.total > 0
-      ? `Point ${Math.min(run.total, Math.max(1, run.currentIndex + 1))} of ${run.total}` +
-        (run.pointStatus ? ` · ${run.pointStatus}` : '') +
-        ` · ${fmtElapsed(run.elapsedSec)}`
-      : ''
-  if (progress) card.append(el('p', progress))
-  if (pose) {
-    card.append(
-      el(
-        'small',
-        pose.loc === 0
-          ? `Robot localized · x ${pose.x.toFixed(2)} m, y ${pose.y.toFixed(2)} m`
-          : 'Robot localization lost — check controller',
-      ),
-    )
-  }
-  if (run.lastError) card.append(el('p', run.lastError, 'caution'))
-  const actions = line()
-  if (isAct) {
-    const stopBtn = button(
-      'Stop route',
-      async () => {
-        stopBtn.disabled = true
-        stopBtn.textContent = 'Stopping…'
-        try {
-          await postRouteApi({ op: 'stop' })
-        } catch (e) {
-          error(e)
-        }
-        onRefresh()
-      },
-      'danger',
-    )
-    const estopBtn = button(
-      'Soft E-stop',
-      async () => {
-        estopBtn.disabled = true
-        try {
-          await postRouteApi({ op: 'estop' })
-        } catch (e) {
-          error(e)
-        }
-        onRefresh()
-      },
-      'remove',
-    )
-    actions.append(stopBtn, estopBtn)
-    if (onOpenRoute && run.routeId) {
-      actions.append(button('Live map', () => onOpenRoute(run.routeId)))
-    }
-  } else {
-    if (onOpenRoute && run.routeId) {
-      actions.append(button('Open route', () => onOpenRoute(run.routeId)))
-    }
-    actions.append(
-      button('Clear', async () => {
-        try {
-          await postRouteApi({ op: 'clear' })
-        } catch (e) {
-          error(e)
-        }
-        onRefresh()
-      }),
-    )
-  }
-  card.append(actions)
-  if (run.log?.length) {
-    const box = el('div', '', 'route-log')
-    for (const entry of [...run.log].reverse().slice(0, 8)) {
-      box.append(el('div', new Date(entry.t).toLocaleTimeString() + ' · ' + entry.text))
-    }
-    card.append(box)
-  }
-  return card
-}
+import { drawRouteOverlay, startPointPose, mapClickWorld } from './route-map.js'
+import {
+  getRouteApi,
+  kindLabel,
+  loadRouteGrid,
+  poseSummary,
+  postRouteApi,
+  routeLengthM,
+} from './route-api.js'
+import { recordChoice, runBanner, runsList } from './run-panel.js'
 
 export function routesHome() {
   view('Routes', null, async (runToken) => {
@@ -169,6 +35,8 @@ export function routesHome() {
           info.activeMap,
           info.mapWarning,
           info.run,
+          info.saving,
+          info.unsaved,
           info.pose?.loc,
           info.pose ? [Math.round(info.pose.x * 10), Math.round(info.pose.y * 10)] : null,
           info.routes.map((r) => [r.id, r.updated, r.points.length]),
@@ -176,7 +44,8 @@ export function routesHome() {
         if (key !== layoutKey) {
           layoutKey = key
           const frag = document.createDocumentFragment()
-          const banner = renderRunBanner(info, {
+          const banner = runBanner(info, {
+            parent: routesHome,
             onOpenRoute: (id) => {
               const hit = info.routes.find((r) => r.id === id)
               if (hit) routeDetail(hit, routesHome)
@@ -207,6 +76,7 @@ export function routesHome() {
               () => routeEditor(null, info, routesHome),
               info.activeMap ? '' : 'secondary',
             ),
+            button('Runs', () => runsList(routesHome)),
             button('Refresh', () => {
               layoutKey = ''
               refresh()
@@ -253,8 +123,9 @@ export function routesHome() {
   })
 }
 
-function confirmRouteStart(route, mapName, mapWarning, pose, parent) {
+function confirmRouteStart(route, { activeMap, mapWarning, pose, recorders }, parent) {
   view('Start route', parent, () => {
+    const record = recordChoice(recorders)
     const go = button(mapWarning ? 'Start route anyway' : 'Start route now', async () => {
       if (panel.pending) return
       panel.pending = true
@@ -267,6 +138,7 @@ function confirmRouteStart(route, mapName, mapWarning, pose, parent) {
           id: route.id,
           confirmed: true,
           acceptWarning: !!mapWarning,
+          record: record.value(),
           version: panel.state?.version,
         })
         if (runToken !== panel.generation) return
@@ -285,7 +157,7 @@ function confirmRouteStart(route, mapName, mapWarning, pose, parent) {
       el('div', ps.text, 'loc-bar ' + (ps.ok ? 'ok' : 'lost')),
       el(
         'p',
-        `Start autonomous route “${route.name}” (${route.points.length} waypoints, ${Math.round(routeLengthM(route.points))} m) on active map “${mapName}”?`,
+        `Start autonomous route “${route.name}” (${route.points.length} waypoints, ${Math.round(routeLengthM(route.points))} m) on active map “${activeMap}”?`,
       ),
       el(
         'p',
@@ -302,6 +174,7 @@ function confirmRouteStart(route, mapName, mapWarning, pose, parent) {
             ),
           ]
         : []),
+      record.box,
       go,
       button('Cancel', parent),
     )
@@ -475,6 +348,8 @@ function routeDetail(route, parent) {
           st.activeMap,
           st.mapWarning,
           st.run,
+          st.saving,
+          st.unsaved,
           st.pose?.loc,
           st.pose?.reloc,
           st.pose?.conf ? Math.round(st.pose.conf * 100) : null,
@@ -483,7 +358,8 @@ function routeDetail(route, parent) {
           lastRender = sig
           renderLocBar()
           statusHost.replaceChildren()
-          const banner = renderRunBanner(st, {
+          const banner = runBanner(st, {
+            parent: () => routeDetail(fresh, parent),
             onRefresh: () => {
               lastRender = ''
               tick()
@@ -495,16 +371,14 @@ function routeDetail(route, parent) {
           const locOk = !st.pose || st.pose.loc === 0
           const canStart =
             !st.active &&
+            !st.saving &&
             st.activeMap === fresh.map &&
             locOk &&
             ['idle', 'connected', 'finished'].includes(panel.state?.phase || 'idle')
           if (!isThisRunning) {
             const startBtn = button(
               'Start route',
-              () =>
-                confirmRouteStart(fresh, st.activeMap, st.mapWarning, st.pose, () =>
-                  routeDetail(fresh, parent),
-                ),
+              () => confirmRouteStart(fresh, st, () => routeDetail(fresh, parent)),
               '',
             )
             startBtn.disabled = !canStart
@@ -514,11 +388,13 @@ function routeDetail(route, parent) {
             if (!canStart) {
               const reason = st.active
                 ? 'Another route is currently running.'
-                : st.activeMap !== fresh.map
-                  ? `Load map “${fresh.map}” in Files first (active: ${st.activeMap || 'none'}).`
-                  : !locOk
-                    ? 'Localization lost — tap Localize robot or Localize at #1 above first.'
-                    : 'Finish mapping first.'
+                : st.saving
+                  ? 'Saving the last recordings.'
+                  : st.activeMap !== fresh.map
+                    ? `Load map “${fresh.map}” in Files first (active: ${st.activeMap || 'none'}).`
+                    : !locOk
+                      ? 'Localization lost — tap Localize robot or Localize at #1 above first.'
+                      : 'Finish mapping first.'
               controlsHost.append(el('p', reason, 'caution'))
             }
             controlsHost.append(

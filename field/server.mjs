@@ -4,6 +4,7 @@ import { examplePlan, readGrid, readPlan } from './plan.mjs'
 import { library, gridReply } from './api.mjs'
 import { activeMap, FieldError, location, mapTrace, roots } from './storage.mjs'
 import { createRouteRunner, PRACTICE_META } from './routes.mjs'
+import { practiceCapture } from './capture.mjs'
 import { practiceNavClient } from './nav.mjs'
 import http from 'node:http'
 import https from 'node:https'
@@ -15,6 +16,8 @@ const assets = new Map(
     ['/panel.css', ['text/css', 'panel.css']],
     ['/panel-view.js', ['text/javascript', 'panel-view.js']],
     ['/route-panel.js', ['text/javascript', 'route-panel.js']],
+    ['/route-api.js', ['text/javascript', 'route-api.js']],
+    ['/run-panel.js', ['text/javascript', 'run-panel.js']],
     ['/route-map.js', ['text/javascript', 'route-map.js']],
     ['/panel.js', ['text/javascript', 'panel.js']],
     ['/field.js', ['text/javascript', 'field.js']],
@@ -46,7 +49,15 @@ export function serveField({
   const mapDirs = dirs || (mapRoot ? { ...roots, maps: mapRoot } : roots)
   const routeService =
     routes ||
-    (practice ? createRouteRunner({ practice: true, nav: practiceNavClient(), field, dirs }) : null)
+    (practice
+      ? createRouteRunner({
+          practice: true,
+          nav: practiceNavClient(),
+          capture: practiceCapture(),
+          field,
+          dirs,
+        })
+      : null)
   const api =
     recording && !practice
       ? library({ field, recording, sessions, routes: routeService, dirs: mapDirs, command })
@@ -155,8 +166,14 @@ export function serveField({
               run: info.run,
               pose: info.pose,
               active: info.active,
+              saving: info.saving,
+              unsaved: info.unsaved,
+              recorders: info.recorders,
             })
           }
+          if (op === 'runs') return send(200, { runs: routeService.listRuns() })
+          if (op === 'run') return send(200, await routeService.runDetail(query.get('id')))
+          if (op === 'resume') return send(200, await routeService.previewContinue(query.get('id')))
           if (op === 'sources') {
             const mapName = query.get('map') || ''
             return send(200, { sources: await routeService.importSources(mapName) })
@@ -277,20 +294,21 @@ export function serveField({
           if (op === 'save') return send(200, { route: routeService.saveRoute(body.route) })
           if (op === 'delete') return send(200, routeService.deleteRoute(body.id))
           if (op === 'localize') return send(200, await routeService.localize(body))
-          if (op === 'start') {
+          if (op === 'start' || op === 'continue') {
             if (body.version && body.version !== field.state().version)
               return fail(409, 'Status changed. Refresh and review before starting.')
+            const { confirmed, acceptWarning, acceptOffRoute, record } = body
+            const options = { confirmed, acceptWarning, acceptOffRoute, record }
             return send(
               200,
-              await routeService.startRoute(body.id, {
-                confirmed: body.confirmed,
-                acceptWarning: body.acceptWarning,
-              }),
+              op === 'start'
+                ? await routeService.startRoute(body.id, options)
+                : await routeService.continueRun(body.id, options),
             )
           }
           if (op === 'stop') return send(200, await routeService.stopRoute())
           if (op === 'estop') return send(200, await routeService.emergencyStop())
-          if (op === 'clear') return send(200, routeService.clearHistory())
+          if (op === 'clear') return send(200, await routeService.clearHistory())
           return fail(400, 'Unknown route action.')
         } catch (e) {
           return fail(409, e instanceof FieldError ? e.message : 'Check robot status and refresh.')

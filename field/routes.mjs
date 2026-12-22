@@ -1,19 +1,13 @@
 // Persistent route definitions and onboard autonomous route runner for Robot360 Field.
 // Once started, the runner drives waypoint-by-waypoint on the robot host independent of browser connections.
 import { randomUUID } from 'node:crypto'
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  unlinkSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { activeMap, catalog, FieldError, mapTrace, roots, trace } from './storage.mjs'
 import { GAIT, NAV_MODE, POINT_KIND, SPEED } from './nav.mjs'
+import { captureChoice } from './capture.mjs'
+import { canContinue, planRejoin, readJson, runStore, summary, writeAtomic } from './runs.mjs'
 
 export const PRACTICE_MAP = 'example-practice'
 export const PRACTICE_META = {
@@ -39,20 +33,6 @@ function slug(name) {
     .slice(0, 48)
   if (!id) throw new FieldError('Enter a valid route name.')
   return { id, name: clean }
-}
-
-function writeAtomic(file, data) {
-  const temp = file + '.' + randomUUID()
-  writeFileSync(temp, JSON.stringify(data, null, 2), { flag: 'wx', mode: 0o600, flush: true })
-  renameSync(temp, file)
-}
-
-function readJson(file) {
-  try {
-    return JSON.parse(readFileSync(file, 'utf8'))
-  } catch {
-    return null
-  }
 }
 
 // Ramer-Douglas-Peucker polyline simplification to turn a recorded walk into clean straight-line waypoints.
@@ -196,12 +176,14 @@ export function createRouteRunner({
   dirs = roots,
   nav,
   field,
+  capture = null,
+  sessions = null,
   practice = false,
   pollMs = 1000,
 } = {}) {
   const routesDir = configDir ? join(configDir, 'routes') : null
-  const runFile = configDir ? join(configDir, 'route-run.json') : null
   if (routesDir) mkdirSync(routesDir, { mode: 0o700, recursive: true })
+  const store = runStore(configDir)
 
   // In-memory store fallback for --practice mode without disk writes
   const memRoutes = new Map()
@@ -227,7 +209,7 @@ export function createRouteRunner({
     memRoutes.set(sample.id, sample)
   }
 
-  let run = {
+  const blank = () => ({
     runId: null,
     routeId: null,
     routeName: '',
@@ -235,49 +217,59 @@ export function createRouteRunner({
     status: 'idle', // idle | starting | running | stopping | completed | stopped | failed | interrupted
     currentIndex: -1,
     total: 0,
+    done: 0,
     pointStatus: '',
     startedAt: 0,
     endedAt: 0,
     lastError: '',
+    visits: [],
+    parts: [],
     log: [],
-  }
+  })
   let lastPose = null
   let activeAbort = null
+  let launching = false
   let stopRequested = false
-  let loopPromise = null
+  let motion = null
+  let saving = null
+  let unsaved = false
 
-  // Recover journal safely on boot: NEVER auto-resume robot motion after a host restart!
-  if (runFile && existsSync(runFile)) {
-    const saved = readJson(runFile)
-    if (saved && typeof saved === 'object') {
-      if (['starting', 'running', 'stopping'].includes(saved.status)) {
-        run = {
-          ...saved,
-          status: 'interrupted',
-          endedAt: Date.now(),
-          lastError:
-            'Field restarted while a route was active. Check the robot before starting again.',
-        }
-        writeAtomic(runFile, run)
-      } else {
-        run = { ...run, ...saved }
-      }
-    }
+  // The latest run stays on screen until the operator clears or ends it.
+  let run = store.takeLegacy() || store.list()[0]
+  if (!run || run.closed) run = blank()
+  // Recover safely on boot: NEVER auto-resume robot motion after a host restart!
+  if (['starting', 'running', 'stopping'].includes(run.status)) {
+    run.status = 'interrupted'
+    run.endedAt = Date.now()
+    run.lastError =
+      'Field restarted while a route was active. Check the robot before starting again.'
+    const part = run.parts.at(-1)
+    if (part) Object.assign(part, { status: 'interrupted', endedAt: run.endedAt })
+    persistRun()
+    if (part && capture)
+      saving = capture
+        .inspect(part.capture)
+        .then((files) => {
+          part.files = files
+          persistRun()
+        })
+        .catch(() => {})
+        .finally(() => (saving = null))
   }
 
   function persistRun() {
-    if (runFile) {
-      try {
-        writeAtomic(runFile, run)
-      } catch {
-        /* best effort journal */
-      }
+    if (!run.runId) return
+    try {
+      store.save(run)
+      unsaved = false
+    } catch {
+      // The robot may already be moving. Tell the operator instead of stopping it.
+      unsaved = true
     }
   }
 
   function pushLog(text) {
-    const entry = { t: Date.now(), text }
-    run.log = [...run.log.slice(-29), entry]
+    run.log = [...run.log.slice(-199), { t: Date.now(), text }]
   }
 
   function routePath(id) {
@@ -410,7 +402,7 @@ export function createRouteRunner({
   }
 
   function active() {
-    return ['starting', 'running', 'stopping'].includes(run.status)
+    return launching || ['starting', 'running', 'stopping'].includes(run.status)
   }
 
   async function pollPoseSafe() {
@@ -433,102 +425,146 @@ export function createRouteRunner({
     }
   }
 
-  async function executeLoop(route, abort) {
+  function finish(status, pointStatus, text, error = '') {
+    const part = run.parts.at(-1)
+    run.status = status
+    run.pointStatus = pointStatus
+    run.endedAt = Date.now()
+    run.lastError = error
+    Object.assign(part, { status, endedAt: run.endedAt, reason: error })
+    pushLog(text)
+    persistRun()
+  }
+
+  // Returns true when the robot reports the point as reached. Otherwise the run has ended.
+  async function goTo(point, value, name, signal) {
+    let res
+    try {
+      res = await nav.issuePoint({ ...run.route.defaults, ...point }, value, { signal })
+    } catch (err) {
+      if (err?.aborted || stopRequested)
+        finish('stopped', 'cancelled', `Stopped on the way to ${name}`)
+      else finish('failed', 'error', `${name}: ${err.message}`, `${name}: ${err.message}`)
+      return false
+    }
+    await pollPoseSafe()
+    if (res.ok) return true
+    if (stopRequested || res.cancelled) {
+      finish('stopped', 'cancelled', `Cancelled on the way to ${name}`)
+      return false
+    }
+    const text = `${name} failed: ${res.errorName}${res.error ? ' (' + res.error + ')' : ''}`
+    finish('failed', 'error', text, text)
+    return false
+  }
+
+  async function drive(choice, via, abort) {
+    const { signal } = abort
+    const { points, defaults } = run.route
+    const part = run.parts.at(-1)
+    const halted = () => stopRequested || signal.aborted
+    if (choice.path || choice.cameras.length) {
+      run.pointStatus = 'starting recordings'
+      persistRun()
+      try {
+        await capture.start(choice, part.capture, persistRun, signal)
+      } catch (e) {
+        if (!halted()) {
+          const why = e instanceof FieldError ? e.message : 'A recording could not be started.'
+          const text = why + ' The robot did not move.'
+          return finish('failed', 'recording not started', text, text)
+        }
+      }
+      if (halted()) return finish('stopped', 'cancelled', 'Stopped before the robot moved.')
+      pushLog('Recordings started.')
+    }
+    run.status = 'running'
+    if (via) {
+      run.pointStatus = 'returning to the route'
+      pushLog(`Returning to the route before point ${run.done + 1}`)
+      persistRun()
+      const back = { ...via, kind: POINT_KIND.TRANSITION }
+      if (!(await goTo(back, points.length + 1, 'the route', signal))) return
+    }
+    while (run.done < points.length && !halted()) {
+      const i = run.done
+      const pt = points[i]
+      const dwell = pt.dwellSec || (pt.kind === POINT_KIND.TASK ? defaults.dwellSec : 0)
+      run.currentIndex = i
+      run.pointStatus = 'navigating'
+      pushLog(
+        `Heading to point ${i + 1} of ${points.length}${pt.label ? ' (' + pt.label + ')' : ''}`,
+      )
+      persistRun()
+      if (!(await goTo(pt, i + 1, `Point ${i + 1}`, signal))) return
+      const visit = { index: i, part: part.n, reachedAt: Date.now(), leftAt: 0 }
+      run.visits.push(visit)
+      pushLog(`Reached point ${i + 1} of ${points.length}`)
+      if (dwell > 0 && i < points.length - 1) {
+        run.pointStatus = `waiting ${dwell}s`
+        persistRun()
+        await waitDwell(dwell, signal)
+        // An unfinished wait leaves the point open, so Continue returns to it.
+        if (halted())
+          return finish('stopped', 'cancelled', `Stopped while waiting at point ${i + 1}`)
+      }
+      visit.leftAt = Date.now()
+      run.done = i + 1
+      persistRun()
+    }
+    if (run.done === points.length)
+      finish(
+        'completed',
+        'done',
+        `Route complete (${points.length} of ${points.length} points reached).`,
+      )
+    else finish('stopped', 'cancelled', 'Route stopped.')
+  }
+
+  // Closes only the recordings that this part started.
+  async function closeRecordings(record) {
+    const part = record.parts.at(-1)
+    if (!capture || !part || part.saved) return
+    try {
+      const problem = await capture.stop(part.capture)
+      part.files = await capture.inspect(part.capture)
+      part.saved = !problem && part.files.every((f) => f.state !== 'recording')
+      part.problem = problem
+    } catch {
+      part.problem = 'Could not check the recordings. Open Record to see what is still running.'
+    }
+    try {
+      store.save(record)
+    } catch {
+      unsaved = true
+    }
+  }
+
+  function saveRecordings(record) {
+    saving = closeRecordings(record).finally(() => (saving = null))
+    return saving
+  }
+
+  function execute(choice, via) {
+    const abort = new AbortController()
+    activeAbort = abort
     const poller = setInterval(() => {
       pollPoseSafe().catch(() => {})
     }, pollMs)
     poller.unref?.()
-    try {
-      for (let i = 0; i < route.points.length; i++) {
-        if (stopRequested || abort.signal.aborted) break
-        const pt = route.points[i]
-        const taskPt = {
-          ...route.defaults,
-          ...pt,
-          dwellSec: pt.dwellSec || (pt.kind === POINT_KIND.TASK ? route.defaults.dwellSec : 0),
-        }
-        run.status = 'running'
-        run.currentIndex = i
-        run.pointStatus = 'navigating'
-        pushLog(
-          `Heading to point ${i + 1} of ${route.points.length}${pt.label ? ' (' + pt.label + ')' : ''}`,
-        )
-        persistRun()
-
-        let res
-        try {
-          res = await nav.issuePoint(taskPt, i + 1, { signal: abort.signal })
-        } catch (err) {
-          if (err?.aborted || stopRequested) {
-            run.status = 'stopped'
-            run.pointStatus = 'cancelled'
-            run.endedAt = Date.now()
-            pushLog(`Stopped during point ${i + 1}`)
-            persistRun()
-            return
-          }
-          run.status = 'failed'
-          run.pointStatus = 'error'
-          run.endedAt = Date.now()
-          run.lastError = `Point ${i + 1}: ${err.message}`
-          pushLog(run.lastError)
-          persistRun()
-          return
-        }
-
-        await pollPoseSafe()
-
-        if (stopRequested || res.cancelled) {
-          run.status = 'stopped'
-          run.pointStatus = 'cancelled'
-          run.endedAt = Date.now()
-          pushLog(`Cancelled at point ${i + 1}`)
-          persistRun()
-          return
-        }
-        if (!res.ok) {
-          run.status = 'failed'
-          run.pointStatus = 'error'
-          run.endedAt = Date.now()
-          run.lastError = `Point ${i + 1} failed: ${res.errorName}${res.error ? ' (' + res.error + ')' : ''}`
-          pushLog(run.lastError)
-          persistRun()
-          return
-        }
-
-        pushLog(`Reached point ${i + 1} of ${route.points.length}`)
-        if (taskPt.dwellSec > 0 && i < route.points.length - 1) {
-          run.pointStatus = `waiting ${taskPt.dwellSec}s`
-          persistRun()
-          await waitDwell(taskPt.dwellSec, abort.signal)
-          if (stopRequested || abort.signal.aborted) {
-            run.status = 'stopped'
-            run.pointStatus = 'cancelled'
-            run.endedAt = Date.now()
-            pushLog(`Stopped while waiting at point ${i + 1}`)
-            persistRun()
-            return
-          }
-        }
-      }
-
-      if (stopRequested || abort.signal.aborted) {
-        run.status = 'stopped'
-        run.pointStatus = 'cancelled'
-        run.endedAt = Date.now()
-        pushLog('Route stopped.')
-      } else {
-        run.status = 'completed'
-        run.pointStatus = 'done'
-        run.endedAt = Date.now()
-        pushLog(`Route complete (${route.points.length} of ${route.points.length} points reached).`)
-      }
-      persistRun()
-    } finally {
-      clearInterval(poller)
-      if (activeAbort === abort) activeAbort = null
-      loopPromise = null
-    }
+    // Detached from the HTTP request so the robot keeps moving if the browser disconnects.
+    motion = drive(choice, via, abort)
+      .catch((e) => {
+        const text = 'Field had a problem and stopped the route: ' + e.message
+        finish('failed', 'error', text, text)
+        return nav.cancelTask(1500).catch(() => {})
+      })
+      .finally(() => {
+        clearInterval(poller)
+        activeAbort = null
+        motion = null
+        return void saveRecordings(run)
+      })
   }
 
   async function localize({ x, y, z = 0, yaw = 0 } = {}) {
@@ -568,79 +604,197 @@ export function createRouteRunner({
     return { ok: true, activeMap: mapInfo.active, pose }
   }
 
-  async function startRoute(id, { confirmed, acceptWarning } = {}) {
+  async function robotMoving() {
+    const state = await nav.queryNavState?.(1500).catch(() => null)
+    return !!state && [1, 2, 3, 5].includes(state.status)
+  }
+
+  // Checks shared by Start and Continue. `prepare` returns the record and the way back to the route.
+  async function launch({ confirmed, acceptWarning, record }, prepare) {
     if (confirmed !== true) throw new FieldError('Confirm before starting robot movement.')
     if (!nav) throw new FieldError('Navigation client is not configured on this host.')
     if (active()) throw new FieldError('A route is already running. Stop it first.')
+    if (saving) throw new FieldError('Still saving the last recordings. Try again in a moment.')
     const phase = field?.state().phase || 'idle'
     if (!['idle', 'connected', 'finished'].includes(phase)) {
       throw new FieldError('Finish mapping before starting a route.')
     }
-    const route = getRoute(id)
-    if (!route) throw new FieldError('Route not found.')
-
-    const mapInfo = await currentMapInfo()
-    if (!mapInfo.active) {
-      throw new FieldError('No active map found on the robot. Load a map first.')
-    }
-    // The operator decides, but only after seeing the warning on the confirmation screen.
-    if (mapInfo.warning && acceptWarning !== true) {
-      throw new FieldError('Review the map warning before starting: ' + mapInfo.warning)
-    }
-    if (route.map !== mapInfo.active) {
-      throw new FieldError(
-        `This route belongs to "${route.map}", but the active map is "${mapInfo.active}". Load the matching map first.`,
-      )
-    }
-
-    // Verify localization before moving the robot
-    const pose = await nav.queryPose(2000).catch(() => null)
-    if (!pose) {
-      throw new FieldError(
-        'Cannot read the robot position. Check the navigation service and the configured host and port.',
-      )
-    }
-    lastPose = pose
-    if (pose.loc !== 0) {
-      throw new FieldError(
-        'Robot localization is lost. Initialize localization on the controller before starting.',
-      )
-    }
-
-    // Switch robot to Navigation Mode (1101/5 Mode=1)
-    await nav.setNavigationMode(1500)
-
+    const choice = captureChoice(record)
+    if ((choice.path || choice.cameras.length) && !capture)
+      throw new FieldError('Recording is not set up on this robot. Untick the recordings.')
+    launching = true
     stopRequested = false
-    const abort = new AbortController()
-    activeAbort = abort
-    run = {
-      runId: randomUUID(),
-      routeId: route.id,
-      routeName: route.name,
-      map: route.map,
-      status: 'starting',
-      currentIndex: 0,
-      total: route.points.length,
-      pointStatus: 'starting',
-      startedAt: Date.now(),
-      endedAt: 0,
-      lastError: '',
-      log: [
-        { t: Date.now(), text: `Started route "${route.name}" (${route.points.length} points)` },
-        ...(mapInfo.warning
-          ? [{ t: Date.now(), text: 'Started with a map warning: ' + mapInfo.warning }]
-          : []),
-      ],
-    }
-    persistRun()
+    try {
+      const { map, begin, earlier = run } = prepare()
+      const mapInfo = await currentMapInfo()
+      if (!mapInfo.active) {
+        throw new FieldError('No active map found on the robot. Load a map first.')
+      }
+      // The operator decides, but only after seeing the warning on the confirmation screen.
+      if (mapInfo.warning && acceptWarning !== true) {
+        throw new FieldError('Review the map warning before starting: ' + mapInfo.warning)
+      }
+      if (map !== mapInfo.active) {
+        throw new FieldError(
+          `This route belongs to "${map}", but the active map is "${mapInfo.active}". Load the matching map first.`,
+        )
+      }
 
-    // Detach execution from HTTP request so robot continues moving even if browser disconnects!
-    loopPromise = executeLoop(route, abort)
+      // Verify localization before moving the robot
+      const pose = await nav.queryPose(2000).catch(() => null)
+      if (!pose) {
+        throw new FieldError(
+          'Cannot read the robot position. Check the navigation service and the configured host and port.',
+        )
+      }
+      lastPose = pose
+      if (pose.loc !== 0) {
+        throw new FieldError(
+          'Robot localization is lost. Initialize localization on the controller before starting.',
+        )
+      }
+      if (await robotMoving())
+        throw new FieldError(
+          'The robot is still moving to a point. Wait for it to arrive or stop it first.',
+        )
+      // A recorder left over from an interrupted part would block the next one.
+      for (const old of new Set([run, earlier])) await closeRecordings(old)
+
+      const { next, via, text } = begin(pose)
+      // Switch robot to Navigation Mode (1101/5 Mode=1)
+      await nav.setNavigationMode(1500)
+      if (stopRequested) throw new FieldError('Stopped before the robot moved.')
+
+      const now = Date.now()
+      run = {
+        ...next,
+        status: 'starting',
+        currentIndex: next.done,
+        pointStatus: 'starting',
+        endedAt: 0,
+        lastError: '',
+        closed: false,
+        parts: [
+          ...next.parts,
+          {
+            n: next.parts.length + 1,
+            status: 'running',
+            startedAt: now,
+            endedAt: 0,
+            from: next.done,
+            pose: { x: pose.x, y: pose.y, z: pose.z, yaw: pose.yaw },
+            via: via || null,
+            record: choice,
+            capture: {},
+            files: [],
+          },
+        ],
+      }
+      pushLog(text)
+      if (mapInfo.warning) pushLog('Started with a map warning: ' + mapInfo.warning)
+      persistRun()
+      execute(choice, via)
+    } finally {
+      launching = false
+    }
     return statusSnapshot()
   }
 
+  // The mapping session tells which site and floor a map belongs to.
+  function placeOf(map) {
+    try {
+      const hit = sessions?.list().find((s) => s.sections.some((entry) => entry.map === map))
+      return hit ? { sessionId: hit.id, site: hit.site, floor: hit.floor } : {}
+    } catch {
+      return {}
+    }
+  }
+
+  function startRoute(id, options = {}) {
+    return launch(options, () => {
+      const route = getRoute(id)
+      if (!route) throw new FieldError('Route not found.')
+      return {
+        map: route.map,
+        begin: () => ({
+          text: `Started route "${route.name}" (${route.points.length} points)`,
+          next: {
+            ...blank(),
+            runId: randomUUID(),
+            routeId: route.id,
+            routeName: route.name,
+            map: route.map,
+            ...placeOf(route.map),
+            // Later edits to the route must not change what this run still has to do.
+            route: structuredClone({ points: route.points, defaults: route.defaults }),
+            total: route.points.length,
+            startedAt: Date.now(),
+          },
+        }),
+      }
+    })
+  }
+
+  const findRun = (id) => (id === run.runId ? run : store.read(id))
+
+  function continueRun(id, options = {}) {
+    return launch(options, () => {
+      const record = findRun(id)
+      if (!canContinue(record)) throw new FieldError('This run has nothing left to continue.')
+      return {
+        map: record.map,
+        earlier: record,
+        begin: (pose) => {
+          const plan = planRejoin(record, pose)
+          if (plan.offRoute && options.acceptOffRoute !== true)
+            throw new FieldError(
+              `The robot is ${plan.away.toFixed(1)} m from the unfinished part of the route. Review the warning before continuing.`,
+            )
+          return {
+            next: record,
+            via: plan.via,
+            text: `Continued from point ${record.done + 1} of ${record.total}`,
+          }
+        },
+      }
+    })
+  }
+
+  // What Continue would do from where the robot stands now. Moves nothing.
+  async function previewContinue(id) {
+    const record = findRun(id)
+    const [mapInfo, pose, moving] = await Promise.all([
+      currentMapInfo(),
+      pollPoseSafe(),
+      nav ? robotMoving() : false,
+    ])
+    return {
+      ...(await runDetail(id)),
+      canContinue: canContinue(record),
+      plan: canContinue(record) && pose ? planRejoin(record, pose) : null,
+      activeMap: mapInfo.active,
+      mapWarning: mapInfo.warning,
+      pose,
+      moving,
+      active: active(),
+      saving: !!saving,
+      recorders: await recorders(),
+    }
+  }
+
+  async function runDetail(id) {
+    const record = structuredClone(findRun(id))
+    if (capture)
+      for (const part of record.parts)
+        part.files = await capture.inspect(part.capture).catch(() => part.files)
+    return { run: record }
+  }
+
+  const recorders = async () => (await capture?.options().catch(() => null)) || null
+
   async function stopRoute() {
-    if (!active()) {
+    if (launching) stopRequested = true
+    if (launching || !active()) {
       // Still send cancel to robot just in case operator wants to clear a stray controller task
       if (nav) await nav.cancelTask(1500).catch(() => {})
       return statusSnapshot()
@@ -652,60 +806,67 @@ export function createRouteRunner({
     persistRun()
     if (nav) await nav.cancelTask(2500).catch(() => {})
     activeAbort?.abort()
-    if (loopPromise) await loopPromise.catch(() => {})
+    await motion
     return statusSnapshot()
   }
 
   async function emergencyStop() {
     stopRequested = true
+    if (launching || !active()) {
+      if (nav) await nav.softStop(2000).catch(() => {})
+      return statusSnapshot()
+    }
+    run.parts.at(-1).softStop = true
     run.status = 'stopping'
     run.pointStatus = 'soft stop'
     pushLog('Soft Emergency Stop requested.')
     persistRun()
     if (nav) await nav.softStop(2000).catch(() => {})
     activeAbort?.abort()
-    if (loopPromise) await loopPromise.catch(() => {})
-    if (run.status === 'stopping') {
-      run.status = 'stopped'
-      run.endedAt = Date.now()
-      persistRun()
-    }
+    await motion
     return statusSnapshot()
   }
 
-  function clearHistory() {
+  // Clears a finished run from the screen, or ends an unfinished one. The record stays.
+  async function clearHistory() {
     if (active()) throw new FieldError('Stop the active route first.')
-    run = {
-      runId: null,
-      routeId: null,
-      routeName: '',
-      map: '',
-      status: 'idle',
-      currentIndex: -1,
-      total: 0,
-      pointStatus: '',
-      startedAt: 0,
-      endedAt: 0,
-      lastError: '',
-      log: [],
+    if (saving) throw new FieldError('Still saving the last recordings. Try again in a moment.')
+    if (run.runId) {
+      await saveRecordings(run)
+      run.closed = true
+      persistRun()
     }
-    persistRun()
+    run = blank()
     return statusSnapshot()
   }
 
   function statusSnapshot() {
-    const elapsedSec = run.startedAt
-      ? Math.max(0, Math.floor(((run.endedAt || Date.now()) - run.startedAt) / 1000))
-      : 0
+    const spans = run.parts.length ? run.parts : run.startedAt ? [run] : []
+    const elapsed = spans.reduce((t, p) => t + (p.endedAt || Date.now()) - p.startedAt, 0)
+    const shown = {
+      ...run,
+      log: run.log.slice(-30),
+      elapsedSec: Math.max(0, Math.floor(elapsed / 1000)),
+      canContinue: canContinue(run),
+    }
+    // Polled every second or so. The full record has its own request.
+    delete shown.route
+    delete shown.visits
     return {
-      run: { ...run, elapsedSec },
+      run: shown,
       pose: lastPose,
       active: active(),
+      saving: !!saving,
+      unsaved,
     }
   }
 
   async function overview() {
-    const [mapInfo, pose] = await Promise.all([currentMapInfo(), pollPoseSafe()])
+    const [mapInfo, pose, recorder] = await Promise.all([
+      currentMapInfo(),
+      pollPoseSafe(),
+      recorders(),
+    ])
     return {
       practice,
       activeMap: mapInfo.active,
@@ -713,13 +874,15 @@ export function createRouteRunner({
       resolution: mapInfo.resolution,
       origin: mapInfo.origin,
       routes: listRoutes(),
+      recorders: recorder,
       ...statusSnapshot(),
       pose,
     }
   }
 
   async function settled() {
-    if (loopPromise) await loopPromise.catch(() => {})
+    await motion
+    await saving
   }
 
   return {
@@ -730,6 +893,10 @@ export function createRouteRunner({
     importSources,
     localize,
     startRoute,
+    continueRun,
+    previewContinue,
+    listRuns: () => store.list().map(summary),
+    runDetail,
     stopRoute,
     emergencyStop,
     clearHistory,
