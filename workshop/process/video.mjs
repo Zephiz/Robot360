@@ -1,6 +1,6 @@
 // The small motion and robot-body streams (read before the route is cut), the 4K playback copy and hover previews.
 import os from 'node:os'
-import { mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { closeSync, mkdirSync, openSync, readSync, readdirSync, rmSync, statSync, truncateSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
 import { clipFilter, cutInputArgs } from '../lib/cut.mjs'
 import { motionFromFile, trackFile } from '../lib/bodyshift.mjs'
@@ -8,7 +8,9 @@ import { driveOf } from '../lib/paths.mjs'
 import { replaceDir } from '../lib/safemove.mjs'
 import {
   decodeCheck,
+  encodeAndDecode,
   ffmpeg,
+  holdsPackets,
   fileSig,
   log,
   probe,
@@ -30,7 +32,7 @@ const NVENC =
   '-c:v h264_nvenc -preset p4 -tune hq -rc vbr -cq 26 -b:v 0 -bf 2 -spatial-aq 1 -no-scenecut 1'.split(
     ' ',
   )
-const X264 = '-c:v libx264 -preset faster -crf 20 -keyint_min 15 -sc_threshold 0'.split(' ')
+const X264 = '-c:v libx264 -preset ultrafast -crf 20 -keyint_min 15 -sc_threshold 0'.split(' ')
 
 function turnFilter(turns, from, width) {
   return turns
@@ -64,6 +66,57 @@ export async function trackBody(refF, N, track) {
 
 // Picture movement and the robot body's direction in export frames c0 to c1 (null: all of them). The raw streams are
 // 134 KB a frame, about 6 GB for 30 minutes, so they stay in the temp folder and go once they are read.
+const rawOut = (label, file) => ['-map', label, '-fps_mode', 'passthrough', '-f', 'rawvideo', file]
+const movementFilter = (held, from, width, clip = '') =>
+  `[0:v]${clip}${turnFilter(held, from, width)}split[b][c];[b]scale=${MOTION.join(':')}:flags=area,format=gray[m];[c]crop=iw:ih/4:0:ih*3/4,scale=${BAND.join(':')}:flags=area,format=gray[band]`
+
+// The decode check of a new export reads every frame. The two small streams are made from that same read, for all frames,
+// and readMovement takes the ones it needs. parts: [{ file, frames, turn }], one for each stitched file.
+export function movementWhileChecking(run) {
+  const parts = []
+  return {
+    parts,
+    drop: () => parts.splice(0).forEach((p) => [p.mot, p.band].forEach((f) => rmSync(f, { force: true }))),
+    check: async (file, { width, frames, turn = 0, back = false }) => {
+      const n = parts.length,
+        p = { frames, mot: part(join(run.work, `motion_${n}.gray`)), band: part(join(run.work, `band_${n}.gray`)) }
+      parts.push(p)
+      mkdirSync(PART_DIR, { recursive: true })
+      return decodeCheck(file, {
+        back,
+        before: ['-filter_complex', movementFilter(turn ? [{ frame: 0, turn }] : [], 0, width)],
+        outputs: [...rawOut('[m]', p.mot), ...rawOut('[band]', p.band)],
+      })
+    },
+  }
+}
+
+// The frames c0..c1 of all parts as one raw file each: [{ file, first, count }]; null when they do not hold what is expected.
+function madeEarlier(made, span) {
+  if (!made?.parts.length) return null
+  const size = [MOTION[0] * MOTION[1], BAND[0] * BAND[1]]
+  for (const p of made.parts)
+    for (const [i, f] of [p.mot, p.band].entries())
+      if (Math.floor(statSync(f, { throwIfNoEntry: false })?.size / size[i]) < p.frames || statSync(f).size % size[i]) return null
+  const all = made.parts.reduce((n, p) => n + p.frames, 0)
+  if (made.parts.length > 1) {
+    // one file after the other, without the frame the stitcher can add at the end of a file
+    const [head, ...rest] = made.parts
+    for (const [i, k] of ['mot', 'band'].entries()) {
+      truncateSync(head[k], head.frames * size[i])
+      for (const p of rest) {
+        const from = openSync(p[k], 'r'), to = openSync(head[k], 'a'), buf = Buffer.allocUnsafe(16 << 20)
+        let left = p.frames * size[i]
+        while (left) { const n = readSync(from, buf, 0, Math.min(left, buf.length), null); writeSync(to, buf, 0, n); left -= n }
+        closeSync(from); closeSync(to); rmSync(p[k])
+      }
+    }
+    made.parts.splice(0, made.parts.length, { ...head, frames: all })
+  }
+  if (span && span.c1 > all) return null
+  return { ...made.parts[0], at: { first: span?.c0 || 0, count: (span ? span.c1 : all) - (span?.c0 || 0) } }
+}
+
 export async function readMovement(run, { inp, pe, fps, turns, span, refOf }) {
   const { work, steps, done, audit } = run
   // After a stop the robot can face any way. The body is followed in a picture turned to keep it in place.
@@ -76,43 +129,45 @@ export async function readMovement(run, { inp, pe, fps, turns, span, refOf }) {
     log('  already done')
     return { ...readJson(out), key }
   }
-  const motRaw = part(join(work, 'motion.gray')),
-    bandRaw = part(join(work, 'band.gray'))
+  const made = madeEarlier(run.movement, span)
+  if (made) log('  read while the export was checked')
+  const motRaw = made?.mot || part(join(work, 'motion.gray')),
+    bandRaw = made?.band || part(join(work, 'band.gray')),
+    at = made?.at || null
   mkdirSync(PART_DIR, { recursive: true })
   const need =
       (span ? span.c1 - span.c0 : pe.video.frames) * (MOTION[0] * MOTION[1] + BAND[0] * BAND[1]) +
       1e9,
     free = freeBytes(PART_DIR)
-  if (free !== null && free < need)
+  if (!made && free !== null && free < need)
     throw new Error(
       `Not enough free space: ${gb(free)} free on ${driveOf(PART_DIR)} (the temp folder), reading the movement needs about ${gb(need)}. Free space there, or set the temp folder to a drive with more room.`,
     )
-  const raw = (label, file) => ['-map', label, '-fps_mode', 'passthrough', '-f', 'rawvideo', file]
   try {
-    await audit.time('movement decode', () =>
+    if (!made) await audit.time('movement decode', () =>
       ffmpeg(
         [
           ...['-y', '-threads', String(os.cpus().length)],
           ...(span ? cutInputArgs(span, fps) : []),
           ...['-i', inp.export, '-filter_complex'],
-          `[0:v]${clipFilter(span)}${turnFilter(held, span?.c0 || 0, pe.video.width)}split[b][c];[b]scale=${MOTION.join(':')}:flags=area,format=gray[m];[c]crop=iw:ih/4:0:ih*3/4,scale=${BAND.join(':')}:flags=area,format=gray[band]`,
-          ...raw('[m]', motRaw),
-          ...raw('[band]', bandRaw),
+          movementFilter(held, span?.c0 || 0, pe.video.width, clipFilter(span)),
+          ...rawOut('[m]', motRaw),
+          ...rawOut('[band]', bandRaw),
         ],
         { total: span ? (span.c1 - span.c0) / fps : pe.duration, label: 'reading the movement' },
       ),
     )
-    const frames = statSync(bandRaw).size / (BAND[0] * BAND[1])
+    const frames = at?.count ?? statSync(bandRaw).size / (BAND[0] * BAND[1])
     if (!frames || (span && frames !== span.c1 - span.c0))
       throw new Error(
         `Inconsistent frame counts: ${frames} frames read from the export, expected ${span ? span.c1 - span.c0 : 'some'}.`,
       )
-    const motion = motionFromFile(motRaw, MOTION[0], MOTION[1])
+    const motion = motionFromFile(motRaw, MOTION[0], MOTION[1], at)
     if (motion.length !== frames)
       throw new Error('Inconsistent frame counts in the movement streams.')
     const body = await audit.time('body tracking', () =>
       trackBody(Math.min(frames - 1, refOf(span?.c0 || 0)), frames, (ref) =>
-        trackFile(bandRaw, BAND[0], BAND[1], ref, (f) => progress('tracking the robot body', f)),
+        trackFile(bandRaw, BAND[0], BAND[1], ref, (f) => progress('tracking the robot body', f), at),
       ),
     )
     body.jumps = turns
@@ -122,7 +177,8 @@ export async function readMovement(run, { inp, pe, fps, turns, span, refOf }) {
     steps.mark('body_movement', key)
     return { motion, body, key }
   } finally {
-    for (const f of [motRaw, bandRaw]) rmSync(f, { force: true })
+    // kept for a second look with other clocks; process-session drops them when the clocks are measured
+    if (!made) for (const f of [motRaw, bandRaw]) rmSync(f, { force: true })
     // left here by versions that kept them in the session, where Google Drive uploaded them
     for (const f of ['motion_192x96.gray', 'band_960x120.gray'])
       rmSync(join(work, f), { force: true })
@@ -204,22 +260,24 @@ export async function makePlaybackCopy(run, { inp, pe, fps, cut, turns, N }) {
   }
   const previews = hoverPreviews(run, pano, fps),
     { tmpDir } = previews
+  const target = { outDir: tmpDir, duration: N / fps }
+  let streamed
   const encodePano = async () => {
     const range = pe.video.range === 'tv' ? 'tv' : 'full'
     // -fps_mode passthrough on rawvideo prevents FFmpeg 7/8 from resampling filtered 24 fps streams to default 25 fps CFR
-    const encode = (codec) =>
-      ffmpeg(
+    const encode = async (codec) =>
+      (streamed = await encodeAndDecode(
         [
           ...['-y', '-threads', String(os.cpus().length)],
           ...(cut ? cutInputArgs(cut, fps) : []),
           ...['-i', inp.export, '-filter_complex'],
           `[0:v]${clipFilter(cut)}${turnFilter(turns, cut?.c0 || 0, pe.video.width)}scale=3840:1920:flags=bicubic:in_range=${range}:out_range=tv,format=yuv420p[v4k]`,
           ...['-map', '[v4k]', '-map', '0:a:0?', '-fps_mode', 'passthrough', ...codec],
-          ...['-profile:v', 'high', '-level', '5.1', '-g', '15', '-c:a', 'copy'],
-          ...['-movflags', '+faststart', '-color_range', 'tv', part(pano)],
+          ...['-profile:v', 'high', '-level', '5.1', '-g', '15', '-c:a', 'copy', '-color_range', 'tv'],
         ],
-        { total: cut ? cut.to - cut.from : pe.duration, label: 'making the 4K copy' },
-      )
+        part(pano),
+        { total: cut ? cut.to - cut.from : pe.duration, label: 'making the 4K copy', previews: target },
+      ))
     try {
       await encode(NVENC)
     } catch {
@@ -233,8 +291,9 @@ export async function makePlaybackCopy(run, { inp, pe, fps, cut, turns, N }) {
   let prepared
   try {
     await videoStep('transcode', tcKey, [pano], encodePano, async (file) => {
-      const target = { outDir: tmpDir, duration: N / fps }
-      const result = await decodeCheck(file, { previews: target })
+      // decoded while it was made; the file only has to hold the same pictures
+      const result = streamed.ok && (await holdsPackets(file, streamed.packets)) ? streamed : await decodeCheck(file, { previews: target })
+      if (result !== streamed) log(`  not decoded while it was made${streamed.first ? ` (${streamed.first})` : ''}, so it was read again`)
       if (result.ok) prepared = await verifyThumbs(target)
       return result
     })

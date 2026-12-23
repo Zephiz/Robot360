@@ -13,10 +13,10 @@ import { lock } from '../core/store.mjs'
 import { sqliteSupport } from './lib/bag.mjs'
 import { SESSIONS } from './lib/paths.mjs'
 import { findInputs, listFiles, matchingPreview } from './lib/session-inputs.mjs'
-import { FFMPEG, FFPROBE, log, probe, warn } from './lib/util.mjs'
+import { FFMPEG, FFPROBE, endBackground, log, probe, warn } from './lib/util.mjs'
 import { readX5Info, recordingOf } from './lib/x5-recording.mjs'
 import { alignToEdges, fitCamera } from './process/camera-fit.mjs'
-import { syncCameras } from './process/cameras.mjs'
+import { camerasAhead, syncCameras } from './process/cameras.mjs'
 import { writeCloud } from './process/cloud.mjs'
 import { getExport, stitchOnly } from './process/export.mjs'
 import { keepFindings } from './process/findings.mjs'
@@ -30,8 +30,8 @@ import {
 } from './process/results.mjs'
 import { routeParts } from './process/parts.mjs'
 import { gb, startRun } from './process/run.mjs'
-import { measureClocks, readPath, robotTrack, syncGyro } from './process/timing.mjs'
-import { makePlaybackCopy } from './process/video.mjs'
+import { cameraRate, measureClocks, previewMotion, readPath, robotTrack, syncGyro } from './process/timing.mjs'
+import { makePlaybackCopy, movementWhileChecking } from './process/video.mjs'
 
 const argv = process.argv.slice(2)
 const flag = (name) => argv.includes(name)
@@ -246,6 +246,15 @@ async function main() {
   const { map, plog, KIND } = path
   const gyro = syncGyro(run, { inp, map, plog })
 
+  // While the graphics card stitches and encodes, the processor makes what does not need the export: the copies of the
+  // robot's cameras and the movement in the X5's preview. A failure here is not the end: the stage itself tries again.
+  const rate = { fps: pi.video.fps, fpsStr: pi.video.rate, rfps: cameraRate(gyro.imu, pi, pi.video.fps) }
+  const ahead = Promise.all([
+    camerasAhead(run, { inp, plog, ...rate }),
+    previewMotion(run, inp, rate.fpsStr, true),
+  ]).catch((e) => log(`  made ahead of time: not done (${e.message.split('\n')[0]})`))
+  run.movement = movementWhileChecking(run)
+
   const exported = await getExport(run, inp, pi)
   if (!exported) return
   const { pe, fps, fpsStr, stitchedBy, turns } = exported
@@ -254,10 +263,12 @@ async function main() {
     x5Start,
     ...(await measureClocks(run, { ...gyro, inp, pi, pe, turns, map, plog, fps, fpsStr })),
   }
+  run.movement.drop()
   const { cut, fit, N, body } = clocks
   const video = await makePlaybackCopy(run, { inp, pe, fps, cut, turns, N })
   const { pano } = video
 
+  await ahead
   const cameras = await syncCameras(run, { ...clocks, inp, map, plog })
   const robot = robotTrack(run, { ...gyro, ...clocks, map, plog, KIND })
   const placed = await fitCamera(run, { ...clocks, ...video, ...robot, map })
@@ -287,6 +298,8 @@ async function main() {
 main()
   .then(() => run?.finish('complete'))
   .catch((e) => {
+    endBackground()
+    run?.movement?.drop()
     run?.finish('failed')
     log(`\nERROR: ${e.message}`)
     if (process.env.R360_DEBUG) console.error(e)

@@ -2,7 +2,7 @@
 import { basename, join } from 'node:path'
 import { robotCamClock } from '../lib/session-inputs.mjs'
 import { xcorrMotion } from '../lib/sync.mjs'
-import { ffmpeg, fileSig, log, probe, warn } from '../lib/util.mjs'
+import { decodeCheck, ffmpeg, fileSig, log, probe, warn } from '../lib/util.mjs'
 import { cameraFiles } from './parts.mjs'
 import { VERSION, fmtT, part } from './run.mjs'
 import { cachedMotion } from './timing.mjs'
@@ -17,6 +17,86 @@ function onePicture(files, zero, toVideo) {
     return `[${i}:v:0]trim=${kept},setpts=(PTS+${at.toFixed(4)}/TB)*${toVideo.toFixed(9)}[p${i}]`
   })
   return `${chains.join(';')};${files.map((_, i) => `[p${i}]`).join('')}interleave=nb_inputs=${files.length}[v]`
+}
+
+// What a robot camera's copy and motion are made of. Nothing here needs the 360 export, only its frame rate.
+function cameraWork(run, { inp, plog, fps, fpsStr, rfps }, name, only, outName, back = false) {
+  const { viewer, videoStep } = run,
+    onRobotClock = !!(plog && plog.clock === 'robot'),
+    // Seconds on the robot's clock to seconds of the 360 video, whose frames are 0.014% closer together than it says.
+    toVideo = rfps / fps,
+    exact = toVideo === 1 ? '' : `|clock ${toVideo.toFixed(7)}`,
+    // a continued route has a file for each part, on a clock that was moved with the part
+    [first, ...later] = plog?.joins ? cameraFiles(inp, plog.clocks, name) : [{ file: only, shift: 0 }],
+    { file } = first,
+    clk = robotCamClock(inp, file)
+  if (!clk || !onRobotClock) return { file, clk, onRobotClock }
+  const zero = clk.epoch0 - first.shift, // clock without stops at this file's first frame
+    pf = probe(file),
+    rest = later.flatMap((f) => {
+      const c = robotCamClock(inp, f.file)
+      return c ? [{ ...f, at: c.epoch0 - f.shift - zero }] : []
+    }),
+    motion = (f, as) => cachedMotion(run, as, f, 80, 60, exact ? rfps.toFixed(6) : fpsStr, back),
+    readMotion = async () => {
+      let m = await motion(file, name)
+      for (const [i, f] of rest.entries()) {
+        const own = await motion(f.file, `${name}_file${i + 2}`),
+          at = Math.round(f.at * rfps),
+          from = Math.max(at, Math.round((f.from - zero) * rfps)),
+          all = new Float32Array(Math.max(from, at + own.length))
+        all.set(m.slice(0, from))
+        all.set(own.slice(from - at), from)
+        m = all
+      }
+      return m
+    }
+  const out = join(viewer, 'media', outName),
+    key = [
+      ...[VERSION, fileSig(file), 'vfr-ms' + exact],
+      ...rest.map((f) => `${fileSig(f.file)} ${f.at.toFixed(4)} ${(f.from - zero).toFixed(4)}`),
+    ].join('|')
+  // frames keep their own times (passthrough): the rear camera runs at ~13 fps with gaps, and the robot-clock offset
+  // only holds if no frame is added or dropped
+  const copy = () =>
+    videoStep(
+      `${name}_video`,
+      key,
+      [out],
+      () =>
+        ffmpeg(
+          [
+            ...['-y', '-i', file, ...rest.flatMap((f) => ['-i', f.file])],
+            ...(rest.length
+              ? ['-filter_complex', onePicture([{ ...first, at: 0 }, ...rest], zero, toVideo), '-map', '[v]']
+              : ['-map', '0:v:0', ...(exact ? ['-vf', `setpts=PTS*${toVideo.toFixed(9)}`] : [])]),
+            ...['-an', '-fps_mode', 'passthrough', '-enc_time_base', '1/1000'],
+            ...['-c:v', 'libx264', '-preset', 'medium', '-crf', '22', '-g', '15', '-keyint_min', '15'],
+            ...['-sc_threshold', '0', '-pix_fmt', 'yuv420p', '-video_track_timescale', '1000'],
+            ...['-movflags', '+faststart', '-f', 'mp4', part(out)],
+          ],
+          { total: back ? 0 : pf.duration, label: `${name}-camera copy`, back },
+        ),
+      (f) => decodeCheck(f, { back }),
+    )
+  return { file, clk, onRobotClock, zero, toVideo, readMotion, copy }
+}
+
+const robotCameras = (inp) =>
+  [
+    /\.mkv$/i.test(inp.frontcam || '') && ['front', inp.frontcam, 'controller.mp4'],
+    inp.rearcam && ['rear', inp.rearcam, 'rear.mp4'],
+  ].filter(Boolean)
+
+// Camera copies and movement made while the stitcher or the graphics card has the slow work. They land in the step cache,
+// so syncCameras finds them there; whatever could not be made now is made there, with its own message.
+export async function camerasAhead(run, clocks) {
+  await Promise.all(
+    robotCameras(clocks.inp).map(async (cam) => {
+      const work = cameraWork(run, clocks, ...cam, true)
+      if (work.copy) await Promise.all([work.readMotion(), work.copy()])
+    }),
+  )
 }
 
 // Returns front_t = video_t + ctrlOffset when hasFront, and rear_t = video_t + rearOffset unless that is null.
@@ -34,18 +114,10 @@ export async function syncCameras(
   // recording. Then robot clock at video_t = R0 + robotOffset + video_t (R0 = first keyframe), so
   // cam_t = video_t + R0 + D + E + G - epoch0, with no picture matching needed. Picture motion is still compared near that
   // offset, as a check only.
-  const R0 = map.poses[0].t,
-    onRobotClock = !!(plog && plog.clock === 'robot')
-  // Seconds on the robot's clock to seconds of the 360 video, whose frames are 0.014% closer together than it says.
-  const toVideo = rfps / fps,
-    exact = toVideo === 1 ? '' : `|clock ${toVideo.toFixed(7)}`
+  const R0 = map.poses[0].t
   const robotCam = async (name, only, outName) => {
-    // a continued route has a file for each part, on a clock that was moved with the part
-    const [first, ...later] = plog?.joins
-        ? cameraFiles(inp, plog.clocks, name)
-        : [{ file: only, shift: 0 }],
-      { file } = first
-    const clk = robotCamClock(inp, file)
+    const work = cameraWork(run, { inp, plog, fps, fpsStr, rfps }, name, only, outName),
+      { file, clk, onRobotClock, zero, toVideo } = work
     if (!clk) return null
     if (!onRobotClock) {
       warn(
@@ -53,24 +125,8 @@ export async function syncCameras(
       )
       return null
     }
-    const zero = clk.epoch0 - first.shift, // clock without stops at this file's first frame
-      off = R0 + fit.D + Eg - zero,
-      pf = probe(file),
-      rest = later.flatMap((f) => {
-        const c = robotCamClock(inp, f.file)
-        return c ? [{ ...f, at: c.epoch0 - f.shift - zero }] : []
-      }),
-      motion = (f, as) => cachedMotion(run, as, f, 80, 60, exact ? rfps.toFixed(6) : fpsStr)
-    let m = await motion(file, name)
-    for (const [i, f] of rest.entries()) {
-      const own = await motion(f.file, `${name}_file${i + 2}`),
-        at = Math.round(f.at * rfps),
-        from = Math.max(at, Math.round((f.from - zero) * rfps)),
-        all = new Float32Array(Math.max(from, at + own.length))
-      all.set(m.slice(0, from))
-      all.set(own.slice(from - at), from)
-      m = all
-    }
+    const off = R0 + fit.D + Eg - zero,
+      m = await work.readMotion()
     const ref = lrvMotion || expMotion,
       refOff = lrvMotion ? Ef + c0 : 0
     const L0 = Math.round(off * rfps) - refOff,
@@ -89,55 +145,7 @@ export async function syncCameras(
       `${off >= 0 ? '+' : '-'}${Math.abs(off).toFixed(3)} s from the robot clock; picture says ${dm >= 0 ? '+' : ''}${dm.toFixed(2)} s more (match ${near.r.toFixed(2)})`,
       'Recorded on the robot with the robot clock, the same clock as the on-board pose recording. The picture comparison is only a check; a still robot gives a weak match.',
     )
-    const out = join(viewer, 'media', outName),
-      key = [
-        ...[VERSION, fileSig(file), 'vfr-ms' + exact],
-        ...rest.map((f) => `${fileSig(f.file)} ${f.at.toFixed(4)} ${(f.from - zero).toFixed(4)}`),
-      ].join('|')
-    // frames keep their own times (passthrough): the rear camera runs at ~13 fps with gaps, and the robot-clock offset
-    // only holds if no frame is added or dropped
-    await videoStep(`${name}_video`, key, [out], () =>
-      ffmpeg(
-        [
-          ...['-y', '-i', file, ...rest.flatMap((f) => ['-i', f.file])],
-          ...(rest.length
-            ? [
-                '-filter_complex',
-                onePicture([{ ...first, at: 0 }, ...rest], zero, toVideo),
-                '-map',
-                '[v]',
-              ]
-            : ['-map', '0:v:0', ...(exact ? ['-vf', `setpts=PTS*${toVideo.toFixed(9)}`] : [])]),
-          '-an',
-          '-fps_mode',
-          'passthrough',
-          '-enc_time_base',
-          '1/1000',
-          '-c:v',
-          'libx264',
-          '-preset',
-          'medium',
-          '-crf',
-          '22',
-          '-g',
-          '15',
-          '-keyint_min',
-          '15',
-          '-sc_threshold',
-          '0',
-          '-pix_fmt',
-          'yuv420p',
-          '-video_track_timescale',
-          '1000',
-          '-movflags',
-          '+faststart',
-          '-f',
-          'mp4',
-          part(out),
-        ],
-        { total: pf.duration, label: `${name}-camera copy` },
-      ),
-    )
+    await work.copy()
     return off * toVideo
   }
   const [frontOffset, rearOffset] = await Promise.all([
