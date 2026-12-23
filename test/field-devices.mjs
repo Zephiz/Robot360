@@ -480,6 +480,8 @@ try {
   assert.equal(await phone.page.getByText(/It waits on this device/).count(), 0)
   routes.mark = mark
   await phone.offline(true)
+  // The warning moves the buttons down when it appears, so a tap at that moment can miss
+  await phone.text(/^No connection to the robot/)
   await phone.tap('Mark location')
   await phone.text(/It waits on this device until the robot answers/)
   await phone.tap('Add a description')
@@ -494,6 +496,8 @@ try {
   await phone.text('2 marks wait on this device and are sent when the robot answers.')
   await phone.snap('marks-waiting-home')
   assert.equal(routes.statusSnapshot().run.marks.length, 2)
+  // The path has a point every second, and a place between two points is worked out from both
+  await delay(1500)
   await nav.initLocation({ x: 3, y: 2 })
   await phone.offline(false)
   await phone.page.locator('#marksWaiting').waitFor({ state: 'hidden' })

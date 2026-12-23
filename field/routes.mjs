@@ -51,6 +51,8 @@ const MOVING = [1, 2, 3, 5]
 const PAUSED = 255
 // A mark keeps the position only while it is this fresh.
 const POSE_FRESH_S = 2
+// A mark that arrives within this time counts as tapped just now
+const MARK_NOW_MS = 50
 // A mark can wait on a phone without a connection for this long
 const MARK_WAITS_MS = 7 * 24 * 3600000
 
@@ -1109,14 +1111,15 @@ export function createRouteRunner({
     if (record.marks.length >= MAX_MARKS) throw new FieldError('This run has too many marks.')
     const age = (pose) => Math.abs(at / 1000 - pose.t)
     const part = record.parts.findLast((p) => p.startedAt <= at) || record.parts[0]
-    let pose
-    if (record === run && active() && waited <= POSE_FRESH_S * 1000) {
+    // The robot walks on while a mark waits, so even a short wait needs the place from the path
+    let pose = waited > MARK_NOW_MS ? walkedAt(record, part, at) : null
+    if (!pose && record === run && active() && waited <= POSE_FRESH_S * 1000) {
       pose = lastPose
       if (!pose || age(pose) > POSE_FRESH_S) pose = await nav?.queryPose(1000).catch(() => null)
       if (pose && age(pose) > POSE_FRESH_S) pose = null
       // The same tap can arrive twice while the robot is asked
       if (markId && known()) return { mark: known() }
-    } else pose = walkedAt(record, part, at)
+    }
     const saved = {
       id: markId || randomUUID(),
       t: at,

@@ -908,6 +908,10 @@ test('a mark that waited on the phone gets the place where the robot was at the 
   const { x } = e.runner.statusSnapshot().pose
   const tapped = Date.now()
   await until(() => e.runner.statusSnapshot().pose.x > x + 0.3, 'the robot to walk on')
+  // A short wait counts too. The robot does not stand where it was at the tap.
+  const soon = await e.runner.mark({ id: run.runId, ago: Date.now() - tapped })
+  assert.ok(Math.abs(soon.mark.pose.x - x) < 0.2, `${soon.mark.pose.x} is not ${x}`)
+  e.runner.removeMark(run.runId, soon.mark.id)
   await e.runner.stopRoute()
   await e.runner.settled()
   await e.runner.clearHistory()
