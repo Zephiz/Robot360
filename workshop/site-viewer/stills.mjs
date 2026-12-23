@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, renameSync, statSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { appHome } from '../viewer-template/feedback-store.mjs'
+import { turnPart } from '../viewer-template/preview.mjs'
 
 /** @param {string} siteDir @param {(id: string) => any} findRun */
 export function stillStore(siteDir, findRun) {
@@ -36,6 +37,7 @@ export function stillStore(siteDir, findRun) {
     const fps = src === r.src.video ? r.T.fps : r.vj.fps || r.T.fps,
       ss = Math.max(0, (f + F0 - 0.3) / fps).toFixed(4)
     const vf =
+      (src === r.src.master ? turnPart(r.vj.masterParts, f + F0, r.vj.width) : '') +
       (w ? `scale=${w}:-2,` : '') +
       'scale=in_color_matrix=bt709:out_color_matrix=bt601:in_range=full:out_range=full,format=yuvj420p'
     const p = new Promise((resolve, reject) => {

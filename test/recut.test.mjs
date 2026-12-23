@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { moveItem, remapCheck, remapFrames } from '../workshop/lib/recut.mjs'
 import { buildSite } from '../workshop/lib/site.mjs'
-import { trackBody } from '../workshop/process/timing.mjs'
+import { trackBody } from '../workshop/process/video.mjs'
 
 const FPS = 24
 // The robot walks 0.5 m per second along x. X5 frame k is always the same place and picture.
@@ -155,11 +155,11 @@ test('a video cut to the route still reaches the stops at its two ends, and neve
   assert.deepEqual([site.runs[0].stops, site.floors[0].routes[0].stops], [[], []])
 })
 
-test('body tracking tries another picture when hardly any robot is found', () => {
+test('body tracking tries another picture when hardly any robot is found', async () => {
   const pixels = { 99: 900, 50: 19000, 0: 18000 }, tried = []
   const track = (ref) => (tried.push(ref), { ref, stablePixels: pixels[ref], of: 92000 })
-  assert.equal(trackBody(99, 100, track).ref, 50)
+  assert.equal((await trackBody(99, 100, track)).ref, 50)
   assert.deepEqual(tried, [99, 50])
-  assert.equal(trackBody(0, 100, track).ref, 0)
+  assert.equal((await trackBody(0, 100, track)).ref, 0)
   assert.deepEqual(tried, [99, 50, 0], 'a good first picture is enough')
 })
