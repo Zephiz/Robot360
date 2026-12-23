@@ -33,13 +33,14 @@ An iPhone asks once whether the app may find devices on the local network. Choos
 
 The iPhone app needs iOS 15 or newer. It comes as an `.ipa` file without a signature. A free Apple account signs it while it is installed from a computer, with a program such as [Sideloadly](https://sideloadly.io) for Windows and Mac.
 
-1. On a Windows PC, install iTunes and iCloud with the two "web version" links on the Sideloadly page. The versions from the Microsoft Store do not work with it, so remove those first. Then install Sideloadly.
-2. Connect the iPhone with a cable, unlock it and choose **Trust**.
-3. Drag the `.ipa` file into Sideloadly, enter an Apple account and choose **Start**. Any free account works, so it can be a separate one made for this.
-4. On the iPhone, open Settings > General > VPN & Device Management and trust that account. On iOS 16 or newer, also turn on Settings > Privacy & Security > Developer Mode. The iPhone then restarts.
-5. Open the app once while the iPhone has internet. Without that, it may not open on a robot hotspot, which can have no internet.
+1. Make a separate free Apple account for this at [account.apple.com](https://account.apple.com). Sideloadly is not from Apple and asks for the account's password, so never give it a personal account.
+2. On a Windows PC, install iTunes and iCloud with the two "web version" links on the Sideloadly page. The versions from the Microsoft Store do not work with it, so remove those first. Then install Sideloadly.
+3. Connect the iPhone with a cable, unlock it and choose **Trust**.
+4. Drag the `.ipa` file into Sideloadly, enter the separate Apple account and choose **Start**. The iPhone keeps using its own account.
+5. On the iPhone, open Settings > General > VPN & Device Management and trust the separate account. On iOS 16 or newer, also turn on Settings > Privacy & Security > Developer Mode. The iPhone then restarts.
+6. Open the app once while the iPhone has internet. Without that, it may not open on a robot hotspot, which can have no internet.
 
-**The app stops opening after 7 days.** That is Apple's limit for a free account. Install the same file again with the same Apple account, without deleting the app first, and open it once with internet. The address and the certificate then stay. Sideloadly can also do this by itself: turn on automatic refresh when installing, and keep the iPhone on the cable or, with Wi-Fi sync on, on the same Wi-Fi as that computer.
+**The app stops opening after 7 days.** That is Apple's limit for a free account. Install the same file again with the same separate Apple account, without deleting the app first, and open it once with internet. The address and the certificate then stay. Sideloadly can also do this by itself: turn on automatic refresh when installing, and keep the iPhone on the cable or, with Wi-Fi sync on, on the same Wi-Fi as that computer.
 
 ## Build
 
