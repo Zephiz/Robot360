@@ -87,22 +87,57 @@ export async function listAll(types = ['video', 'image']) {
 
 export const getOptions = (optionNames) => exec('camera.getOptions', { optionNames });
 
-// Streams one camera file to `dest` (written as dest.part, renamed when complete). Returns {bytes, secs}.
-export async function download(fileUrl, dest, { onProgress } = {}) {
+// Streams one camera file to `dest` (written as dest.part, renamed when complete). Returns {bytes, total, secs, resumed}.
+// A broken or silent connection is asked again for the bytes that are missing, and a .part left by an earlier try is
+// continued. The last MiB is read again first: if the camera sends other bytes there, or can't send a part of a file,
+// the download starts over. The camera gives no fingerprint, so the size decides, as before.
+const OVERLAP = 1 << 20;
+export async function download(fileUrl, dest, { onProgress = undefined, size: listed = 0, stallMs = 20000, tries = 5, waitMs = 2000 } = {}) {
   const fs = await import('node:fs');
-  const { Readable } = await import('node:stream');
-  const { pipeline } = await import('node:stream/promises');
-  const t0 = Date.now();
-  const r = await fetch(fileUrl, { headers: { Accept: '*/*' } });
-  if (!r.ok) throw new Error(`HTTP ${r.status} on ${fileUrl}`);
-  const total = Number(r.headers.get('content-length')) || 0;
-  let bytes = 0;
-  const body = Readable.fromWeb(/** @type {any} */ (r.body));
-  body.on('data', (c) => { bytes += c.length; onProgress?.(bytes, total); });
-  await pipeline(body, fs.createWriteStream(dest + '.part'));
-  if (total && bytes !== total) throw new Error(`short download ${bytes}/${total}`);
-  fs.renameSync(dest + '.part', dest);
-  return { bytes, total, secs: (Date.now() - t0) / 1000 };
+  const t0 = Date.now(), part = dest + '.part', fd = fs.openSync(part, fs.existsSync(part) ? 'r+' : 'w+');
+  let have = fs.fstatSync(fd).size, total = 0, resumed = 0;
+  if (listed && have > listed) have = 0;
+  try {
+    for (let left = tries; ;) {
+      const from = Math.max(0, have - OVERLAP), before = have, abort = new AbortController();
+      let timer = null;
+      const alive = () => { clearTimeout(timer); timer = setTimeout(() => abort.abort(new Error(`the camera sent nothing for ${stallMs / 1000} s`)), stallMs); };
+      try {
+        alive();
+        const r = await fetch(fileUrl, { headers: { Accept: '*/*', ...(from ? { Range: `bytes=${from}-` } : {}) }, signal: abort.signal });
+        const range = /^bytes (\d+)-\d+\/(\d+)$/.exec(r.headers.get('content-range') || '');
+        if (!r.ok && r.status !== 416) throw Object.assign(new Error(`HTTP ${r.status} on ${fileUrl}`), { final: r.status < 500 });
+        const whole = !from || r.status !== 206 || !range || Number(range[1]) !== from;
+        if (from && whole) { have = 0; if (r.status !== 200) { await r.body?.cancel(); continue; } }
+        const size = whole ? Number(r.headers.get('content-length')) || 0 : Number(range[2]);
+        if (total && size !== total) throw Object.assign(new Error(`${fileUrl} changed size during the download`), { final: true });
+        total = size;
+        let at = whole ? 0 : from;
+        for await (const c of r.body) {
+          alive();
+          let b = c;
+          if (at < have) {            // bytes that are here already: compare, don't write
+            const n = Math.min(b.length, have - at), old = Buffer.alloc(n);
+            fs.readSync(fd, old, 0, n, at);
+            if (old.compare(b, 0, n)) { have = 0; throw new Error('the saved part differs from the card'); }
+            at += n; b = b.subarray(n);
+          }
+          for (let o = 0; o < b.length;) o += fs.writeSync(fd, b, o, b.length - o, at + o);
+          at += b.length; have = Math.max(have, at); onProgress?.(have, total);
+        }
+        if (total && have !== total) throw new Error(`short download ${have}/${total}`);
+        fs.ftruncateSync(fd, have);
+        break;
+      } catch (e) {
+        if (e.final || (have <= before && --left <= 0)) throw abort.signal.aborted ? abort.signal.reason : e;
+        if (have > before) left = tries; // it moved on: count tries without progress only
+        resumed++;
+        await sleep(waitMs);
+      } finally { clearTimeout(timer); }
+    }
+  } finally { fs.closeSync(fd); }
+  fs.renameSync(part, dest);
+  return { bytes: have, total, secs: (Date.now() - t0) / 1000, resumed };
 }
 
 // Bench test: info, state, list, record `secs` seconds, stop, list again; one JSON line per step.

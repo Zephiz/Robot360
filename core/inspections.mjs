@@ -194,9 +194,9 @@ export async function bringSite(source, target, id, progress = (_step) => {}, si
       await mkdir(join(dest, '..'), { recursive: true })
       const update = (n) => progress({ run: e.unit.prefix, done: done + n, total })
       await resume(e.file, dest, e.size, signal, update)
-      const hash = await digest(dest, signal)
+      const [hash, original] = await Promise.all([digest(dest, signal), digest(e.file, signal)])
       check(
-        hash === (await digest(e.file, signal)),
+        hash === original,
         'Verification failed. Retry to repair the partial copy.',
       )
       if (!receipts.has(e.unit)) receipts.set(e.unit, {})

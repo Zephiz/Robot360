@@ -121,6 +121,27 @@ function framePts(file) {           // all frame times (s since the first frame)
   });
 }
 
+async function checkCopy(it, { cam, folder, local, scp, secs }) {
+  const lb = existsSync(local) ? statSync(local).size : -1, same = lb === it.bytes;
+  // the fingerprint and the full decode read the same file, so they run together; both must pass
+  const [lm, decoded] = same ? await Promise.all([md5File(local), decodeCheck(local)]) : [''];
+  const dec = lm === it.md5 ? decoded : { ok: false, first: 'not checked (copy mismatch)' };
+  const ok = scp.code === 0 && same && lm === it.md5 && dec.ok;
+  let entry = { camera: cam, file: `${folder}/${it.name}`, bytes: it.bytes, md5: it.md5, ok,
+    first_frame_epoch: it.first, launch_epoch: it.launch, end_epoch: it.end,
+    first_frame_utc: it.first ? new Date(it.first * 1000).toISOString() : null };
+  if (ok) {
+    const p = probe(local), pts = await framePts(local), dts = pts.slice(1).map((v, i) => v - pts[i]).filter(d => d > 0);
+    const span = pts.length > 1 ? pts[pts.length - 1] - pts[0] : 0;
+    entry = { ...entry, codec: p.video.codec, width: p.video.width, height: p.video.height, frames: pts.length,
+      duration_s: +p.duration.toFixed(3), fps_measured: span ? +((pts.length - 1) / span).toFixed(2) : null,
+      max_gap_s: dts.length ? +Math.max(...dts).toFixed(3) : null, copied: new Date().toISOString() };
+  }
+  const line = `${it.name}: robot ${it.bytes} B md5 ${it.md5} | laptop ${lb} B ${lm === it.md5 ? 'md5 match' : 'md5 MISMATCH'} | ` +
+    `decode ${dec.ok ? 'ok' : 'FAILED ' + dec.first} | ${secs.toFixed(1)} s${ok ? ` | ${entry.frames} frames, ${entry.fps_measured} fps` : ''}`;
+  return { it, entry, line };
+}
+
 // Copies every closed recording (.mkv) from the robot into the session, checks it, writes robot\cams.json, and deletes
 // the robot copy of each file that passed (unless keepRobotCopy). A recording still running is left alone.
 export async function copy(sessionDir, { keepRobotCopy = false, log = () => {} } = {}) {
@@ -138,6 +159,8 @@ export async function copy(sessionDir, { keepRobotCopy = false, log = () => {} }
   index.note = 'Robot front/rear cameras recorded on nos. robot_clock_epoch = first_frame_epoch + pts (s). ' +
     'first_frame_epoch is the nos clock (UTC) when the first frame arrived; same clock as the on-board pose bag. See lib/frontcam.mjs.';
   const out = [], files = [], verified = [];
+  // One file at a time over the robot link. The copy that has just arrived is checked while the next one is on its way.
+  const checks = [];
   for (const it of items) {
     const cam = it.name.split('_')[0], folder = (CAMS[cam] || { folder: 'extras' }).folder, dest = join(sessionDir, folder);
     mkdirSync(dest, { recursive: true });
@@ -146,25 +169,15 @@ export async function copy(sessionDir, { keepRobotCopy = false, log = () => {} }
     const t0 = Date.now();
     const { target, options, env } = robotSsh(DATA_ROOT);
     const scp = await run('scp', [...options, '-q', `${target}:${REMOTE}/${it.name}`, '.'], { cwd: dest, env, timeoutMs: 1800000 });
-    const secs = (Date.now() - t0) / 1000;
-    const lb = existsSync(local) ? statSync(local).size : -1, lm = lb === it.bytes ? await md5File(local) : '';
-    const dec = lm === it.md5 ? await decodeCheck(local) : { ok: false, first: 'not checked (copy mismatch)' };
-    const ok = scp.code === 0 && lb === it.bytes && lm === it.md5 && dec.ok;
-    let entry = { camera: cam, file: `${folder}/${it.name}`, bytes: it.bytes, md5: it.md5, ok,
-      first_frame_epoch: it.first, launch_epoch: it.launch, end_epoch: it.end,
-      first_frame_utc: it.first ? new Date(it.first * 1000).toISOString() : null };
-    if (ok) {
-      const p = probe(local), pts = await framePts(local), dts = pts.slice(1).map((v, i) => v - pts[i]).filter(d => d > 0);
-      const span = pts.length > 1 ? pts[pts.length - 1] - pts[0] : 0;
-      entry = { ...entry, codec: p.video.codec, width: p.video.width, height: p.video.height, frames: pts.length,
-        duration_s: +p.duration.toFixed(3), fps_measured: span ? +((pts.length - 1) / span).toFixed(2) : null,
-        max_gap_s: dts.length ? +Math.max(...dts).toFixed(3) : null, copied: new Date().toISOString() };
-      verified.push(it);
-    }
+    const check = checkCopy(it, { cam, folder, local, scp, secs: (Date.now() - t0) / 1000 });
+    check.catch(() => {}); // reported by Promise.all below
+    checks.push(check);
+  }
+  for (const { it, entry, line } of await Promise.all(checks)) {
+    if (entry.ok) verified.push(it);
     index.files = [...index.files.filter(f => f.file !== entry.file), entry];
     files.push(entry);
-    out.push(`${it.name}: robot ${it.bytes} B md5 ${it.md5} | laptop ${lb} B ${lm === it.md5 ? 'md5 match' : 'md5 MISMATCH'} | ` +
-      `decode ${dec.ok ? 'ok' : 'FAILED ' + dec.first} | ${secs.toFixed(1)} s${ok ? ` | ${entry.frames} frames, ${entry.fps_measured} fps` : ''}`);
+    out.push(line);
   }
   mkdirSync(dirname(camsJson), { recursive: true });
   writeFileSync(camsJson, JSON.stringify(index, null, 1));
