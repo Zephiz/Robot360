@@ -13,7 +13,7 @@ export const editsOf = (body) =>
 
 // The fields of `mine` to put on `saved`. When both sides changed the same field, the later change wins and the
 // page is told about the ones it lost.
-export function pickEdits(saved, mine, before, allowed = () => true) {
+export function pickEdits(saved, mine, before, allowed = (_field) => true) {
   const newer = String(mine.updated || '') > String(saved.updated || '')
   const changed = Object.keys(before || {}).filter((k) => allowed(k) && !same(saved[k], mine[k]))
   const lost = changed.filter((k) => !newer && !same(saved[k], before[k]))

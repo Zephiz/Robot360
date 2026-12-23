@@ -396,7 +396,7 @@ export function reopenIssue(it, { run, by, note }) {
   it.status = 'Open'; it.closed = null; it.updated = at;
 }
 // id: given by the page, so that a comment it sends again after a lost answer is not added twice
-export function addComment(it, { run, by, text, id }) {
+export function addComment(it, { run, by, text, id = null }) {
   const e = OBSERVE_ERR(by); if (e) throw Object.assign(new Error(e), { code: 400 });
   const msg = String(text || '').trim();
   if (!msg) throw Object.assign(new Error('write a comment first'), { code: 400 });
