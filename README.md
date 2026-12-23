@@ -81,7 +81,7 @@ If Wizard says the selected session has no viewer, the top links open the other 
 
 5. **Report** can print to PDF or download a self-contained HTML report. It includes private photographs and comments. Review it before sharing.
 6. **Wizard → Visits & file checks** includes route endpoints, frame timing and QA. **Refresh runs** on Site rebuilds the index after sync.
-7. On trusted Wi-Fi, **Site → Share** or **360 → Share → Share on Wi-Fi or outside** shows a QR code and **Copy link**. The link opens the view you shared and gives access to the whole site: every visit, floor, note and report. Anyone with it can edit notes, change measurements and use Feedback until you choose **Stop phone sharing** or quit Robot360. Outside sharing starts separately. See [Work together](docs/desktop.md#work-together).
+7. On trusted Wi-Fi, **Site → Share** or **360 → Share → Share on Wi-Fi or outside** shows a QR code and **Copy link**. The link opens the view you shared and gives access to the whole site: every visit, floor, note and report. It is view only unless you choose **Can edit notes**, which also allows changes to measurements. Anyone with the link can send feedback, but only the team can read it. The link works until you choose **Stop phone sharing** or quit Robot360. Outside sharing starts separately. See [Work together](docs/desktop.md#work-together).
 
 ## Training and standalone recordings
 
