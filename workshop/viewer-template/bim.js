@@ -58,6 +58,7 @@ const banner = mk('div', 'ms-banner hidden bim-banner');
 document.body.append(divider, paneLbl, bar, info, banner);
 
 // ---------------- data ----------------
+const guest = () => !!window.__robot360Guest; // on a shared link the saved position and measurements are read only
 const api = (path, opts) => fetch(path, { cache: 'no-store', ...opts });
 async function loadModel() {
   let j;
@@ -85,7 +86,7 @@ async function loadMeas() {
 }
 function saveMeas() {
   const body = JSON.stringify(meas); try { localStorage.setItem(LS + ':meas', body); } catch { }
-  if (measStore === 'file') api('api/bim/measurements', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body }).catch(() => { });
+  if (measStore === 'file' && !guest()) api('api/bim/measurements', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body }).catch(() => { });
 }
 
 // ---------------- placement: model (local) <-> map ----------------
@@ -348,8 +349,8 @@ function label() {
   const s = storey >= 0 ? M.json.storeys[storey].name : 'all storeys';
   paneLbl.innerHTML = '';
   paneLbl.append(mk('b', '', 'Design model'), mk('span', '', ` · ${M.json.source.file} · ${s}`));
-  if (!A || A.guessed) paneLbl.append(mk('span', 'bim-warn', ' · not placed on the map yet: Align…'));
-  else if (A.modelSha && A.modelSha !== M.json.source.sha1) paneLbl.append(mk('span', 'bim-warn', ' · model changed since it was placed: check Align…'));
+  if (!A || A.guessed) paneLbl.append(mk('span', 'bim-warn', ' · not placed on the map yet' + (guest() ? '' : ': Align…')));
+  else if (A.modelSha && A.modelSha !== M.json.source.sha1) paneLbl.append(mk('span', 'bim-warn', ' · model changed since it was placed' + (guest() ? '' : ': check Align…')));
   else if (A.rms != null) paneLbl.append(mk('span', 'bim-dim', ` · placed with ${A.pairs.length} points, ±${Math.max(1, Math.round(A.rms * 100))} cm`));
 }
 
@@ -389,7 +390,7 @@ function measureClick(h) {
     elA: null, frame: st.frame, created: new Date().toISOString() };
   meas.items.push(m); selMeas = m.id; saveMeas(); measuring.a = null; hover = null; bannerText(); V.draw();
   const d = Math.hypot(m.b[0] - m.a[0], m.b[1] - m.a[1], m.b[2] - m.a[2]);
-  toast(`Design ${fmtLen(d)} (model ${M.json.source.file}). Measure the same on the photo (D) to compare as built.`, 5000);
+  toast(`Design ${fmtLen(d)} (model ${M.json.source.file}). Measure the same on the photo (D) to compare as built.${guest() ? ' Not saved: a shared link cannot change design measurements.' : ''}`, 5000);
 }
 const toastEl = $('bimToast') || (() => { const t = mk('div', 'ms-toast'); t.id = 'bimToast'; document.body.append(t); return t; })();
 let toastT = 0; function toast(t, ms = 3000) { toastEl.textContent = t; toastEl.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => toastEl.classList.remove('on'), ms); }
@@ -635,7 +636,8 @@ window.__bim = { get model() { return M; }, get align() { return A; }, get view(
   storeySel.innerHTML = ''; S.forEach((s, k) => { const o = mk('option', '', s.name); o.value = String(k); storeySel.append(o); }); const oa = mk('option', '', 'All storeys'); oa.value = '-1'; storeySel.append(oa); storeySel.value = String(storey);
   A = a || guessAlign();
   uploadModel(); rebuildVisible(); await loadMeas();
-  btn.classList.remove('hidden'); helpRows(); label();
+  if (document.readyState === 'loading') await new Promise(r => document.addEventListener('DOMContentLoaded', r, { once: true })); // feedback.js, last on the page, says whether this is a guest
+  bAlign.classList.toggle('hidden', guest()); btn.classList.remove('hidden'); helpRows(); label();
   // If the unified Split menu is on the rail, BIM lives inside it (no extra rail clutter); else keep standalone rail button
   const rail = $('lyRail');
   if (rail && !$('lySplit')) {

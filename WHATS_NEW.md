@@ -2,6 +2,12 @@
 
 ## 23 Dec 2026
 
+- **Share → Phone or tablet** is now view only. Choose **Can edit notes** to allow changes. That makes a new QR code and ends the previous link.
+- **Notes, comments and rooms** on a view-only link now say each time that they are not saved. After the first note, later ones looked saved.
+- **Feedback** on a shared link can be sent, but the team's feedback can no longer be read, changed or deleted there.
+- **BIM** on a shared link now shows the model where you placed it, with the saved design measurements. Guests can see both but not change them.
+- The **QA report** links no longer show on a shared link. Guests could not open the report, because it names folders on your PC.
+- **Share → Outside this network → Can edit notes** now needs a password of at least 8 characters.
 - **Process** joins a walk that the X5 saved in several files. The camera starts a new file about every 30 minutes. Copy all of them into the visit's `x5` folder. The view keeps facing the same way from one file to the next, and a stopped run continues with the files it had already stitched.
 - **Process** shows a route that was stopped and continued as one run. The timeline marks each stop and how long it was, such as "Stopped for 5 min 6 s, then part 2". It needs the list of parts that Collect writes for such a route. A part without its robot path or X5 video is left out, and the QA report says so.
 - **Process** is about three times as fast on the team's gaming PC. A visit that took 6 minutes takes 2. It makes the 4K copy once instead of twice and uses the graphics card for it.
