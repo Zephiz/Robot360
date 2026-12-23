@@ -104,7 +104,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
       _busy = true;
       _problem = null;
     });
-    final client = FieldClient(address, certificate!, port: widget.port, wifi: widget.device.wifiName);
+    FieldClient? client;
     var signedIn = false;
     try {
       final wifi = await widget.device.useWifi(address, widget.port);
@@ -113,6 +113,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
           'The phone is not on Wi-Fi. Join the office Wi-Fi or the robot hotspot first.',
         );
       }
+      client = FieldClient(address, certificate!, port: widget.port, wifi: widget.device.wifiName);
       await client.signIn(_password.text);
       signedIn = true;
       await widget.settings.saveAddress(address);
@@ -124,7 +125,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
       if (mounted) setState(() => _problem = e.message ?? 'The phone could not use the Wi-Fi.');
     } finally {
       if (!signedIn) {
-        client.close();
+        client?.close();
         await widget.device.releaseWifi();
       }
       if (mounted) setState(() => _busy = false);

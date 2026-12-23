@@ -56,10 +56,11 @@ class _FieldAppState extends State<FieldApp> {
   Future<void> _leave() async {
     final session = _session;
     if (session == null) return;
+    final use = widget.device.wifiUses;
     setState(() => _session = null);
     await session.source.signOut();
     session.dispose();
-    await widget.device.releaseWifi();
+    if (widget.device.wifiUses == use) await widget.device.releaseWifi();
   }
 
   @override

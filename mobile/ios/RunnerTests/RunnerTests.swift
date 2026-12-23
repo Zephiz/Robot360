@@ -7,7 +7,7 @@ struct LocalNetworkWaitTests {
   /// Repeats one situation for a number of seconds and gives the first answer.
   private func answer(
     _ wait: inout LocalNetworkWait, for seconds: Double, blocked: Bool, asking: Bool = false
-  ) -> RobotWifi.Answer? {
+  ) -> Bool? {
     for _ in 0..<Int(seconds / LocalNetworkWait.step) {
       if let answer = wait.next(over: false, blocked: blocked, asking: asking) { return answer }
     }
@@ -16,25 +16,25 @@ struct LocalNetworkWaitTests {
 
   @Test func aConnectionEndsTheWait() {
     var wait = LocalNetworkWait()
-    #expect(wait.next(over: true, blocked: false, asking: false) == .ready)
+    #expect(wait.next(over: true, blocked: false, asking: false) == true)
   }
 
   @Test func theQuestionMayStayOpenForAnyTime() {
     var wait = LocalNetworkWait()
     #expect(answer(&wait, for: 1, blocked: true) == nil)
     #expect(answer(&wait, for: 120, blocked: true, asking: true) == nil)
-    #expect(wait.next(over: true, blocked: false, asking: false) == .ready)
+    #expect(wait.next(over: true, blocked: false, asking: false) == true)
   }
 
   @Test func aNoIsReported() {
     var wait = LocalNetworkWait()
     #expect(answer(&wait, for: 5, blocked: true, asking: true) == nil)
-    #expect(answer(&wait, for: 3, blocked: true) == .notAllowed)
+    #expect(answer(&wait, for: 3, blocked: true) == false)
   }
 
   @Test func aRobotThatDoesNotAnswerIsLeftToTheSignIn() {
     var wait = LocalNetworkWait()
-    #expect(answer(&wait, for: 4, blocked: false) == .ready)
+    #expect(answer(&wait, for: 4, blocked: false) == true)
   }
 }
 

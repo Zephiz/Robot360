@@ -4,7 +4,11 @@ import UIKit
 /// Checks that the iPhone is on Wi-Fi and lets this app reach the robot, and says when the Wi-Fi drops.
 /// It never joins or changes a Wi-Fi network. FieldClient keeps the connections themselves on the Wi-Fi.
 final class RobotWifi {
-  enum Answer { case ready, noWifi, notAllowed }
+  enum Answer {
+    /// The name of the Wi-Fi, such as en0. It is not the same on every iPhone.
+    case ready(String)
+    case noWifi, notAllowed
+  }
 
   private let onLost: () -> Void
   private var monitor: NWPathMonitor?
@@ -30,8 +34,14 @@ final class RobotWifi {
     monitor.pathUpdateHandler = { [weak self] path in
       guard let self, self.monitor === monitor else { return }
       let now = path.status == .satisfied
+      #if targetEnvironment(simulator)
+        let name = path.availableInterfaces.first?.name
+      #else
+        let name = path.availableInterfaces.first { $0.type == .wifi }?.name
+      #endif
       switch (before, now) {
-      case (nil, true): self.reach(address, port)
+      case (nil, true):
+        if let name { self.reach(address, port, through: name) } else { self.finish(.noWifi) }
       case (nil, false): self.finish(.noWifi)
       case (true?, false): self.onLost()
       default: break
@@ -50,8 +60,8 @@ final class RobotWifi {
   /// The first connection to a local address makes iOS ask whether the app may use the local network.
   /// Connections made by Flutter fail while that question is open, so this one waits for the answer.
   /// It only connects. It sends nothing.
-  private func reach(_ address: String, _ port: Int) {
-    guard let port = NWEndpoint.Port(rawValue: UInt16(clamping: port)) else { return finish(.ready) }
+  private func reach(_ address: String, _ port: Int, through wifi: String) {
+    guard let port = NWEndpoint.Port(rawValue: UInt16(clamping: port)) else { return finish(.ready(wifi)) }
     let options = NWParameters.tcp
     #if !targetEnvironment(simulator)
       options.requiredInterfaceType = .wifi
@@ -66,11 +76,11 @@ final class RobotWifi {
       case .ready, .failed, .cancelled: over = true
       default: break
       }
-      let answer = wait.next(
+      let allowed = wait.next(
         over: over,
         blocked: probe.currentPath?.unsatisfiedReason == .localNetworkDenied,
         asking: UIApplication.shared.applicationState != .active)
-      if let answer { self?.finish(answer) }
+      if let allowed { self?.finish(allowed ? .ready(wifi) : .notAllowed) }
     }
   }
 
@@ -97,14 +107,15 @@ struct LocalNetworkWait {
   private var waited = 0.0
   private var blockedFor = 0.0
 
-  mutating func next(over: Bool, blocked: Bool, asking: Bool) -> RobotWifi.Answer? {
-    if over { return .ready }
+  /// Whether the app may use the local network, or nil to keep waiting.
+  mutating func next(over: Bool, blocked: Bool, asking: Bool) -> Bool? {
+    if over { return true }
     if blocked {
       blockedFor = asking ? 0 : blockedFor + Self.step
-      return blockedFor >= Self.refused ? .notAllowed : nil
+      return blockedFor >= Self.refused ? false : nil
     }
     blockedFor = 0
     waited += Self.step
-    return waited >= Self.noAnswer ? .ready : nil
+    return waited >= Self.noAnswer ? true : nil
   }
 }

@@ -45,8 +45,9 @@ class RobotCertificate {
   /// Whether the robot's certificate may be used for this address at all.
   bool covers(String address) => _limits?.allow(address) ?? true;
 
-  SecurityContext context() => SecurityContext(withTrustedRoots: false)
-    ..setTrustedCertificatesBytes(ascii.encode(_limits == null ? pem : _pem(_limits.without)));
+  SecurityContext context() =>
+      SecurityContext(withTrustedRoots: false)
+        ..setTrustedCertificatesBytes(ascii.encode(_limits == null ? pem : _pem(_limits.without)));
 
   static String _pem(List<int> der) {
     final body = base64.encode(der).replaceAllMapped(RegExp('.{1,64}'), (m) => '${m[0]}\n');
@@ -88,12 +89,18 @@ class AddressLimits {
       final names = [for (final n in permitted.children) n.children.single];
       if (fields.last.tag != 0xA3 || permitted.tag != 0xA0) return null;
       if (names.isEmpty || names.any((n) => n.tag != 0x87 || n.content.length != 8)) return null;
-      final kept = [for (final e in extensions) if (e != limit) e.bytes];
+      final kept = [
+        for (final e in extensions)
+          if (e != limit) e.bytes,
+      ];
       final rest = [for (final f in fields.take(fields.length - 1)) f.bytes];
       return AddressLimits._(
         [for (final n in names) n.content],
         _Der.write(0x30, [
-          _Der.write(0x30, [...rest, _Der.write(0xA3, [_Der.write(0x30, kept)])]),
+          _Der.write(0x30, [
+            ...rest,
+            _Der.write(0xA3, [_Der.write(0x30, kept)]),
+          ]),
           for (final s in signature) s.bytes,
         ]),
       );

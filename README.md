@@ -10,7 +10,7 @@ Capture a site visit with a robot and a 360° camera, inspect the recording agai
 | --- | --- | --- |
 | Start a new engineering chat | [Robot360 handoff](STARTING_PROMPT.md) | Include your task. The handoff points to the relevant code, evidence and operating limits. |
 | Map or record on the robot | [Open Field](https://field.robot360.dev/) · [Field guide](field/README.md) | Join the matching network. The connection page selects an address. The M20 runs the private controls. |
-| Try the phone app | [Android app](mobile/README.md) | A first test version that only reads from the robot and opens X5 clips in 360. Not yet used with a real robot. |
+| Try the phone app | [Android and iPhone app](mobile/README.md) | A first test version that only reads from the robot. On Android it also opens X5 clips in 360. Not yet used with a real robot. |
 | Try a published visit | [Public demo](https://demo.robot360.dev/) | A browser and internet access. No robot or team workspace required. |
 | Capture, process or review team visits | **Robot360.cmd** → **Wizard** | A Windows PC and the team workspace. Live capture also needs the private device settings. |
 | Explore without team data or equipment | [Standalone training example](#training-and-standalone-recordings) | Run `node app.mjs review --open` for a local practice visit. |

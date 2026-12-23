@@ -1,6 +1,6 @@
 # Robot360 Field on a phone
 
-An Android app that shows the robot, its maps and its runs, and opens X5 clips in 360. It talks to [Field](../field/README.md) on the robot and adds no rules of its own. Field in the browser keeps working as before.
+An app for Android and iPhone that shows the robot, its maps and its runs. The Android app also opens X5 clips in 360. It talks to [Field](../field/README.md) on the robot and adds no rules of its own. Field in the browser keeps working as before.
 
 **It only reads.** The app cannot start, stop, move or delete anything on the robot. The only two requests that change something are signing in and signing out. A test checks this against the real Field server. Keep the controller in hand: there is no stop button.
 
@@ -11,7 +11,7 @@ This is a test version. It has opened and stitched two short X5 clips on a real 
 - **Robot:** the active map with the robot's position, the run or mapping going on, the recorders and the X5 as Field last saw it.
 - **Maps:** the saved maps with floor plan, walked path and Field's warnings.
 - **Runs:** each run with its route, walked path, recordings and marked locations. Needs a Field version that keeps runs.
-- **X5 clips:** pick an `.insv` file from the card or the phone, also one that Android renamed while downloading, look around in 360, stitch it and save it in `Movies/Robot360`. This works without the robot. It needs the [x5 build](#build).
+- **X5 clips:** pick an `.insv` file from the card or the phone, also one that Android renamed while downloading, look around in 360, stitch it and save it in `Movies/Robot360`. This works without the robot. It needs Android and the [x5 build](#build).
 - **Sample data:** every robot screen with made-up data and no connection.
 
 When the robot stops answering, the app says how old the last answer is and hides the position. It never shows an old state as the present one.
@@ -19,13 +19,26 @@ When the robot stops answering, the app says how old the last answer is and hide
 ## Connect to the robot
 
 1. Copy the robot's public certificate, `local-ca.pem` or the same certificate as a `.cer` file, to the phone. Never copy `key.pem`.
-2. Join the office Wi-Fi or the robot hotspot in the phone's settings. Mobile data can stay on.
+2. Join the office Wi-Fi or the robot hotspot in the phone's settings. Mobile data can stay on. The app uses only the Wi-Fi.
 3. Enter the robot's address or paste Field's link, choose the certificate and compare its fingerprint with the one in the team's private notes.
 4. Enter the robot account password. The app does not save it.
 
 **Signing in signs out the device that used Field before**, such as the G20, when Field accepts one device at a time. A run or recording on the robot carries on. Newer versions of Field let several devices watch. The app asks them for watching only, so the device in control stays signed in and keeps control.
 
 The app trusts only the chosen certificate for the robot and never skips the check. It keeps the address and the certificate on the phone.
+
+An iPhone asks once whether the app may find devices on the local network. Choose **Allow**, because the robot is one of those devices. To change it later, open Settings > Privacy & Security > Local Network. If the app is still blocked after that, restart the iPhone.
+
+## Put it on an iPhone
+
+The iPhone app needs iOS 15 or newer. It comes as an `.ipa` file without a signature. A free Apple account signs it while it is installed from a computer, with a program such as [Sideloadly](https://sideloadly.io) for Windows and Mac.
+
+1. On a Windows PC, install iTunes and iCloud from Apple's website, not from the Microsoft Store. Then install Sideloadly.
+2. Connect the iPhone with a cable, unlock it and choose **Trust**.
+3. Drag the `.ipa` file into Sideloadly, enter an Apple account and choose **Start**. Any free account works. It does not have to be the one that the iPhone uses.
+4. On the iPhone, open Settings > General > VPN & Device Management and trust that account. On iOS 16 or newer, also turn on Settings > Privacy & Security > Developer Mode. The iPhone then restarts.
+
+**The app stops opening after 7 days.** That is Apple's limit for a free account. Install it again the same way, or let Sideloadly do it by itself while the iPhone is near that computer. The address and the certificate stay on the phone.
 
 ## Build
 
@@ -47,6 +60,10 @@ Then run `flutter build apk --release --flavor x5 --target-platform android-arm6
 
 Test builds are signed with the debug key of the computer that made them. Android refuses an update signed with another key, so uninstall the old one first or build with the same key.
 
+### iPhone
+
+On a Mac with Xcode, `tool/build_iphone.sh build/Robot360-Field.ipa` builds the app without a signature. Without a Mac, take the file from the **iPhone app** check of a pull request on GitHub, where it stays for one day. Never build there with the Insta360 SDK, because everyone can download that file.
+
 ## Test
 
 ```sh
@@ -58,6 +75,8 @@ The tests start the real Field server with made-up data, through [tool/test_robo
 
 With the SDK login in place, `./gradlew :app:testX5DebugUnitTest` in `android` checks how clip names are read.
 
+On a Mac, `node tool/check_iphone.mjs` starts a simulated iPhone, signs in to the pretend robot, opens every screen and takes pictures. GitHub runs it for each change here, together with the tests above. A Mac checks certificates the same way as an iPhone and differently from Android.
+
 `node tool/record_sample.mjs <field folder>` saves the sample data again from a Field version that keeps runs.
 
 ## Where things are
@@ -67,6 +86,7 @@ With the SDK login in place, `./gradlew :app:testX5DebugUnitTest` in `android` c
 | `lib/field` | Reading from Field, the certificate check and the sample |
 | `lib/screens`, `lib/widgets` | The screens |
 | `lib/theme.dart` | All colours and shapes. The look stays plain until the Field design is approved |
+| `ios/Runner` | The iPhone's part: the local network question, noticing lost Wi-Fi, choosing the certificate |
 | `android/app/src/main` | Staying on the robot's Wi-Fi, choosing the certificate |
 | `android/app/src/x5` | The X5 clip screen. It runs in its own process, so a crash there leaves the robot view open |
 

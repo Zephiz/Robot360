@@ -11,13 +11,22 @@ const pictures = resolve(process.argv[2] || 'build/iphone-pictures')
 mkdirSync(pictures, { recursive: true })
 const simctl = (...args) => execFileSync('xcrun', ['simctl', ...args], { encoding: 'utf8' })
 
+// The newest iOS that this Xcode can use. Another Xcode on the same Mac may have brought a newer one.
+const version = (text) => text.split(/[.-]/).reduce((sum, n, i) => sum + n / 1000 ** i, 0)
+const sdk = execFileSync('xcrun', ['--sdk', 'iphonesimulator', '--show-sdk-version'], {
+  encoding: 'utf8',
+}).trim()
 const { devices } = JSON.parse(simctl('list', 'devices', 'available', '-j'))
-const phones = Object.values(devices)
-  .flat()
-  .filter((d) => d.name.startsWith('iPhone'))
-const phone = phones.find((d) => d.state === 'Booted') || phones.at(-1)
-if (!phone) throw new Error('Xcode has no simulated iPhone.')
-console.log(`Simulated phone: ${phone.name}`)
+const [found] = Object.entries(devices)
+  .map(([name, list]) => [
+    /iOS-([\d-]+)$/.exec(name)?.[1],
+    list.find((d) => /^iPhone \d+$/.test(d.name)) || list.find((d) => d.name.startsWith('iPhone ')),
+  ])
+  .filter(([ios, phone]) => ios && phone && version(ios) <= version(sdk))
+  .sort((a, b) => version(b[0]) - version(a[0]))
+if (!found) throw new Error('Xcode has no simulated iPhone.')
+const phone = found[1]
+console.log(`Simulated phone: ${phone.name} with iOS ${found[0].replaceAll('-', '.')}`)
 simctl('bootstatus', phone.udid, '-b')
 
 // The parts written in Swift

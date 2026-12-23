@@ -28,14 +28,14 @@ final class RobotDevice: NSObject, FlutterPlugin, UIDocumentPickerDelegate {
       }
       wifi.use(address: address, port: port) { answer in
         switch answer {
-        case .ready: result(true)
+        case .ready(let name): result(name)
         case .noWifi: result(false)
         case .notAllowed:
           result(
             FlutterError(
               code: "local_network",
               message: "The iPhone does not let this app reach the robot. Open Settings > Privacy & Security > "
-                + "Local Network, turn on Robot360 Field and sign in again.",
+                + "Local Network, turn on Robot360 Field and sign in again. If it is already on, restart the iPhone.",
               details: nil))
         }
       }

@@ -19,10 +19,11 @@ defaults:
   run:
     working-directory: mobile
 jobs:
-  check:
+  iphone:
     # A Mac checks certificates the way an iPhone does, and can run a simulated iPhone.
-    runs-on: macos-26
-    timeout-minutes: 45
+    # One job, because GitHub has few of these Macs.
+    runs-on: xcode-27
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -31,7 +32,14 @@ jobs:
         with:
           node-version: 22
       - run: tool/install_flutter.sh
-      # The pretend robot makes its certificates with OpenSSL 3, which macOS does not have itself.
+      # Unsigned, and only what this repository holds. A build with the Insta360 kit never goes here.
+      - run: tool/build_iphone.sh build/Robot360-Field.ipa
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: iphone-app
+          path: mobile/build/Robot360-Field.ipa
+          retention-days: 1
+      # The pretend robot makes its certificates with OpenSSL 3.
       - run: echo "$(brew --prefix openssl@3)/bin" >> "$GITHUB_PATH"
       - run: flutter analyze
       - run: flutter test
@@ -41,19 +49,4 @@ jobs:
         with:
           name: iphone-pictures
           path: mobile/build/iphone-pictures
-          retention-days: 1
-  app:
-    runs-on: macos-26
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - run: tool/install_flutter.sh
-      - run: tool/build_iphone.sh build/Robot360-Field.ipa
-      # Unsigned, and only what this repository holds. A build with the Insta360 kit never goes here.
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        with:
-          name: iphone-app
-          path: mobile/build/Robot360-Field.ipa
           retention-days: 1
