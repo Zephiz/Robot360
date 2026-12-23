@@ -301,7 +301,16 @@ const brief = it => ({ id: it.id, number: it.number, numberSuffix: it.numberSuff
 //   PATCH /api/feedback/kept/<k>  its caption { caption }
 // guest: the device key of someone on a shared link. They can send and keep their own snips, nothing else.
 // dir: () => folder, or null when there is no data folder (the reply says so and nothing is written)
-export async function feedbackApi(req, res, url, { dir, server = {}, noDir = '', guest = '' }) {
+// network: who a guest's limits are counted for (outside.mjs)
+export const GUEST_LIMITS = { items: 20, bytes: 200e6 };   // notes in an hour from one guest; everything from all guests since the program started
+const sent = new Map(); let guestBytes = 0;
+const refuse = m => Object.assign(new Error(m), { code: 429 });
+function guestRoom(network, bytes = 0) {
+  for (const [k, times] of sent) { const recent = times.filter(t => t > Date.now() - 3600e3); if (recent.length) sent.set(k, recent); else sent.delete(k); }
+  if (guestBytes + bytes > GUEST_LIMITS.bytes) throw refuse('Guests have sent as much feedback as this link takes for now. Tell the person who shared it.');
+  if ((sent.get(network) || []).length >= GUEST_LIMITS.items) throw refuse(`That is ${GUEST_LIMITS.items} notes in an hour, the most a shared link takes. Try again later.`);
+}
+export async function feedbackApi(req, res, url, { dir, server = {}, noDir = '', guest = '', network = guest }) {
   const p = url.pathname;
   if (p !== '/api/feedback' && !p.startsWith('/api/feedback/')) return false;
   const json = (code, obj) => sendJson(res, code, obj);
@@ -312,7 +321,7 @@ export async function feedbackApi(req, res, url, { dir, server = {}, noDir = '',
     if (p === '/api/feedback/kept' || p.startsWith('/api/feedback/kept/')) {
       const key = guest || deviceKey(req), k = /^\/api\/feedback\/kept\/(k\d+)(\.jpg)?$/.exec(p);
       if (p === '/api/feedback/kept' && req.method === 'GET') return json(200, { kept: listKept(key), max: MAX_ATTACH }), true;   // with each snip's context: it goes with the note
-      if (p === '/api/feedback/kept' && req.method === 'POST') { const sv = typeof server === 'function' ? server() : server; return json(200, { ok: true, kept: addKept(key, JSON.parse((await readBody(req, 4e6)).toString('utf8') || '{}'), sv && sv.code) }), true; }
+      if (p === '/api/feedback/kept' && req.method === 'POST') { const sv = typeof server === 'function' ? server() : server; if (guest) guestRoom(network); const raw = await readBody(req, 4e6); if (guest) guestRoom(network, raw.length); const kept = addKept(key, JSON.parse(raw.toString('utf8') || '{}'), sv && sv.code); if (guest) guestBytes += raw.length; return json(200, { ok: true, kept }), true; }
       if (req.method === 'PATCH' && k && !k[2]) return json(200, { ok: true, kept: captionKept(key, k[1], (JSON.parse((await readBody(req, 1e4)).toString('utf8') || '{}')).caption) }), true;
       if (req.method === 'DELETE' && (p === '/api/feedback/kept' || (k && !k[2]))) return json(200, { ok: true, kept: dropKept(key, k ? k[1] : null) }), true;
       if (k && k[2] && req.method === 'GET') {
@@ -324,9 +333,12 @@ export async function feedbackApi(req, res, url, { dir, server = {}, noDir = '',
     }
     if (!D) return json(503, { error: noDir || 'No data folder is set on this computer, so feedback cannot be saved here.' }), true;
     if (p === '/api/feedback' && req.method === 'POST') {
-      const body = JSON.parse((await readBody(req, 8e6)).toString('utf8') || '{}');
+      if (guest) guestRoom(network);
+      const raw = await readBody(req, 8e6); if (guest) guestRoom(network, raw.length);   // again: others may have sent meanwhile
+      const body = JSON.parse(raw.toString('utf8') || '{}');
       const s = typeof server === 'function' ? server() : server;
       const it = saveFeedback(D, body, { ...s, client: String(req.socket.remoteAddress || '').replace(/^::ffff:/, ''), userAgent: str(req.headers['user-agent'], 300) });
+      if (guest) { sent.set(network, [...(sent.get(network) || []), Date.now()]); guestBytes += raw.length; }
       console.log(`Feedback saved: ${it.id}${it.note ? ' - ' + it.note.split('\n')[0].slice(0, 70) : ''}`);
       return json(200, { ok: true, id: it.id, number: it.number, ...(guest ? {} : { folder: D }) }), true;
     }
@@ -350,5 +362,10 @@ export async function feedbackApi(req, res, url, { dir, server = {}, noDir = '',
       createReadStream(f).pipe(res); return true;
     }
     return json(404, { error: 'unknown feedback api' }), true;
-  } catch (e) { return json(e.code === 400 || e.code === 404 ? e.code : e.message === 'too large' ? 413 : e instanceof SyntaxError ? 400 : 500, { error: String(e.message || e) }), true; }
+  } catch (e) {
+    const code = [400, 404, 429].includes(e.code) ? e.code : e.message === 'too large' ? 413 : e instanceof SyntaxError ? 400 : 500;
+    if (code === 429) req.resume();
+    if (guest && code === 500) console.warn('Shared link:', e.message);   // can name folders on this computer
+    return json(code, { error: guest && code === 500 ? 'Could not save this. Ask the person who shared the link.' : String(e.message || e) }), true;
+  }
 }

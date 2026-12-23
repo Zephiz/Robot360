@@ -3,7 +3,7 @@ import { networkInterfaces } from 'node:os'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { json } from '../viewer-template/http.mjs'
-import { outsideStatus, startOutside, stopOutside } from '../viewer-template/outside.mjs'
+import { network, outsideStatus, startOutside, stopOutside } from '../viewer-template/outside.mjs'
 
 // Guest listeners dispatch only viewer routes. No proxy into the host's capture APIs.
 // Guests may send feedback and keep their own unsent pictures. What the team sent stays on the host.
@@ -35,9 +35,10 @@ export function viewerRoute(path, method, edit, feedback = edit) {
   if (/^api\/(?:notes|measurements|camera|rooms|snapshot\/[\w-]+\.jpg)$/.test(rest)) return true
   // The design model's saved position and measurements: anyone on a link can see them, only this computer changes them.
   if (/^api\/bim\/(?:align|measurements)$/.test(rest)) return read
+  // Of the visit's JSON files, only the ones the viewer loads. The others are the team's own records.
   return (
     read &&
-    /^(?:|index\.html|[\w.-]+\.(?:js|css|svg|png)|thumb|still(?:\/info)?|(?:data|media)\/[\w. /-]+\.(?:png|jpe?g|webp|json|mp4|las|bin)|data\/track\.js)$/.test(
+    /^(?:|index\.html|[\w.-]+\.(?:js|css|svg|png)|thumb|still(?:\/info)?|(?:data|media)\/[\w. /-]+\.(?:png|jpe?g|webp|mp4|las|bin)|data\/(?:track\.js|edges\.json|bim\/model\.json))$/.test(
       rest,
     )
   )
@@ -60,7 +61,7 @@ export function sharing(handle, title, findAddresses = addresses) {
     turn = Promise.resolve(),
     urls = []
   const status = () => ({ lan: !!urls.length, lanEdit, urls, outside: outsideStatus() })
-  const guest = (req, res, { edit, feedback, device, scheme }) => {
+  const guest = (req, res, { edit, feedback, device, from, scheme }) => {
     const deny = (viewOnly = false) => {
       if (viewOnly) {
         req.resume()
@@ -83,7 +84,7 @@ export function sharing(handle, title, findAddresses = addresses) {
     )
       return deny()
     res.setHeader('X-Robots-Tag', 'noindex')
-    return handle(req, res, { edit, feedback, device })
+    return handle(req, res, { edit, feedback, device, network: network(from) })
   }
   async function startLan(edit) {
     hosts = findAddresses()
@@ -117,8 +118,9 @@ export function sharing(handle, title, findAddresses = addresses) {
         res.writeHead(401)
         return res.end('Scan the current QR code in Robot360.')
       }
-      const device = 'ip-' + String(req.socket.remoteAddress).replace(/[^0-9a-fA-F]/g, '-')
-      return guest(req, res, { edit, feedback: true, device, scheme: 'http' })
+      const from = String(req.socket.remoteAddress)
+      const device = 'ip-' + from.replace(/[^0-9a-fA-F]/g, '-')
+      return guest(req, res, { edit, feedback: true, device, from, scheme: 'http' })
     })
     server.listen(0, loopback ? '127.0.0.1' : '0.0.0.0')
     await once(server, 'listening')
@@ -171,7 +173,7 @@ export function sharing(handle, title, findAddresses = addresses) {
       target: (req, res, canEdit) => {
         const from = String(req.headers['cf-connecting-ip'] || 'unknown')
         const device = 'outside-' + from.replace(/[^0-9a-fA-F]/g, '-').slice(0, 60)
-        return guest(req, res, { edit: canEdit, feedback: canEdit, device, scheme: 'https' })
+        return guest(req, res, { edit: canEdit, feedback: canEdit, device, from, scheme: 'https' })
       },
       title,
       password: String(password || ''),

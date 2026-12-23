@@ -4,12 +4,14 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import http, { createServer } from 'node:http'
+import http, { createServer as createHttp } from 'node:http'
+import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { sharing, viewerRoute } from '../workshop/site-viewer/sharing.mjs'
-import { makeGate } from '../workshop/viewer-template/outside.mjs'
+import { feedbackApi, GUEST_LIMITS } from '../workshop/viewer-template/feedback-store.mjs'
+import { makeGate, network } from '../workshop/viewer-template/outside.mjs'
 import { fixture } from './fixtures.mjs'
 
 const app = join(import.meta.dirname, '..', 'app.mjs')
@@ -259,6 +261,65 @@ test('a guest gets no link to the QA report, on Site or in Report', async (t) =>
   }
 })
 
+test('a guest opens the files the viewer loads, and errors keep to plain words', async (t) => {
+  const { url, root, joinPhone } = await site(t)
+  const viewer = join(root, 'sessions/First/viewer')
+  await mkdir(join(viewer, 'data/bim'), { recursive: true })
+  const own = ['viewer', 'annotations', 'measurements', 'camera']
+  for (const name of [...own, 'edges', 'bim/model'])
+    await writeFile(join(viewer, 'data', name + '.json'), '{"version":1,"items":[]}')
+  const { link, cookie } = await joinPhone(true)
+  const as = (path) => ask(link.origin, path, { headers: { cookie } })
+  for (const name of own) assert.equal((await as(`/run/First/data/${name}.json`)).status, 403, name)
+  for (const file of ['edges.json', 'bim/model.json', 'track.js', 'occ_grid.png'])
+    assert.notEqual((await as('/run/First/data/' + file)).status, 403, file)
+
+  await rename(join(viewer, 'media/pano_4k.mp4'), join(viewer, 'media/gone.mp4'))
+  const failing = ['/run/First/still?f=33', '/run/First/thumb?s=3', '/thumb/First/42.jpg', '/report/First?offline=1']
+  await writeFile(join(root, 'sites/training/issues.json'), '{broken ' + root)
+  failing.push('/run/First/api/notes', '/api/issues', '/report/First')
+  for (const path of failing) {
+    const { status, text } = await as(path)
+    assert.ok(status >= 400, path)
+    assert.match(text, /Ask the person who shared the link/, path)
+    assert.ok(!text.includes(root) && !text.includes(JSON.stringify(root).slice(1, -1)), path)
+  }
+  assert.match(await (await fetch(url + '/run/First/still?f=33')).text(), /ENOENT/, 'this computer shows the cause')
+})
+
+test('one guest can send 20 notes in an hour, and all guests share one total', async (t) => {
+  const { url, send, joinPhone } = await site(t)
+  const { link, cookie } = await joinPhone(false)
+  const post = (path, body) =>
+    ask(link.origin, path, { method: 'POST', headers: { cookie, origin: link.origin }, body: JSON.stringify(body) })
+  const answers = await Promise.all(Array.from({ length: 25 }, (_, i) => post('/api/feedback', { note: 'n' + i })))
+  assert.equal(answers.filter((a) => a.status === 200).length, 20)
+  assert.match(answers.find((a) => a.status === 429).text, /Try again later/)
+  await send('/api/feedback', { note: 'From this computer' })
+  assert.equal((await (await fetch(url + '/api/feedback')).json()).items.length, 21)
+
+  const dir = await mkdtemp(join(tmpdir(), 'robot360-feedback-'))
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5 }))
+  const server = createHttp((req, res) =>
+    feedbackApi(req, res, new URL(req.url, 'http://local'), { dir, guest: 'made-up', network: req.headers['x-from'] }),
+  ).listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  const most = GUEST_LIMITS.bytes
+  t.after(() => (GUEST_LIMITS.bytes = most))
+  assert.equal(most, 200e6)
+  GUEST_LIMITS.bytes = 1000
+  const from = (who, size) =>
+    ask('http://127.0.0.1:' + server.address().port, '/api/feedback', {
+      method: 'POST',
+      headers: { 'x-from': who },
+      body: JSON.stringify({ note: 'x'.repeat(size) }),
+    })
+  assert.equal((await from('one', 600)).status, 200)
+  assert.equal((await from('two', 600)).status, 429)
+  assert.equal((await from('two', 100)).status, 200)
+})
+
 test('an offline report carries every comment and picture, with the visit each came from', async (t) => {
   const { root, url, send, joinPhone } = await site(t)
   const put = await fetch(url + '/run/First/api/snapshot/n1.jpg', { method: 'PUT', body: picture })
@@ -335,6 +396,38 @@ test('the outside sign-in keeps the shared moment and answers one password at a 
   assert.equal(answers.filter((a) => a.status === 401).length, 2)
   assert.equal(answers.filter((a) => a.status === 429).length, 10)
   assert.equal((await ask(base, '/__robot360/login', form('made-up'))).status, 303)
+})
+
+test('wrong passwords from one network do not hold up another', async (t) => {
+  assert.equal(network('2001:db8:1:ab01::7'), network('2001:0db8:0001:ab99:1:2:3:4'))
+  assert.notEqual(network('2001:db8:1:ab01::7'), network('2001:db8:1:ac01::7'))
+  assert.equal(network('::ffff:192.168.1.5'), '192.168.1.5')
+  assert.notEqual(network('203.0.113.9'), network('203.0.113.10'))
+
+  const gate = makeGate({ password: 'made-up', target: (_req, res) => res.end('viewer') })
+  gate.listen(0, '127.0.0.1')
+  await once(gate, 'listening')
+  t.after(() => {
+    gate.close()
+    gate.closeAllConnections()
+  })
+  const signIn = (password, from) =>
+    ask('http://127.0.0.1:' + gate.address().port, '/__robot360/login', {
+      method: 'POST',
+      headers: { 'cf-connecting-ip': from },
+      body: new URLSearchParams({ password }).toString(),
+    })
+  // More than the total, from many networks. One of them changes its address each time.
+  const flood = Array.from({ length: 300 }, (_, i) =>
+    signIn('wrong', i < 60 ? '2001:db8:1:ab00::' + i.toString(16) : '203.0.113.' + (i % 12)).catch(() => null),
+  )
+  const refused = (await Promise.race([Promise.all(flood), wait(700)])) || []
+  assert.deepEqual(refused, [], 'the flood is still waiting')
+  const started = Date.now()
+  for (const from of ['198.51.100.7', '2001:db8:2::1'])
+    assert.equal((await signIn('made-up', from)).status, 303, from)
+  assert.ok(Date.now() - started < 900, 'nobody else waits')
+  assert.equal((await signIn('made-up', '2001:db8:1:ab77::1')).status, 429, 'a new address in the same network')
 })
 
 // The stand-in tool is a script, which Windows would refuse as an unsigned download.

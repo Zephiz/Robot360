@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { isIPv6 } from 'node:net';
 import os from 'node:os';
 import { spawn, execFile } from 'node:child_process';
 import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
@@ -61,9 +62,17 @@ const readSmall = req => new Promise((res, rej) => { let b = ''; req.on('data', 
 const same = (a, b) => { const x = createHash('sha256').update(String(a)).digest(), y = createHash('sha256').update(String(b)).digest(); return timingSafeEqual(x, y); };
 const NEVER_RE = /^\/(api\/outside|api\/build|site)\/?$/i;   // not through the link, in either mode (also spelled with %2F)
 const NEVER = { test: p => { let d = p; try { d = decodeURIComponent(p); } catch { } return NEVER_RE.test(p) || NEVER_RE.test(d); } };
+// Who limits are counted for. One IPv6 connection has a huge range of addresses, so its first 56 bits stand for it.
+export function network(address) {
+  const ip = String(address || 'unknown').replace(/^::ffff:(?=\d+\.)/i, '');
+  if (!isIPv6(ip)) return ip.slice(0, 60);
+  const [head, tail] = ip.toLowerCase().split('::').map(part => part ? part.split(':') : []);
+  const all = tail ? [...head, ...Array(Math.max(0, 8 - head.length - tail.length)).fill('0'), ...tail] : head;
+  return all.slice(0, 4).map(part => part.padStart(4, '0')).join(':').slice(0, 17);
+}
 export function makeGate({ target, password = '', title = 'Robot360', edit = false }) {
   const token = randomBytes(24).toString('hex'), cookie = `r360o=${token}`;
-  let turn = Promise.resolve(false), waiting = 0;   // passwords are checked one at a time
+  const lines = new Map(); let waiting = 0;   // passwords are checked one at a time for each network, so nobody holds up the others
   const hasCookie = req => String(req.headers.cookie || '').split(/;\s*/).includes(cookie);
   return http.createServer(async (req, res) => {
     const base = { 'X-Robots-Tag': 'noindex', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store' };
@@ -71,14 +80,15 @@ export function makeGate({ target, password = '', title = 'Robot360', edit = fal
     if (password && url.pathname === '/__robot360/login' && req.method === 'POST') {
       let f; try { f = new URLSearchParams(await readSmall(req)); } catch { res.writeHead(413); return res.end(); }
       const next = /^\/(?![\/\\])[^\x00-\x1f\x7f-\uffff]*$/.test(f.get('next') || '') ? f.get('next') : '/';
-      if (waiting >= 20) { res.writeHead(429, { ...base, 'Content-Type': 'text/plain; charset=utf-8', 'Retry-After': '30' }); return res.end('Too many people are signing in. Wait half a minute and try again.'); }
-      waiting++;
-      const right = turn = turn.then(async () => {
+      const who = network(req.headers['cf-connecting-ip']), line = lines.get(who) || { turn: Promise.resolve(false), waiting: 0 };
+      if (line.waiting >= 20 || (line.waiting && waiting >= 200)) { res.writeHead(429, { ...base, 'Content-Type': 'text/plain; charset=utf-8', 'Retry-After': '30' }); return res.end('Too many people are signing in. Wait half a minute and try again.'); }
+      lines.set(who, line); line.waiting++; waiting++;
+      const right = line.turn = line.turn.then(async () => {
         const ok = same(f.get('password') || '', password);
         if (!ok) await new Promise(r => setTimeout(r, 1000));
         return ok;
       });
-      const ok = await right; waiting--;
+      const ok = await right; waiting--; if (!--line.waiting) lines.delete(who);
       if (ok) {
         res.writeHead(303, { ...base, Location: next, 'Set-Cookie': `${cookie}; Path=/; HttpOnly; Secure; SameSite=Lax` }); return res.end();
       }
