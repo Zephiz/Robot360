@@ -10,6 +10,7 @@ import {
   line,
   zoomable,
   error,
+  steady,
 } from './panel-view.js'
 import { drawMarks, drawRouteOverlay } from './route-map.js'
 import { viewRun } from './run-view.js'
@@ -636,18 +637,17 @@ function continueRun(id, parent) {
     const manual = isManual(run)
     const label = manual ? 'Continue recording' : 'Continue run'
     const go = button(label, start, '')
-    const stop = button(
-      'Stop robot',
-      async () => {
-        await sendStop('stop').catch(error)
-      },
-      'danger',
-    )
+    const block = steady(go)
     const cancel = button('Cancel', parent)
-    body.append(status, mapHost, ...[record.box, stop, go].map(control), cancel)
-    const grid = await loadRouteGrid(run.map, token).catch(() => null)
-    if (token !== panel.generation) return
-    if (grid) zoomable(grid.canvas, mapHost)
+    body.append(status, mapHost, ...[record.box, go].map(control), cancel)
+    let grid = null
+    // What to read before the tap does not wait for the map
+    draw()
+    panel.timer = setTimeout(tick, 1500)
+    grid = await loadRouteGrid(run.map, token).catch(() => null)
+    if (token !== panel.generation || !grid) return
+    zoomable(grid.canvas, mapHost)
+    draw()
 
     function start() {
       const { plan, mapWarning } = info
@@ -731,10 +731,8 @@ function continueRun(id, parent) {
       for (const text of [blocked, ...warnings].filter(Boolean))
         nodes.push(el('p', text, 'caution'))
       status.replaceChildren(...nodes)
-      go.disabled = !!blocked
       go.textContent = warnings.length ? 'Continue anyway' : label
-      // Stops a task from somewhere else. An open stop of Field has its button at the top.
-      stop.hidden = manual || info.task !== 'moving' || info.active || !!info.unconfirmed
+      block(!!blocked)
       record.update(info.recorders)
       if (grid)
         drawRouteOverlay(grid, run.route?.points || [], {
@@ -757,7 +755,5 @@ function continueRun(id, parent) {
       }
       if (token === panel.generation) panel.timer = setTimeout(tick, 1500)
     }
-    draw()
-    panel.timer = setTimeout(tick, 1500)
   })
 }

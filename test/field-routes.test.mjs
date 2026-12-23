@@ -742,8 +742,53 @@ test('a device can still stop the robot for a day after its sign-in ends', () =>
   const next = access.signIn()
   access.signOut(next.device)
   assert.deepEqual([access.find(next.token), access.known(next.token)], [null, next.device])
-  access.replace(next.device)
-  assert.equal(access.known(next.token), null)
+  // Not even a clock that is set back while Field is off lets it in again
+  time -= 3600000
+  assert.equal(createAccess({ now: () => time, keep }).find(next.token), null)
+})
+
+test('a device that signs in again can stop the robot until its new sign-in arrives', () => {
+  const access = createAccess()
+  const others = Array.from({ length: 7 }, () => access.signIn())
+  const first = access.signIn()
+  assert.equal(access.controls(others[0].device), true)
+  // The answer with the new token gets lost, twice
+  access.signIn({ before: first.device })
+  access.signIn({ before: first.device })
+  assert.deepEqual([access.find(first.token), access.known(first.token)], [null, first.device])
+  const last = access.signIn({ before: first.device })
+  // It takes its own place, so nobody else is pushed out
+  assert.ok(others.every((d) => access.find(d.token)))
+  assert.equal(access.known(first.token), first.device)
+  assert.equal(access.find(last.token), last.device)
+  assert.equal(access.known(first.token), null)
+
+  // The device in control gets control back, also when an answer was lost
+  access.signIn({ before: others[0].device })
+  const again = access.signIn({ before: others[0].device })
+  assert.equal(access.controls(again.device), true)
+})
+
+test('a sign-out that cannot be saved is reported and saved later', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let full = false
+  let kept = null
+  const keep = {
+    read: () => structuredClone(kept),
+    write(data) {
+      if (full) throw Error('No space left')
+      kept = structuredClone(data)
+    },
+  }
+  const access = createAccess({ keep })
+  const { token, device } = access.signIn()
+  full = true
+  assert.equal(access.signOut(device), false)
+  assert.ok(createAccess({ keep }).find(token))
+  full = false
+  t.mock.timers.tick(30000)
+  assert.equal(createAccess({ keep }).find(token), null)
+  assert.equal(access.signOut(device), true)
 })
 
 test('a connection on which the robot stays silent is replaced, without delivering old commands', async (t) => {
@@ -772,7 +817,7 @@ test('one device controls and the others watch', () => {
   let time = 1000
   const access = createAccess({ now: () => time })
   const signIn = (watch) => {
-    const { token, device } = access.signIn(watch)
+    const { token, device } = access.signIn({ watch })
     return Object.assign(device, { token })
   }
   const only = signIn(true)

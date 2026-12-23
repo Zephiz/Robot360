@@ -9,6 +9,7 @@ import {
   zoomable,
   problem,
   error,
+  steady,
 } from './panel-view.js'
 import { drawRouteOverlay, mapClickWorld } from './route-map.js'
 import { locator } from './locate.js'
@@ -147,6 +148,7 @@ function confirmRouteStart(route, parent) {
     const mapHost = el('div', '', 'small-map')
     const record = recordChoice(info.recorders)
     const go = button('Start route now', start, '')
+    const block = steady(go)
     const cancel = button('Cancel', parent)
     body.append(
       status,
@@ -218,8 +220,8 @@ function confirmRouteStart(route, parent) {
         ),
         ...[blocked, ...warnings].filter(Boolean).map((text) => el('p', text, 'caution')),
       )
-      go.disabled = !!blocked
       go.textContent = warnings.length ? 'Start route anyway' : 'Start route now'
+      block(!!blocked)
       record.update(info.recorders)
       if (grid)
         drawRouteOverlay(grid, route.points, { pose, back: plan?.offRoute && route.points[0] })

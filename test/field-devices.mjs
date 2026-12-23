@@ -420,10 +420,15 @@ try {
   await routes.settled()
   const { queryPose, cancelTask, issuePoint } = nav
   // This point takes longer than the test
-  nav.issuePoint = (point, value, { signal }) =>
-    new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(Error())))
+  const walking = new Promise((sent) => {
+    nav.issuePoint = (point, value, { signal }) =>
+      new Promise((resolve, reject) => {
+        signal.addEventListener('abort', () => reject(Error()))
+        sent()
+      })
+  })
   await begin(watcher)
-  await watcher.page.locator('.route-card.running').waitFor()
+  await walking
   nav.queryPose = () => Promise.reject(Error('No answer'))
   await watcher.text(/No answer from the robot for \d+ s\. It was last at/)
   await watcher.snap('silent')

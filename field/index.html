@@ -107,8 +107,14 @@
             <span id="currentTime"></span>
             <button id="openCurrent">Open</button>
           </section>
+          <p id="stray" role="status" hidden>
+            The robot is walking, but not for a run in Field. Another program may be moving it.
+          </p>
           <form id="pair" hidden>
-            <p id="stopNote" hidden>You can stop the robot here without signing in.</p>
+            <p class="not-stopped" role="alert" hidden>
+              The robot may still be walking. Use the controller or the physical E-stop.
+            </p>
+            <p id="stopNote" role="status" hidden></p>
             <h2>Pair this device</h2>
             <p>
               The first device to sign in controls the robot. Others only watch until someone taps
@@ -190,6 +196,10 @@
         <button class="stop-now" hidden></button>
         <button id="closePlan" autofocus>Done</button>
       </div>
+      <div class="stop-waiting" role="alert" hidden><p></p></div>
+      <p class="not-stopped" role="alert" hidden>
+        The robot may still be walking. Use the controller or the physical E-stop.
+      </p>
       <div id="viewport" tabindex="0"></div>
       <div class="zoom">
         <button id="out" aria-label="Zoom out">−</button>
@@ -198,7 +208,11 @@
       </div>
     </dialog>
     <dialog id="ask" aria-labelledby="question" aria-describedby="warning">
+      <div class="stop-waiting" role="alert" hidden><p></p></div>
       <button class="stop-now" hidden></button>
+      <p class="not-stopped" role="alert" hidden>
+        The robot may still be walking. Use the controller or the physical E-stop.
+      </p>
       <h2 id="question"></h2>
       <p id="warning"></p>
       <div class="choices">

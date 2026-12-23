@@ -131,7 +131,8 @@ async function showPlan(s) {
       cache: 'no-store',
       signal: abort.signal,
     })
-    if (response.status === 401 && planRequest === abort && last === s.version) return pairing()
+    if (response.status === 401 && planRequest === abort && last === s.version)
+      return pairing(await response.json())
     if (!response.ok) throw new Error()
     const pixels = new Uint8Array(await response.arrayBuffer())
     if (abort.signal.aborted) throw new Error()
@@ -184,7 +185,7 @@ function failed() {
   // An open screen stays, with a warning on top, so nothing typed is lost and Stop can still be tried.
   fieldPanel.offline(current ? lastAnswer() + '.' : '')
   $('lastKnown').textContent = current ? lastKnown() : ''
-  $('current').hidden = $('watching').hidden = true
+  $('current').hidden = $('watching').hidden = $('stray').hidden = true
   clearPlan()
   online = false
   last = ''
@@ -216,14 +217,14 @@ async function beginSection(group) {
   return true
 }
 // `stop` says what this device can still stop although its sign-in ended
-function pairing({ stop } = {}) {
+function pairing({ stop }) {
   offerStop(stop)
   selectGroup('')
   fieldPanel.reset()
   clearPlan()
   current = null
   last = ''
-  $('current').hidden = true
+  $('current').hidden = $('stray').hidden = true
   $('ask').close()
   $('title').textContent = 'Map a site'
   $('prefix').textContent = $('site').value = $('floor').value = $('section').value = ''
@@ -242,8 +243,17 @@ function pairing({ stop } = {}) {
   connection('Pair to use', true)
 }
 function offerStop(stop) {
-  if (stop !== undefined) showStop(stop)
-  $('stopNote').hidden = !stop
+  const note = $('stopNote')
+  if (stop !== undefined) {
+    note.textContent = 'You can stop the robot here without signing in.'
+    note.hidden = !stop
+  } else if (document.body.classList.contains('can-stop')) {
+    // Field does not know this device any more and refuses its stop
+    note.textContent =
+      'This device cannot stop the robot any more. Use the controller or the physical E-stop.'
+    note.hidden = false
+  }
+  showStop(stop || '')
 }
 // The sign-in screen keeps asking, so Stop appears and goes with the run
 async function askStop() {
@@ -259,6 +269,7 @@ async function askStop() {
   } catch {
     // Without a connection, a tap on Stop is sent as soon as there is one
   }
+  clearTimeout(poll)
   if (!$('pair').hidden) poll = setTimeout(askStop, 3000)
 }
 // The run this device should pick up, before anything new is started on it.
@@ -346,6 +357,7 @@ function render(s) {
   seenAt = Date.now()
   showStop(s.stop)
   showCurrent(s)
+  $('stray').hidden = !s.stray || !$('current').hidden
   showWatching(s)
   $('offline').hidden = $('retry').hidden = $('pair').hidden = true
   $('controls').hidden = false
@@ -440,7 +452,7 @@ async function request(path = 'status', body) {
     if (id !== flight) return
     if (response.status === 401 || (path === 'unpair' && response.ok)) {
       pairing(data)
-      if (path === 'pair') showError(data.error)
+      if (path === 'pair' || path === 'unpair') showError(data.error)
     } else if (!response.ok) {
       if (path === 'status') throw new Error()
       showError(data.error)

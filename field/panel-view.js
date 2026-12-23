@@ -30,6 +30,36 @@ function button(text, fn, cls = 'secondary') {
   b.onclick = fn
   return b
 }
+const HOLD_MS = 1000
+// For a button that moves the robot. It stays off for a moment after it appeared, moved, changed its words or was off.
+// So a tap that was meant for something else never moves the robot. Returns the switch for it.
+function steady(b) {
+  let blocked = true
+  let before = ''
+  let since = performance.now()
+  const look = () => {
+    if (panel.pending) return
+    const place = Math.round(b.getBoundingClientRect().top + dialog.scrollTop)
+    const now = [place, b.textContent, blocked].join('|')
+    if (now !== before) since = performance.now()
+    before = now
+    b.disabled = blocked || performance.now() - since < HOLD_MS
+  }
+  b.disabled = true
+  b.addEventListener(
+    'click',
+    (e) => {
+      look()
+      if (b.disabled) e.stopImmediatePropagation()
+    },
+    true,
+  )
+  const timer = setInterval(() => (b.isConnected ? look() : clearInterval(timer)), 100)
+  return (off) => {
+    blocked = off
+    look()
+  }
+}
 // Marks what only the device in control may use. CSS hides it on a device that watches, and the robot refuses it too.
 function control(node) {
   node.dataset.control = ''
@@ -159,6 +189,7 @@ export {
   line,
   gridImage,
   zoomable,
+  steady,
   problem,
   NO_ANSWER,
   error,
