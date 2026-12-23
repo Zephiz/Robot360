@@ -126,7 +126,7 @@ function hookExit() {
 export async function startOutside({ target, password = '', edit = false, title = 'Robot360', log = (_message) => { } }) {
   if (['download', 'starting', 'on'].includes(S.phase)) return outsideStatus();
   password = String(password || '').slice(0, 200); edit = !!edit;
-  if (edit && password.length < 4) { S = { phase: 'error', error: 'Sharing with edit needs a password (4 characters or more), so only the people you give it to can change notes.' }; return outsideStatus(); }
+  if (edit && password.length < 8) { S = { phase: 'error', error: 'Sharing with edit needs a password (8 characters or more), so only the people you give it to can change notes.' }; return outsideStatus(); }
   hookExit();
   // The sharing this call started. Once it is stopped, S is another object and this start must not carry on.
   const mine = S = { phase: 'download', password, edit, since: new Date().toISOString() };
