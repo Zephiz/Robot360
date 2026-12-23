@@ -17,6 +17,7 @@ import {
 } from './panel-view.js'
 import { routeDetail, routesHome } from './route-panel.js'
 import { captureHome } from './capture-panel.js'
+import { joinBlock } from './join-panel.js'
 
 // The public launcher never loads this module. All data comes from the paired M20.
 export function createPanel(beginSection) {
@@ -620,14 +621,17 @@ export function createPanel(beginSection) {
       const edit = async (op, map, label, extra = {}) => {
         if (await saveSession({ op, map, label, id, revision: group.revision, ...extra })) reload()
       }
+      const walk = async () => {
+        if (!(await beginSection(group))) return false
+        dialog.close()
+        byId('section').focus()
+        return true
+      }
       const start = control(
         button(
           'New section',
           async () => {
-            if (await beginSection(group)) {
-              dialog.close()
-              byId('section').focus()
-            } else error(Error('Finish the current walk first.'))
+            if (!(await walk())) error(Error('Finish the current walk first.'))
           },
           '',
         ),
@@ -732,6 +736,8 @@ export function createPanel(beginSection) {
         )
       }
       body.append(rows)
+      if (panel.state.hasJoins && group.sections.length)
+        await joinBlock({ id, title: groupTitle(group), walk, parent: reload }, run)
     })
   }
   byId('recordButton').onclick = record

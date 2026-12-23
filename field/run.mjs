@@ -22,7 +22,11 @@ import { createRouteRunner } from './routes.mjs'
 import { readJson, writeAtomic } from './runs.mjs'
 import { fieldCapture, practiceCapture } from './capture.mjs'
 import { helperLink, practiceX5, x5Camera } from './x5.mjs'
+import { joinerLink } from './join-link.mjs'
+import { createJoins } from './joins.mjs'
+import { practiceSite } from './join-practice.mjs'
 import { serveField } from './server.mjs'
+import { activeMap, media } from './storage.mjs'
 
 const args = process.argv.slice(2)
 const mode = args[0] || '--practice'
@@ -128,7 +132,8 @@ const code = practice || useRobot ? null : readFileSync(pairing, 'utf8')
 const store = practice
   ? { read: () => null, write: () => {} }
   : journal(join(config, 'session.json'))
-const sessions = practice ? null : mappingSessions(config)
+const example = practice ? practiceSite() : null
+const sessions = practice ? example.sessions : mappingSessions(config)
 const field = createField({
   sessions,
   practice,
@@ -141,7 +146,7 @@ const nav = practice
       host: process.env.FIELD_ROBOT_HOST || undefined,
       port: process.env.FIELD_ROBOT_PORT ? Number(process.env.FIELD_ROBOT_PORT) : undefined,
     })
-const recording = practice ? null : recorder(config)
+const recording = practice ? example.recording : recorder(config)
 // Like the real camera, which gives its battery and card space only on request
 const PRACTICE_DETAILS = { battery: 98, card: 'pass', free: 84e9, total: 128e9 }
 const fileMemory = (file) => ({
@@ -166,11 +171,43 @@ const routes = createRouteRunner({
   nav,
   field,
   capture: practice ? practiceCapture({ x5 }) : fieldCapture({ recording, x5 }),
-  sessions,
+  sessions: practice ? null : sessions,
   practice,
 })
+// What a join on the second computer has to wait for. The X5 is reached through that computer too.
+function robotBusy() {
+  const { phase } = field.state()
+  if (['restore', 'uncertain'].includes(phase)) return 'The last mapping walk is not finished.'
+  if (!['idle', 'connected', 'finished'].includes(phase)) return 'The robot is mapping.'
+  if (routes.active()) return 'The robot is on a route or recording a run.'
+  if (recording.busy() || recording.tracking?.()) return 'The robot is recording.'
+  const camera = x5?.snapshot()
+  if (camera?.recording) return 'The X5 is recording.'
+  if (camera?.reading || camera?.waking) return 'Field is talking to the X5.'
+  return ''
+}
+// Like the X5 helper: the private file names the program that joins maps. Without it, Field works without joining.
+function joinedMaps() {
+  if (practice) return createJoins({ ...example, busy: robotBusy, tickMs: 500 })
+  const file = join(config, 'join.json')
+  if (!existsSync(file)) return null
+  const { command } = JSON.parse(readFileSync(file, 'utf8'))
+  if (!Array.isArray(command) || !command.length || command.some((c) => typeof c !== 'string'))
+    throw new Error('Check the joining command in the private configuration.')
+  return createJoins({
+    dir: join(media, 'joined'),
+    maps: MAPS,
+    sessions,
+    joiner: joinerLink({ command }),
+    busy: robotBusy,
+    activeMap,
+  })
+}
+const joins = joinedMaps()
 const server = serveField({
+  ...(practice && { dirs: example.dirs, command: example.command }),
   sessions,
+  joins,
   field,
   host,
   extraHosts,
@@ -193,6 +230,8 @@ server.on('listening', () => {
   }
 })
 function close() {
+  joins?.close()
+  example?.clear()
   x5?.close()
   nav.close()
   process.exit(0)

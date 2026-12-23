@@ -1,0 +1,229 @@
+#!/opt/robot360-join/python/bin/python3 -I
+"""Joins a walk to a map on the robot's second computer (GOS). Field starts it over SSH, one join at a time.
+
+Field sends one JSON line that says what to do, then the files, then {"go": true}. Each file is a JSON line with its
+name and size, the bytes, and a line with its SHA-256. The answers are JSON lines too, and the finished files come
+back in the same way. Everything happens in a private work folder that is emptied before and after. When Field closes
+the connection, the join stops.
+"""
+import argparse
+import ctypes
+import fcntl
+import hashlib
+import json
+import os
+import re
+import resource
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+GB = 1 << 30
+SPARE_MEMORY = 1.5 * GB  # left for the camera helper, the office Wi-Fi link and the system
+LEAST_MEMORY = 1 * GB
+SPARE_DISK = 2 * GB
+NAME = re.compile(r'(map|new)(/(?!\.\.?(/|$))[A-Za-z0-9_. -]{1,200}){1,8}')
+
+
+class Refuse(Exception):
+    """A problem that trying again does not solve."""
+
+
+class Later(Exception):
+    """A problem that can go away by itself."""
+
+
+def send(**row):
+    sys.stdout.buffer.write(json.dumps(row).encode() + b'\n')
+    sys.stdout.buffer.flush()
+
+
+def read_row():
+    line = sys.stdin.buffer.readline(1 << 20)
+    if not line.endswith(b'\n'):
+        raise EOFError
+    return json.loads(line)
+
+
+def receive(work):
+    """Take the files, each compared with its fingerprint."""
+    while True:
+        row = read_row()
+        if row.get('go'):
+            return
+        name, left = row['file'], row['size']
+        if not NAME.fullmatch(name):
+            raise Refuse('Field sent a file name that is not allowed.')
+        path, digest = work / name, hashlib.sha256()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, 'xb') as handle:
+            while left:
+                block = sys.stdin.buffer.read(min(left, 1 << 20))
+                if not block:
+                    raise EOFError
+                handle.write(block)
+                digest.update(block)
+                left -= len(block)
+        if read_row()['sha256'] != digest.hexdigest():
+            raise Later('A file was damaged on the way to the second computer.')
+
+
+def give(work, names):
+    send(returning=sum((work / name).stat().st_size for name in names))
+    for name in names:
+        path, digest = work / name, hashlib.sha256()
+        send(file=name, size=path.stat().st_size)
+        with open(path, 'rb') as handle:
+            for block in iter(lambda: handle.read(1 << 20), b''):
+                digest.update(block)
+                sys.stdout.buffer.write(block)
+        send(sha256=digest.hexdigest())
+
+
+def free_memory():
+    text = Path('/proc/meminfo').read_text()
+    return int(re.search(r'MemAvailable:\s+(\d+)', text)[1]) * 1024
+
+
+class Tool:
+    """The joining tool as a separate program, so that it can be paused, stopped and kept within its limits."""
+
+    def __init__(self, tool, work, cores, most):
+        self.tool, self.work, self.cores = tool, work, cores
+        self.limit = int(min(most * GB, free_memory() - SPARE_MEMORY))
+        if self.limit < LEAST_MEMORY:
+            raise Later('The robot’s second computer is short of memory.')
+        self.child, self.lock = None, threading.Lock()
+        self.paused = self.ended = False
+
+    def before(self):
+        ctypes.CDLL(None).prctl(1, signal.SIGKILL)  # never outlive this program
+        # Runs only when nothing else on this computer wants the processor, so the camera helper never waits.
+        os.sched_setscheduler(0, os.SCHED_IDLE, os.sched_param(0))
+        os.sched_setaffinity(0, sorted(os.sched_getaffinity(0))[-self.cores:])
+        resource.setrlimit(resource.RLIMIT_DATA, (self.limit, self.limit))
+
+    def run(self, *words):
+        """Returns the exit code and the result. Passes each step on to Field."""
+        errors = self.work / 'errors.txt'
+        command = [sys.executable, '-B', '-m', 'mapstitch', '--json', *map(str, words)]
+        quiet = shutil.which('ionice')
+        with open(errors, 'wb') as log:
+            with self.lock:
+                if self.ended:
+                    raise EOFError
+                self.child = subprocess.Popen(
+                    ([quiet, '-c', '3'] if quiet else []) + command, cwd=self.tool, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                    stderr=log, preexec_fn=self.before,
+                )
+                if self.paused:
+                    self.child.send_signal(signal.SIGSTOP)
+            last = {}
+            for line in self.child.stdout:
+                row = json.loads(line)
+                if 'step' in row:
+                    send(step=row['step'])
+                last = row
+            code = self.child.wait()
+        if 'error' in last:
+            raise Refuse(last['error'])
+        if 'result' not in last:
+            text = errors.read_text(errors='replace')
+            sys.stderr.write(text)
+            if re.search(r'MemoryError|bad_alloc|[Cc]annot allocate|[Uu]nable to allocate', text):
+                raise Refuse(f'This map needs more than the {self.limit / GB:.1f} GB of memory a join may use on the robot. '
+                             'Split the site into smaller maps.')
+            raise Refuse('The joining tool stopped unexpectedly. The map was not changed.')
+        return code, last['result']
+
+    def pause(self, wanted):
+        with self.lock:
+            self.paused = wanted
+            if self.child and self.child.poll() is None:
+                self.child.send_signal(signal.SIGSTOP if wanted else signal.SIGCONT)
+
+    def end(self):
+        with self.lock:
+            self.ended = True
+            if self.child and self.child.poll() is None:
+                self.child.kill()
+
+    def listen(self):
+        """Pause and continue when Field asks. A closed connection ends the join."""
+        try:
+            while True:
+                self.pause(bool(read_row().get('pause')))
+        except (EOFError, ValueError, OSError):
+            self.end()
+
+
+def join(tool, work, order):
+    store, before = work / 'map', set()
+    if order['kind'] == 'join' and order.get('first'):
+        tool.run('new', store, work / 'new' / order['first'], '--name', order['name'])
+    else:
+        before = {path for path in store.rglob('*') if path.is_file()}
+    if order['kind'] == 'join':
+        code, result = tool.run('add', store, work / 'new' / order['walk'])
+        if code == 2 or result['verdict'] == 'already there':
+            return result, []
+    elif order['kind'] == 'remove':
+        _, result = tool.run('remove', store, *order['ids'], '--revision', order['version'])
+    elif order['kind'] == 'rebuild':
+        _, result = tool.run('rebuild', store, order['version'])
+        before = set()
+    else:
+        raise Refuse('This kind of join is not known here. Update the second computer.')
+    made = [path for path in sorted(store.rglob('*')) if path.is_file() and path not in before]
+    kept = [path.relative_to(work).as_posix() for path in made if path.relative_to(store).parts[0] in ('revisions', 'removals')]
+    return result, kept
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--tool', type=Path, default=Path('/opt/robot360-join'), help='folder that holds mapstitch')
+    parser.add_argument('--work', type=Path, default=Path('/var/lib/robot360-join/work'))
+    parser.add_argument('--cores', type=int, default=2)
+    parser.add_argument('--memory', type=float, default=6, help='most memory one join may use, in GB')
+    args = parser.parse_args()
+    args.work.mkdir(parents=True, exist_ok=True)
+    os.umask(0o077)
+    lock = open(args.work.with_name(args.work.name + '.lock'), 'w')
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise Later('Another join is still stopping.')
+        work = args.work / 'now'
+        shutil.rmtree(work, ignore_errors=True)
+        work.mkdir()
+        try:
+            order = read_row()
+            tool = Tool(args.tool, work, args.cores, args.memory)
+            need, free = order['bytes'] * 3 + SPARE_DISK, shutil.disk_usage(work).free
+            if free < need:
+                raise Refuse(f'The robot’s second computer needs {need / GB:.0f} GB of free disk space for this join and has {free / GB:.0f} GB.')
+            send(ready=True)
+            receive(work)
+            threading.Thread(target=tool.listen, daemon=True).start()
+            result, names = join(tool, work, order)
+            if tool.ended:
+                raise EOFError
+            give(work, names)
+            send(done=result)
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+    except Refuse as error:
+        send(error=str(error))
+    except Later as error:
+        send(later=str(error))
+    except (EOFError, BrokenPipeError):
+        return 1  # Field is gone
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
