@@ -10,4 +10,6 @@ if errorlevel 1 (
   exit /b 1
 )
 node tools/robot-sim/sim.mjs %*
-if errorlevel 1 pause
+set "result=%errorlevel%"
+if not "%result%"=="0" pause
+exit /b %result%

@@ -6,9 +6,12 @@ It is not a walking simulator. The pretend robot is a dot that moves at walking 
 
 ## Start it
 
-1. Install [Docker Desktop](https://www.docker.com/products/docker-desktop/), restart the PC and open Docker Desktop once. On Windows it may ask to install WSL. Say yes.
-2. Double-click **Robot simulator.cmd** in the top folder and choose **1**. The first start downloads about 1 GB.
-3. Two pages open: Field, with the password `robot`, and a page with a map and switches for faults.
+1. On Windows, open **Terminal (Admin)** from the Start button's right-click menu, run `wsl --install --no-distribution` and restart the PC. This turns on the part of Windows that Docker needs.
+2. Install [Docker Desktop](https://www.docker.com/products/docker-desktop/), open it once and accept its terms if you agree. You don't need an account.
+3. Double-click **Robot simulator.cmd** in the top folder and choose **1**. The first start downloads about 1 GB.
+4. Two pages open: Field, with the password `robot`, and a page with a map and switches for faults.
+
+While it is on, it uses about 6 GB of memory. Choose **5** to turn it off, then quit Docker Desktop to free the memory.
 
 On a Mac or Linux, run `node tools/robot-sim/sim.mjs`. Use Chrome or Edge. Leave the robot's own Wi-Fi first: the simulator refuses to start while the PC is on it.
 
