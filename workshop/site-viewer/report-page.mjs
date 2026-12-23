@@ -6,17 +6,20 @@ import { readFile } from 'node:fs/promises'
 export async function portable(page, id, { state, extract }) {
   let bytes = 0
   page = page.replace(/<div class="bar">.*?<\/div>/g, '').replace(/<\/?a(?:\s[^>]*)?>/g, '')
+  const plan = state.planOf(state.runs.get(id).R)
   const urls = new Set([...page.matchAll(/<img [^>]*src="([^"]+)"/g)].map((m) => m[1]))
   for (const url of urls) {
     if (url.startsWith('data:')) continue
     const thumb = /^\/thumb\/([^/]+)\/(\d+)\.jpg$/.exec(url)
     const snap = /^\/run\/([^/]+)\/data\/snapshots\/([\w-]{1,64}\.jpg)$/.exec(url)
     const file =
-      thumb?.[1] === id
-        ? await extract(id, +thumb[2], 480)
-        : snap?.[1] === id
-          ? state.snapFile(state.runs.get(id), snap[2])
-          : null
+      url === plan.url
+        ? plan.file
+        : thumb?.[1] === id
+          ? await extract(id, +thumb[2], 480)
+          : snap?.[1] === id
+            ? state.snapFile(state.runs.get(id), snap[2])
+            : null
     if (!file || !existsSync(file)) {
       const issue = snap && /#(\d+)/.exec(page.slice(page.indexOf(url)))
       throw new Error(
@@ -30,7 +33,9 @@ export async function portable(page, id, { state, extract }) {
       throw new Error('Report exceeds 24 MB of evidence. Print it to PDF instead.')
     page = page.replaceAll(
       'src="' + url + '"',
-      'src="data:image/jpeg;base64,' + (await readFile(file)).toString('base64') + '"',
+      `src="data:image/${file === plan.file ? 'png' : 'jpeg'};base64,` +
+        (await readFile(file)).toString('base64') +
+        '"',
     )
   }
   return page.replace(

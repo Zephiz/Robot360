@@ -1,5 +1,13 @@
 # What's new in Robot360
 
+## 24 Dec 2026
+
+- **Report** starts with what matters: the floor plan with a numbered pin for every issue, then new issues, then the ones still open, most severe first. Stops and technical details moved to the end.
+- **Report** shows when an issue is due. It does not show who it is assigned to, so it can go to a client.
+- **Report** on a phone shows each issue as a card with its note across the full width. The downloaded and printed report have the floor plan too.
+- **Site** clears the old floor as soon as you choose another floor or visit. If it can't load, because the connection dropped or sharing was stopped, it says so and has a **Try again** button. The old floor's plan and issues used to stay under the new floor's name.
+- **Site** no longer says "Could not save" when an issue was closed but the page could not refresh.
+
 ## 23 Dec 2026
 
 - **Share → Phone or tablet** is now view only. Choose **Can edit notes** to allow changes. That makes a new QR code and ends the previous link.

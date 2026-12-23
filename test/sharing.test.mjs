@@ -287,6 +287,7 @@ test('an offline report carries every comment and picture, with the visit each c
   assert.match(report.text, /Seen on site/)
   assert.doesNotMatch(report.text, /earlier comment|no picture|href=|src="(?!data:)/)
   assert.equal(report.text.match(/1 Jan 12:00 · video 0:02\.0/g).length, 2)
+  assert.match(report.text, /<figure class="plan">.*<img src="data:image\/png;base64,/s)
 
   // A later visit finds the picture in the visit that raised the issue.
   const kept = join(root, 'sessions/First/viewer/data/snapshots')

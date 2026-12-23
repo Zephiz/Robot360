@@ -13,6 +13,7 @@ import { readFileSync, writeFileSync, existsSync, readdirSync, mkdirSync, copyFi
 import { join, basename, dirname, isAbsolute } from 'node:path';
 import { chain, linkBetween, moveNote, movePoint, SAME } from './mapframe.mjs';
 import { alignFor, SAFE } from './maplib.mjs';
+import { PLAN_CSS, reportPlan, sevClass } from './report-plan.mjs';
 
 export const STOP_MATCH_M = 0.5;   // a run's stop is the same stop as the route's when within this distance
 export const SAME_SPOT_M = 0.5;    // "same spot" across runs anywhere on the path
@@ -499,10 +500,17 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const fmtDur = s => `${Math.floor(Math.round(s) / 60)} min ${String(Math.round(s) % 60).padStart(2, '0')} s`;
 const fmtT = s => { const m = Math.floor(s / 60); return `${m}:${(s - 60 * m).toFixed(1).padStart(4, '0')}`; };
 const SEV = ['Low', 'Minor', 'Moderate', 'High', 'Critical'];
-export function renderReport(site, doc, runId, { base = '/', evidence = null, complete = false, qa = true } = {}) {
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+// "2027-01-08" or "2027-01-08T10:05:00" -> "8 Jan 2027": a report is read long after the visit, so every day has its year
+const fmtDay = d => /^\d{4}-\d\d-\d\d/.test(d || '') ? `${+d.slice(8, 10)} ${MON[+d.slice(5, 7) - 1]} ${d.slice(0, 4)}` : String(d || '');
+// Read by clients: the findings come first, most severe on top, then the stops, and the technical details last. It shows
+// when a finding is due, never who it is assigned to. track: the visit's track, for the route on the plan (the saved
+// copies are written without it). plan: false when the floor's picture is missing.
+export function renderReport(site, doc, runId, { base = '/', evidence = null, complete = false, qa = true, track = null, plan = true } = {}) {
   const R = runOf(site, runId); if (!R) return null;
   const F = site.floors.find(f => f.id === R.floor), Rt = F.routes.find(x => x.id === R.route);
-  const rows = doc.items.map(it => ({ it, v: issueInRun(site, it, R) })).filter(x => x.v);
+  const severity = it => Math.max(1, Math.min(5, Math.round(+it.severity) || 1));
+  const rows = doc.items.map(it => ({ it, v: issueInRun(site, it, R) })).filter(x => x.v).sort((a, b) => severity(b.it) - severity(a.it) || a.it.num - b.it.num);
   const isMeas = it => it.category === 'Measurement';
   const fresh = rows.filter(x => x.v.state === 'new' && !isMeas(x.it)), closed = rows.filter(x => x.v.closedHere && x.v.state !== 'new' && !isMeas(x.it));
   const open = rows.filter(x => x.v.state !== 'new' && !x.v.closedBefore && !x.v.closedHere && !isMeas(x.it)), meas = rows.filter(x => isMeas(x.it) && x.v.state === 'new');
@@ -511,20 +519,34 @@ export function renderReport(site, doc, runId, { base = '/', evidence = null, co
   // which visit and moment the picture shows: a carried-over issue keeps the picture from the visit that raised it
   const taken = it => { const first = runOf(site, it.firstRun), t = it.t == null ? NaN : Number(it.t); return `<div class="dim taken">${esc([first && first.label, Number.isFinite(t) ? 'video ' + fmtT(t) : ''].filter(Boolean).join(' · '))}</div>`; };
   const thumb = it => (picture(it) ? `<img class="th" src="${picture(it)}" alt="">` : '<div class="th none">no picture</div>') + taken(it);
+  const sevText = it => `${severity(it)} ${SEV[severity(it) - 1]}`;
+  // how far it is: the status, the day it has to be done, and how long it has been open
+  const progress = (it, v) => { const first = runOf(site, it.firstRun), later = !v.closedHere && it.closed && runOf(site, it.closed.run);
+    return `<td data-h="Status">${later ? `Closed later, ${fmtDay(later.start)}` : esc(it.status || 'Open')}${it.due && it.status !== 'Closed' ? `<div class="due">Due ${esc(fmtDay(it.due))}</div>` : ''}${v.state !== 'new' && first ? `<div class="dim">open ${v.daysOpen} day${v.daysOpen === 1 ? '' : 's'}, since ${fmtDay(first.start)}</div>` : ''}</td>`; };
   const said = c => `${esc(c.by)}: ${esc(c.text)}`;
   const issueRow = ({ it, v }, extra) => {
     const cmts = Array.isArray(it.comments) ? it.comments : [], shown = complete ? cmts : cmts.slice(-3), early = cmts.length - shown.length;
     const cmtHtml = cmts.length ? `<div class="dim">${early ? `+${early} earlier comment${early === 1 ? '' : 's'} · ` : ''}${shown.map(said).join(complete ? '<br>' : ' · ')}</div>` : '';
-    return `<tr><td>${thumb(it)}</td><td><a href="${base}run/${esc(R.id)}/#note=${it.num}">#${it.num}</a></td><td>${esc(it.category)}<div class="dim">${esc(SEV[(it.severity || 1) - 1] || '')}</div></td>
+    return `<tr id="i${esc(it.num)}"><td>${thumb(it)}</td><td><a href="${base}run/${esc(R.id)}/#note=${esc(it.num)}">#${esc(it.num)}</a></td><td><b>${esc(it.category)}</b><div><span class="sev ${sevClass(severity(it))}">${sevText(it)}</span></div></td>
     <td>${esc(it.notes || '')}${it.author ? `<div class="dim">noted by ${esc(it.author)}</div>` : ''}${cmtHtml}</td>${extra(it, v)}</tr>`;
   };
   const table = (title, list, head, extra, empty) => `<h2>${title} <span class="n">${list.length}</span></h2>` + (list.length ? `<table class="iss"><tr><th>Picture</th><th>#</th><th>Category</th><th>Note</th>${head}</tr>${list.map(x => issueRow(x, extra)).join('')}</table>` : `<p class="dim">${empty}</p>`);
   const pending = open.filter(x => x.v.state === 'not checked').length;
   const missing = Rt.stops.filter(s => !R.stops.some(q => q.n === s.n)).map(s => s.name || 'Stop '+s.n);
-  const checks = [missing.length ? 'Missed · '+missing.join(', ') : '', pending ? pending+' open issues still need a check' : '', R.verdict && /warn|fail/i.test(R.verdict) ? 'Review processing checks' : ''].filter(Boolean);
+  const checks = [missing.length ? 'Missed · '+missing.join(', ') : '', pending ? pending+(pending === 1 ? ' open issue still needs a check' : ' open issues still need a check') : '', R.verdict && /warn|fail/i.test(R.verdict) ? 'Review processing checks' : ''].filter(Boolean);
   const stopRows = Rt.stops.map(s => { const m = R.stops.find(q => q.n === s.n);
     return `<tr class="${m ? '' : 'miss'}"><td>${s.n}</td><td>${s.name ? esc(s.name) : '<span class="dim">not named</span>'}</td><td>${m ? 'reached' : '<b>missed</b>'}</td><td>${m ? fmtT(m.t) : ''}</td><td>${m ? (m.d * 100).toFixed(0) + ' cm' : ''}</td>
       <td>${m ? `<a href="${base}compare.html?run=${esc(R.id)}&stop=${s.n}"><img class="th" src="${base}thumb/${esc(R.id)}/${m.frame}.jpg" alt=""></a>` : ''}</td></tr>`; }).join('');
+  // the plan is the floor's own map: the walk and every issue are moved onto it
+  const toPlan = linkBetween(F, track ? mapOfRun(R, track) : R.map, F.map), path = [], pins = [], unplaced = [];
+  if (track && toPlan) for (let i = 0; i < track.frames; i++) path.push(movePoint(toPlan, [track.rows[4 * i] / 100, track.rows[4 * i + 1] / 100]));
+  for (const { it, v } of [...fresh, ...open, ...closed]) {
+    const { world, robot } = issueOnMap(site, it, F.map), [x, y] = world?.c || [robot?.x, robot?.y];
+    if (Number.isFinite(x) && Number.isFinite(y)) pins.push({ num: it.num, x, y, severity: severity(it), closed: v.closedHere, title: `${it.category}, ${sevText(it)}` });
+    else unplaced.push(`#${it.num}`);
+  }
+  const drawing = reportPlan({ plan: F.plan, src: plan && F.plan.png ? base + F.plan.png : '', path, pins, stops: routeStops(F, Rt).map(s => ({ x: s.x, y: s.y, name: s.name || 'Stop ' + s.n, missed: !R.stops.some(q => q.n === s.n) })) });
+  const beside = [unplaced.length ? `Without a place on the plan: ${esc(unplaced.join(', '))}.` : '', plan ? '' : 'The picture of this floor plan is missing, so the walls are not drawn.'].filter(Boolean).join(' ');
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(site.name)} · ${esc(F.name)} · ${esc(R.label)} - run report</title>
 <style>
  .review { margin:16px 0; border-left:3px solid #ce8721; padding:8px 12px; background:#fff7e7; color:#754307; }
@@ -540,16 +562,22 @@ export function renderReport(site, doc, runId, { base = '/', evidence = null, co
  table { border-collapse: collapse; width: 100%; } td, th { text-align: left; padding: 8px; border-bottom: 1px solid #e8ebf0; vertical-align: top; } th { font-size: 11px; color: #687080; font-weight: 600; padding-top: 0; }
  .facts td { padding: 6px 8px; } .facts td:first-child { color: #687080; width: 180px; padding-left: 0; }
  .th { width: 120px; height: 68px; object-fit: cover; border-radius: 6px; display: block; background: #eef0f4; } .none { font-size: 11px; color: #99a; text-align: center; line-height: 68px; }
+ .sev { display: inline-block; margin-top: 3px; padding: 0 7px; border-radius: 9px; color: #fff; font-size: 11px; font-weight: 600; white-space: nowrap; print-color-adjust: exact; -webkit-print-color-adjust: exact; } .sev.s3 { background: #b3261e; } .sev.s2 { background: #a85a00; } .sev.s1 { background: #56606f; } .due { font-weight: 600; }
+ tr[id] { scroll-margin-top: 80px; } tr:target td { background: #fff7e7; }
  tr.miss td { color: #b3261e; } .state { font-weight: 600; } .warn { color: #b3261e; } a { color: #0b62c4; text-decoration: none; } a:hover { text-decoration: underline; }
  .bar { display: flex; gap: 8px; margin: 14px 0 0; flex-wrap: wrap; } .bar a { font-size: 12px; display: inline-flex; align-items: center; height: 30px; padding: 0 12px; border: 1px solid #dde1e8; border-radius: 8px; color: #1b1f27; text-decoration: none; } .bar a:hover { background: #f3f5f8; }
- table.iss td:first-child, table.iss th:first-child { width: 136px; padding-left: 0; } table.iss td:nth-child(2) { width: 40px; } .stops td:first-child, .stops th:first-child { width: 48px; } .stops td:last-child { width: 136px; }
+ table.iss td:first-child, table.iss th:first-child { width: 136px; padding-left: 0; } table.iss td:nth-child(2) { width: 40px; } table.iss td:nth-child(3) { width: 120px; } table.iss td[data-h] { width: 130px; } .stops td:first-child, .stops th:first-child { width: 48px; } .stops td:last-child { width: 136px; }
 ${complete ? ' @media print, (min-width: 641px) { .th { width: 240px; height: 135px; } .none { line-height: 135px; } table.iss td:first-child, table.iss th:first-child { width: 256px; } .stops td:last-child { width: 256px; } }\n' : ''} .foot { margin-top: 32px; padding-top: 12px; border-top: 1px solid #e8ebf0; }
- @media (max-width: 640px) { body { margin: 16px auto; padding: 0 14px; } .tiles { grid-template-columns: repeat(2, 1fr); } .facts td:first-child { width: 120px; } .th { width: 88px; height: 50px; } td, th { padding: 6px 4px; } }
+${PLAN_CSS} @media (max-width: 640px) { body { margin: 16px auto; padding: 0 14px; } .tiles { grid-template-columns: repeat(2, 1fr); } .facts td:first-child { width: 120px; } .th { width: 88px; height: 50px; } td, th { padding: 6px 4px; }
+  /* an issue is a card on a phone: picture, number and severity on top, then the note across the whole width */
+  table.iss, table.iss tbody { display: block; } table.iss tr { display: grid; grid-template-columns: 124px max-content 1fr; gap: 2px 10px; padding: 12px 0; border-bottom: 1px solid #dde1e8; } table.iss tr:first-child { display: none; }
+  table.iss td, table.iss td:first-child, table.iss td:nth-child(n) { width: auto; padding: 0; border: 0; } table.iss td:nth-child(n+4) { grid-column: 1 / -1; margin-top: 4px; } table.iss .th { width: 124px; height: 70px; } table.iss .none { line-height: 70px; }
+  table.iss td[data-h] { display: grid; grid-template-columns: 64px 1fr; } table.iss td[data-h]::before { content: attr(data-h); color: #687080; font-size: 12px; font-weight: 400; grid-row: 1 / 5; } table.iss td[data-h] > div { grid-column: 2; } }
  @media print { .bar { display: none; } body { margin: 0 auto; padding: 0; } a { color: inherit; text-decoration: none; } h2 { break-after: avoid; } tr, .tile { break-inside: avoid; } }
 </style></head><body>
 <div class="eyebrow">${esc(site.name)} · Run report</div>
 <h1>${esc(F.name)} · ${esc(Rt.name)}</h1>
-<div class="when">${esc(R.label)} · ${esc(R.kind)} run · ${fmtDur(R.duration)}</div>
+<div class="when">${DAYS[new Date(startMs(R.start)).getUTCDay()]} ${fmtDay(R.start)}, ${esc(R.start.slice(11, 16))} · ${esc(R.kind)} run · ${fmtDur(R.duration)}</div>
 <div class="bar"><a href="${base}">Site page</a><a href="${base}run/${esc(R.id)}/">Open this run in the 360 viewer</a><a href="javascript:print()">Print / save as PDF</a></div>
 <div class="tiles">
 <div class="tile${R.stopsReached < R.stopsTotal ? ' warn' : ''}"><div class="k">Stops reached</div><div class="v">${R.stopsReached} of ${R.stopsTotal}</div></div>
@@ -558,24 +586,25 @@ ${complete ? ' @media print, (min-width: 641px) { .th { width: 240px; height: 13
 <div class="tile"><div class="k">Closed this run</div><div class="v">${closed.length}</div></div>
 </div>
 ${checks.length ? `<div class="review"><strong>Follow up</strong> ${checks.map(esc).join(' &nbsp; / &nbsp; ')}</div>` : ''}
-<h2>Run</h2><table class="facts">
-<tr><td>Start - end</td><td>${esc(R.start.replace('T', ' '))} - ${esc(R.end.slice(11, 16))} (${fmtDur(R.duration)})</td></tr>
-<tr><td>Kind</td><td>${esc(R.kind)} run${prev ? `, previous run on this route ${esc(prev.label)}` : ', first run on this route'}</td></tr>
+${drawing || beside ? `<h2>Floor plan</h2>${drawing}${beside ? `<p class="dim">${beside}</p>` : ''}` : ''}
+${table('New this run', fresh, '<th>Status</th>', progress, 'No new issues raised in this run.')}
+${table('Still open', open, '<th>This run</th><th>Status</th>', (it, v) => `<td data-h="This run" class="state ${v.state === 'not checked' ? 'warn' : ''}">${esc(OBS_LABEL[v.state] || v.state)}${v.obs ? `<div class="dim">by ${esc(v.obs.by)}${v.obs.note ? ': ' + esc(v.obs.note) : ''}</div>` : ''}</td>${progress(it, v)}`, 'Nothing carried over from earlier runs.')}
+${table('Closed this run', closed, '<th>Closed by</th>', it => `<td data-h="Closed by">${it.closed && it.closed.by ? esc(it.closed.by) : '<span class="warn">no name typed</span>'}${it.closed && it.closed.note ? `<div class="dim">${esc(it.closed.note)}</div>` : ''}</td>`, 'No issues closed in this run.')}
+${meas.length ? table('Measurements', meas, '', () => '', '') : ''}
+<h2>Stops <span class="n">${R.stopsReached} / ${R.stopsTotal}</span></h2>
+${Rt.stops.length ? `<table class="stops"><tr><th>Stop</th><th>Name</th><th>Status</th><th>Video time</th><th>From the stop</th><th>Still</th></tr>${stopRows}</table>` : '<p class="dim">No stops on this route yet.</p>'}
+${evidence?.lengths?.length ? `<h2>Saved measurements <span class="n">${evidence.lengths.length}</span></h2>
+<table><tr><th>Ruler</th><th>Label</th><th>Distance</th><th>Estimated precision</th></tr>
+${evidence.lengths.map(m=>`<tr><td>#${esc(m.num)}</td><td>${esc(m.label || '—')}${m.map ? `<div class="dim">on the earlier map ${esc(m.map)}</div>` : ''}</td><td>${esc(m.length)} m</td><td>${m.error === null ? 'Unknown' : '±'+esc(m.error)+' cm'}</td></tr>`).join('')}</table>
+<p class="dim">Estimates exclude map error. Verify critical dimensions on site.</p>` : ''}
+<h2>Technical details</h2><table class="facts">
+<tr><td>Start - end</td><td>${esc(R.start.replace('T', ' '))} - ${esc(R.end.slice(11, 19))}</td></tr>
+<tr><td>Kind</td><td>${esc(R.kind)} run${prev ? `, previous run on this route ${fmtDay(prev.start)}, ${esc(prev.start.slice(11, 16))}` : ', first run on this route'}</td></tr>
 <tr><td>Map</td><td>${esc(R.map || evidence?.mapSource || 'Unconfirmed')}${F.map && R.map && F.map !== R.map ? `. Lined up with ${esc(F.map)}, the map of the floor plan${F.maps?.[R.map]?.rms ? ` (walls agree within about ${Math.round(F.maps[R.map].rms * 100)} cm)` : ''}` : ''}</td></tr>
 ${evidence ? `<tr><td>Source</td><td>${esc(evidence.still || 'Unavailable')}${evidence.front ? ' · front camera' : ''}${evidence.rear ? ' · rear camera' : ''}${evidence.cut ? ' · clip '+Number(evidence.cut.from).toFixed(2)+'–'+Number(evidence.cut.to).toFixed(2)+' s' : ''}</td></tr>` : ''}
 <tr><td>Processing check</td><td>${R.verdict ? esc(R.verdict) : 'not recorded'}${qa && R.report ? ` · <a href="${base}run/${esc(R.id)}/session/${esc(R.report)}">QA report</a>` : ''}</td></tr>
 <tr><td>Point cloud</td><td>${evidence && !evidence.hasCloud ? 'Unavailable' : 'Mapping run · '+esc(evidence?.mapped?.slice(0,10) || R.map || 'date unknown') + (R.kind === 'Route' ? '. Measurements describe the mapping day. Changes since then may be absent.' : '')}</td></tr>
 </table>
-${evidence?.lengths?.length ? `<h2>Saved measurements <span class="n">${evidence.lengths.length}</span></h2>
-<table><tr><th>Ruler</th><th>Label</th><th>Distance</th><th>Estimated precision</th></tr>
-${evidence.lengths.map(m=>`<tr><td>#${esc(m.num)}</td><td>${esc(m.label || '—')}${m.map ? `<div class="dim">on the earlier map ${esc(m.map)}</div>` : ''}</td><td>${esc(m.length)} m</td><td>${m.error === null ? 'Unknown' : '±'+esc(m.error)+' cm'}</td></tr>`).join('')}</table>
-<p class="dim">Estimates exclude map error. Verify critical dimensions on site.</p>` : ''}
-<h2>Stops <span class="n">${R.stopsReached} / ${R.stopsTotal}</span></h2>
-${Rt.stops.length ? `<table class="stops"><tr><th>Stop</th><th>Name</th><th>Status</th><th>Video time</th><th>From the stop</th><th>Still</th></tr>${stopRows}</table>` : '<p class="dim">No stops on this route yet.</p>'}
-${table('New this run', fresh, '<th>Status</th>', it => `<td>${esc(it.status)}</td>`, 'No new issues raised in this run.')}
-${table('Still open', open, '<th>This run</th><th>Open for</th>', (it, v) => `<td class="state ${v.state === 'not checked' ? 'warn' : ''}">${esc(OBS_LABEL[v.state] || v.state)}${v.obs ? `<div class="dim">by ${esc(v.obs.by)}${v.obs.note ? ': ' + esc(v.obs.note) : ''}</div>` : ''}</td><td>${v.daysOpen} day${v.daysOpen === 1 ? '' : 's'}<div class="dim">since ${esc((runOf(site, it.firstRun) || {}).label || '?')}</div></td>`, 'Nothing carried over from earlier runs.')}
-${table('Closed this run', closed, '<th>Closed by</th>', it => `<td>${it.closed && it.closed.by ? esc(it.closed.by) : '<span class="warn">no name typed</span>'}${it.closed && it.closed.note ? `<div class="dim">${esc(it.closed.note)}</div>` : ''}</td>`, 'No issues closed in this run.')}
-${meas.length ? table('Measurements', meas, '', () => '', '') : ''}
 <p class="dim foot">Made by Robot360 ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC. Issue states are what a person marked while looking at this run; nothing is closed automatically.</p>
 </body></html>`;
 }

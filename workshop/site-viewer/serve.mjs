@@ -390,8 +390,10 @@ async function handle(req, res, visitor = null) {
       if (!run) return html(res, 404, 'Unknown run')
       const page = renderReport(state.site, loadIssues(state.dir), m[1], {
         evidence: state.evidence(run),
+        track: run.T,
+        plan: !!state.planOf(run.R).file,
         complete: url.searchParams.has('offline'),
-        qa: !visitor,
+        qa: !visitor && !url.searchParams.has('offline'),
       })
       if (url.searchParams.has('offline')) {
         let report
