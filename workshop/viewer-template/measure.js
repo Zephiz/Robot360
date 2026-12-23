@@ -246,33 +246,31 @@ function pickPoint(x, y, view, ev, other, skip) {
 const btn = mk('button', '', 'Measure'); btn.id = 'measureBtn'; btn.title = 'Measure the distance between two points (D)';
 $('addNote').before(btn);
 const toastEl = mk('div', 'ms-toast'); toastEl.id = 'msToast'; document.body.append(toastEl);
-// the measuring bar, top centre: what to do next, the live distance, Free / Level / Vertical, snap, undo point, done
-const bar = mk('div', 'panel ms-bar hidden'); bar.id = 'msBar';
-const barMsg = mk('div', 'ms-bar-msg'), barStep = mk('span', 'ms-step'), barText = mk('span', 'ms-bar-text'); barMsg.append(barStep, barText);
-const barBtns = mk('div', 'ms-bar-btns');
+// one line at the top: what to do next. Everything else is behind ⋯, and what is not as usual there is said on the line.
+const bar = mk('div', 'ms-bar hidden'); bar.id = 'msBar';
+const barText = mk('span', 'ms-bar-text'); barText.setAttribute('role', 'status');
+const LOCKS = { free: ['Any way', 'The line goes where you click'], level: ['Level', 'The second end at the same height as the first'], vertical: ['Straight up', 'The second end straight above or below the first'] };
+const optMenu = mk('div', 'panel ms-menu hidden'); optMenu.id = 'msOpt';
 const lockSeg = mk('div', 'ms-seg'); lockSeg.id = 'msLock';
-const LOCKS = { free: ['Free', 'The second end goes where you click'], level: ['Level', 'The second end at the same height as the first (a level width or length)'], vertical: ['Vertical', 'The second end straight above or below the first (a height)'] };
-for (const [k, [t, tip]] of Object.entries(LOCKS)) { const b = mk('button', '', t); b.type = 'button'; b.dataset.lock = k; b.title = tip + (k !== 'free' ? '' : ' · hold Shift for Level or Vertical, whichever is nearer'); b.onclick = () => { opts.lock = k; saveOpts(); paintBar(); refreshHover(); }; lockSeg.append(b); }
-const bSnap = mk('button', 'ms-tog', 'Snap to ends'); bSnap.type = 'button'; bSnap.id = 'msSnap'; bSnap.title = 'A click near the end of another measurement takes that exact point, so measurements can share a corner';
-bSnap.onclick = () => { opts.snap = !opts.snap; saveOpts(); paintBar(); refreshHover(); };
-const bUndoPt = mk('button', '', 'Undo point'); bUndoPt.type = 'button'; bUndoPt.title = 'Click the first point again (Backspace)'; bUndoPt.onclick = () => { if (mode) { mode.a = null; hoverPt = null; paintBar(); redraw(); } };
-const bDone = mk('button', 'ms-done', 'Done'); bDone.type = 'button'; bDone.title = 'Stop measuring (Esc or D)'; bDone.onclick = () => stop();
-const bEdges = mk('button', 'ms-tog', 'Snap to edges'); bEdges.type = 'button'; bEdges.id = 'msEdges'; bEdges.title = 'A click near a wall corner, a door side or head, a wall-floor or wall-ceiling line or a top edge takes the exact point on that edge (found in the lidar map). The edges show as faint dashed lines while measuring';
-bEdges.onclick = () => { opts.edges = !opts.edges; saveOpts(); paintBar(); refreshHover(); redraw(); };
-barBtns.append(lockSeg, bSnap, ...(EDG ? [bEdges] : []), bUndoPt, bDone); bar.append(barMsg, barBtns); document.body.append(bar);
+for (const [k, [t, tip]] of Object.entries(LOCKS)) { const b = mk('button', '', t); b.type = 'button'; b.dataset.lock = k; b.title = tip + (k !== 'free' ? '' : ' · hold Shift for level or straight up, whichever is nearer'); b.onclick = () => { opts.lock = k; saveOpts(); paintBar(); refreshHover(); }; lockSeg.append(b); }
+const snapLab = mk('label', 'ms-chk'), bSnap = mk('input'); bSnap.type = 'checkbox'; bSnap.id = 'msSnap'; snapLab.title = 'A click near a wall corner, a door side, the line where wall and floor meet, or the end of another measurement takes that exact point';
+snapLab.append(bSnap, ' Snap to corners and edges');
+bSnap.onchange = () => { opts.snap = opts.edges = bSnap.checked; saveOpts(); paintBar(); refreshHover(); redraw(); };
+optMenu.append(mk('div', 'ms-mlab', 'Direction of the line'), lockSeg, snapLab);
+const bUndoPt = mk('button', '', 'Undo'); bUndoPt.type = 'button'; bUndoPt.title = 'Click the first point again (Backspace)'; bUndoPt.onclick = () => { if (mode) { mode.a = null; hoverPt = null; paintBar(); redraw(); } };
+const bOpt = mk('button', 'ms-dots', '⋯'); bOpt.type = 'button'; bOpt.title = 'Level or straight up, snapping'; bOpt.setAttribute('aria-label', 'Measuring options'); bOpt.onclick = () => { optMenu.classList.toggle('hidden'); placeOpt(); };
+const bDone = mk('button', '', 'Done'); bDone.type = 'button'; bDone.title = 'Stop measuring (Esc or D)'; bDone.onclick = () => stop();
+bar.append(barText, bUndoPt, bOpt, bDone); document.body.append(bar, optMenu);
+function placeOpt() { const r = bOpt.getBoundingClientRect(), w = optMenu.offsetWidth, up = r.top > innerHeight / 2; optMenu.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.right - w)) + 'px'; optMenu.style.top = (up ? r.top - optMenu.offsetHeight - 10 : r.bottom + 10) + 'px'; }
 for (const b of [...bar.querySelectorAll('button')]) b.addEventListener('pointerdown', e => e.stopPropagation());
 function saveOpts() { try { localStorage.setItem(OPT_LS, JSON.stringify(opts)); } catch { } }
 function paintBar() {
-  bar.classList.toggle('hidden', !mode); document.body.classList.toggle('measuring', !!mode); btn.classList.toggle('on', !!mode);
+  bar.classList.toggle('hidden', !mode); if (!mode || mode.a) optMenu.classList.add('hidden'); document.body.classList.toggle('measuring', !!mode); btn.classList.toggle('on', !!mode);
   if (!mode) return;
   for (const b of lockSeg.children) b.classList.toggle('on', b.dataset.lock === opts.lock);
-  bSnap.classList.toggle('on', opts.snap); bEdges.classList.toggle('on', !!opts.edges); bUndoPt.disabled = !mode.a;
-  const where = cloudOn() ? 'on the cloud' : 'on the 360 view', touch = matchMedia('(pointer: coarse)').matches, verb = touch ? 'Tap' : 'Click';
-  barStep.textContent = mode.a ? '2' : '1';
-  if (!mode.a) { barText.textContent = `${verb} the first point ${where}`; return; }
-  const h = hoverPt, lock = h && h.lock ? ` · ${h.lock}` : opts.lock !== 'free' ? ` · ${opts.lock}` : '';
-  barText.textContent = h ? `${fmtLen(dist(mode.a.p, h.p) * K())} ±${Math.round(errAB(mode.a.err, h.err) * 100)} cm${lock}${h.snapped === 'end' ? ` · on #${h.ref}'s end` : h.snapped === 'edge' ? ` · on the ${EDG.label(h.kind)}` : ''}${heightsApart({ a: mode.a.p, b: h.p, lock: h.lock }, cloudOn() && C.view === 'top') ? ` · ends ${fmtLen(Math.abs(h.p[2] - mode.a.p[2]))} apart in height` : ''} · ${verb.toLowerCase()} to finish`
-    : `${verb} the second point${opts.lock !== 'free' ? ` (${opts.lock} with the first)` : ''}`;
+  bSnap.checked = opts.snap || !!opts.edges; bUndoPt.classList.toggle('hidden', !mode.a);
+  const verb = matchMedia('(pointer: coarse)').matches ? 'Tap' : 'Click';
+  barText.textContent = (mode.a ? `${verb} the other end` : `${verb} one end`) + (opts.lock !== 'free' ? ` · ${LOCKS[opts.lock][0].toLowerCase()}` : '') + (bSnap.checked ? '' : ' · snapping is off');
 }
 function toast(text, ms = 2800, action = null) {
   toastEl.textContent = text; toastEl.classList.add('on'); toastEl.classList.toggle('act', !!action);
@@ -280,27 +278,28 @@ function toast(text, ms = 2800, action = null) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => toastEl.classList.remove('on', 'act'), action ? Math.max(ms, 6000) : ms);
 }
 
-// the list: right side, under the floor plan
-const panel = mk('div', 'panel hidden'); panel.id = 'msPanel';
-const head = mk('div', 'hdr'); const headT = mk('span', '', 'Measurements'); const headBtns = mk('span', 'ms-hbtns');
-const bNew = mk('button', 'ms-small ms-new', '+ Measure'); bNew.title = 'Measure two points (D)'; bNew.onclick = () => mode ? stop() : start();
-const bShow = mk('button', 'ms-small', 'Show: all'); bShow.title = 'Draw every measurement, or only the selected one, on the 360 view, the cloud and the floor plan';
-const bCsv = mk('button', 'ms-small', 'CSV'); bCsv.title = 'Download the measurements as a spreadsheet (CSV)';
-// Clear: every measurement at once (feedback ). The first click asks ("Delete 3?"), the second deletes; Undo in
-// the message (or Ctrl+Z) brings them all back.
-const bClear = mk('button', 'ms-small ms-clear', 'Clear'); bClear.type = 'button'; let clearArm = 0;
-const bClose = mk('button', 'ms-small', '×'); bClose.title = 'Close this list (it opens again with the next measurement)';
-headBtns.append(bNew, bShow, bClear, bCsv, bClose); head.append(headT, headBtns);
+// the list: a tab beside Notes and Inspect (notes.js), so it never lies over the plan or the buttons
+const panel = mk('div'); panel.id = 'msPanel';
+const headBtns = mk('div', 'np-row ms-hbtns');
+const bNew = mk('button', 'ms-new', '+ Measure'); bNew.title = 'Measure two points (D)'; bNew.onclick = () => { if (NT.setShowOnView && document.body.classList.contains('phone')) NT.toggleList(false); start(); };
+const more = mk('details', 'ms-more'), moreSum = mk('summary', '', '⋯'), moreBox = mk('div', 'panel ms-menu'); moreSum.setAttribute('aria-label', 'More'); moreSum.title = 'Tape check, spreadsheet, show or delete all'; more.append(moreSum, moreBox);
+const bShow = mk('button', '', 'Show: all'); bShow.id = 'msShow'; bShow.title = 'Draw every measurement, or only the selected one, on the 360 view, the cloud and the floor plan';
+const bCsv = mk('button', '', 'Download as a spreadsheet'); bCsv.title = 'The measurements as a CSV file';
+const bClear = mk('button', 'ms-clear', 'Clear'); let clearArm = 0;
+for (const b of [bNew, bShow, bCsv, bClear]) b.type = 'button';
+moreBox.append(bShow, bCsv, bClear); headBtns.append(bNew, more);
+document.addEventListener('pointerdown', e => { if (!more.contains(e.target)) more.open = false; if (!optMenu.contains(e.target) && !bOpt.contains(e.target)) optMenu.classList.add('hidden'); }, true);
 const list = mk('div', 'ms-list');
 // The accuracy note and the CloudCompare link fold into one line under the list, so they never cover measurements
 // (on a 768 px high screen the three lines of text took over most of the panel).
-const foot = mk('details', 'ms-foot'), footSum = mk('summary', '', 'About accuracy · full-detail cloud');
-panel.append(head, list, foot);
+const foot = mk('details', 'ms-foot'), footSum = mk('summary', '', `About ±${Math.round(GRID * 100)} cm each · more about accuracy`);
+panel.append(headBtns, list, foot);
 if (mapped && T.kind === 'Route') {
-  const date = mk('div', 'ms-origin', 'Cloud · ' + mapped + '  /  Mapping day');
+  const date = mk('div', 'ms-origin', `Measured on the map of ${mapped.replace(/,.*/, '')}`);
   date.title = 'Changes since the mapping visit may be missing. Check the surface before measuring.';
   panel.insertBefore(date, list);
-} document.body.append(panel);
+}
+NT.attachMeasured(panel);
 const footBody = mk('div', 'ms-foot-body');
 footBody.append(mk('div', '', `Web cloud on a ${Math.round(GRID * 100)} cm grid: about ±${Math.round(GRID * 100)} cm per measurement, more for far clicks in the 360 view, plus the map's own error.`),
   mk('div', '', SOURCE + (INFO.from === 'the mapping run' ? ', not this run: anything built or moved since (boxes, furniture) is not in it, and a click on it lands on whatever is behind, which reads too long.' : '.')));
@@ -317,6 +316,106 @@ function start() {
   if (EDG && opts.edges) EDG.load();
 }
 function stop() { mode = null; hoverPt = null; paintBar(); redraw(); }
+// ---------------- the card of one measurement ----------------
+// It opens after the second click, beside the line: the length, a name, and nothing else that has to be decided. A line
+// that slopes has three lengths. Which one counts is picked here, after measuring, with the numbers in view.
+const cardEl = mk('div', 'panel hidden'); cardEl.id = 'msCard'; cardEl.setAttribute('role', 'dialog'); cardEl.setAttribute('aria-label', 'Measurement'); document.body.append(cardEl);
+for (const ev of ['pointerdown', 'wheel']) cardEl.addEventListener(ev, e => e.stopPropagation());
+let card = null;   // { id, hint, more, num: the number element }
+function closeCard(done) {
+  if (!card) return; card = null; cardEl.classList.add('hidden'); cardEl.innerHTML = ''; document.body.classList.remove('ms-card-open');
+  if (done) { selected = null; refreshList(); redraw(); }
+}
+function openCard(m, hint = '') { if (!m) return; const same = card && card.id === m.id; card = { id: m.id, hint: hint || (same ? card.hint : ''), more: same && card.more }; paintCard(true); if (!same) placeMsCard(m); redraw(); }
+const WAYS = { straight: 'Straight', across: 'Across', height: 'Height' };
+const wayOf = m => m.lock === 'level' ? 'across' : m.lock === 'vertical' ? 'height' : 'straight';
+// the ends as they were clicked, while one of the other two lengths is picked
+const clicked = m => m.lock && m.picked && !m.picked.lock ? m.picked : m;
+function pick(m, way, say = true) {
+  if (say) remember(`length of #${m.num}`);
+  const c = snapOf(clicked(m));
+  if (way === 'straight') { restore(m, c); if (!c.lock) delete m.lock; delete m.picked; }
+  else {
+    // one of the two dashed lines under the sloping one (legsOf): level at the lower end, or straight up to the higher end
+    const lo = Math.min(c.a[2], c.b[2]), up = c.a[2] > c.b[2] ? c.a : c.b;
+    m.picked = c; m.ea = c.ea; m.eb = c.eb;
+    if (way === 'across') { m.a = [c.a[0], c.a[1], lo]; m.b = [c.b[0], c.b[1], lo]; m.lock = 'level'; } else { m.a = [up[0], up[1], lo]; m.b = up; m.lock = 'vertical'; }
+  }
+  afterEdit(m); if (say) paintCard(true);
+}
+function paintCard(place) {
+  const m = card && findAny(card.id); if (!m) { closeCard(); return; }
+  const p = partsOf(m), c = clicked(m), all = m.was ? p : parts(c.a, c.b), slopes = !m.was && !m.from && all.v >= 0.08 && all.h >= 0.08;
+  const touch = matchMedia('(pointer: coarse)').matches;
+  if (!place && card.num && cardEl.contains(card.num)) { card.num.textContent = fmtLen(p.d); card.pm.textContent = plusMinus(m); if (slopes === !!card.seg) { if (card.seg) for (const b of card.seg.children) b.lastChild.textContent = fmtLen({ straight: all.d, across: all.h, height: all.v }[b.dataset.way]); return; } }
+  const typed = document.activeElement && cardEl.contains(document.activeElement) && document.activeElement.classList.contains('ms-label');
+  cardEl.innerHTML = '';
+  const head = mk('div', 'mc-head'), x = mk('button', 'nc-x', '×'); x.type = 'button'; x.setAttribute('aria-label', 'Close'); x.title = 'Close (Esc)'; x.onclick = () => { closeCard(true); };
+  card.num = mk('b', 'mc-num', fmtLen(p.d)); card.pm = mk('span', 'mc-pm', plusMinus(m)); head.append(card.num, card.pm, x); cardEl.append(head);
+  card.seg = null;
+  if (slopes) {
+    const seg = card.seg = mk('div', 'mc-ways'); seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', 'Which length');
+    for (const [way, v] of [['straight', all.d], ['across', all.h], ['height', all.v]]) {
+      const b = mk('button'); b.type = 'button'; b.dataset.way = way; b.setAttribute('aria-pressed', String(wayOf(m) === way)); b.append(mk('span', '', WAYS[way]), mk('b', '', fmtLen(v)));
+      b.title = { straight: 'From one end to the other', across: 'The level length, as on a floor plan', height: 'How much higher one end is' }[way]; b.onclick = () => { card.hint = ''; pick(m, way); }; seg.append(b);
+    }
+    cardEl.append(seg);
+  }
+  if (card.hint) cardEl.append(mk('div', 'mc-hint', card.hint));
+  const lab = mk('input', 'ms-label'); lab.placeholder = 'Name it, for example Door width'; lab.setAttribute('aria-label', 'Name'); lab.value = m.label || ''; lab.enterKeyHint = 'done';
+  let step = null;   // one name is one step to undo, however many letters it has
+  lab.oninput = () => {
+    const q = findAny(m.id); if (!q) return;
+    if (!step || undoStack.at(-1) !== step) { remember('name of #' + m.num); step = undoStack.at(-1); }
+    q.label = lab.value; if (q.was) q.was.label = lab.value;
+    step.to = null; save(); refreshList(); draw360(); if (C) C.redraw();
+  };
+  lab.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') { lab.blur(); closeCard(true); stop(); } if (e.key === 'Escape') lab.blur(); };
+  const bMore = mk('button', 'nc-more', 'More details'); bMore.type = 'button'; bMore.setAttribute('aria-expanded', String(!!card.more)); bMore.onclick = () => { card.more = !card.more; paintCard(true); };
+  cardEl.append(lab, bMore);
+  if (card.more) {
+    const f = mk('div', 'nc-facts'), fact = (k, v) => f.append(mk('span', '', k), mk('div', 'nc-fact', v));
+    fact('Number', '#' + m.num); fact('Ends', `${above(m.a).toFixed(2)} m and ${above(m.b).toFixed(2)} m above the floor`);
+    if (mapped) fact('Map', `${mapped}. What was moved or built later is not in it.`);
+    fact('Measured', howMade(m).replace(/^measured /, ''));
+    if (Number.isFinite(m.tape_m)) fact('Tape', tapeText(m).slice(8));
+    if (m.srcA === 'plane' || m.srcB === 'plane') fact('Less sure', 'One end is on the floor or ceiling height, not on a point of the map');
+    fact('To move it', `Drag an end onto another spot${touch ? '' : ', or the middle to move the whole line'}`);
+    cardEl.append(f);
+    if (m.picked && !slopes) { const rs = mk('button', 'nc-del mc-reset', 'Put the ends back'); rs.type = 'button'; rs.onclick = () => { resetEnds(m); paintCard(true); }; cardEl.append(rs); }
+  }
+  const btns = mk('div', 'nc-btns'), del = mk('button', '', 'Delete'), next = mk('button', '', 'Measure another'), done = mk('button', 'primary', 'Done');
+  for (const b of [del, next, done]) b.type = 'button';
+  del.title = 'Delete it (you can undo)'; del.onclick = () => remove(findAny(m.id)); next.onclick = () => { closeCard(true); if (!mode) start(); }; done.onclick = () => { closeCard(true); stop(); };
+  btns.append(del, next, done); cardEl.append(btns);
+  cardEl.classList.remove('hidden'); document.body.classList.add('ms-card-open');
+  if (typed) lab.focus();
+  if (!document.body.classList.contains('phone')) { const maxY = innerHeight - V.barH() - cardEl.offsetHeight - 2; if (cardEl.offsetTop > maxY) cardEl.style.top = Math.max(60, maxY) + 'px'; }   // it grew: still above the play bar, and not moved otherwise
+}
+// beside the line, never on it. On a phone it is a sheet at the bottom, and the picture turns so that the line stays in view
+function placeMsCard(m) {
+  const P = projIn(cloudOn() ? 'cloud' : '360'), W = innerWidth, H = innerHeight, cw = cardEl.offsetWidth, ch = cardEl.offsetHeight;
+  if (document.body.classList.contains('phone')) {
+    cardEl.style.left = cardEl.style.top = '';
+    if (cloudOn()) return;
+    const top = document.body.classList.contains('phone-p') ? cardEl.getBoundingClientRect().top - 24 : H - 24;
+    const S = [P(m.a), P(m.b)].filter(Boolean), low = Math.max(...S.map(s => s[1]), 0);
+    if (S.length && low > top) V.setView(V.viewLon(), st.pitch - (low - top) * st.fov / Math.max(W, 1) * 0.9, st.fov);
+    return;
+  }
+  const c = clicked(m), g = legsOf(c), mid = P(midOf(c)), S = [P(c.a), P(c.b), g && P(g[1]), mid && [mid[0] - 80, mid[1]], mid && [mid[0] + 80, mid[1]]].filter(Boolean), nl = $('notesPanel'), minX = nl && !nl.classList.contains('hidden') ? nl.getBoundingClientRect().right + 12 : 84, maxX = W - cw - 12, maxY = H - V.barH() - ch - 2;
+  const fit = (x, y) => [Math.max(minX, Math.min(maxX, x)), Math.max(60, Math.min(maxY, y))];
+  let best = fit(W - cw - 90, 90);
+  if (S.length) {
+    const L = { left: Math.min(...S.map(s => s[0])) - 14, right: Math.max(...S.map(s => s[0])) + 14, top: Math.min(...S.map(s => s[1])) - 40, bottom: Math.max(...S.map(s => s[1])) + 14 }, cy = (L.top + L.bottom - ch) / 2, cx = (L.left + L.right - cw) / 2;
+    const keep = [L, ...['mapPanel', 'lyStrip'].map($).filter(e => e && e.getClientRects().length).map(e => e.getBoundingClientRect())];
+    const over = ([x, y]) => keep.reduce((n, r, k) => n + Math.max(0, Math.min(x + cw, r.right) - Math.max(x, r.left)) * Math.max(0, Math.min(y + ch, r.bottom) - Math.max(y, r.top)) * (k ? 1 : 4), 0);
+    let least = Infinity;
+    for (const at of [[L.right + 10, cy], [L.left - 10 - cw, cy], [cx, L.bottom + 10], [cx, L.top - 10 - ch], [L.right + 10, maxY], [L.left - 10 - cw, maxY], [minX, 60]]) { const q = fit(...at), n = over(q); if (n < least - 1) { least = n; best = q; } }
+  }
+  cardEl.style.left = best[0] + 'px'; cardEl.style.top = best[1] + 'px';
+}
+
 async function clickAt(x, y, view, ev) {
   if (!mode) return;
   if (view === '360') {
@@ -328,7 +427,7 @@ async function clickAt(x, y, view, ev) {
   const h = pickPoint(x, y, view, ev, mode.a);
   if (!h) { toast(view === 'cloud' ? 'No point there: click on the cloud itself' : 'No lidar surface there: try a wall, floor or object edge (glass and open air have no points)'); return; }
   if (h.src === 'plane') toast('No lidar points there: that point is on the floor or ceiling height of the map, so it is less certain', 3500);
-  if (!mode.a) { mode.a = { ...h, view, frame: st.frame }; hoverPt = null; paintBar(); redraw(); return; }
+  if (!mode.a) { closeCard(); mode.a = { ...h, view, frame: st.frame }; hoverPt = null; paintBar(); redraw(); return; }
   const a = mode.a, ray = (q, f) => q.view === '360' && q.dir && q.snapped !== 'end' && q.snapped !== 'edge' ? { f, dir: q.dir.map(v => Math.round(v * 1e4) / 1e4), p: q.p } : null;
   remember('new measurement');
   const m = {
@@ -342,15 +441,14 @@ async function clickAt(x, y, view, ev) {
   const ra = ray(a, a.frame), rb = ray({ ...h, view }, st.frame); if (ra || rb) m.rays = { a: ra, b: rb };
   if (m.view === 'cloud') m.frame = viewFrame(m);   // made in the cloud only: the 360 moment that sees it best
   doc.items.push(m); selected = m.id; save();
-  mode.a = null; hoverPt = null; paintBar(); openPanel(); refreshList(); redraw();
-  const p = parts(m.a, m.b);
-  const door = EDG && a.open && h.open === a.open && /^jamb/.test(a.kind) && /^jamb/.test(h.kind) ? EDG.opening(a.open) : null;
-  if (heightsApart(m, view === 'cloud' && C.view === 'top')) {
-    toast(`#${m.num} is ${fmtLen(p.d)}, but one end is ${fmtLen(p.v)} higher than the other. Across it is ${fmtLen(p.h)}.`, 12000, { label: 'Make it level', fn: () => makeLevel(m.id) });
-    return;
+  mode.a = null; hoverPt = null; paintBar(); refreshList(); redraw();
+  const door = EDG && a.open && h.open === a.open && /^jamb/.test(a.kind) && /^jamb/.test(h.kind) ? EDG.opening(a.open) : null, above2 = view === 'cloud' && C.view === 'orbit' && C.cam.pitch > 75;
+  let hint = door ? `Door or opening: ${fmtLen(door.width)} wide, ${fmtLen(door.head)} high` : h.snapped === true ? 'The second end was put on the same wall as the first.' : '';
+  if (heightsApart(m, above2)) {
+    if (above2) { pick(m, 'across', false); hint = 'Seen from above, so this is the level length.'; }
+    else hint = 'One end is on the floor and the other on the ceiling. Pick the length you need.';
   }
-  toast(`#${m.num}: ${fmtLen(p.d)} ${plusMinus(m)}  ·  across ${fmtLen(p.h)}, up/down ${fmtLen(p.v)}` + (door ? `  ·  door / opening: ${fmtLen(door.width)} wide, ${fmtLen(door.head)} high` : '') +
-    (h.snapped === true ? '  ·  second end put on the same wall as the first (the click went past the wall\'s edge)' : ''), h.snapped === true ? 6000 : 4000);
+  openCard(m, hint);
 }
 // Seen from above, a floor and a ceiling point look the same, so a width measured there can quietly become a slope: a
 // 2.44 m corridor read 3.65 m. The same when one end is on the floor and the other on the ceiling, in any view.
@@ -420,7 +518,7 @@ function label(ctx, S, lines, color, below = false, box = labelBox(ctx, S, lines
 const nameOf = m => `#${m.num}${m.label ? ' ' + m.label : ''}`;
 // selected (or hovered): the whole story; the others: just the number and the distance
 const labelLines = (m, full) => { const p = partsOf(m);
-  return full ? [`${nameOf(m)}: ${fmtLen(p.d)} ${plusMinus(m)}`, `${m.was ? 'from the earlier map · ' : ''}across ${fmtLen(p.h)} · up/down ${fmtLen(p.v)}${m.lock ? ' · ' + m.lock : ''}`] : [`${nameOf(m)} · ${fmtLen(p.d)}${m.was ? ' · earlier map' : ''}`]; };
+  return full && card && card.id === m.id && !drag ? [`${m.label || '#' + m.num} · ${fmtLen(p.d)}`] : full ? [`${nameOf(m)}: ${fmtLen(p.d)} ${plusMinus(m)}`, `${m.was ? 'from the earlier map · ' : ''}across ${fmtLen(p.h)} · up/down ${fmtLen(p.v)}${m.lock ? ' · ' + m.lock : ''}`] : [`${nameOf(m)} · ${fmtLen(p.d)}${m.was ? ' · earlier map' : ''}`]; };
 // a sloping measurement, selected: its across and up/down parts as a dashed right angle (the corner under the higher end)
 function legsOf(m) {
   const p = parts(m.a, m.b); if (p.v < 0.08 || p.h < 0.08) return null;
@@ -436,7 +534,8 @@ function drawAll(ctx, view, P, line) {
   for (const m of order) {
     const sel = m.id === selected, color = sel ? COL_SEL : m.was ? COL_OLD : COL, pts = line(m.a, m.b); if (!pts) continue;
     poly(ctx, pts, color, sel ? 3 : 2.5, m.was ? [9, 6] : null);
-    const L = sel && legsOf(m);
+    const L = sel && legsOf(m), was = sel && !m.was && clicked(m);
+    if (was && was !== m) { const l0 = line(was.a, was.b), K2 = legsOf(was); if (l0) poly(ctx, l0, color, 1.5, [5, 4]); if (K2) for (const q of [line(K2[0], K2[1]), line(K2[1], K2[2])]) if (q) poly(ctx, q, color, 1.5, [5, 4]); poly(ctx, pts, color, 3); }   // what was clicked stays in view while another length is picked
     if (L) { const l1 = line(L[0], L[1]), l2 = line(L[1], L[2]); if (l1) poly(ctx, l1, color, 1.5, [5, 4]); if (l2) poly(ctx, l2, color, 1.5, [5, 4]); }
     const A = P(m.a), B = P(m.b); if (A) dot(ctx, A, color, sel ? 6 : 5); if (B) dot(ctx, B, color, sel ? 6 : 5);
     const Mp = P(midOf(m)), M = Mp || pts[pts.length >> 1];
@@ -463,7 +562,7 @@ function drawAll(ctx, view, P, line) {
       else if (g !== drag) label(ctx, S, [g.part === 'mid' ? 'Drag: raise or lower the whole line' : 'Drag: move this end onto another surface', g.part === 'mid' ? 'on the floor plan it moves flat' : 'Shift: keep it level / vertical with the other end'], '#fff', true);
     }
   }
-  if (!mode) return;
+  if (!mode || (card && !mode.a)) return;
   if (EDG && opts.edges) EDG.draw(ctx, view, P, line);
   const hv = hoverPt && hoverPt.view === view ? hoverPt : null, lockCol = hv && hv.lock ? COL_LOCK : '#fff';
   if (!mode.a) { if (hv) { const S = P(hv.p); if (S) { dot(ctx, S, hv.src === 'plane' ? '#ff9f43' : '#fff', 4); if (hv.snapped === 'end' || hv.snapped === 'edge') ring(ctx, S, 9, COL_LOCK); if (hv.snapped === 'edge') label(ctx, S, [EDG.label(hv.kind)], COL_LOCK, true); } } return; }
@@ -598,7 +697,7 @@ function resetEnds(m) {
   restore(m, m.picked); delete m.picked;
   afterEdit(m);
 }
-function select(m) { selected = m ? m.id : null; if (m) openPanel(); refreshList(); redraw(); const row = m && list.querySelector(`.ms-item[data-id="${m.id}"]`); if (row && row.scrollIntoView) row.scrollIntoView({ block: 'nearest' }); }
+function select(m) { selected = m ? m.id : null; refreshList(); redraw(); if (m) openCard(m); else closeCard(); const row = m && list.querySelector(`.ms-item[data-id="${m.id}"]`); if (row && row.scrollIntoView) row.scrollIntoView({ block: 'nearest' }); }
 // distance from S to the screen segment A-B, and where along it (0..1)
 function toSeg(S, A, B) {
   const dx = B[0] - A[0], dy = B[1] - A[1], L2 = dx * dx + dy * dy, t = L2 ? Math.max(0, Math.min(1, ((S[0] - A[0]) * dx + (S[1] - A[1]) * dy) / L2)) : 0;
@@ -839,9 +938,8 @@ btn.onclick = () => mode ? stop() : start();
 window.addEventListener('resize', () => draw360());
 
 // ---------------- go to a measurement (list, plan click, mode switch) ----------------
-function openPanel() { panel.classList.remove('hidden'); }
 function jump(m) {
-  selected = m.id; const mid = midOf(m);
+  selected = m.id; const mid = midOf(m); setTimeout(() => openCard(findAny(m.id)), cloudOn() ? 0 : 250);
   if (cloudOn()) { frameInCloud(m); refreshList(); redraw(); return; }
   pv.pause(); V.seekFrame(m.frame);
   const cam = SC.camAt(m.frame), d = w2c(cam, mid[0] - cam.x, mid[1] - cam.y, mid[2] - cam.z), L = Math.hypot(...d);
@@ -864,11 +962,10 @@ function frameInCloud(m) {
 
 // ---------------- list ----------------
 function refreshList() {
-  headT.textContent = `Measurements (${doc.items.length + earlier().reduce((n, e) => n + e.items.length, 0)})`;
-  bShow.textContent = showAll ? 'Show: all' : 'Show: selected'; paintClear();
-  bNew.classList.toggle('on', !!mode);
+  NT.setMeasured(doc.items.length + earlier().reduce((n, e) => n + e.items.length, 0));
+  bShow.textContent = showAll ? 'Show only the selected line' : 'Show every line'; paintClear();
   list.innerHTML = '';
-  if (!doc.items.length && !earlier().length) list.append(mk('div', 'ms-empty', 'No measurements yet. Press D (or + Measure), then click two points on the 360 view or the cloud.'));
+  if (!doc.items.length && !earlier().length) list.append(mk('div', 'ms-empty', 'Nothing measured yet. Press + Measure, then click two points on the picture.'));
   for (const m of [...doc.items].reverse()) list.append(rowOf(m));
   // measured before this visit was processed on another map (lib/mapframe.mjs)
   for (const e of earlier()) {
@@ -881,35 +978,17 @@ function refreshList() {
 }
 function rowOf(m, here = true) {   // here: it has a place on this map
   const p = partsOf(m), sel = here && m.id === selected, row = mk('div', 'ms-item' + (m.was ? ' ms-earlier' : '') + (sel ? ' sel' : ''));
-  const go = () => { if (here) jump(m); else { selected = null; pv.pause(); V.seekFrame(m.frame); refreshList(); redraw(); } };   // no place on this map: still the moment it was measured at
-  const top = mk('div', 'ms-top');
-  top.append(mk('span', 'ms-num', '#' + m.num), mk('b', 'ms-d', fmtLen(p.d)), mk('span', 'ms-pm', plusMinus(m)));
-  if (!sel && m.label) top.append(mk('span', 'ms-name', m.label));
-  else top.append(mk('span', 'ms-sp'));
+  const go = () => { if (document.body.classList.contains('phone')) NT.toggleList(false); if (here) jump(m); else { selected = null; pv.pause(); V.seekFrame(m.frame); refreshList(); redraw(); } };   // no place on this map: still the moment it was measured at
+  const top = mk('div', 'ms-top'), wide = errOf(m) > GRID + 0.004;
+  top.append(mk('span', 'ms-num', '#' + m.num), mk('span', 'ms-name' + (m.label ? '' : ' none'), m.label || 'No name'), mk('b', 'ms-d', fmtLen(p.d)), ...(wide ? [mk('span', 'ms-pm', plusMinus(m))] : []));
   row.tabIndex = 0;
   row.title = here && cloudOn() ? 'Show in the cloud' : `Jump to ${fmt(m.frame / FPS)}`;
   row.onkeydown = e => {
     if (e.target !== row || !['Enter', ' '].includes(e.key)) return;
     e.preventDefault(); e.stopPropagation(); go();
   };
-  const del = mk('button', 'ms-small ms-del', '×'); del.title = 'Delete (Delete key; Undo in the message, or Ctrl+Z)';
-  del.onclick = e => { e.stopPropagation(); remove(m); };
-  top.append(del);
   row.dataset.id = m.id; row.append(top);
-  if (sel) {
-    const lab = mk('input', 'ms-label'); lab.placeholder = 'Name it (e.g. door width, plant room)'; lab.value = m.label || '';
-    let step = null;   // one name is one step to undo, however many letters it has
-    lab.oninput = () => {
-      const q = findAny(m.id); if (!q) return;
-      if (!step || undoStack.at(-1) !== step) { remember('name of #' + m.num); step = undoStack.at(-1); }
-      q.label = lab.value; if (q.was) q.was.label = lab.value;
-      step.to = null; save(); draw360(); if (C) C.redraw();
-    };
-    lab.onkeydown = e => { if (e.key === 'Enter' || e.key === 'Escape') lab.blur(); e.stopPropagation(); };
-    lab.onclick = e => e.stopPropagation();
-    row.append(lab, mk('div', 'ms-det', detText(m)));
-    if (m.picked) { const rs = mk('button', 'ms-small ms-reset', 'Reset ends'); rs.title = 'Put the ends back where they were clicked'; rs.onclick = e => { e.stopPropagation(); resetEnds(m); }; row.append(rs); }
-  } else row.append(mk('div', 'ms-det ms-det1', `across ${fmtLen(p.h)} · up/down ${fmtLen(p.v)}${tapeText(m)}`));
+  if (Number.isFinite(m.tape_m)) row.append(mk('div', 'ms-det', tapeText(m).slice(3)));
   row.onclick = go;
   return row;
 }
@@ -927,12 +1006,10 @@ function detText(m) {
 }
 function liveRow(m) {   // while dragging: just the numbers of that row, so the list does not flicker
   const row = list.querySelector(`.ms-item[data-id="${m.id}"]`); if (!row) return;
-  const p = partsOf(m), det = row.querySelector('.ms-det');
-  row.querySelector('.ms-d').textContent = fmtLen(p.d); row.querySelector('.ms-pm').textContent = plusMinus(m);
-  if (det) det.textContent = det.classList.contains('ms-det1') ? `across ${fmtLen(p.h)} · up/down ${fmtLen(p.v)}${tapeText(m)}` : detText(m);
+  const p = partsOf(m);
+  row.querySelector('.ms-d').textContent = fmtLen(p.d); if (card && card.id === m.id) paintCard();
 }
 bShow.onclick = () => { showAll = !showAll; refreshList(); redraw(); };
-bClose.onclick = () => panel.classList.add('hidden');
 bCsv.onclick = () => {
   const q = s => `"${String(s).replace(/"/g, '""')}"`, rows = [['number', 'label', 'distance_m', 'plus_minus_m', 'horizontal_m', 'vertical_m', 'video_time', 'frame', 'measured_in',
     'ax', 'ay', 'az', 'bx', 'by', 'bz', 'a_on', 'b_on', 'created', 'cloud_source', 'tape_m', 'viewer_minus_tape_m', 'map_distance_m', 'scale_applied']];
@@ -981,13 +1058,13 @@ function remove(m) {
   if (!m) return;
   remember('delete #' + m.num);
   if (m.was) replaceOld(m, null); else doc.items = doc.items.filter(q => q !== m);
-  if (selected === m.id) selected = null; save(); refreshList(); redraw();
+  if (selected === m.id) selected = null; closeCard(); save(); refreshList(); redraw();
   toast(`Deleted #${m.num}${m.label ? ' ' + m.label : ''} (${fmtLen(partsOf(m).d)})`, 6000, { label: 'Undo', fn: undo });
 }
 function paintClear() {
   const n = doc.items.length, armed = clearArm && n;
   bClear.classList.toggle('hidden', !n); bClear.classList.toggle('armed', !!armed);
-  bClear.textContent = armed ? `Delete ${n}?` : 'Clear';
+  bClear.textContent = armed ? `Press again to delete all ${n}` : 'Delete all…';
   bClear.title = armed ? `Click again to delete all ${n} measurements (Undo in the message, or Ctrl+Z)` : 'Delete all the measurements made on this map (asks first; Undo brings them back)';
 }
 function clearAll() {
@@ -1087,12 +1164,12 @@ async function load() {
       }
     }
   } catch { storage = 'browser'; if (local && Array.isArray(local.items)) doc = local; }
-  refreshList(); if (doc.items.length || earlier().length || !statusLine.hidden) openPanel(); redraw();
+  refreshList(); redraw();
 }
 addEventListener('online', () => { if (dirty) flush(); });
 addEventListener('pagehide',()=>{ clearTimeout(saveTimer); flush(true); });
 
-window.__measure = { get doc() { return doc; }, get mode() { return mode; }, get storage() { return storage; }, get selected() { return selected; }, get dragging() { return !!drag; }, get drag() { return drag; },
+window.__measure = { get doc() { return doc; }, get mode() { return mode; }, get storage() { return storage; }, get selected() { return selected; }, get showAll() { return showAll; }, get dragging() { return !!drag; }, get drag() { return drag; },
   get opts() { return opts; }, setLock(v) { opts.lock = v; saveOpts(); paintBar(); }, setSnap(v) { opts.snap = !!v; saveOpts(); paintBar(); }, get hover() { return hoverPt; },
   onStep: null,   // called after an undo or redo (tapecheck.js draws its table again)
   start, stop, clickAt, jump, redo, makeLevel, select: id => select(findAny(id)), remove: id => remove(findAny(id)), clearAll, undo, get undoDepth() { return undoStack.length; },

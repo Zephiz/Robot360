@@ -68,11 +68,6 @@ setKind();
 const linked = /(^|[#&])(view|at|note)=/.test(location.hash);   // a shared link or a note sets its own view
 if (!linked && innerHeight > innerWidth) keepFov(innerHeight, innerWidth, innerWidth, innerHeight);
 relayout();
-// the measurement list opens by itself when a run has measurements; on a phone it would cover the view: keep it
-// closed at the start (it opens when measuring stops, or with the ruler)
-const ms = $('msPanel'), t0 = performance.now();
-if (ms && kind) { const keep = () => { if (performance.now() - t0 < 6000 && !ms.classList.contains('hidden')) ms.classList.add('hidden'); };
-  keep(); const mo = new MutationObserver(keep); mo.observe(ms, { attributes: true, attributeFilter: ['class'] }); setTimeout(() => mo.disconnect(), 6000); }
 
 // ---------------- point cloud: two fingers ----------------
 // cloudview.js turns with one finger; here a pinch zooms and two fingers move. The two-finger move is handed to the

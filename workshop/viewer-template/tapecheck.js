@@ -116,10 +116,10 @@ pan.append(head, body); document.body.append(pan);
 for (const ev of ['pointerdown', 'wheel', 'keydown']) pan.addEventListener(ev, e => { if (ev !== 'keydown' || e.key !== 'Escape') e.stopPropagation(); });
 pan.addEventListener('keydown', e => { if (e.key === 'Escape' && e.target.tagName !== 'INPUT') close(); });
 
-const msHead = document.querySelector('#msPanel .ms-hbtns');
-const bOpen = mk('button', 'ms-small', 'Tape check'); bOpen.type = 'button'; bOpen.id = 'tcBtn';
+const msHead = document.querySelector('#msPanel .ms-more .ms-menu');
+const bOpen = mk('button', '', 'Tape check'); bOpen.type = 'button'; bOpen.id = 'tcBtn';
 bOpen.title = 'Compare the measurements with a tape measure on site: type the real lengths, see how far off the viewer is, print a tape sheet';
-if (msHead) msHead.insertBefore(bOpen, msHead.children[msHead.children.length - 2] || null);   // before CSV, ×
+if (msHead) msHead.prepend(bOpen);
 bOpen.onclick = e => { e.stopPropagation(); pan.classList.contains('hidden') ? open() : close(); };
 bX.onclick = () => close();
 MS.onStep = () => { fit = null; if (!pan.classList.contains('hidden')) render(); };
@@ -281,7 +281,7 @@ async function tapeSheet(opts = {}) {
   if (C && C.on) { MS.toast('Switch back to the 360 view (P) to print the tape sheet: it takes a picture of each measurement there'); return; }
   const keep = { frame: st.frame, rel: st.rel, M: st.M, pitch: st.pitch, fov: st.fov, sel: MS.selected };
   bSheet.disabled = true; pv.pause();
-  const showBtn = [...document.querySelectorAll('#msPanel .ms-small')].find(x => /^Show:/.test(x.textContent)), wasAll = showBtn && /all/.test(showBtn.textContent);
+  const showBtn = document.getElementById('msShow'), wasAll = showBtn && MS.showAll;
   if (wasAll) showBtn.click();
   const cards = [];
   try {

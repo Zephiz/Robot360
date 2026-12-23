@@ -41,7 +41,6 @@ body.ly:not(.phone):has(#notesPanel.hidden) .ly-rail { max-height: calc(100vh - 
   #camPanel.dual #camTitle::after { content: ''; }
   body.ly:not(.phone) #camPanel { width: 210px; }
 }
-body.ly #msPanel { right: 62px; bottom: var(--barH, 76px); }
 /* hide the controls: only a thin timeline (Tab) */
 body.ui-folded .ly-rail, body.ui-folded .ly-strip, body.ui-folded #hud, body.ui-folded #camPanel, body.ui-folded #rpDateWrap, body.ui-folded #rpDatePop { display: none !important; }
 body.ui-folded #bar { left: 30%; right: 30%; padding: 2px 6px; opacity: .85; }

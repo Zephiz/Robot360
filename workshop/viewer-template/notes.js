@@ -876,7 +876,7 @@ function jumpTo(n, withCard) {
 const SS_TAB = 'robot360.drawerTab';
 let inspectHost = null, activeTab = 'notes';
 const panel = mk('div', 'panel hidden'); panel.id = 'notesPanel';
-panel.innerHTML = `<div class="hdr"><span id="npHeadTitle">Notes <span class="hint" id="npCount"></span></span><div class="seg np-tabs hidden" id="npTabs" role="tablist"><button type="button" id="npTabNotes" data-tab="notes" class="on" role="tab" aria-selected="true">Notes <span class="np-tcnt" id="npTabNotesCnt"></span></button><button type="button" id="npTabInspect" data-tab="inspect" role="tab" aria-selected="false">Inspect <span class="np-tbadge" id="npTabInsBadge"></span></button></div><button class="np-x" id="npClose" title="Hide (L)">×</button></div>
+panel.innerHTML = `<div class="hdr"><span id="npHeadTitle">Notes <span class="hint" id="npCount"></span></span><div class="seg np-tabs hidden" id="npTabs" role="tablist"><button type="button" id="npTabNotes" data-tab="notes" class="on" role="tab" aria-selected="true">Notes <span class="np-tcnt" id="npTabNotesCnt"></span></button><button type="button" id="npTabInspect" data-tab="inspect" role="tab" aria-selected="false">Inspect <span class="np-tbadge" id="npTabInsBadge"></span></button><button type="button" id="npTabMeasured" class="hidden" data-tab="measured" role="tab" aria-selected="false">Measured <span class="np-tcnt" id="npTabMsCnt"></span></button></div><button class="np-x" id="npClose" title="Hide (L)">×</button></div>
 <div class="np-pane" id="npPaneNotes">
 <div class="np-row"><input id="npSearch" type="text" placeholder="Search notes"></div>
 <div class="np-row np-filters" id="npFilters"></div>
@@ -885,12 +885,13 @@ panel.innerHTML = `<div class="hdr"><span id="npHeadTitle">Notes <span class="hi
 <div class="np-foot"><label class="np-chk"><input type="checkbox" id="npShow"> Show on view</label><button id="npPrint" title="Printable report of the notes listed (with the filters above): print or save as PDF">Print</button><button id="npCsv" title="Download all notes as a spreadsheet (CSV)">CSV</button></div>
 <div class="np-store" id="npStore"></div>
 </div>
-<div class="np-pane hidden" id="npPaneInspect"></div>`;
+<div class="np-pane hidden" id="npPaneInspect"></div><div class="np-pane hidden" id="npPaneMeasured"></div>`;
 document.body.insertBefore(panel, cardEl);
 panel.addEventListener('keydown', ev => ev.stopPropagation());
 const npList = $('npList'), npPaneNotes = $('npPaneNotes'), npPaneInspect = $('npPaneInspect');
 function setDrawerTab(tab, remember = true) {
-  activeTab = inspectHost && tab === 'inspect' ? 'inspect' : 'notes';
+  activeTab = inspectHost && tab === 'inspect' ? 'inspect' : tab === 'measured' ? 'measured' : 'notes';
+  $('npPaneMeasured').classList.toggle('hidden', activeTab !== 'measured'); $('npTabMeasured').classList.toggle('on', activeTab === 'measured'); $('npTabMeasured').setAttribute('aria-selected', String(activeTab === 'measured'));
   npPaneNotes.classList.toggle('hidden', activeTab !== 'notes');
   npPaneInspect.classList.toggle('hidden', activeTab !== 'inspect');
   const bn = $('npTabNotes'), bi = $('npTabInspect');
@@ -905,7 +906,7 @@ function setDrawerTab(tab, remember = true) {
   }
 }
 function attachInspect(el, opts = {}) {
-  inspectHost = { count: 0, ...opts };
+  inspectHost = { count: 0, ...opts }; $('npTabInspect').classList.remove('hidden');
   npPaneInspect.innerHTML = '';
   npPaneInspect.append(el);
   panel.classList.add('np-unified');
@@ -916,6 +917,12 @@ function attachInspect(el, opts = {}) {
   setDrawerTab(activeTab, false);
   refreshList();
 }
+function attachMeasured(el) {   // measure.js puts its list here
+  $('npPaneMeasured').append(el); $('npTabMeasured').classList.remove('hidden'); $('npTabInspect').classList.toggle('hidden', !inspectHost);
+  panel.classList.add('np-unified'); $('npHeadTitle').classList.add('hidden'); $('npTabs').classList.remove('hidden');
+  $('npTabNotes').onclick = () => setDrawerTab('notes', true); $('npTabMeasured').onclick = () => setDrawerTab('measured', true);
+}
+const setMeasured = n => { $('npTabMsCnt').textContent = n || ''; };
 function setInspectBadge(count) {
   const n = Math.max(0, Number(count) || 0);
   if (inspectHost) inspectHost.count = n;
@@ -1443,6 +1450,6 @@ window.__notes = { get doc() { return doc; }, occluded, get storage() { return s
   // the run panel changed this note on the server
   synced(n) { if (base.has(n.id)) base.set(n.id, { ...base.get(n.id), ...copy(Object.fromEntries(['status', 'updated'].map(k => [k, n[k]]))) }); },
   listedItems, printReport, get filter() { return filter; }, roomName,
-  pinAt, startDrawing, finishDrawing, addVertex, jumpTo, openCard, commitCard, toggleList, attachInspect, setDrawerTab, setInspectBadge, get activeTab() { return activeTab; }, get drawerOpen() { return !panel.classList.contains('hidden'); }, exportCsv, render, save, flush, toast, refusal, viewOnly };
+  pinAt, startDrawing, finishDrawing, addVertex, jumpTo, openCard, commitCard, toggleList, attachMeasured, setMeasured, attachInspect, setDrawerTab, setInspectBadge, get activeTab() { return activeTab; }, get drawerOpen() { return !panel.classList.contains('hidden'); }, exportCsv, render, save, flush, toast, refusal, viewOnly };
 load();
 })();
