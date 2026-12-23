@@ -498,10 +498,10 @@ export function createRouteRunner({
   }
 
   // Tells the robot to drop its point. True only once it stands still: its yes to the cancel does not prove that.
+  // Every call sends the cancel at once, so a second tap on Stop does not wait for the check after the first.
   function halt() {
-    return (halting ||= nav
-      .cancelTask(2500)
-      .catch(() => null)
+    const cancel = nav.cancelTask(2500).catch(() => null)
+    return (halting ||= cancel
       .then((answer) => atRest(!!answer?.ok))
       .finally(() => (halting = null)))
   }
@@ -939,10 +939,14 @@ export function createRouteRunner({
   }
 
   // Checks shared by Start and Continue. `prepare` returns the record and the way back to the route.
-  async function launch({ confirmed, acceptWarning, record }, prepare) {
+  async function launch({ confirmed, acceptWarning, acceptUnconfirmed, record }, prepare) {
     if (confirmed !== true) throw new FieldError('Confirm before starting robot movement.')
     if (!nav) throw new FieldError('Navigation client is not configured on this host.')
     const choice = readyFor(record)
+    if (run.unconfirmed && acceptUnconfirmed !== true)
+      throw new FieldError(
+        'The robot has not confirmed the last stop. Open the start screen again and read the warning.',
+      )
     launching = true
     stopRequested = false
     try {
@@ -1123,6 +1127,7 @@ export function createRouteRunner({
       mapWarning: mapInfo.warning,
       pose,
       moving,
+      unconfirmed: run.unconfirmed || '',
       active: active(),
       saving: !!saving,
       recorders: await recorders(true),
@@ -1235,25 +1240,32 @@ export function createRouteRunner({
     const sent = nav
       ? nav.softStop(2000).catch(() => null)
       : Promise.resolve({ ok: true, cancelled: true })
+    const dropped = async () => {
+      const answer = await sent
+      return !!answer?.ok && !!answer.cancelled && (!nav || (await atRest(true)))
+    }
     if (launching || !active()) {
       const answer = await sent
       if (!launching && !answer?.ok) throw new FieldError(NO_SOFT_STOP)
-      if (!launching && answer.cancelled) confirmed()
+      if ((await dropped()) && !launching && !active()) confirmed()
       return statusSnapshot()
     }
     run.parts.at(-1).softStop = true
     run.status = 'stopping'
     run.pointStatus = 'soft stop'
-    stopped = sent.then((answer) => !!answer?.ok && !!answer.cancelled)
-    const answer = await sent
     pushLog('Soft Emergency Stop requested.')
-    const text = !answer?.ok
-      ? walking
-        ? STILL_WALKING
-        : NO_SOFT_STOP
-      : walking && !answer.cancelled
-        ? KEEPS_ROUTE
-        : ''
+    // Without a point on its way, the robot has nothing to drop
+    const open = walking || !!run.unconfirmed
+    stopped = open ? dropped() : sent.then((answer) => !!answer?.ok)
+    const answer = await sent
+    const halted = await stopped
+    const text = halted
+      ? ''
+      : !open
+        ? NO_SOFT_STOP
+        : answer?.ok && !answer.cancelled
+          ? KEEPS_ROUTE
+          : STILL_WALKING
     activeAbort?.abort()
     await motion
     if (text) warn(text)

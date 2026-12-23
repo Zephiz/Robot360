@@ -8,7 +8,14 @@ import {
   postRouteApi,
   routeLengthM,
 } from './route-api.js'
-import { recordChoice, runBanner, runsList, sendStart, unfinished } from './run-panel.js'
+import {
+  notStopped,
+  recordChoice,
+  runBanner,
+  runsList,
+  sendStart,
+  unfinished,
+} from './run-panel.js'
 import { liveRun } from './capture-panel.js'
 
 export function routesHome() {
@@ -118,7 +125,7 @@ function confirmRouteStart(route, { activeMap, mapWarning, pose, recorders, run 
   view('Start route', parent, () => {
     const record = recordChoice(recorders)
     const go = button(
-      mapWarning ? 'Start route anyway' : 'Start route now',
+      mapWarning || run?.unconfirmed ? 'Start route anyway' : 'Start route now',
       () =>
         sendStart(
           {
@@ -126,6 +133,7 @@ function confirmRouteStart(route, { activeMap, mapWarning, pose, recorders, run 
             id: route.id,
             confirmed: true,
             acceptWarning: !!mapWarning,
+            acceptUnconfirmed: !!run?.unconfirmed,
             record: record.value(),
             version: panel.state?.version,
           },
@@ -153,6 +161,7 @@ function confirmRouteStart(route, { activeMap, mapWarning, pose, recorders, run 
         'Confirm the path is clear and robot position matches the map. Keep the physical E-stop ready. Once started, the robot keeps executing onboard even if this browser disconnects.',
         'caution',
       ),
+      ...(run?.unconfirmed ? [el('p', notStopped, 'caution')] : []),
       ...(mapWarning
         ? [
             el(

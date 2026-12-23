@@ -331,6 +331,10 @@ export function runBanner(info, { parent, onOpenRoute, onRefresh, onLive }) {
 }
 
 // A new run never replaces an unfinished one, but two runs for one visit are easy to start by mistake.
+// The operator decides. The robot itself has not said that it dropped its last point.
+export const notStopped =
+  'The robot has not confirmed the last stop. Look at the robot and start only if it stands still.'
+
 export function unfinished(run, parent) {
   if (!run?.canContinue) return []
   return [
@@ -594,6 +598,7 @@ function continueRun(id, parent) {
         id,
         confirmed: true,
         acceptWarning: !!mapWarning,
+        acceptUnconfirmed: !!info.unconfirmed,
         acceptOffRoute: !!plan?.offRoute,
         record: record.value(),
         version: panel.state?.version,
@@ -632,6 +637,7 @@ function continueRun(id, parent) {
           run.map &&
           info.activeMap !== run.map &&
           `This run started on map “${run.map}”. The active map is ${info.activeMap || 'none'}, so the new path will not line up.`,
+        !manual && info.unconfirmed && notStopped,
         !manual &&
           last.softStop &&
           'The Soft E-stop was used. Stand the robot up with the controller before continuing.',

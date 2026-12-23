@@ -362,6 +362,22 @@ test('a stop counts only once the robot stands still, however a leg ends', async
   const { run } = await runner.emergencyStop()
   assert.match(run.unconfirmed, /may walk on when it stands up/)
   await until(() => robot.cancels > 1, 'Field to ask again')
+  // It says yes to both and walks on
+  robot.soft = { ok: true, cancelled: true }
+  await start()
+  assert.match((await runner.emergencyStop()).run.unconfirmed, /may still be walking/)
+  await until(() => robot.cancels > 1, 'Field to ask again')
+  // The operator can start again, but only after reading that
+  await runner.settled()
+  await assert.rejects(runner.startRoute(e.route.id, yes), /not confirmed the last stop/)
+  assert.match((await runner.previewContinue(run.runId)).unconfirmed, /may still be walking/)
+  robot.status = 0
+  await runner.startRoute(e.route.id, { ...yes, acceptUnconfirmed: true })
+  // A second tap sends the cancel at once, while Field still watches the robot after the first
+  robot.cancels = 0
+  const taps = [runner.stopRoute(), runner.stopRoute()]
+  assert.equal(robot.cancels, 2)
+  await Promise.all(taps)
   robot.stands = true
   await until(() => !now().unconfirmed, 'the robot to confirm')
   assert.equal(new Set(robot.numbers).size, robot.numbers.length)
@@ -464,6 +480,7 @@ test('a run survives a Field restart, and starting again makes a new run', async
   assert.equal(next.listRuns()[0].site, 'Yard')
 
   // Start again leaves the old run as it was
+  await until(() => !next.statusSnapshot().run.unconfirmed, 'the robot to confirm')
   await next.startRoute(e.route.id, yes)
   await next.settled()
   assert.deepEqual(
