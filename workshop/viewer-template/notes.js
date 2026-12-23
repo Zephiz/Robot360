@@ -125,6 +125,9 @@ function geom(n, i, cam, P) {   // where note n is on screen at frame i (null if
     const cut = (p, q) => { const t = (ZN - p[2]) / (q[2] - p[2]); return [p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1]), ZN]; };
     if (a[2] < ZN) a = cut(a, b); else if (b[2] < ZN) b = cut(b, a);
     kind = 'line'; poly = [v2s(P, a), v2s(P, b)];
+  } else if (n.open) {   // a line along a crack: the longest stretch in front of the camera
+    const runs = [[]]; for (const v of vs) v[2] < ZN ? runs.push([]) : runs.at(-1).push(v2s(P, v));
+    kind = 'line'; poly = runs.reduce((a, b) => b.length > a.length ? b : a); if (poly.length < 2) return null;
   } else { const c = clipPoly(vs); if (c.length < 2) return null; kind = 'shape'; poly = c.map(v => v2s(P, v)); }
   let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
   for (const [x, y] of poly) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
@@ -135,7 +138,7 @@ function geom(n, i, cam, P) {   // where note n is on screen at frame i (null if
 function roundRect(c, x, y, w, h, r) { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
 function drawNote(n, g, state, P) {
   const col = catOf(n.category).color, closed = n.status === 'Closed', prog = n.status === 'In progress', big = state !== 'normal';
-  const c = octx; c.save(); c.globalAlpha = closed && !big ? 0.55 : 1; c.lineJoin = 'round'; c.lineCap = 'round';
+  const c = octx; c.save(); c.globalAlpha = drawing || (closed && !big) ? 0.55 : 1; c.lineJoin = 'round'; c.lineCap = 'round';
   let lx, ly;
   if (g.kind === 'pin') {
     const [x, y] = g.poly[0], r = big ? 9 : 7.5;
@@ -166,23 +169,23 @@ function drawNote(n, g, state, P) {
   c.restore();
 }
 function drawDrawing(P) {
-  const c = octx, pts = drawing.dirs.map(d => { const v = c2v(P, dirToC(d)); return v[2] > ZN ? v2s(P, v) : null; });
+  const c = octx, col = drawing.color, pts = drawing.dirs.map(d => { const v = c2v(P, dirToC(d)); return v[2] > ZN ? v2s(P, v) : null; });
   c.save(); c.lineJoin = 'round'; c.lineCap = 'round';
-  const line = (path, dash, closeIt) => {
+  const line = (path, dash) => {
     c.beginPath(); let started = false;
     for (const p of path) { if (!p) { started = false; continue; } started ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1]); started = true; }
-    if (closeIt) c.closePath();
-    c.setLineDash(dash); c.strokeStyle = 'rgba(0,0,0,.6)'; c.lineWidth = 4.5; c.stroke(); c.strokeStyle = '#ffb347'; c.lineWidth = 2.4; c.stroke();
+    c.setLineDash(dash); c.strokeStyle = 'rgba(0,0,0,.6)'; c.lineWidth = 5.5; c.stroke(); c.strokeStyle = col; c.lineWidth = 3; c.stroke();
   };
-  if (pts.length >= 3 && pts.every(Boolean)) { c.beginPath(); pts.forEach((p, k) => k ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])); c.closePath(); c.fillStyle = 'rgba(255,179,71,.14)'; c.fill(); }
-  line(pts, [], false);
+  if (drawing.path) { line(drawing.path, []); c.restore(); return; }
+  if (pts.length >= 3 && pts.every(Boolean)) { c.beginPath(); pts.forEach((p, k) => k ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])); c.closePath(); c.fillStyle = hexA(col, 0.14); c.fill(); }
+  line(pts, []);
   const last = pts[pts.length - 1], m = drawing.mouse;
-  if (last && m) line([last, m], [6, 5], false);
-  if (pts.length >= 2 && pts[0] && m) line([m, pts[0]], [2, 6], false);
+  if (last && m) line([last, m], [6, 5]);
+  if (pts.length >= 2 && pts[0] && m) line([m, pts[0]], [2, 6]);
   pts.forEach((p, k) => {
     if (!p) return;
-    const hot = k === 0 && pts.length >= 3 && m && Math.hypot(m[0] - p[0], m[1] - p[1]) < 10;
-    c.beginPath(); c.arc(p[0], p[1], hot ? 7 : k === 0 ? 5 : 4, 0, 7); c.fillStyle = hot ? '#fff' : '#ffb347'; c.strokeStyle = '#000a'; c.lineWidth = 1.5; c.fill(); c.stroke();
+    const hot = k === 0 && pts.length >= 3 && m && Math.hypot(m[0] - p[0], m[1] - p[1]) < 14;
+    c.beginPath(); c.arc(p[0], p[1], hot ? 9 : 7, 0, 7); c.fillStyle = '#fff'; c.strokeStyle = hot ? col : '#0d1117'; c.lineWidth = hot ? 3 : 2; c.fill(); c.stroke();
   });
   c.restore();
 }
@@ -191,7 +194,7 @@ function render() {
   const P = viewParams(); octx.clearRect(0, 0, P.W, P.H); shown = [];
   const i = st.frame, cam = camAt(i), list = [];
   for (const n of doc.items) if ((showOnView || n.id === highlightId) && !(card && n.id === card.note.id)) list.push(n);
-  if (card) list.push(card.edit);
+  if (card && !drawing) list.push(card.edit);
   for (const n of list) { const g = geom(n, i, cam, P); if (g) shown.push({ n, g }); }
   const state = n => (card && n === card.edit) || n.id === highlightId ? 'selected' : n.id === hoverId ? 'hover' : 'normal';
   shown.sort((a, b) => (state(a.n) === 'selected') - (state(b.n) === 'selected'));
@@ -217,57 +220,150 @@ const addBtn = $('addNote'), listBtn = $('notesBtn');
 const banner = mk('div', 'hidden'); banner.id = 'noteBanner'; document.body.appendChild(banner);
 const toastEl = mk('div'); toastEl.id = 'noteToast'; document.body.appendChild(toastEl);
 let toastTimer = 0;
-function toast(text, ms = 2600) { toastEl.textContent = text; toastEl.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => toastEl.classList.remove('on'), ms); }
+function toast(text, ms = 2600, undo = null) {
+  toastEl.textContent = text; toastEl.classList.add('on'); toastEl.classList.toggle('act', !!undo);
+  if (undo) { const b = mk('button', '', 'Undo'); b.type = 'button'; b.onclick = () => { toastEl.classList.remove('on', 'act'); undo(); }; toastEl.append(b); }
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => toastEl.classList.remove('on', 'act'), ms);
+}
 function refreshAll() { refreshList(); render(); V.drawMap(); V.drawTimeline(); }
 
-// ---------------- drawing a new note ----------------
+// ---------------- a new note, and drawing around it ----------------
+// Press the problem: a pin drops and the card opens. "Draw around it" on the card then takes one loop of the finger or
+// the mouse, or its corners pressed one by one. Ends far apart make a line, for a crack.
+const mouse = matchMedia('(hover: hover) and (pointer: fine)'), press = () => mouse.matches ? 'Click' : 'Tap';
+let bannerTimer = 0;
+function say(text, ...buttons) {
+  clearTimeout(bannerTimer); banner.replaceChildren(mk('span', '', text));
+  for (const [label, go] of buttons) { const b = mk('button', '', label); b.type = 'button'; b.onclick = go; banner.append(b); }
+  banner.classList.remove('hidden');
+}
+function hint(text) { say(text); bannerTimer = setTimeout(() => banner.classList.add('hidden'), 6000); }
 function bannerText() {
-  const k = drawing.dirs.length;
-  banner.textContent = k === 0 ? 'New note: click points around the object (drag still looks around) · one click + Enter drops a pin · Esc cancels'
-    : `${k} point${k > 1 ? 's' : ''} · keep clicking around it · double-click, Enter or click the first point to finish · Backspace undoes · Esc cancels`;
+  const k = drawing.dirs.length, cancel = ['Cancel', cancelDrawing];
+  if (drawing.place) say(`${press()} the problem`, cancel);
+  else if (!k) say('Draw around it, or along a crack', cancel);
+  else if (k === 1) say(`${press()} the next corner`, cancel);
+  else say(`${press()} the next corner`, ['Undo', undoCorner], ['Done', finishDrawing]);
+}
+function begin(d) {
+  pv.pause();
+  drawing = { frame: st.frame, dirs: [], mouse: null, path: null, ...d };
+  cv.style.cursor = 'crosshair'; document.body.classList.add('note-drawing'); bannerText();
+  addBtn.textContent = '✓ Finish'; addBtn.classList.add('on'); render();
 }
 function startDrawing() {
   if (!V.frameReady()) { toast('Wait for the selected frame to load'); return; }
   if (drawing) return;
   if (storage === 'loading') { toast('Notes are still loading. Try again in a moment.'); return; }
   if (card) commitCard();
-  pv.pause();
-  drawing = { frame: st.frame, dirs: [], mouse: null };
-  cv.style.cursor = 'crosshair'; banner.classList.remove('hidden'); bannerText();
-  addBtn.textContent = '✓ Finish'; addBtn.classList.add('on'); render();
+  begin({ place: true, color: catOf(lastCategory()).color });
+}
+function drawAround() {   // from the card, which waits with what was typed
+  if (!card || drawing) return;
+  if (!V.frameReady()) { toast('Wait for the selected frame to load'); return; }
+  viewBack(); clearTimeout(bannerTimer);
+  cardEl.classList.add('hidden'); begin({ color: catOf(card.edit.category).color });
 }
 function endDrawing() {
-  drawing = null; cv.style.cursor = ''; banner.classList.add('hidden');
-  addBtn.textContent = '＋ Note'; addBtn.classList.remove('on'); render();
+  drawing = null; cv.style.cursor = ''; banner.classList.add('hidden'); document.body.classList.remove('note-drawing');
+  addBtn.textContent = '＋ Note'; addBtn.classList.remove('on');
+  if (card) { cardEl.classList.remove('hidden'); showBeside(); placeCard(); }
+  render();
 }
+function cancelDrawing() { const back = !!card; endDrawing(); if (!back) toast('Note cancelled'); }
+function undoCorner() { drawing.dirs.pop(); bannerText(); render(); }
 function addVertex(x, y) {
   const P = viewParams(), d = drawing.dirs, scr = q => { const v = c2v(P, dirToC(q)); return v[2] > ZN ? v2s(P, v) : null; };
-  if (d.length >= 3) { const f = scr(d[0]); if (f && Math.hypot(f[0] - x, f[1] - y) < 10) return finishDrawing(); }
+  if (d.length >= 3) { const f = scr(d[0]); if (f && Math.hypot(f[0] - x, f[1] - y) < (mouse.matches ? 14 : 26)) return finishDrawing(); }
   if (d.length) { const l = scr(d[d.length - 1]); if (l && Math.hypot(l[0] - x, l[1] - y) < 5) return; }   // second click of a double-click
-  d.push(cToDir(s2c(P, x, y))); bannerText(); render();
+  d.push(cToDir(s2c(P, x, y)));
+  if (drawing.place) return finishDrawing();
+  bannerText(); render();
+}
+// One stroke around the thing. A second finger zooms instead, as everywhere on the view.
+function stroke(ev) {
+  const at = e => [e.clientX, e.clientY], from = at(ev), two = new Map([[ev.pointerId, from]]);
+  let path = [from], far = 0, zoom = null;
+  const gap = () => { const [a, b] = [...two.values()]; return Math.hypot(a[0] - b[0], a[1] - b[1]); };
+  const down = e => { if (two.size > 1 || !drawing) return; two.set(e.pointerId, at(e)); zoom = { gap: gap(), fov: st.fov }; path = []; drawing.path = null; render(); };
+  const move = e => {
+    if (!two.has(e.pointerId)) return; two.set(e.pointerId, at(e));
+    if (zoom && two.size > 1) { st.fov = clamp(zoom.fov * zoom.gap / Math.max(10, gap()), 30, 120); st.dirty = true; }
+  };
+  const up = e => { if (e.pointerId !== ev.pointerId) two.delete(e.pointerId); };
+  for (const [k, f] of [['pointerdown', down], ['pointermove', move], ['pointerup', up], ['pointercancel', up]]) cv.addEventListener(k, f);
+  return {
+    move(e) {
+      if (!drawing || zoom) return;
+      const p = at(e), q = path[path.length - 1]; far = Math.max(far, Math.hypot(p[0] - from[0], p[1] - from[1]));
+      if (Math.hypot(p[0] - q[0], p[1] - q[1]) >= 2) path.push(p);
+      if (far >= 8) { drawing.mouse = null; drawing.path = path; render(); }
+    },
+    end(e, done) {
+      for (const [k, f] of [['pointerdown', down], ['pointermove', move], ['pointerup', up], ['pointercancel', up]]) cv.removeEventListener(k, f);
+      if (!drawing) return; drawing.path = null;
+      if (!done || zoom) return render();
+      if (far < (ev.pointerType === 'mouse' ? 5 : 10)) return addVertex(from[0], from[1]);
+      const long = path.slice(1).reduce((s, p, i) => s + Math.hypot(p[0] - path[i][0], p[1] - path[i][1]), 0);
+      if (long < 40) return render();   // a slip of the finger
+      const { points, open } = thin(path, long), P = viewParams();
+      drawing.dirs = points.map(([x, y]) => cToDir(s2c(P, x, y))); drawing.open = open; finishDrawing();
+    },
+  };
+}
+// The stroke as a few points that can each be dragged afterwards.
+function thin(path, long) {
+  const cut = (q, e) => {
+    let k = 0, far = 0; for (let i = 1; i < q.length - 1; i++) { const d = segDist(q[i][0], q[i][1], q[0], q[q.length - 1]); if (d > far) { far = d; k = i; } }
+    return far > e ? [...cut(q.slice(0, k + 1), e).slice(0, -1), ...cut(q.slice(k), e)] : [q[0], q[q.length - 1]];
+  };
+  const a = path[0], b = path[path.length - 1], open = Math.hypot(a[0] - b[0], a[1] - b[1]) > long * 0.4, q = open ? path : [...path, a];
+  let e = long * (open ? 0.03 : 0.018), points; do { points = cut(q, e); e *= 1.3; } while (points.length > 13);
+  if (!open) points.pop();
+  return points.length > 2 || open ? { points, open } : { points: [a, path[path.length >> 1]], open: false };
 }
 async function finishDrawing() {
   if (!drawing) return;
-  const { frame, dirs } = drawing; endDrawing();
-  if (!dirs.length) return;
-  if (!SC.cloud) toast('Loading the lidar map…', 1500);
-  const a = await anchor(frame, dirs);
-  const mean = [0, 1, 2].map(k => dirs.reduce((s, d) => s + dirToC(d)[k], 0));
-  const [vlon, vlat] = cToDir(mean);
+  const { frame, dirs, open, place } = drawing;
+  if (!dirs.length) return cancelDrawing();
+  if (!place && card) {
+    const n = card.edit; settle(n, frame, dirs, open); card.ptsMoved = true;
+    buildCard(); endDrawing(); if (dirs.length > 1) hint('Drag a white point to move it');
+    return placing.get(n.id);
+  }
+  endDrawing();
   const n = {
     id: 'n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
     num: doc.items.reduce((m, x) => Math.max(m, x.num || 0), 0) + 1,
-    category: (doc.categories.some(c => c.name === localStorage.getItem(LS_CAT)) && localStorage.getItem(LS_CAT)) || 'Observation',
+    category: lastCategory(),
     status: 'Open', severity: 2, notes: '', author: '', assignee: '', due: '',   // names typed by the person every time, never filled in
-    created: nowIso(), updated: nowIso(),
-    frame, t: r3(frame / FPS),
-    view: { lon: vlon, pitch: clamp(vlat, -60, 60), fov: r3(st.fov) },
-    dirs, ...a,
-    robot: { x: r3(fx(frame)), y: r3(fy(frame)), heading: Math.round(fh(frame) * 10) / 10 },
-    snapshot: null,
-    comments: [], history: [],
+    created: nowIso(), updated: nowIso(), snapshot: null, comments: [], history: [],
   };
+  const done = settle(n, frame, dirs, open);
   openCard(n, true);
+  return done;
+}
+const lastCategory = () => (doc.categories.some(c => c.name === localStorage.getItem(LS_CAT)) && localStorage.getItem(LS_CAT)) || 'Observation';
+// Where a note is. Its place on the picture is known at once. Its place in the building follows when the lidar map
+// answers, which can take a while the first time, so writing does not wait for it.
+const placing = new Map();   // note id -> the lidar's answer, while it is awaited
+function settle(n, frame, dirs, open = false) {
+  const mean = [0, 1, 2].map(k => dirs.reduce((s, d) => s + dirToC(d)[k], 0)), [vlon, vlat] = cToDir(mean), id = n.id;
+  Object.assign(n, {
+    frame, t: r3(frame / FPS), view: { lon: vlon, pitch: clamp(vlat, -60, 60), fov: r3(st.fov) }, dirs, open: !!open && dirs.length > 2,
+    anchor: 'moment', world: null, robot: { x: r3(fx(frame)), y: r3(fy(frame)), heading: Math.round(fh(frame) * 10) / 10 },
+  });
+  delete n.placedFrom;
+  const key = JSON.stringify(dirs), now = () => card && card.edit.id === id ? card.edit : doc.items.find(x => x.id === id);
+  const task = anchor(frame, dirs).then(a => {
+    if (placing.get(id) !== task) return; placing.delete(id);
+    const at = now(); if (!at) return;
+    if (JSON.stringify(at.dirs) !== key) return settle(at, frame, at.dirs, at.open);   // a point was moved meanwhile
+    Object.assign(at, a);
+    if (card && card.edit === at) card.paintWhere(); else { at.updated = later(at.updated); save(); }
+    render(); V.drawMap();
+  }, e => { placing.delete(id); console.warn('note not placed', e); });
+  placing.set(id, task); return task;
 }
 
 // ---------------- note card ----------------
@@ -316,32 +412,50 @@ function historyRows(n) {
   })();
   return list.reverse();
 }
-const cardEl = mk('div', 'panel hidden'); cardEl.id = 'noteCard'; document.body.appendChild(cardEl);
+const cardEl = mk('div', 'panel hidden'); cardEl.id = 'noteCard'; cardEl.setAttribute('role', 'dialog'); document.body.appendChild(cardEl);
 cardEl.addEventListener('keydown', ev => {
   ev.stopPropagation();   // typing in the card must not drive the viewer
-  if (ev.key === 'Escape' && !ev.defaultPrevented) { ev.preventDefault(); if (card && card.editPts) setEditPts(false); else cancelCard(); }
-  else if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); commitCard(); }
+  if (ev.key === 'Escape' && !ev.defaultPrevented) { ev.preventDefault(); cancelCard(); }
+  else if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey) && card && card.form) { ev.preventDefault(); commitCard(); }
 });
 cardEl.addEventListener('pointerdown', ev => ev.stopPropagation());
-function openCard(n, isNew = false) {
+const isPhone = () => document.body.classList.contains('phone');
+const bare = o => JSON.stringify({ ...o, updated: 0, comments: 0, history: 0 });
+// A new note opens as the form. One that exists opens as a card to read; Change turns that into the form.
+function openCard(n, isNew = false, form = isNew) {
   if (card) { if (card.note.id === n.id) return placeCard(); commitCard(); }
   if (drawing) endDrawing();
-  card = { note: n, edit: JSON.parse(JSON.stringify(n)), isNew, confirmDelete: false, tab: 'comments' };
-  selectedId = n.id; buildCard(); cardEl.classList.remove('hidden'); render(); placeCard(); refreshList(); V.drawMap(); V.drawTimeline();
+  card = { note: n, edit: JSON.parse(JSON.stringify(n)), isNew, form, more: false, confirmDelete: false, hoverPt: -1, dragPt: -1 };
+  selectedId = n.id; document.body.classList.add('note-open'); buildCard(); cardEl.classList.remove('hidden'); render(); showBeside(); placeCard(); refreshList(); V.drawMap(); V.drawTimeline();
 }
-function closeCard() { if (card && card.editPts) setEditPts(false); card = null; cardEl.classList.add('hidden'); cardEl.innerHTML = ''; render(); refreshList(); V.drawMap(); V.drawTimeline(); }
-function cancelCard() { if (card) closeCard(); }
+function closeCard() {
+  viewBack(); setEditPts(false); clearTimeout(bannerTimer); if (!drawing) banner.classList.add('hidden');
+  card = null; document.body.classList.remove('note-open'); cardEl.classList.add('hidden'); cardEl.innerHTML = ''; render(); refreshList(); V.drawMap(); V.drawTimeline();
+}
+function cancelCard() {   // what was typed or drawn can be brought back
+  if (!card) return;
+  const { note, edit, isNew, ptsMoved, at } = card, lost = card.form && (isNew ? (edit.notes || '').trim() || edit.dirs.length > 1 : bare(note) !== bare(edit));
+  closeCard();
+  if (lost) toast(isNew ? 'Note not saved' : 'Change not saved', 8000, () => {
+    if (st.frame !== at) V.seekFrame(at);
+    openCard(note, isNew, true); Object.assign(card, { edit, ptsMoved }); buildCard(); render(); showBeside(); placeCard();
+  });
+}
+function changeCard() {   // from reading to the form
+  if (!card || card.form) return;
+  card.form = true; card.confirmDelete = false;
+  if (!shown.some(s => s.n === card.edit)) jumpTo(card.note, false);   // not on screen: go to its moment and view first
+  buildCard(); render(); showBeside(); placeCard();
+  if (card.editPts) hint(ptCount(card.edit) === 1 ? 'Drag the white point to move the pin' : 'Drag a white point to move it');
+}
 function commitCard() {
   if (!card) return;
-  const { note, edit, isNew } = card, strip = o => JSON.stringify({ ...o, updated: 0, comments: 0, history: 0 });
-  const changed = isNew || strip(note) !== strip(edit);
+  const { note, edit, isNew } = card, changed = isNew || bare(note) !== bare(edit);
   localStorage.removeItem('hallway360.author');   // older viewers remembered the name; authors are typed every time now
-  localStorage.setItem(LS_CAT, edit.category);
+  if (card.form) localStorage.setItem(LS_CAT, edit.category);
   let target = note; const moved = !!card.ptsMoved;
   if (changed) {
-    let t = nowIso();
-    if (note.updated && t <= note.updated) t = new Date(Date.parse(note.updated) + 1).toISOString();
-    edit.updated = t;
+    edit.updated = later(note.updated);
     edit.comments = Array.isArray(note.comments) ? note.comments.slice() : [];
     if (isNew) {
       edit.history = [{ at: edit.created, field: 'created', from: null, to: edit.status, by: edit.author || null }];
@@ -363,16 +477,18 @@ function commitCard() {
   if (changed) { save(); refreshAll(); }
   if ((isNew || moved) && st.frame === target.frame) takeSnapshot(target);   // the picture shows the outline as it is now
 }
+function later(than) { const t = nowIso(); return than && t <= than ? new Date(Date.parse(than) + 1).toISOString() : t; }
+function setStatus(to) {   // Mark as fixed, Open again
+  const n = card.note, was = n.status, put = v => { openCard(n); card.edit.status = v; commitCard(); };
+  put(to); if (!viewOnly()) toast(to === 'Closed' ? `#${n.num} is marked as fixed` : `#${n.num} is open again`, 8000, () => put(was));
+}
 function refreshCard(id) {
   if (!card || card.note.id !== id) return;
   const n = card.note;
   for (const k of ['status', 'history', 'observations', 'closed', 'comments', 'updated']) {
     if (k in n) card.edit[k] = Array.isArray(n[k]) || (n[k] && typeof n[k] === 'object') ? JSON.parse(JSON.stringify(n[k])) : n[k];
   }
-  const segBtns = cardEl.querySelectorAll('.nc-seg:not(.nc-tabs)');
-  if (segBtns[0]) [...segBtns[0].children].forEach((b, k) => b.classList.toggle('on', STATUSES[k] === card.edit.status));
-  if (card.paintAct) card.paintAct();
-  render();
+  buildCard(); render();
 }
 // Why this visit cannot delete a note, or ''. An issue belongs to the visit that raised it, and once another visit has
 // marked it, it is part of that visit's record too. The server refuses the same (lib/site.mjs applyNotesFromRun).
@@ -432,156 +548,210 @@ function catPicker(n, onChange) {
   search.onblur = () => setTimeout(close, 150);
   paintBtn(); return wrap;
 }
+function whereText(n) {
+  if (placing.has(n.id)) return 'Looking up its place in the building…';
+  if (n.anchor === 'world' && n.world) return `On ${surfaceText(n)}, ${n.world.dist.toFixed(1)} m from the robot. It stays there as the robot moves, and hides behind walls.${n.placedFrom ? ` Placed from the earlier map ${n.placedFrom.map}, using the alignment you accepted.` : ''}`;
+  return n.placedFrom ? `Shown on its picture around ${fmt(n.t)}. It was pinned on the earlier map ${n.placedFrom.map}, which is not lined up with this one.`
+    : `Shown only around ${fmt(n.t)}: the lidar has no surface there.`;
+}
+function lateText(n) {   // "5 days late", or when it is due
+  if (!n.due || n.status === 'Closed') return '';
+  const d = overdue(n) ? Math.round((Date.parse(today()) - Date.parse(n.due)) / 864e5) : 0;
+  return d ? `${d} day${d === 1 ? '' : 's'} late` : `due ${fmtDue(n.due)}`;
+}
+function facts(rows) {   // [name, text or element]
+  const g = mk('div', 'nc-facts');
+  for (const [k, v] of rows) { if (!v) continue; const b = mk('div', 'nc-fact'); b.append(v); g.append(mk('span', '', k), b); }
+  return g;
+}
+function timeBtn(n) {
+  const b = mk('button', 'nc-time', '▶ ' + fmt(n.t)); b.title = 'Jump to this moment in the video'; b.onclick = () => { jumpTo(card.note, false); showBeside(); placeCard(); };
+  return b;
+}
+const robotText = n => `x ${n.robot.x.toFixed(2)}, y ${n.robot.y.toFixed(2)} m, mapping ${(n.t + T.robotOffset).toFixed(1)} s`;
 function buildCard() {
-  const n = card.edit, isNew = card.isNew; cardEl.innerHTML = '';
-  const lab = t => cardEl.appendChild(mk('div', 'nc-lab', t));
-  // header: colour, "#3 · Crack", jump-to-time button, close
-  const head = mk('div', 'nc-head'), dot = mk('span', 'nc-dot'), title = mk('span', 'nc-title');
-  const time = mk('button', 'nc-time', '▶ ' + fmt(n.t)); time.type = 'button'; time.title = 'Jump to this moment in the video';
-  time.onclick = () => jumpTo(card.note, false);
-  const x = mk('button', 'nc-x', '×'); x.type = 'button'; x.title = isNew ? 'Discard this note (Esc)' : 'Close without saving changes (Esc)'; x.onclick = cancelCard;
-  head.append(dot, title, time, x); cardEl.append(head);
-  head.title = 'Drag here to move this window'; head.onpointerdown = dragCard;
-  const paintHead = () => { dot.style.background = catOf(n.category).color; title.textContent = `#${n.num} · ${n.category}`; render(); };
-  lab('Category'); cardEl.append(catPicker(n, paintHead));
-  lab('Status'); cardEl.append(seg(STATUSES, STATUSES, () => n.status, v => { n.status = v; render(); }));
-  const sevRow = mk('div', 'nc-sevrow'), sevLab = mk('span', 'nc-sevlab');
-  const paintSev = () => { sevLab.textContent = SEV[n.severity - 1]; sevLab.style.color = SEV_COL[n.severity - 1]; };
-  const sevSeg = seg([1, 2, 3, 4, 5], ['1', '2', '3', '4', '5'], () => n.severity, v => { n.severity = v; paintSev(); }, SEV_COL);
-  [...sevSeg.children].forEach((b, k) => b.title = SEV[k]);
-  lab('Severity'); sevRow.append(sevSeg, sevLab); cardEl.append(sevRow); paintSev();
-  lab('Notes');
-  const ta = mk('textarea'); ta.rows = 2; ta.placeholder = 'What is it? What should be done?'; ta.value = n.notes || ''; ta.oninput = () => { n.notes = ta.value; };
-  cardEl.append(ta);
-  lab('Noted by');
-  const au = mk('input', 'nc-author'); au.type = 'text'; au.placeholder = 'Name (optional)'; au.value = n.author || ''; au.oninput = () => { n.author = au.value.trim(); };
-  cardEl.append(au);
-  // who should act on it and by when: typed, never filled in (fields as they are until reviewer comment)
-  const row2 = mk('div', 'nc-two'), c1 = mk('div'), c2 = mk('div');
-  const as = mk('input', 'nc-assignee'); as.type = 'text'; as.placeholder = 'Name (optional)'; as.value = n.assignee || ''; as.oninput = () => { n.assignee = as.value.trim(); };
-  const du = mk('input'); du.type = 'date'; du.value = n.due || ''; du.oninput = () => { n.due = du.value; };
-  c1.append(mk('div', 'nc-lab', 'Assigned to'), as); c2.append(mk('div', 'nc-lab', 'Due date'), du); row2.append(c1, c2); cardEl.append(row2);
-  const meta = mk('div', 'nc-meta');
-  const where = n.anchor === 'world' && n.world
-    ? `📍 Pinned to the building: ${surfaceText(n)}, ${n.world.dist.toFixed(1)} m away. Stays on it as the robot moves; hidden behind walls.${n.placedFrom ? ` Placed from the earlier map ${n.placedFrom.map}, using the alignment you accepted.` : ''}`
-    : n.placedFrom ? `🕑 Shown on its picture around ${fmt(n.t)}. It was pinned on the earlier map ${n.placedFrom.map}, which is not lined up with this one.`
-    : `🕑 Pinned to this moment only (no lidar surface in that direction), so it shows around ${fmt(n.t)}.`;
-  meta.append(mk('div', '', where));
-  const ptsRow = mk('div', 'nc-pts'), ptsBtn = mk('button', 'nc-ptsbtn'), ptsHint = mk('span', 'nc-ptshint');
-  card.paintPts = () => {
-    const on = !!card.editPts, k = n.anchor === 'world' && n.world ? n.world.pts.length : n.dirs.length;
-    ptsBtn.textContent = on ? '✓ Done moving' : k === 1 ? '✥ Move pin' : '✥ Edit points'; ptsBtn.classList.toggle('on', on);
-    ptsBtn.title = on ? 'Stop moving points (Esc). Done saves the note; Cancel puts the points back' : 'Drag the outline\'s points on the 360 view to move them';
-    ptsHint.textContent = on ? 'Drag the white points on the view' : '';
-  };
-  ptsBtn.onclick = () => setEditPts(!card.editPts);
-  ptsRow.append(ptsBtn, ptsHint); meta.append(ptsRow); card.paintPts();
-  meta.append(mk('div', '', `Robot at x ${n.robot.x.toFixed(2)}, y ${n.robot.y.toFixed(2)} m · mapping ${(n.t + T.robotOffset).toFixed(1)} s${roomName(n) ? ' · room: ' + roomName(n) : ''}`));
-  meta.append(mk('div', '', isNew ? 'New note - not saved yet' : `Created ${fmtDate(n.created)}${n.updated && n.updated !== n.created ? ' · edited ' + fmtDate(n.updated) : ''}`));
-  cardEl.append(meta);
-  if (!isNew) {
-    const act = mk('div', 'nc-act');
-    const tabs = mk('div', 'seg nc-seg nc-tabs'), body = mk('div', 'nc-actbody');
-    act.append(tabs, body); cardEl.append(act);
-    const paintAct = () => {
-      if (!card) return;
-      const cur = card.note, cmts = Array.isArray(cur.comments) ? cur.comments : [], hist = historyRows(cur);
-      const tab = card.tab || 'comments';
-      tabs.innerHTML = '';
-      for (const [k, label] of [['comments', cmts.length ? `Comments (${cmts.length})` : 'Comments'], ['history', `History (${hist.length})`]]) {
-        const b = mk('button', tab === k ? 'on' : '', label); b.type = 'button';
-        b.onclick = () => { card.tab = k; paintAct(); };
-        tabs.append(b);
-      }
-      body.innerHTML = '';
-      if (tab === 'comments') {
-        const cl = mk('div', 'nc-clist');
-        if (!cmts.length) cl.append(mk('div', 'nc-cempty', 'No comments yet.'));
-        for (const c of cmts) {
-          const row = mk('div', 'nc-cmt'), ch = mk('div', 'nc-cmt-h');
-          ch.append(mk('b', '', c.by || 'Unknown'), mk('span', 'nc-cmt-meta', `${fmtDate(c.at)}${c.run ? ' · ' + runText(c.run) : ''}`));
-          row.append(ch, mk('div', 'nc-cmt-txt', c.text));
-          cl.append(row);
-        }
-        const cf = mk('div', 'nc-cform');
-        const cby = mk('input', 'nc-cby'); cby.type = 'text'; cby.placeholder = 'Your name (typed by you)'; cby.autocomplete = 'off';
-        const crow = mk('div', 'nc-crow'), ctxt = mk('input', 'nc-ctxt'); ctxt.type = 'text'; ctxt.placeholder = 'Add a comment…';
-        const cpost = mk('button', 'nc-cpost', 'Post'); cpost.type = 'button';
-        cby.oninput = () => cby.classList.remove('nc-need');
-        const submitComment = async () => {
-          const by = cby.value.trim(), text = ctxt.value.trim();
-          if (!by) { cby.classList.add('nc-need'); cby.focus(); toast('Type your name first: it is never filled in for you'); return; }
-          if (!text) { ctxt.focus(); toast('Write a comment first'); return; }
-          if (viewOnly()) { toast(refusal('your comment is'), 8000); return; }
-          cpost.disabled = true;
-          try {
-            if (storage === 'file') {
-              if (pending) await flush();
-              const r = await fetch(`api/notes/${encodeURIComponent(cur.id)}/comment`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ by, text }) });
-              const j = await r.json().catch(() => ({}));
-              if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
-              if (j.item) {
-                cur.comments = Array.isArray(j.item.comments) ? j.item.comments : cur.comments;
-                cur.updated = j.item.updated || cur.updated;
-              } else if (j.comment) {
-                (cur.comments = Array.isArray(cur.comments) ? cur.comments : []).push(j.comment);
-              }
-              card.edit.comments = cur.comments.slice(); card.edit.updated = cur.updated;
-              try { localStorage.setItem(LS_NOTES, JSON.stringify({ ...doc, storage })); } catch { }
-              if (window.__runPanel && window.__runPanel.loadIssues) window.__runPanel.loadIssues();
-            } else {
-              const at = nowIso(), c = { id: 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), at, by: by.slice(0, 80), text: text.slice(0, 2000) };
-              (cur.comments = Array.isArray(cur.comments) ? cur.comments : []).push(c);
-              cur.updated = at; card.edit.comments = cur.comments.slice(); card.edit.updated = at;
-              save();
-            }
-            cby.value = ''; ctxt.value = '';
-            paintAct(); refreshList(); toast('Comment added');
-          } catch (e) { toast('Could not save comment: ' + e.message); }
-          finally { cpost.disabled = false; }
-        };
-        cpost.onclick = submitComment;
-        ctxt.onkeydown = ev => { if (ev.key === 'Enter' && !ev.ctrlKey && !ev.metaKey) { ev.preventDefault(); submitComment(); } };
-        cby.onkeydown = ev => { if (ev.key === 'Enter' && !ev.ctrlKey && !ev.metaKey) { ev.preventDefault(); if (cby.value.trim()) ctxt.focus(); } };
-        crow.append(ctxt, cpost); cf.append(cby, crow); body.append(cl, cf);
-      } else {
-        const hl = mk('div', 'nc-clist');
-        if (!hist.length) hl.append(mk('div', 'nc-cempty', 'No history yet.'));
-        for (const h of hist) {
-          const row = mk('div', 'nc-hist');
-          row.append(mk('div', 'nc-hist-s', formatHistory(h)));
-          const parts = [fmtDate(h.at)];
-          if (h.by) parts.push('by ' + h.by);
-          if (h.run && !String(h.field || '').startsWith('seen in ')) parts.push(runText(h.run));
-          if (h.note) parts.push('— ' + h.note);
-          row.append(mk('div', 'nc-hist-m', parts.join(' · ')));
-          hl.append(row);
-        }
-        body.append(hl);
-      }
-    };
-    card.paintAct = paintAct; paintAct();
+  const old = cardEl.querySelector('.nc-mid'), top = old ? old.scrollTop : 0; cardEl.innerHTML = '';
+  cardEl.classList.toggle('nc-form', card.form); cardEl.classList.toggle('nc-wide', card.more);
+  setEditPts(card.form && !card.edit.fromRun);
+  card.form ? buildForm() : buildRead();
+  for (const b of cardEl.querySelectorAll('button')) b.type = 'button';
+  cardEl.querySelector('.nc-mid').scrollTop = top; card.at = st.frame;
+}
+function cardHead(text, title) {
+  const head = mk('div', 'nc-head'), x = mk('button', 'nc-x', '×'); x.title = title; x.setAttribute('aria-label', 'Close'); x.onclick = cancelCard;
+  head.append(mk('h2', 'nc-title', text), x); head.title = 'Drag here to move this window'; head.onpointerdown = dragCard;
+  cardEl.append(head); cardEl.setAttribute('aria-label', text);
+}
+function moreBtn(box) {   // the fields and facts that most people do not need every time
+  const b = mk('button', 'nc-more', 'More details'), paint = () => { b.setAttribute('aria-expanded', String(card.more)); box.classList.toggle('hidden', !card.more); cardEl.classList.toggle('nc-wide', card.more); };
+  b.onclick = () => { card.more = !card.more; paint(); placeCard(); }; paint();
+  return b;
+}
+function deleteBtn(paintBtns) {
+  const b = mk('button', 'nc-del', 'Delete note');
+  b.onclick = () => { const why = whyKept(card.note); if (why) { toast(why, 8000); return; } card.confirmDelete = true; paintBtns(); };
+  return b;
+}
+function askDelete(btns, paintBtns) {
+  const keep = mk('button', '', 'Keep'), yes = mk('button', 'danger solid', 'Delete');
+  keep.onclick = () => { card.confirmDelete = false; paintBtns(); }; yes.onclick = () => deleteNote(card.note);
+  btns.append(mk('span', 'nc-ask', `Delete note #${card.note.num} and its picture?`), keep, yes); keep.focus();
+}
+
+// ---------------- reading a note ----------------
+const drafts = new Map();   // note id -> a comment that is typed but not posted, kept while the card is closed
+function buildRead() {
+  const n = card.note, closed = n.status === 'Closed', [first, ...rest] = (n.notes || '').trim().split('\n');
+  cardHead(first || n.category, 'Close (Esc)');
+  const meta = mk('div', 'nc-sum'), sev = mk('b', '', SEV[n.severity - 1]), due = lateText(n); sev.style.color = SEV_COL[n.severity - 1];
+  meta.append(`#${n.num}, `, sev); if (n.status !== 'Open') meta.append(closed ? ', closed' : ', in progress');
+  if (n.assignee) meta.append(` · ${n.assignee}`);
+  if (due) meta.append(n.assignee ? ', ' : ' · ', mk('b', overdue(n) ? 'late' : 'due', due));
+  const mid = mk('div', 'nc-mid'), more = mk('div', 'nc-det'), btns = mk('div', 'nc-btns');
+  if (rest.join('').trim()) mid.append(mk('p', 'nc-text', rest.join('\n').trim()));
+  for (const c of n.comments || []) {
+    const row = mk('div', 'nc-cmt'), ch = mk('div', 'nc-cmt-h');
+    ch.append(mk('b', '', c.by || 'Unknown'), mk('span', 'nc-cmt-meta', `${fmtDate(c.at)}${c.run ? ' · ' + runText(c.run) : ''}`));
+    row.append(ch, mk('div', 'nc-cmt-txt', c.text)); mid.append(row);
   }
-  const btns = mk('div', 'nc-btns');
+  const hist = mk('div', 'nc-clist');
+  for (const h of historyRows(n)) {
+    const row = mk('div', 'nc-hist'), parts = [fmtDate(h.at)];
+    if (h.by) parts.push('by ' + h.by);
+    if (h.run && !String(h.field || '').startsWith('seen in ')) parts.push(runText(h.run));
+    if (h.note) parts.push(h.note);
+    row.append(mk('div', 'nc-hist-s', formatHistory(h)), mk('div', 'nc-hist-m', parts.join(' · '))); hist.append(row);
+  }
+  const where = mk('span', '', whereText(n)); card.paintWhere = () => { where.textContent = whereText(n); };
   const paintBtns = () => {
     btns.innerHTML = '';
-    if (card.confirmDelete) {
-      const keep = mk('button', '', 'Keep'), yes = mk('button', 'danger solid', 'Delete');
-      keep.onclick = () => { card.confirmDelete = false; paintBtns(); }; yes.onclick = () => deleteNote(card.note);
-      btns.append(mk('span', 'nc-ask', `Delete note #${n.num} and its picture?`), keep, yes); keep.focus(); return;
-    }
-    if (!isNew) { const del = mk('button', 'danger', 'Delete'); del.onclick = () => { const why = whyKept(card.note); if (why) { toast(why, 8000); return; } card.confirmDelete = true; paintBtns(); }; btns.append(del); }
-    btns.append(mk('span', 'grow'));
-    const cancel = mk('button', '', isNew ? 'Discard' : 'Cancel'); cancel.onclick = cancelCard;
-    const done = mk('button', 'primary', isNew ? 'Save note' : 'Done'); done.onclick = commitCard; done.title = 'Save (Ctrl+Enter)';
-    btns.append(cancel, done);
+    if (card.confirmDelete) return askDelete(btns, paintBtns);
+    const change = mk('button', '', 'Change'), done = mk('button', 'primary', closed ? 'Open again' : 'Mark as fixed');
+    change.onclick = changeCard; done.onclick = async () => { if (await post(true)) setStatus(closed ? 'Open' : 'Closed'); };
+    btns.append(change, done);
   };
-  [...cardEl.querySelectorAll('button')].forEach(b => b.type = 'button');
-  paintBtns(); cardEl.append(btns); paintHead();
-  if (isNew) setTimeout(() => ta.focus(), 0);
+  more.append(facts([['Category', n.category], ['Status', n.status], ['Noted by', n.author], ['Raised in', n.fromRun && runText(n.fromRun)], ['Room', roomName(n)], ['Place', where], ['Video', timeBtn(n)], ['Robot at', robotText(n)], ['Created', fmtDate(n.created)]]), mk('div', 'nc-lab', 'History'), hist, deleteBtn(paintBtns));
+  mid.append(moreBtn(more), more);
+  const { form, post } = commentForm(n);
+  paintBtns(); cardEl.append(meta, mid, form, btns);
 }
+function commentForm(n) {
+  const d = drafts.get(n.id) || { by: '', text: '' }, form = mk('div', 'nc-cform'), row = mk('div', 'nc-crow');
+  const cby = mk('input', 'nc-cby'), ctxt = mk('input', 'nc-ctxt'), send = mk('button', 'nc-cpost', 'Post');
+  for (const [e, say, v] of [[ctxt, 'Write a comment', d.text], [cby, 'Your name', d.by]]) { e.type = 'text'; e.placeholder = say; e.setAttribute('aria-label', say); e.autocomplete = 'off'; e.value = v; }
+  // the name and Post are there once something is typed
+  const paint = () => { const on = !!(ctxt.value.trim() || cby.value.trim()); row.classList.toggle('hidden', !on); on ? drafts.set(n.id, { by: cby.value, text: ctxt.value }) : drafts.delete(n.id); };
+  const typed = () => { cby.classList.remove('nc-need'); const was = row.classList.contains('hidden'); paint(); if (was !== row.classList.contains('hidden')) placeCard(); };
+  // orNothing: Mark as fixed takes a typed comment along, and goes on without one
+  const post = async (orNothing = false) => {
+    const by = cby.value.trim(), text = ctxt.value.trim();
+    if (!text) { if (orNothing) return true; ctxt.focus(); toast('Write a comment first'); return false; }
+    if (!by) { cby.classList.add('nc-need'); cby.focus(); toast('Type your name first: it is never filled in for you'); return false; }
+    if (viewOnly()) { toast(refusal('your comment is'), 8000); return false; }
+    send.disabled = true;
+    try { await addComment(n, by, text); } catch (e) { toast('Could not save comment: ' + e.message); return false; } finally { send.disabled = false; }
+    drafts.delete(n.id); refreshList();
+    if (card && card.note === n && !card.form) { buildCard(); placeCard(); const all = cardEl.querySelectorAll('.nc-cmt'); all[all.length - 1].scrollIntoView({ block: 'nearest' }); }
+    if (!orNothing) toast('Comment added');
+    return true;
+  };
+  ctxt.oninput = cby.oninput = typed; send.onclick = () => post();
+  ctxt.onkeydown = ev => { if (ev.key !== 'Enter' || ev.ctrlKey || ev.metaKey) return; ev.preventDefault(); cby.value.trim() || !ctxt.value.trim() ? post() : cby.focus(); };
+  cby.onkeydown = ev => { if (ev.key === 'Enter' && !ev.ctrlKey && !ev.metaKey) { ev.preventDefault(); post(); } };
+  row.append(cby, send); form.append(ctxt, row); paint();
+  return { form, post };
+}
+async function addComment(cur, by, text) {
+  if (storage !== 'file') {
+    const at = nowIso();
+    (cur.comments = Array.isArray(cur.comments) ? cur.comments : []).push({ id: 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), at, by: by.slice(0, 80), text: text.slice(0, 2000) });
+    cur.updated = at; save();
+  } else {
+    if (pending) await flush();
+    const r = await fetch(`api/notes/${encodeURIComponent(cur.id)}/comment`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ by, text }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
+    if (j.item) {
+      cur.comments = Array.isArray(j.item.comments) ? j.item.comments : cur.comments;
+      cur.updated = j.item.updated || cur.updated;
+    } else if (j.comment) {
+      (cur.comments = Array.isArray(cur.comments) ? cur.comments : []).push(j.comment);
+    }
+    try { localStorage.setItem(LS_NOTES, JSON.stringify({ ...doc, storage })); } catch { }
+    if (window.__runPanel && window.__runPanel.loadIssues) window.__runPanel.loadIssues();
+  }
+  if (card && card.note === cur) { card.edit.comments = cur.comments.slice(); card.edit.updated = cur.updated; }
+}
+
+// ---------------- writing or changing a note ----------------
+function buildForm() {
+  const n = card.edit, isNew = card.isNew;
+  cardHead(isNew ? 'What is wrong here?' : `Change #${n.num}`, isNew ? 'Discard this note (Esc)' : 'Close without saving changes (Esc)');
+  const ta = mk('textarea'); ta.rows = 2; ta.placeholder = 'Write it in your own words'; ta.setAttribute('aria-label', 'What is wrong here?'); ta.value = n.notes || '';
+  const grow = () => { ta.style.height = ''; ta.style.height = Math.min(ta.scrollHeight + 2, 160) + 'px'; };
+  ta.oninput = () => { n.notes = ta.value; grow(); };
+  const sevRow = mk('div', 'nc-sevrow'), sevLab = mk('span', 'nc-sevlab', 'How serious?'), sevName = mk('b'), sevs = mk('div', 'nc-sevs');
+  const paintSev = () => {
+    sevName.textContent = SEV[n.severity - 1]; sevName.style.color = SEV_COL[n.severity - 1];
+    [...sevs.children].forEach((b, k) => { const on = n.severity === k + 1; b.setAttribute('aria-pressed', String(on)); b.style.background = on ? SEV_COL[k] : ''; });
+  };
+  SEV.forEach((s, k) => { const b = mk('button', '', String(k + 1)); b.title = s; b.setAttribute('aria-label', `${k + 1} ${s}`); b.onclick = () => { n.severity = k + 1; paintSev(); }; sevs.append(b); });
+  sevLab.append(sevName); sevRow.append(sevLab, sevs); paintSev();
+  const mid = mk('div', 'nc-mid'), det = mk('div', 'nc-det'), btns = mk('div', 'nc-btns'), lab = (t, e) => { const b = mk('div'); b.append(mk('div', 'nc-lab', t), e); return b; };
+  // who should act on it and by when: typed, never filled in
+  const name = (cls, key) => { const e = mk('input', cls); e.type = 'text'; e.placeholder = 'Name'; e.value = n[key] || ''; e.oninput = () => { n[key] = e.value.trim(); }; return e; };
+  const du = mk('input'); du.type = 'date'; du.value = n.due || ''; du.oninput = () => { n.due = du.value; };
+  const two = mk('div', 'nc-two'); two.append(lab('Assigned to', name('nc-assignee', 'assignee')), lab('Due date', du));
+  const where = mk('span', '', whereText(n)); card.paintWhere = () => { where.textContent = whereText(n); };
+  const paintBtns = () => {
+    btns.innerHTML = '';
+    if (card.confirmDelete) return askDelete(btns, paintBtns);
+    const save = mk('button', 'primary', isNew ? 'Save note' : 'Save'); save.onclick = commitCard; save.title = 'Save (Ctrl+Enter)';
+    if (!n.fromRun) { const d = mk('button', 'nc-draw', n.dirs.length > 1 ? 'Draw it again' : 'Draw around it'); d.title = 'Draw around the problem with one stroke, or press its corners one by one'; d.onclick = drawAround; btns.append(d); }
+    btns.append(save);
+  };
+  det.append(lab('Category', catPicker(n, render)), lab('Status', seg(STATUSES, STATUSES, () => n.status, v => { n.status = v; render(); })), two, lab('Noted by', name('nc-author', 'author')),
+    facts([['Place', where], ['', n.fromRun && `To move it, open the visit of ${runText(n.fromRun)}, which raised it.`], ['Room', roomName(n)], ['Video', timeBtn(n)], ['Robot at', robotText(n)], ['Created', isNew ? 'Not saved yet' : `${fmtDate(n.created)}${n.updated && n.updated !== n.created ? ', changed ' + fmtDate(n.updated) : ''}`]]));
+  if (!isNew) det.append(deleteBtn(paintBtns));
+  mid.append(ta, sevRow, moreBtn(det), det); paintBtns(); cardEl.append(mid, btns); grow();
+  if (mouse.matches) setTimeout(() => ta.isConnected && ta.focus(), 0);   // on a phone the keyboard would cover the problem at once
+}
+
+// ---------------- where the card goes ----------------
+// On a phone the card is a sheet along the bottom (on the right when the phone lies down). The view then turns, and
+// zooms out if it must, until the mark is in the part that is still free. Closing the card puts the view back.
+const viewNow = () => [V.viewLon(), st.pitch, st.fov];
+function showBeside() {
+  if (!card || !isPhone() || drawing) return;
+  const r = cardEl.getBoundingClientRect(), W = innerWidth, H = innerHeight, upright = document.body.classList.contains('phone-p');
+  const free = upright ? { x0: 10, x1: W - 10, y0: 14, y1: r.top - 12 } : { x0: 10, x1: r.left - 12, y0: 12, y1: H - 12 };
+  if (free.y1 - free.y0 < 60 || free.x1 - free.x0 < 60) return;
+  const was = card.was || viewNow(), cx = (free.x0 + free.x1) / 2, cy = (free.y0 + free.y1) / 2;
+  let moved = false;
+  for (let k = 0; k < 24; k++) {
+    const P = viewParams(), g = geom(card.edit, st.frame, camAt(st.frame), P); if (!g) break;
+    const top = g.kind === 'pin' ? 12 : 30, b = { x0: g.box.x0, x1: g.box.x1, y0: g.box.y0 - top, y1: g.box.y1 + 8 };   // with its label
+    if (b.x0 >= free.x0 && b.x1 <= free.x1 && b.y0 >= free.y0 && b.y1 <= free.y1) break;
+    const big = b.x1 - b.x0 > free.x1 - free.x0 || b.y1 - b.y0 > free.y1 - free.y0;
+    const a = cToDir(s2c(P, (b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2)), c = cToDir(s2c(P, cx, cy));
+    V.setView(V.viewLon() + a[0] - c[0], st.pitch + a[1] - c[1], big ? Math.min(110, st.fov * 1.08) : st.fov); moved = true;
+  }
+  if (moved) { card.was = was; card.set = viewNow(); }
+}
+function viewBack() {   // unless the person has looked around since
+  if (!card || !card.was) return;
+  if (viewNow().every((v, k) => Math.abs(v - card.set[k]) < 0.01)) V.setView(...card.was);
+  card.was = null;
+}
+// the on-screen keyboard: the sheet stays above it
+const vv = window.visualViewport;
+if (vv) vv.addEventListener('resize', () => {
+  const kb = isPhone() ? Math.max(0, Math.round(innerHeight - vv.height * vv.scale)) : 0;
+  document.documentElement.style.setProperty('--kb', (kb > 80 ? kb : 0) + 'px'); if (card && isPhone()) { showBeside(); placeCard(); }
+});
 function placeCard() {
   if (!card) return;
+  if (isPhone()) { cardEl.style.left = cardEl.style.top = ''; return; }
   const W = innerWidth, H = innerHeight, cw = cardEl.offsetWidth, ch = cardEl.offsetHeight;
   if (card.placed) { cardEl.style.left = clamp(cardEl.offsetLeft, 0, Math.max(0, W - cw)) + 'px'; cardEl.style.top = clamp(cardEl.offsetTop, 0, Math.max(0, H - 40)) + 'px'; return; }   // moved by hand: stay there
   const s = shown.find(q => q.n === card.edit), minX = panel.classList.contains('hidden') ? 12 : panel.getBoundingClientRect().right + 12;
@@ -607,8 +777,8 @@ function dragCard(ev) {
   head.addEventListener('pointermove', move); head.addEventListener('pointerup', up); head.addEventListener('pointercancel', up);
 }
 
-// ---------------- moving a note's points (Edit points on the card) ----------------
-// The card's copy of the note changes as the points are dragged; Done on the card saves it, Cancel puts them back.
+// ---------------- moving a note's points (while the form is open) ----------------
+// The card's copy of the note changes as the points are dragged; Save on the card keeps it, closing the card does not.
 // A note pinned to the building keeps its points on the same surface: the dragged point slides along the surface's
 // plane (lidar plane fit), or for notes without one it lands on the lidar surface at about the same range.
 const ptCount = n => (n.anchor === 'world' && n.world ? n.world.pts.length : n.dirs.length);
@@ -618,22 +788,14 @@ function vertsOnScreen(n, P = viewParams(), cam = camAt(st.frame)) {   // every 
 }
 function vertexAt(x, y, r) {
   if (!card || !card.editPts || !shown.some(s => s.n === card.edit)) return -1;
-  let best = -1, bd = r; vertsOnScreen(card.edit).forEach((p, k) => { if (p) { const d = Math.hypot(p[0] - x, p[1] - y); if (d < bd) { bd = d; best = k; } } });
+  let best = -1, bd = r; const pts = vertsOnScreen(card.edit), pin = pts.length === 1;
+  pts.forEach((p, k) => { if (p) { const d = Math.min(Math.hypot(p[0] - x, p[1] - y), pin ? Math.hypot(p[0] - x, p[1] - 16 - y) : 1e9); if (d < bd) { bd = d; best = k; } } });
   return best;
 }
 function setEditPts(on) {
   if (!card) return;
-  card.editPts = on; card.dragPt = -1;
-  if (on) {
-    if (drawing) endDrawing();
-    pv.pause();
-    if (!shown.some(s => s.n === card.edit)) jumpTo(card.note, false);   // not on screen: go to its moment and view first
-    banner.textContent = ptCount(card.edit) === 1 ? 'Drag the pin to move it · Esc or ✓ Done moving to stop · Cancel on the card puts it back'
-      : 'Drag the white points to move the outline · Esc or ✓ Done moving to stop · Cancel on the card puts them back';
-    banner.classList.remove('hidden');
-  } else { banner.classList.add('hidden'); cv.classList.remove('nc-grab', 'nc-grabbing'); card.hoverPt = -1; }
-  if (card.paintPts) card.paintPts();
-  render();
+  card.editPts = on; card.dragPt = card.hoverPt = -1;
+  if (on) pv.pause(); else cv.classList.remove('nc-grab', 'nc-grabbing');
 }
 function moveVertex(n, k, x, y, final) {
   const P = viewParams(), d = s2c(P, x, y), L = Math.hypot(d[0], d[1], d[2]), dc = d.map(v => v / L);
@@ -669,14 +831,21 @@ function drawHandles(P) {
 }
 const prevPanoGrab = hooks.panoGrab;
 hooks.panoGrab = ev => {
+  if (drawing && !drawing.place && !drawing.dirs.length) return stroke(ev);
   const k = drawing ? -1 : vertexAt(ev.clientX, ev.clientY, ev.pointerType === 'mouse' ? 12 : 22);
   if (k < 0) return prevPanoGrab ? prevPanoGrab(ev) : null;
+  const p = vertsOnScreen(card.edit)[k], dx = p[0] - ev.clientX, dy = p[1] - ev.clientY; let moved = false;   // a press beside the point does not make it jump
   pv.pause(); card.dragPt = k; cv.classList.add('nc-grabbing'); render();
   return {
-    move(e) { if (!card || card.dragPt !== k) return; moveVertex(card.edit, k, e.clientX, e.clientY, false); card.ptsMoved = true; render(); V.drawMap(); },
+    move(e) {
+      if (!card || card.dragPt !== k) return;
+      if (!moved && Math.hypot(e.clientX - ev.clientX, e.clientY - ev.clientY) < 3) return;
+      if (!moved) { moved = true; banner.classList.add('hidden'); }
+      moveVertex(card.edit, k, e.clientX + dx, e.clientY + dy, false); card.ptsMoved = true; render(); V.drawMap();
+    },
     end(e, done) {
       if (!card) return;
-      if (done) { moveVertex(card.edit, k, e.clientX, e.clientY, true); card.ptsMoved = true; }
+      if (done && moved) moveVertex(card.edit, k, e.clientX + dx, e.clientY + dy, true);
       card.dragPt = -1; cv.classList.remove('nc-grabbing'); render(); V.drawMap();
     },
   };
@@ -858,7 +1027,7 @@ function refreshList() {
   fillSelects();
   const items = listedItems();
   npList.innerHTML = '';
-  if (!items.length) npList.append(mk('div', 'np-empty', cnt ? 'No notes match.' : 'No notes yet. Press N (or ＋ Note), then click around something on the view.'));
+  if (!items.length) npList.append(mk('div', 'np-empty', cnt ? 'No notes match.' : 'No notes yet. Press Note, then the problem on the view.'));
   for (const n of items) npList.append(itemEl(n));
   const sel = npList.querySelector('.sel'); if (sel) sel.scrollIntoView({ block: 'nearest' });
   const stEl = $('npStore');
@@ -895,7 +1064,7 @@ function pinAt(ev) {
 const tipText = n => `#${n.num} ${n.category} · ${n.status} · ${fmt(n.t)}${n.notes ? ' · ' + n.notes.split('\n')[0].slice(0, 50) : ''}`;
 hooks.mapTip = ev => { const p = pinAt(ev); return p ? { text: tipText(p.n) + ' (click to jump)', img: thumbSrc(p.n) } : null; };
 hooks.mapClick = ev => {
-  if (drawing && drawing.dirs.length) { toast('Finish the note first (Enter or double-click), or press Esc to cancel'); return true; }
+  if (busy()) return true;
   const p = pinAt(ev); if (!p) { if (drawing) endDrawing(); return false; }
   if (card && card.isNew && p.n === card.edit) return true;
   jumpTo(p.n, true); return true;
@@ -918,7 +1087,7 @@ function markAt(ev) {
 }
 hooks.timelineTip = ev => { const m = markAt(ev); return m ? { time: `#${m.n.num} ${m.n.category} · ${fmt(m.n.t)}`, sub: `${m.n.status}${m.n.notes ? ' · ' + m.n.notes.split('\n')[0].slice(0, 50) : ''}`, img: thumbSrc(m.n) } : null; };
 hooks.timelineDown = ev => {
-  if (drawing && drawing.dirs.length) { toast('Finish the note first (Enter or double-click), or press Esc to cancel'); return true; }
+  if (busy()) return true;
   if (drawing) endDrawing();
   const m = markAt(ev); if (!m) return false;
   if (!(card && card.isNew && m.n === card.edit)) jumpTo(m.n, true);
@@ -926,10 +1095,12 @@ hooks.timelineDown = ev => {
 };
 
 // ---------------- 360 view interaction ----------------
+// the video must not move away from an unfinished drawing
+function busy() { const on = !!drawing && (drawing.dirs.length > 0 || !!card); if (on) toast('Finish the drawing first, or press Cancel'); return on; }
 hooks.afterDraw = () => {
   if (drawing && st.frame !== drawing.frame) {
     if (!drawing.dirs.length) drawing.frame = st.frame;
-    else { toast('Note cancelled because the video moved'); endDrawing(); }
+    else { toast('Drawing stopped because the video moved'); endDrawing(); }
   }
   render();
 };
@@ -955,27 +1126,27 @@ cv.addEventListener('pointermove', ev => {
 cv.addEventListener('pointerleave', () => { if (drawing) { drawing.mouse = null; render(); } else if (hoverId) { hoverId = null; cv.style.cursor = ''; render(); } });
 cv.addEventListener('dblclick', ev => { if (drawing) { ev.preventDefault(); finishDrawing(); } });
 document.addEventListener('click', ev => {   // the play button would move the video away from an unfinished outline
-  if (drawing && drawing.dirs.length && ev.target.closest && ev.target.closest('#play')) { ev.stopPropagation(); ev.preventDefault(); toast('Finish the note first (Enter or double-click), or press Esc to cancel'); }
+  if (ev.target.closest && ev.target.closest('#play') && busy()) { ev.stopPropagation(); ev.preventDefault(); }
 }, true);
 hooks.keydown = ev => {
   const k = ev.key;
   if (drawing) {
     if (k === 'Enter') { ev.preventDefault(); finishDrawing(); return true; }
-    if (k === 'Escape') { endDrawing(); toast('Note cancelled'); return true; }
-    if (k === 'Backspace' || (ev.ctrlKey && (k === 'z' || k === 'Z'))) { ev.preventDefault(); drawing.dirs.pop(); bannerText(); render(); return true; }
+    if (k === 'Escape') { cancelDrawing(); return true; }
+    if (k === 'Backspace' || (ev.ctrlKey && (k === 'z' || k === 'Z'))) { ev.preventDefault(); undoCorner(); return true; }
     if ([' ', 'ArrowLeft', 'ArrowRight', ',', '.', '[', ']'].includes(k)) {
-      if (drawing.dirs.length) { ev.preventDefault(); toast('Finish the note first (Enter or double-click), or press Esc to cancel'); return true; }
+      if (busy()) { ev.preventDefault(); return true; }
       endDrawing(); return false;
     }
     if (k === 'n' || k === 'N') { finishDrawing(); return true; }
     return false;
   }
-  if (card && k === 'Escape') { if (card.editPts) setEditPts(false); else cancelCard(); return true; }
+  if (card && k === 'Escape') { cancelCard(); return true; }
   return false;
 };
 hooks.newNote = () => { if (drawing) finishDrawing(); else startDrawing(); };
 hooks.toggleList = () => toggleList();
-hooks.resize = () => { if (!panel.classList.contains('hidden')) placeList(); render(); placeCard(); };
+hooks.resize = () => { if (!panel.classList.contains('hidden')) placeList(); render(); showBeside(); placeCard(); };
 addBtn.onclick = () => { addBtn.blur(); hooks.newNote(); };
 listBtn.onclick = () => { listBtn.blur(); toggleList(); };
 
@@ -1077,7 +1248,8 @@ let unsaved = '';                             // after a refused or failed save:
 // meanwhile, which this page has never seen, is not taken for a deleted one.
 const known = new Set();
 const remember = () => { for (const n of doc.items) known.add(n.id); };
-function save() { remember(); pending = true; clearTimeout(saveTimer); saveTimer = setTimeout(flush, 250); }
+// a note that is still being placed in the building goes out with its place, if that does not take long
+function save() { remember(); pending = true; clearTimeout(saveTimer); saveTimer = setTimeout(flush, placing.size ? 4000 : 250); }
 async function flush(keepalive = false) {
   clearTimeout(saveTimer); if (!pending) return; pending = false;
   doc.updated = nowIso(); remember();
@@ -1133,7 +1305,7 @@ function openFromHash() {   // ...index.html#note=3 opens note 3
 addEventListener('hashchange', openFromHash);
 
 window.__notes = { get doc() { return doc; }, occluded, get storage() { return storage; }, get shown() { return shown; }, get card() { return card; }, get drawing() { return drawing; },
-  refresh: refreshAll, refreshCard, listedItems, printReport, get filter() { return filter; }, roomName,
+  refresh: refreshAll, refreshCard, drawAround, listedItems, printReport, get filter() { return filter; }, roomName,
   startDrawing, finishDrawing, addVertex, jumpTo, openCard, commitCard, toggleList, attachInspect, setDrawerTab, setInspectBadge, get activeTab() { return activeTab; }, get drawerOpen() { return !panel.classList.contains('hidden'); }, exportCsv, render, save, flush, toast, refusal, viewOnly };
 load();
 })();
