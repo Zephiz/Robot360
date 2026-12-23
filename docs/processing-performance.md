@@ -123,6 +123,15 @@ The copies of the robot's front and rear cameras need the frame rate of the 360 
 
 `test/cameras-ahead.test.mjs` covers these rules.
 
+The whole of Process on two made-up visits, on a cloud computer with 4 cores and no graphics card, 23 December 2026. A script that waits 40 s for each file took the place of the stitcher. One run each:
+
+| Visit | Before | Faster sums and one read | With the camera copies ahead |
+|---|---:|---:|---:|
+| One X5 file | 196 s | 167 s | 158 s |
+| Two X5 files | 256 s | 205 s | 204 s |
+
+The cloud computer makes the 4K copy on the processor, so little is left over for work beside it. The gaming PC has not been timed yet. There the question is how much the real stitcher slows down when the camera copies run beside it.
+
 ### A walk of an hour
 
 The same walk was repeated 24 times in two X5 files of 30 minutes (12 GB each, 86,832 frames), with a robot clock that drifts by 0.14 s. Other tests ran at the same time, so the times are upper bounds.
