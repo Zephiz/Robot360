@@ -742,7 +742,7 @@ async function ownFaults(url) {
   assert.deepEqual(await lost(false), ['Corrected', 'Late Mine Width B'])
   await colleague.close()
 
-  // Seen from above, a click on the floor and one on top of a wall: a slope that looks like a width
+  // Seen from above, a click on the floor and one part way up a wall: a slope that looks like a width
   await page.reload()
   await page.waitForFunction(
     () => window.__measure?.storage === 'file' && window.__viewer.frameReady(),
@@ -754,7 +754,7 @@ async function ownFaults(url) {
   await page.keyboard.press('t')
   await page.waitForTimeout(500)
   await page.keyboard.press('d')
-  for (const p of [on([10, 2, 0]), on([10, 0, 2.6])]) {
+  for (const p of [on([10, 2, 0]), on([10, 0, 1.2])]) {
     const at = await page.evaluate((q) => window.__cloud.project(q), p)
     await page.mouse.click(...at)
     await page.waitForTimeout(200)
