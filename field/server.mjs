@@ -358,8 +358,8 @@ export function serveField({
             routeService.usePass(body.pass, op === 'continue' && body.id)
             if (body.version && body.version !== field.state().version)
               return fail(409, 'Status changed. Refresh and review before starting.')
-            const { confirmed, acceptWarning, acceptOffRoute, record } = body
-            const options = { confirmed, acceptWarning, acceptOffRoute, record }
+            const { confirmed, acceptWarning, acceptUnconfirmed, acceptOffRoute, record } = body
+            const options = { confirmed, acceptWarning, acceptUnconfirmed, acceptOffRoute, record }
             return send(
               200,
               op === 'start'
