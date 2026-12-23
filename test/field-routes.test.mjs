@@ -643,5 +643,5 @@ test('a robot that stops answering never counts as stopped', async (t) => {
     server.close()
   })
   assert.deepEqual(await client.cancelTask(50), { ok: false, timedOut: true })
-  assert.deepEqual(await client.softStop(50), { ok: false })
+  assert.deepEqual(await client.softStop(50), { ok: false, cancelled: false })
 })

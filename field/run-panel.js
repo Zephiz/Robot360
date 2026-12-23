@@ -8,6 +8,7 @@ import {
   poseSummary,
   postRouteApi,
   runStatusLabel,
+  sendStop,
   startMotion,
   within,
 } from './route-api.js'
@@ -29,9 +30,6 @@ export const RECORDER = {
   rear: 'Rear camera',
   x5: 'X5 360° camera',
 }
-// Longer than Field takes to ask the robot
-const NO_ANSWER_MS = 8000
-const NO_ANSWER = 'No answer. The robot may not have received the stop. Tap again.'
 const USE_CONTROLLER = 'To stop it now, use the controller or the physical E-stop.'
 const isManual = (run) => run.kind === 'manual'
 const runLabel = (run) =>
@@ -266,26 +264,23 @@ export function runBanner(info, { parent, onOpenRoute, onRefresh, onLive }) {
       el('p', 'This run could not be saved. Check the free space on the robot.', 'caution'),
     )
   if (info.saving) card.append(el('p', 'Saving the recordings…'))
-  const unheard = el('p', isManual(run) ? NO_ANSWER : NO_ANSWER + ' ' + USE_CONTROLLER, 'caution')
+  const mayWalk = !isManual(run) || !!run.unconfirmed
   const act = (text, op, cls, busyText) => {
-    const stops = op === 'stop' || op === 'estop'
     const b = button(
       text,
       async () => {
+        const again = () => {
+          b.disabled = false
+          b.textContent = text
+        }
         b.disabled = true
         if (busyText) b.textContent = busyText
         try {
-          const send = (signal) => postRouteApi({ op }, signal)
-          await (stops ? within(NO_ANSWER_MS, send) : send())
+          if (op === 'stop' || op === 'estop') await sendStop(op, { mayWalk, onSilence: again })
+          else await postRouteApi({ op })
         } catch (e) {
-          if (!stops || e.answered) error(e)
-          else {
-            b.parentElement.after(unheard)
-            unheard.scrollIntoView({ block: 'nearest' })
-          }
-          // Stop can be tapped again at once
-          b.disabled = false
-          b.textContent = text
+          error(e)
+          again()
         }
         onRefresh()
       },
@@ -295,9 +290,12 @@ export function runBanner(info, { parent, onOpenRoute, onRefresh, onLive }) {
   }
   const actions = line()
   if (running) {
-    actions.append(
-      act(isManual(run) ? 'Stop recording' : 'Stop route', 'stop', 'danger', 'Stopping…'),
-    )
+    const stopText = !isManual(run)
+      ? 'Stop route'
+      : run.unconfirmed
+        ? 'Stop robot and recording'
+        : 'Stop recording'
+    actions.append(act(stopText, 'stop', 'danger', 'Stopping…'))
     // In a manual run the operator already holds the controls
     if (!isManual(run)) actions.append(act('Soft E-stop', 'estop', 'remove'))
     if (onLive) actions.append(button('Live view', onLive))
@@ -524,52 +522,44 @@ export async function sendStart(payload, { go, cancel, name, busyText, notice, n
 }
 
 // The start was sent and its answer never came. Stop stays in reach until the robot says what it is doing.
-function lostStart(name, next, stopping) {
+function lostStart(name, next, stopNow) {
   view('Check the robot', null, (token) => {
     const sentAt = Date.now()
-    const state = el('p', '', 'caution')
-    const stop = button(
-      'Stop robot',
-      () => {
-        stopping = true
-        show()
-        clearTimeout(panel.timer)
-        tick()
-      },
-      'danger',
-    )
-    function show() {
-      state.textContent = stopping
-        ? `Stopping “${name}”. The robot has not answered yet, so it may be walking. ${USE_CONTROLLER}`
-        : `No answer from the robot. “${name}” may have started. ${USE_CONTROLLER}`
-      stop.textContent = stopping ? 'Stopping…' : 'Stop robot'
-      stop.disabled = stopping
+    const state = el('p', `“${name}” may have started. ${USE_CONTROLLER}`, 'caution')
+    const stop = button('Stop robot', stopIt, 'danger')
+    const leave = (notice) => {
+      if (token !== panel.generation) return
+      panel.notice = notice
+      next()
     }
-    async function tick() {
-      const wanted = stopping
-      let info
+    async function stopIt() {
+      clearTimeout(panel.timer)
+      stop.disabled = true
+      stop.textContent = 'Stopping…'
+      state.textContent = `Stopping “${name}”. It may be walking. ${USE_CONTROLLER}`
       try {
-        info = await within(4000, (signal) =>
-          wanted ? postRouteApi({ op: 'stop' }, signal) : getRouteApi('status', {}, signal),
-        )
+        const info = await sendStop('stop')
+        if (info) leave(info.run.unconfirmed || `Stopped. “${name}” is not running.`)
       } catch (e) {
         if (token !== panel.generation) return
-        if (e.answered) error(e)
+        error(e)
+        stop.disabled = false
+        stop.textContent = 'Stop robot'
       }
-      if (token !== panel.generation || wanted !== stopping) return
-      const moving = info && RUNNING.includes(info.run.status)
-      if (info && wanted)
-        panel.notice = info.run.unconfirmed || `Stopped. “${name}” is not running.`
-      else if (moving) panel.notice = `“${name}” has started.`
+    }
+    async function look() {
+      const ask = (signal) => getRouteApi('status', {}, signal)
+      const info = await within(4000, ask).catch(() => null)
+      if (token !== panel.generation || stop.disabled) return
+      if (info && RUNNING.includes(info.run.status)) return leave(`“${name}” has started.`)
       // By now the robot refuses the start, should it still arrive
-      else if (info && !info.active && Date.now() - sentAt > 6000)
-        panel.notice = `“${name}” did not start.`
-      if (panel.notice) return next()
-      panel.timer = setTimeout(tick, 1000)
+      if (info && !info.active && Date.now() - sentAt > 6000)
+        return leave(`“${name}” did not start.`)
+      panel.timer = setTimeout(look, 1000)
     }
     body.append(state, stop)
-    show()
-    tick()
+    if (stopNow) stopIt()
+    else look()
   })
 }
 
@@ -587,7 +577,7 @@ function continueRun(id, parent) {
     const stop = button(
       'Stop robot',
       async () => {
-        await postRouteApi({ op: 'stop' }).catch(error)
+        await sendStop('stop').catch(error)
       },
       'danger',
     )

@@ -40,6 +40,50 @@ export async function within(ms, ask, cancelled) {
   }
 }
 
+const RESEND_MS = 4000
+const SOFT_MS = 5000
+const stopWaiting = (text) => {
+  for (const box of document.querySelectorAll('.stop-waiting')) {
+    box.textContent = text
+    box.hidden = !text
+  }
+}
+let sending = null
+// Sends a stop again and again until the robot answers, also after this screen is closed or the connection was away.
+// `onSilence` runs once when no answer has come. A late Soft E-stop could drop the robot while someone drives it, so
+// after a few seconds it goes on as a normal stop. Returns null when a newer stop took over.
+export async function sendStop(op, { mayWalk = true, onSilence } = {}) {
+  const own = (sending = {})
+  const began = Date.now()
+  const silence = setTimeout(() => {
+    if (sending !== own) return
+    stopWaiting(
+      'No answer yet. The robot may not have received the stop. Field keeps sending it.' +
+        (mayWalk ? ' To stop the robot now, use the controller or the physical E-stop.' : ''),
+    )
+    onSilence?.()
+  }, 3000)
+  try {
+    for (;;) {
+      const now = Date.now() - began < SOFT_MS ? op : 'stop'
+      try {
+        return await within(RESEND_MS, (signal) => postRouteApi({ op: now }, signal))
+      } catch (e) {
+        if (sending !== own) return null
+        if (e.answered) throw e
+      }
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      if (sending !== own) return null
+    }
+  } finally {
+    clearTimeout(silence)
+    if (sending === own) {
+      sending = null
+      stopWaiting('')
+    }
+  }
+}
+
 // Starts a route in two steps. The robot takes the start only within 5 seconds of its answer to the first step, so a
 // start that the network holds back cannot move the robot later. An error with `lost` means that nobody knows yet.
 export async function startMotion(payload, cancelled) {

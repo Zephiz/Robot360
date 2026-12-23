@@ -31,10 +31,13 @@ function line(...nodes) {
   box.append(...nodes)
   return box
 }
+const NO_ANSWER = 'No answer from the robot.'
 function error(e) {
   if (e.name === 'AbortError') return
-  problem.hidden = false
-  problem.textContent = e.message
+  // The browser's own words for a lost connection. The connection warning says it better.
+  const lost = e instanceof TypeError && /fetch|network|load failed/i.test(e.message)
+  problem.hidden = lost && !byId('panelOffline').hidden
+  problem.textContent = lost ? NO_ANSWER : e.message
 }
 function clean() {
   clearTimeout(panel.timer)
@@ -128,6 +131,7 @@ export {
   gridImage,
   zoomable,
   problem,
+  NO_ANSWER,
   error,
   dialog,
   clean,

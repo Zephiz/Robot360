@@ -60,7 +60,10 @@ function env(t, { points, speed = 4, capture = null, sessions = null, start } = 
   }
   const config = join(root, 'config')
   const open = (extra = {}) =>
-    createRouteRunner({ configDir: config, dirs, nav, capture, sessions, pollMs: 20, ...extra })
+    createRouteRunner({
+      ...{ configDir: config, dirs, nav, capture, sessions, pollMs: 20, restMs: 60 },
+      ...extra,
+    })
   const runner = open()
   const route = runner.saveRoute({ name: 'Yard loop', map: MAP, points })
   return { runner, route, nav, sent, dirs, config, activate, open }
@@ -294,6 +297,101 @@ test('Continue waits for the right map, a known position and a robot at rest', a
   assert.deepEqual(taps.map((r) => r.status).sort(), ['fulfilled', 'rejected'])
   await e.runner.settled()
   assert.equal(e.runner.listRuns()[0].parts, 2)
+})
+
+// A robot that takes orders but walks on along x until `stands` is set
+function stubborn(e) {
+  const robot = {
+    x: 0,
+    stands: false,
+    numbers: [],
+    cancels: 0,
+    soft: { ok: true, cancelled: true },
+  }
+  const timer = setInterval(() => (robot.x += robot.stands ? 0 : 0.03), 5)
+  const { queryPose } = e.nav
+  Object.assign(e.nav, {
+    queryPose: async () => ({ ...(await queryPose()), x: robot.x, y: 0 }),
+    queryNavState: async () => ({ status: robot.stands ? 0 : (robot.status ?? 3) }),
+    cancelTask: async () => ({ ok: !!++robot.cancels }),
+    softStop: async () => robot.soft,
+    issuePoint: (point, value, { signal }) => {
+      robot.numbers.push(value)
+      if (robot.answer) return Promise.resolve(robot.answer)
+      return new Promise((resolve, reject) => {
+        const stop = () => reject(Object.assign(new Error('Cancelled'), { aborted: true }))
+        signal.addEventListener('abort', stop, { once: true })
+      })
+    },
+  })
+  return { robot, end: () => clearInterval(timer) }
+}
+
+test('a stop counts only once the robot stands still, however a leg ends', async (t) => {
+  const e = env(t, { points: line })
+  const runner = e.open({ stopAgainMs: 10 })
+  const now = () => runner.statusSnapshot().run
+  const { robot, end } = stubborn(e)
+  t.after(end)
+  const start = async () => {
+    robot.stands = true
+    await until(() => !now().unconfirmed, 'the last stop to be confirmed')
+    await runner.settled()
+    await runner.startRoute(e.route.id, yes)
+    robot.stands = false
+    robot.cancels = 0
+  }
+  // It says yes to the cancel and walks on, also when it calls itself idle or paused
+  for (const status of [3, 0, 255]) {
+    await start()
+    robot.status = status
+    assert.match((await runner.stopRoute()).run.unconfirmed, /may still be walking/)
+    await until(() => robot.cancels > 2, 'Field to ask again')
+  }
+  // Any answer except "reached" stops the robot
+  robot.answer = { ok: false, errorCode: 0xa341, errorName: 'a task is already running' }
+  await start()
+  await until(() => now().unconfirmed, 'the warning')
+  assert.equal(now().status, 'failed')
+  assert.match(now().lastError, /may still be walking.*already running/)
+  assert.ok(robot.cancels > 0)
+  // The Soft E-stop works, but the robot keeps its route
+  robot.answer = null
+  robot.soft = { ok: true, cancelled: false }
+  await start()
+  const { run } = await runner.emergencyStop()
+  assert.match(run.unconfirmed, /may walk on when it stands up/)
+  await until(() => robot.cancels > 1, 'Field to ask again')
+  robot.stands = true
+  await until(() => !now().unconfirmed, 'the robot to confirm')
+  assert.equal(new Set(robot.numbers).size, robot.numbers.length)
+})
+
+test('a recording without a route keeps an open stop, and its Stop also stops the robot', async (t) => {
+  const e = env(t, { points: line })
+  const runner = e.open({ stopAgainMs: 10 })
+  const now = () => runner.statusSnapshot().run
+  const { robot, end } = stubborn(e)
+  t.after(end)
+  robot.stands = true
+  const { run } = await runner.startRoute(e.route.id, yes)
+  robot.stands = false
+  await runner.stopRoute()
+  await runner.settled()
+  await runner.startManual({ record: {} })
+  assert.match(now().unconfirmed, /may still be walking/)
+  const before = robot.cancels
+  await until(() => robot.cancels > before + 1, 'Field to ask again')
+  assert.match((await runner.stopRoute()).run.lastError, /may still be walking/)
+  await runner.settled()
+  await runner.continueRun(now().runId, { record: {} })
+  robot.stands = true
+  await until(() => !now().unconfirmed, 'the robot to confirm')
+  assert.equal(now().status, 'running')
+  assert.equal(runner.listRuns().find((r) => r.runId === run.runId).unconfirmed, '')
+  const asked = robot.cancels
+  await runner.stopRoute()
+  assert.equal(robot.cancels, asked)
 })
 
 test('a robot that walks on without Field is stopped when Field comes back', async (t) => {

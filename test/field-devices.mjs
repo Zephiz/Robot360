@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import { serveField } from '../field/server.mjs'
 import { createField } from '../field/session.mjs'
 import { practiceDriver } from '../field/driver.mjs'
-import { createRouteRunner } from '../field/routes.mjs'
+import { createRouteRunner, PRACTICE_MAP } from '../field/routes.mjs'
 import { practiceNavClient } from '../field/nav.mjs'
 import { practiceCapture } from '../field/capture.mjs'
 import { practiceX5, x5Camera } from '../field/x5.mjs'
@@ -110,22 +110,17 @@ try {
 
     // The connection drops. The screen stays, says how old it is, and comes back by itself.
     await controller.offline(true)
-    await controller.text(/No connection to the robot.*Last answer at .* s ago/)
+    await controller.text(
+      withRoute
+        ? /Stop on this screen may not reach it.*Last answer at .* s ago/
+        : /No connection to the robot.*Last answer at .* s ago/,
+    )
     assert.ok(await controller.page.locator('.route-card.running').isVisible())
     await controller.snap(withRoute ? 'route-offline' : 'offline')
     await controller.offline(false)
     await controller.page.locator('#panelOffline').waitFor({ state: 'hidden' })
     assert.ok(await controller.page.locator('.route-card.running').isVisible())
     await controller.offline(true)
-
-    // A stop that gets no answer says so, and the button comes back
-    const stop = withRoute ? 'Stop route' : 'Stop recording'
-    await controller.tap(stop)
-    await controller.text(/The robot may not have received the stop\. Tap again\./)
-    await controller.page
-      .getByRole('button', { name: stop, exact: true, disabled: false })
-      .waitFor()
-    await controller.snap(withRoute ? 'route-stop-lost' : 'stop-lost')
 
     await controller.page.locator('#panel #dismiss').tap()
     await controller.text(/Last answer at .*: (recording|running route) “/)
@@ -176,6 +171,11 @@ try {
   }
 
   // The network fails right as someone starts a route. `hold` decides what happens to each step of the start.
+  routes.saveRoute({
+    name: 'Long walk',
+    map: PRACTICE_MAP,
+    points: Array.from({ length: 12 }, (_, i) => ({ x: i % 2 ? 3 : -3, y: 1 })),
+  })
   const phone = await device(390, 844)
   await phone.signIn()
   let hold = () => null
@@ -191,7 +191,7 @@ try {
   const start = async () => {
     held = null
     await phone.tap('Routes')
-    await phone.page.locator('.item', { hasText: 'Example Patrol Loop' }).tap()
+    await phone.page.locator('.item', { hasText: 'Long walk' }).tap()
     await phone.tap('Start route')
     await phone.tap('Start route now')
     await phone.text('Starting on robot…')
@@ -210,7 +210,7 @@ try {
   hold = (op) => (op === 'start' ? never : null)
   await start()
   await phone.tap('Cancel')
-  await phone.text('Stopped. “Example Patrol Loop” is not running.')
+  await phone.text('Stopped. “Long walk” is not running.')
   const stuck = JSON.stringify(held)
   hold = () => null
   const late = await phone.page.evaluate(
@@ -228,20 +228,58 @@ try {
 
   // No answer at all: Stop is on the screen, and it works once the robot can be reached
   let cut = true
-  hold = (op, request) => (cut && op !== 'ready' ? request.fetch().then(() => never) : null)
+  hold = (op, request) =>
+    !cut || op === 'ready' ? null : op === 'start' ? request.fetch().then(() => never) : never
   await start()
   await phone.offline(true)
-  await phone.text(/“Example Patrol Loop” may have started/)
+  await phone.text(/“Long walk” may have started/)
   await phone.snap('start-lost')
   assert.equal(routes.active(), true)
   await phone.tap('Stop robot')
-  await phone.text(/The robot has not answered yet, so it may be walking/)
+  await phone.text(/Field keeps sending it\. To stop the robot now, use the controller/)
   await phone.snap('start-stopping')
   assert.equal(routes.active(), true)
   cut = false
   await phone.offline(false)
-  await phone.text('Stopped. “Example Patrol Loop” is not running.')
+  await phone.text('Stopped. “Long walk” is not running.')
   assert.equal(routes.statusSnapshot().run.status, 'stopped')
+
+  // Stop tapped without a connection reaches the robot once the connection is back, also with the screen closed
+  await leave()
+  hold = () => null
+  for (const [button, back] of [
+    ['Stop route', false],
+    ['Soft E-stop', true],
+  ]) {
+    await phone.tap('Routes')
+    await phone.page.locator('.item', { hasText: 'Long walk' }).tap()
+    await phone.tap('Start route')
+    await phone.tap('Start route now')
+    await phone.page.locator('.route-card.running').waitFor()
+    await phone.offline(true)
+    await phone.tap(button)
+    const waiting = phone.page.locator('#panel .stop-waiting')
+    await waiting.waitFor()
+    await phone.page.getByRole('button', { name: button, exact: true, disabled: false }).waitFor()
+    await phone.snap(back ? 'estop-waiting' : 'stop-waiting')
+    if (back) {
+      await leave()
+      await phone.page.locator('main .stop-waiting').waitFor()
+      await phone.snap('stop-waiting-home')
+      await delay(4000)
+    }
+    assert.equal(routes.active(), true)
+    await phone.offline(false)
+    for (const box of await phone.page.locator('.stop-waiting').all())
+      await box.waitFor({ state: 'hidden' })
+    const { status, unconfirmed } = routes.statusSnapshot().run
+    assert.deepEqual([status, unconfirmed], ['stopped', ''])
+    assert.equal(
+      !!(await routes.runDetail(routes.statusSnapshot().run.runId)).run.parts[0].softStop,
+      false,
+    )
+    if (!back) await leave()
+  }
   await phone.page.unrouteAll({ behavior: 'ignoreErrors' })
   await phone.close()
   console.log('a start that the network holds back does not move the robot later')
