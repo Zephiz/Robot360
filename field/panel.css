@@ -594,12 +594,19 @@ main:has(#tools:not([hidden])) {
   padding: 6px 14px;
   flex: none;
 }
+/* Lies over the page, so it does not push the stop buttons off a small screen */
 #panel .stop-waiting:not([hidden]) {
   position: sticky;
   top: 72px;
   z-index: 2;
+  height: 0;
 }
-.stop-waiting:not([hidden]) {
+/* The red message already says that there is no answer */
+#panel .stop-waiting:not([hidden]) + #panelOffline {
+  display: none;
+}
+.stop-waiting p {
+  margin: 0;
   padding: 14px 16px;
   background: #b3261e;
   color: #fff;

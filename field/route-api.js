@@ -44,7 +44,7 @@ const RESEND_MS = 4000
 const SOFT_MS = 5000
 const stopWaiting = (text) => {
   for (const box of document.querySelectorAll('.stop-waiting')) {
-    box.textContent = text
+    box.firstElementChild.textContent = text
     box.hidden = !text
   }
 }
