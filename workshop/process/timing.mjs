@@ -286,7 +286,7 @@ function cutToRoute({ check }, { map, w, R, fit, pe, fps, frames }) {
 
 // The export frames of one second of the camera's clock. The video says 24 but the X5 takes 24.003 (lib/insv.mjs), so
 // everything that turns a frame into a time on the gyro or robot clock uses this, and the viewer's own times use fps.
-function cameraRate(imu, original, fps) {
+export function cameraRate(imu, original, fps) {
   const rate = imu.fps / original.video.fps
   return Math.abs(rate - 1) < 0.001 ? fps * rate : fps
 }
@@ -411,21 +411,23 @@ function keepFrames(body, cut, span) {
   }
 }
 
-export async function cachedMotion(run, name, file, w, h, fpsStr) {
+export async function cachedMotion(run, name, file, w, h, fpsStr, back = false) {
   const { work, steps, done, audit } = run
   const out = join(work, `motion_${name}.json`),
     key = `${VERSION}|${fileSig(file)}|${fpsStr}`
   if (done('motion_' + name, key, [out])) {
-    audit.reuse('motion_' + name)
+    if (!run.made.has('motion_' + name)) audit.reuse('motion_' + name)
     return readJson(out)
   }
   const m = await motionSignal(file, w, h, {
     fps: fpsStr,
-    total: probe(file).duration,
+    total: back ? 0 : probe(file).duration,
     label: `motion of ${basename(file)}`,
+    back,
   })
   writeJson(out, m)
   steps.mark('motion_' + name, key)
+  run.made.add('motion_' + name)
   return m
 }
 
@@ -461,12 +463,12 @@ async function soundStart(inp, pi, pe, fps) {
 }
 
 // Movement in the X5's small preview files, one after the other; null unless every file of the recording has one.
-async function previewMotion(run, { clips, previews }, fpsStr) {
+export async function previewMotion(run, { clips, previews }, fpsStr, back = false) {
   const files = previews
   if (!files.every(Boolean)) return null
   let all = []
   for (const [i, file] of files.entries()) {
-    const m = await cachedMotion(run, i ? `lrv_file${i + 1}` : 'lrv', file, 160, 80, fpsStr)
+    const m = await cachedMotion(run, i ? `lrv_file${i + 1}` : 'lrv', file, 160, 80, fpsStr, back)
     // a preview can be a frame longer or shorter than its recording
     const last = i === files.length - 1
     all = all.concat(last ? m : Array.from({ length: clips[i].frames }, (_, k) => m[k] ?? m.at(-1)))

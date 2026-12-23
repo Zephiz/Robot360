@@ -93,11 +93,10 @@ export function startRun(sess, { flag, opt }) {
   const steps = new Steps(join(work, 'steps.json')),
     redo = new Set((opt('--redo') || '').split(',').filter(Boolean))
   // --redo front matches the steps front_video and motion_front (a redo word matches any part of a step name).
-  const done = (name, key, outs = []) =>
-    !redo.has('all') &&
-    !name.split('_').some((p) => redo.has(p)) &&
-    !redo.has(name) &&
-    steps.ok(name, key, outs)
+  const again = (name) =>
+      redo.has('all') || redo.has(name) || name.split('_').some((p) => redo.has(p)),
+    made = new Set(), // steps done in this run: not made again, also not with --redo
+    done = (name, key, outs = []) => (made.has(name) || !again(name)) && steps.ok(name, key, outs)
   const checks = [],
     check = (name, status, value, note) => {
       const made = { name, status, value, note },
@@ -123,8 +122,11 @@ export function startRun(sess, { flag, opt }) {
     const sizes = steps.info(name).sizes
     if (done(name, key, outs) && (!sizes || outs.every((o, i) => statSync(o).size === sizes[i]))) {
       if (steps.info(name).decoded) {
-        audit.reuse(name)
-        log('  already done')
+        if (made.has(name)) log(`  ${basename(vid)} was made during the stages before this one`)
+        else {
+          audit.reuse(name)
+          log('  already done')
+        }
         return
       }
       const c = await audit.time(name + ' cached decode', () => decodeCheck(vid))
@@ -164,6 +166,7 @@ export function startRun(sess, { flag, opt }) {
     log(`  decode check: ${basename(vid)} decodes cleanly`)
     await audit.time(name + ' publish', () => commit(...outs))
     steps.mark(name, key, { decoded: true, sizes: outs.map((f) => statSync(f).size) })
+    made.add(name)
   }
   let finished = false
   function finish(status) {
@@ -200,6 +203,7 @@ export function startRun(sess, { flag, opt }) {
     audit,
     steps,
     done,
+    made,
     check,
     checks,
     sections,

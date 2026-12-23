@@ -16,7 +16,7 @@ import { findInputs, listFiles, matchingPreview } from './lib/session-inputs.mjs
 import { FFMPEG, FFPROBE, endBackground, log, probe, warn } from './lib/util.mjs'
 import { readX5Info, recordingOf } from './lib/x5-recording.mjs'
 import { alignToEdges, fitCamera } from './process/camera-fit.mjs'
-import { syncCameras } from './process/cameras.mjs'
+import { syncCameras, workAhead } from './process/cameras.mjs'
 import { writeCloud } from './process/cloud.mjs'
 import { getExport, stitchOnly } from './process/export.mjs'
 import { keepFindings } from './process/findings.mjs'
@@ -30,7 +30,7 @@ import {
 } from './process/results.mjs'
 import { routeParts } from './process/parts.mjs'
 import { gb, startRun } from './process/run.mjs'
-import { measureClocks, readPath, robotTrack, syncGyro } from './process/timing.mjs'
+import { cameraRate, measureClocks, readPath, robotTrack, syncGyro } from './process/timing.mjs'
 import { makePlaybackCopy, movementWhileChecking } from './process/video.mjs'
 
 const argv = process.argv.slice(2)
@@ -247,9 +247,18 @@ async function main() {
   const gyro = syncGyro(run, { inp, map, plog })
 
   run.movement = movementWhileChecking(run)
-  const exported = await getExport(run, inp, pi)
+  // The copies of the robot's cameras need the export's frame rate, not its pictures. So the processor makes them while
+  // the graphics card stitches and encodes. A stitched export has the frame rate of the original.
+  const startAhead = ({ fps, fpsStr }, more = {}) =>
+    workAhead(run, { inp, plog, fps, fpsStr, rfps: cameraRate(gyro.imu, pi, fps) }, more)
+  let ahead = null
+  const exported = await getExport(run, inp, pi, () => {
+    ahead = startAhead({ fps: pi.video.fps, fpsStr: pi.video.rate }, { previews: true })
+  })
   if (!exported) return
   const { pe, fps, fpsStr, stitchedBy, turns } = exported
+  ahead ??= startAhead(exported)
+  await ahead.previews()
   // Everything below reads the same clocks.
   const clocks = {
     x5Start,
@@ -260,7 +269,7 @@ async function main() {
   const video = await makePlaybackCopy(run, { inp, pe, fps, cut, turns, N })
   const { pano } = video
 
-  const cameras = await syncCameras(run, { ...clocks, inp, map, plog })
+  const cameras = await syncCameras(run, { ...clocks, inp, map, plog, ahead })
   const robot = robotTrack(run, { ...gyro, ...clocks, map, plog, KIND })
   const placed = await fitCamera(run, { ...clocks, ...video, ...robot, map })
   const cloud = writeCloud(run, { map, fit, track: robot.track, pcd: placed.pcd, fc: placed.fc, N })

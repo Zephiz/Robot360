@@ -58,9 +58,12 @@ export const FFMPEG = findTool('ffmpeg'), FFPROBE = findTool('ffprobe');
 // ---------- logging ----------
 let LOG = null;
 export function setLog(file) { LOG = file; mkdirSync(dirname(file), { recursive: true }); appendFileSync(file, `\n==== ${new Date().toISOString()} ====\n`); }
-export function log(...a) { const s = a.join(' '); console.log(s); if (LOG) appendFileSync(LOG, s + '\n'); }
+// A percentage is written over and over on one line. Work beside it can log meanwhile, and starts a new line then.
+let onLine = false;
+const show = (text, last) => { process.stdout.write(`\r  ${text}${last ? '\n' : ''}`); onLine = !last; };
+export function log(...a) { const s = a.join(' '); if (onLine) { process.stdout.write('\n'); onLine = false; } console.log(s); if (LOG) appendFileSync(LOG, s + '\n'); }
 export function warn(...a) { log('  ! ' + a.join(' ')); }
-export function progress(label, frac) { process.stdout.write(`\r  ${label} ${Math.min(100, frac * 100).toFixed(0)}%   `); if (frac >= 1) process.stdout.write('\n'); }
+export function progress(label, frac) { show(`${label} ${Math.min(100, frac * 100).toFixed(0)}%   `, frac >= 1); }
 
 // ---------- json / files ----------
 export const readJson = f => JSON.parse(readFileSync(f, 'utf8'));
@@ -129,25 +132,26 @@ function inBackground(p) {
 export const endBackground = () => { ended = true; for (const p of background) { stopped.add(p); p.kill('SIGKILL'); } };
 
 // Runs ffmpeg; shows a percentage when `total` (seconds of output) and `label` are given.
-// `stdout(stream)` receives ffmpeg's stdout when the output is '-'.
-export function ffmpeg(args, { total = 0, label = '', stdout = null } = {}) {
+// `stdout(stream)` receives ffmpeg's stdout when the output is '-'. back: it runs in the background.
+export function ffmpeg(args, { total = 0, label = '', stdout = null, back = false } = {}) {
   return new Promise((resolve, reject) => {
     const p = spawn(FFMPEG, ['-hide_banner', '-nostats', '-v', 'error', '-progress', 'pipe:2', ...args],
       { windowsHide: true, stdio: ['ignore', stdout ? 'pipe' : 'ignore', 'pipe'] });
+    if (back) inBackground(p);
     let err = '', last = -1, buf = '';
     p.stderr.on('data', d => {
       buf += d; let i;
       while ((i = buf.indexOf('\n')) >= 0) {
         const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
         const m = /^out_time_us=(\d+)/.exec(line);
-        if (m) { if (total && label) { const pct = Math.min(100, Math.floor(Number(m[1]) / 1e4 / total)); if (pct >= last + 5) { last = pct; process.stdout.write(`\r  ${label} ${pct}%   `); } } }
+        if (m) { if (total && label) { const pct = Math.min(100, Math.floor(Number(m[1]) / 1e4 / total)); if (pct >= last + 5) { last = pct; show(`${label} ${pct}%   `); } } }
         else if (line && !/^[a-z_0-9.]+=/.test(line)) err += line + '\n';
       }
     });
     if (stdout) stdout(p.stdout);
     p.on('error', reject);
     p.on('close', code => {
-      if (total && label) process.stdout.write(`\r  ${label} done      \n`);
+      if (total && label) show(`${label} done      `, true);
       code === 0 ? resolve(err) : reject(new Error(`ffmpeg failed (${code}): ${err.slice(-1500)}`));
     });
   });
@@ -206,10 +210,10 @@ export function decodeCheck(file, { previews = null, before = [], outputs = [], 
 }
 
 // Decodes a video to small gray frames and hands each frame (a Buffer, valid only during the call) to onFrame.
-export async function grayFrames(input, w, h, onFrame, { pre = [], vf = '', total = 0, label = '', fps = '30000/1001' } = {}) {
+export async function grayFrames(input, w, h, onFrame, { pre = [], vf = '', total = 0, label = '', fps = '30000/1001', back = false } = {}) {
   const F = w * h; let pending = Buffer.alloc(0), n = 0;
   const filter = `${vf ? vf + ',' : ''}fps=${fps},scale=${w}:${h}:flags=area,format=gray`;
-  await ffmpeg([...pre, '-i', input, '-map', '0:v:0', '-vf', filter, '-f', 'rawvideo', '-'], { total, label, stdout: s => s.on('data', c => {
+  await ffmpeg([...pre, '-i', input, '-map', '0:v:0', '-vf', filter, '-f', 'rawvideo', '-'], { total, label, back, stdout: s => s.on('data', c => {
     pending = pending.length ? Buffer.concat([pending, c]) : c;
     let off = 0; while (pending.length - off >= F) { onFrame(pending.subarray(off, off + F), n++); off += F; }
     pending = Buffer.from(pending.subarray(off));
