@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { activeMap, catalog, FieldError, mapTrace, roots, trace } from './storage.mjs'
 import { GAIT, NAV_MODE, POINT_KIND, SPEED } from './nav.mjs'
 import { captureChoice, records } from './capture.mjs'
+import { poseAt } from './run-time.js'
 import { inSeveralFiles } from './x5.mjs'
 import {
   canContinue,
@@ -50,6 +51,8 @@ const MOVING = [1, 2, 3, 5]
 const PAUSED = 255
 // A mark keeps the position only while it is this fresh.
 const POSE_FRESH_S = 2
+// A mark can wait on a phone without a connection for this long
+const MARK_WAITS_MS = 7 * 24 * 3600000
 
 function slug(name) {
   const clean = String(name || '').trim()
@@ -1073,28 +1076,55 @@ export function createRouteRunner({
     }
   }
 
-  // Saves the moment and the place. The description can follow later.
-  async function mark() {
-    const at = Date.now()
-    if (!active() || launching || !run.parts.length)
+  // Where the robot was at a moment of this run that is over. The saved path has no height.
+  function walkedAt(record, part, at) {
+    const track = store.track(record.runId).filter((row) => row[0] === part.n)
+    if (!track.some((row) => Math.abs(row[1] - at / 1000) <= POSE_FRESH_S)) return null
+    const { x, y, yaw, loc } = poseAt(track, part.n, at)
+    return { x, y, z: part.pose?.z || 0, yaw, loc }
+  }
+
+  // Saves the moment and the place. The description can follow later. A phone without a connection keeps its marks and
+  // sends them later: `ago` says how many milliseconds have passed since the tap, `id` names the run, and `mark` makes
+  // sure that a tap is saved once, however often it arrives.
+  async function mark({ id, mark: markId, ago = 0, note = '' } = {}) {
+    const waited = Math.max(0, Math.min(MARK_WAITS_MS, Number(ago) || 0))
+    const at = Math.round(Date.now() - waited)
+    if (id === undefined && (!active() || launching || !run.parts.length))
       throw new FieldError('Start a run first. A mark belongs to a run.')
-    const record = run
+    if (markId !== undefined && !/^[0-9a-f-]{36}$/.test(markId))
+      throw new FieldError('Invalid mark.')
+    if (typeof note !== 'string' || note.length > 500)
+      throw new FieldError('Use up to 500 characters.')
+    const record = id === undefined ? run : findRun(id)
+    if (!record.parts.length) throw new FieldError('This run has no recordings to mark.')
     record.marks ||= []
+    const known = () => record.marks.find((m) => m.id === markId)
+    if (markId && known()) {
+      if (note.trim()) known().note = note.trim()
+      store.save(record)
+      return { mark: known() }
+    }
     if (record.marks.length >= MAX_MARKS) throw new FieldError('This run has too many marks.')
     const age = (pose) => Math.abs(at / 1000 - pose.t)
-    let pose = lastPose
-    if (!pose || age(pose) > POSE_FRESH_S) pose = await nav?.queryPose(1000).catch(() => null)
+    const part = record.parts.findLast((p) => p.startedAt <= at) || record.parts[0]
+    let pose
+    if (record === run && active() && waited <= POSE_FRESH_S * 1000) {
+      pose = lastPose
+      if (!pose || age(pose) > POSE_FRESH_S) pose = await nav?.queryPose(1000).catch(() => null)
+      if (pose && age(pose) > POSE_FRESH_S) pose = null
+      // The same tap can arrive twice while the robot is asked
+      if (markId && known()) return { mark: known() }
+    } else pose = walkedAt(record, part, at)
     const saved = {
-      id: randomUUID(),
+      id: markId || randomUUID(),
       t: at,
-      part: record.parts.at(-1).n,
-      pose:
-        pose && age(pose) <= POSE_FRESH_S
-          ? { x: pose.x, y: pose.y, z: pose.z, yaw: pose.yaw, loc: pose.loc }
-          : null,
-      note: '',
+      part: part.n,
+      pose: pose && { x: pose.x, y: pose.y, z: pose.z, yaw: pose.yaw, loc: pose.loc },
+      note: note.trim(),
     }
     record.marks.push(saved)
+    record.marks.sort((a, b) => a.t - b.t)
     store.save(record)
     return { mark: saved }
   }
@@ -1163,7 +1193,9 @@ export function createRouteRunner({
     }
   }
 
-  const findRun = (id) => (id === run.runId ? run : store.read(id))
+  // A closed run can still be in use while Field waits for the robot to confirm its stop
+  const findRun = (id) =>
+    [run, asking?.record].find((record) => record && record.runId === id) || store.read(id)
 
   async function continueRun(id, options = {}) {
     const found = findRun(id)

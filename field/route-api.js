@@ -21,7 +21,11 @@ export async function postRouteApi(payload, signal) {
     body: JSON.stringify({ rev, ...payload }),
   })
   const data = await r.json()
-  if (!r.ok) throw Object.assign(Error(data.error || 'Route action failed.'), { answered: true })
+  if (!r.ok)
+    throw Object.assign(Error(data.error || 'Route action failed.'), {
+      answered: true,
+      status: r.status,
+    })
   if (data.rev !== undefined) window.dispatchEvent(new Event('field-run-changed'))
   return remember(data)
 }

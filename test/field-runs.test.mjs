@@ -901,6 +901,41 @@ test('a manual run names the recorder that failed, keeps the others and saves la
   assert.equal((await link.status()).recording, false)
 })
 
+test('a mark that waited on the phone gets the place where the robot was at the tap', async (t) => {
+  const e = env(t, { points: line, speed: 0.1 })
+  const { run } = await e.runner.startRoute(e.route.id, yes)
+  await until(() => e.runner.statusSnapshot().pose?.x > 0.3, 'the robot to walk')
+  const { x } = e.runner.statusSnapshot().pose
+  const tapped = Date.now()
+  await until(() => e.runner.statusSnapshot().pose.x > x + 0.3, 'the robot to walk on')
+  await e.runner.stopRoute()
+  await e.runner.settled()
+  await e.runner.clearHistory()
+  // The run is over and off the screen by the time the mark arrives, twice, and with a description the second time
+  const id = '0b9c8f0e-3c1d-4a57-9e0b-1f2a3b4c5d6e'
+  const send = (more) =>
+    e.runner.mark({ id: run.runId, mark: id, ago: Date.now() - tapped, ...more })
+  const { mark } = await send()
+  assert.ok(Math.abs(mark.t - tapped) < 50)
+  assert.ok(Math.abs(mark.pose.x - x) < 0.2, `${mark.pose.x} is not ${x}`)
+  assert.equal((await send({ note: ' Leak ' })).mark.note, 'Leak')
+  assert.equal((await send()).mark.note, 'Leak')
+  // An earlier tap that arrives later goes first. Long before the run there is no position.
+  const early = await e.runner.mark({
+    id: run.runId,
+    mark: id.replace('0b', '1b'),
+    ago: Date.now() - tapped + 60000,
+  })
+  assert.deepEqual([early.mark.pose, early.mark.part], [null, 1])
+  const { marks } = (await e.runner.runDetail(run.runId)).run
+  assert.deepEqual(
+    marks.map((m) => m.t),
+    [early.mark.t, mark.t],
+  )
+  await assert.rejects(e.runner.mark({ id: run.runId, mark: '../x' }), /Invalid mark/)
+  await assert.rejects(e.runner.mark({ id: id, mark: id }), /Run not found/)
+})
+
 test('marks keep the moment and the place, and can be described later', async (t) => {
   const e = env(t, { points: line, start: { x: 2, y: 3, yaw: 1 } })
   await assert.rejects(e.runner.mark(), /Start a run first/)

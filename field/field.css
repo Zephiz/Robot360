@@ -627,6 +627,17 @@ dialog::backdrop {
 #panel #panelWatching button {
   margin: 0;
 }
+/* Someone with the watch code can never take control */
+.viewer :is(#takeControl, #panelTake) {
+  display: none;
+}
+#marksWaiting:not([hidden]) {
+  padding: 12px 14px;
+  margin: 12px 0 16px;
+  background: #fff6dc;
+  border-radius: 10px;
+  color: #4d3a05;
+}
 .tick {
   display: flex;
   gap: 10px;

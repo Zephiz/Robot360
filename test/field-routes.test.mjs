@@ -675,11 +675,12 @@ test('HTTPS /routes API enforces pairing, origin, body limit and autonomous run 
   await routes.settled()
   const restored = await at('/routes', { op: 'save', route: saved.json.route }, watcher)
   assert.equal(restored.status, 200)
+  let driver = watcher
   const drive = async () => {
     await routes.settled()
     await nav.initLocation({ x: 0, y: 0 })
-    const { pass } = (await at('/routes', { op: 'ready' }, watcher)).json
-    const begun = await at('/routes', { ...again, pass, acceptOffRoute: true }, watcher)
+    const { pass } = (await at('/routes', { op: 'ready' }, driver)).json
+    const begun = await at('/routes', { ...again, pass, acceptOffRoute: true }, driver)
     assert.equal(begun.json.active, true)
   }
   await drive()
@@ -698,12 +699,49 @@ test('HTTPS /routes API enforces pairing, origin, body limit and autonomous run 
   assert.equal(routes.active(), false)
   assert.equal((await at('/status', null, watcher)).json.stop, '')
 
+  // The watch code lets a device in that can only watch and stop a route
+  const watch = (op, who) => at('/watch', { op }, who)
+  const boss = (await at('/pair', { code }, watcher)).cookie
+  assert.equal((await watch('show', cookie)).status, 403)
+  assert.equal((await watch('show', boss)).json.code, '')
+  const { code: letters } = (await watch('new', boss)).json
+  assert.match(letters, /^[A-HJKMNP-Z2-9]{8}$/)
+  assert.equal(JSON.stringify(kept).includes(boss.split('=')[1]), false)
+  const spoken = letters.slice(0, 4).toLowerCase() + ' - ' + letters.slice(4)
+  const viewer = await at('/pair', { code: spoken })
+  assert.deepEqual([viewer.status, viewer.json.control.viewer], [200, true])
+  assert.equal(viewer.json.control.mine, false)
+  const guest = viewer.cookie
+  assert.equal((await watch('show', boss)).json.viewers, 1)
+  const wish = { id: viewer.json.control.id, confirmed: true }
+  const no = await at('/control', wish, guest)
+  assert.equal(no.status, 403)
+  assert.match(no.json.error, /can only watch/)
+  assert.equal((await watch('new', guest)).status, 403)
+  // Not even when nobody is in control
+  await at('/unpair', {}, boss)
+  const free = (await at('/status', null, guest)).json.control
+  assert.deepEqual([free.mine, free.other], [false, null])
+  assert.equal((await at('/control', { id: free.id, confirmed: true }, guest)).status, 403)
+  const renewed = (await at('/pair', { code }, boss)).cookie
+  driver = renewed
+  await drive()
+  for (const op of ['estop', 'ready', 'mark', 'clear', 'localize'])
+    assert.equal((await at('/routes', { op }, guest)).status, 403, op)
+  assert.equal((await stop(guest)).json.active, false)
+  // Turning the code off puts everybody out who used it, also for Stop
+  assert.deepEqual((await watch('off', renewed)).json, { code: '', viewers: 0 })
+  assert.equal((await at('/status', null, guest)).status, 401)
+  assert.equal('stop' in (await at('/status', null, guest)).json, false)
+  assert.equal((await at('/pair', { code: letters })).status, 401)
+
   // Five wrong codes make this device wait. The one that was signed in before still has its own tries.
   const guess = (who, given = 'wrong') => at('/pair', { code: given }, who)
-  for (let i = 0; i < 5; i++) assert.equal((await guess()).status, 401)
+  // One wrong code was already counted above
+  for (let i = 0; i < 4; i++) assert.equal((await guess()).status, 401)
   assert.equal((await guess(undefined, code)).status, 429)
-  assert.equal((await guess(watcher)).status, 401)
-  assert.equal((await guess(watcher, code)).status, 200)
+  assert.equal((await guess(renewed)).status, 401)
+  assert.equal((await guess(renewed, code)).status, 200)
   second.close()
 })
 

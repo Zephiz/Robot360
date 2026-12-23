@@ -12,6 +12,7 @@ import {
 } from './panel-view.js'
 import { drawMarks, drawRobot, drawRouteOverlay, drawTrack } from './route-map.js'
 import { getRouteApi, loadRouteGrid, poseSummary, postRouteApi } from './route-api.js'
+import { addMark } from './marks.js'
 import { RECORDER, markEditor, recordChoice, runBanner, runsList, unfinished } from './run-panel.js'
 import { x5Clips } from './x5-panel.js'
 
@@ -135,49 +136,63 @@ export function captureHome(openRoute) {
 }
 
 // Follows a run while it is active: the recorders, the map with the walked path, and the marks.
-export function liveRun(openRoute) {
+// `kept` is this screen as it was before a description was typed. It comes back at once, also without a connection.
+export function liveRun(openRoute, kept = null) {
   const home = () => captureHome(openRoute)
   view('Capture', null, async (token) => {
-    let info = await getRouteApi('status')
+    let info = kept?.info || (await getRouteApi('status'))
     if (token !== panel.generation) return
     const { runId } = info.run
     if (!info.active || !runId) return home()
-    const { run, track } = await getRouteApi('view', { id: runId })
+    const { run, track } = kept || (await getRouteApi('view', { id: runId }))
     if (token !== panel.generation) return
     const statusHost = el('div')
     const pictures = el('div', '', 'run-cameras')
     const mapHost = el('div')
     const last = el('p', '', 'mark-last')
-    const mark = control(button('Mark location', addMark, 'mark-button'))
+    const mark = control(button('Mark location', tapMark, 'mark-button'))
     const describe = control(button('Add a description', null))
     describe.hidden = true
     const alert = el('p', '', 'recorder-alert')
     alert.setAttribute('role', 'alert')
     alert.hidden = true
     body.append(alert, mark, line(last, describe), statusHost, pictures, mapHost)
-    const grid = run.map && (await loadRouteGrid(run.map, token).catch(() => null))
+    const grid = kept
+      ? kept.grid
+      : run.map && (await loadRouteGrid(run.map, token).catch(() => null))
     if (token !== panel.generation) return
     if (grid) zoomable(grid.canvas, mapHost)
     else mapHost.append(el('p', 'No map to show for this run.'))
 
-    async function addMark() {
-      mark.disabled = true
-      try {
-        const saved = (await postRouteApi({ op: 'mark' })).mark
+    // The tap counts from now on, whether the robot answers or not
+    function tapMark() {
+      last.textContent = `Marked at ${new Date().toLocaleTimeString()}. Sending it…`
+      describe.hidden = true
+      addMark(runId).then((saved) => {
         if (token !== panel.generation) return
-        info.run.marks = [...info.run.marks, saved]
-        last.textContent =
-          `Marked at ${new Date(saved.t).toLocaleTimeString()}` +
-          (saved.pose ? '' : '. The position is not known.')
-        describe.hidden = false
-        describe.onclick = () => markEditor(runId, saved, () => liveRun(openRoute))
+        if (!saved.waiting) info.run.marks = [...info.run.marks, saved]
+        sayMarked(saved)
         draw()
-      } catch (e) {
-        error(e)
-      } finally {
-        mark.disabled = false
-      }
+      }, error)
     }
+
+    let latest = null
+    function sayMarked(saved) {
+      latest = saved
+      last.textContent =
+        `Marked at ${new Date(saved.t).toLocaleTimeString()}` +
+        (saved.waiting
+          ? '. It waits on this device until the robot answers.'
+          : saved.pose
+            ? ''
+            : '. The position is not known.')
+      describe.hidden = false
+      describe.onclick = () =>
+        markEditor(runId, saved, () =>
+          liveRun(openRoute, { info, run, track, grid, latest: saved }),
+        )
+    }
+    if (kept?.latest) sayMarked(kept.latest)
 
     function draw() {
       if (!grid) return
@@ -254,6 +269,8 @@ export function liveRun(openRoute) {
         if (token !== panel.generation) return
         info = next
         if (!info.active || info.run.runId !== runId) return home()
+        const sent = latest?.waiting && info.run.marks?.find((m) => m.id === latest.id)
+        if (sent) sayMarked(sent)
         const { pose } = info
         if (pose && pose.t !== track.at(-1)?.[1])
           track.push([

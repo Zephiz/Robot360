@@ -578,6 +578,14 @@ main:has(#tools:not([hidden])) {
   color: #c2185b;
   border: 2px solid #c2185b;
 }
+#panel .watch-code {
+  margin: 12px 0;
+  font-size: 34px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-align: center;
+  user-select: all;
+}
 #panel .mark-last {
   flex: 1;
 }
