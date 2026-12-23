@@ -242,7 +242,10 @@ let bannerTimer = 0;
 function say(text, ...buttons) {
   clearTimeout(bannerTimer); banner.replaceChildren(mk('span', '', text));
   for (const [label, go] of buttons) { const b = mk('button', '', label); b.type = 'button'; b.onclick = go; banner.append(b); }
-  banner.classList.remove('hidden');
+  banner.classList.remove('hidden', 'low');
+  // a problem near the top of the view: the words go to the bottom, not over it
+  const s = card && (drawing || !isPhone()) && shown.find(q => q.n === card.edit), r = banner.getBoundingClientRect(), b = s && s.g.box;
+  banner.classList.toggle('low', !!b && b.y0 - 60 < r.bottom && b.x0 - 60 < r.right && b.x1 + 60 > r.left);
 }
 function hint(text) { say(text); bannerTimer = setTimeout(() => banner.classList.add('hidden'), 6000); }
 function bannerText() {

@@ -8,6 +8,8 @@
 #noteBanner { position: fixed; top: 46px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; justify-content: center; gap: 4px 12px; box-sizing: border-box; width: max-content; max-width: calc(100vw - 24px); min-height: 40px;
   padding: 4px 16px; border-radius: 20px; background: rgba(18,21,28,.94); border: 1px solid var(--line); color: var(--fg); font-weight: 600; font-size: 14px; z-index: 7; pointer-events: none; box-shadow: 0 4px 18px #0008; }
 #noteBanner.hidden { display: none; }
+#noteBanner.low:not(.hidden) { top: auto !important; bottom: calc(var(--barH, 72px) + 14px); }
+body.phone.note-drawing #noteBanner.low { bottom: calc(18px + var(--safeB)); }
 #noteBanner button { pointer-events: auto; flex: none; height: 32px; padding: 0 12px; border: none; border-radius: 16px; background: rgba(255,255,255,.14); color: var(--fg); font-weight: 600; }
 #noteBanner button + button { margin-left: -6px; }
 #noteBanner button:last-child { margin-right: -11px; }
