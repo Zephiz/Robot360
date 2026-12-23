@@ -20,7 +20,7 @@ On a Mac or Linux, run `node tools/robot-sim/sim.mjs`. Use Chrome or Edge. Leave
 | `all [version]` | `start` and then every check, as GitHub does |
 | `stop` | Turns it off and deletes everything in it |
 
-A version is `today` (what the robot runs, d2a6df6), `newest` (the Field branch), `main`, `here` (your own files) or any commit. The real installer comes from `main` unless you name another version, because that is what **Install Field on robot.cmd** uses on a PC.
+A version is `today` (what the robot runs, 8e8ec9a), `newest` (the branch that the installer takes Field from), `main`, `here` (your own files) or any commit. The real installer comes from `main` unless you name another version, because that is what **Install Field on robot.cmd** uses on a PC.
 
 ## What is real and what is pretend
 

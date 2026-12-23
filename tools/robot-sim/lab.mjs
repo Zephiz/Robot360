@@ -12,11 +12,12 @@ export const HOTSPOT = 'http://localhost:8389'
 export const PAGE = 'http://localhost:8390'
 export const PASSWORD = 'robot'
 
-// The real robot's history. Before 22 December it ran the 18 December version, then the first of the new Field.
+// The real robot's history. Before 22 December it ran the 18 December version. Since 23 December it runs the version
+// that was made for the office visit.
 const BEFORE = 'dbb6a4d7'
-const ON_ROBOT = 'd2a6df6'
-const NEW_FIELD = 'claude/project-thread-o1wbfq'
+const ON_ROBOT = '8e8ec9a'
 const HELPER = 'field/host/robot360-x5'
+const INSTALLER = 'field/host/install/install.mjs'
 
 export class Stop extends Error {}
 
@@ -65,7 +66,7 @@ export async function commitOf(version) {
   }
   const fetched = async (ref) =>
     !(await git(['fetch', '--quiet', 'origin', ref], { allowFailure: true })).code
-  if (version === 'newest' && (await fetched(NEW_FIELD))) return find('FETCH_HEAD')
+  if (version === 'newest' && (await fetched(await previewOf('HEAD')))) return find('FETCH_HEAD')
   if (version === 'newest' || version === 'main') {
     await git(['fetch', '--quiet', 'origin', 'main'])
     return find('FETCH_HEAD')
@@ -74,9 +75,17 @@ export async function commitOf(version) {
   // GitHub keeps the commits of a pull request, also after its branch is gone
   const commit =
     (await find(ref)) ||
-    ((await fetched('main')) && (await fetched('pull/42/head')) && (await find(ref)))
+    ((await fetched('main')) && (await fetched('pull/49/head')) && (await find(ref)))
   if (!commit) throw new Stop(`There is no version called ${version}.`)
   return commit
+}
+
+// The branch that an installer takes Field from as long as main does not have it
+async function previewOf(commit) {
+  const { text } = await git(['show', `${commit}:${INSTALLER}`], { allowFailure: true })
+  const [, branch] = text.match(/^const PREVIEW = '([\w./-]+)'/m) || []
+  if (!branch) throw new Stop('The installer does not say which branch it takes Field from.')
+  return branch
 }
 
 const has = async (commit, file) =>
@@ -180,7 +189,7 @@ export async function install(version, { installer, say = () => {}, quiet = fals
   // The installer takes Field from main once main has the X5 helper, and from its own branch before that.
   const main = (await has(from, HELPER)) ? field : from
   // Only these three commits, without their history
-  const refs = { main, [NEW_FIELD]: field, installer: from }
+  const refs = { main, [await previewOf(from)]: field, installer: from }
   const commits = [...new Set(Object.values(refs))]
   const objects = (await git(['rev-list', '--objects', '--no-walk', ...commits])).text
   const names = objects.split('\n').map((line) => line.split(' ')[0])
