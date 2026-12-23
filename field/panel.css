@@ -622,8 +622,7 @@ main:has(#tools:not([hidden])) {
   color: #8b2e1f;
   font-size: 15px;
 }
-#panel .joined,
-#panel .join-legend + section {
+#panel .joined {
   margin-top: 14px;
 }
 #panel .joined .line span {
@@ -683,7 +682,11 @@ main:has(#tools:not([hidden])) {
   display: flex;
   flex-wrap: wrap;
   gap: 6px 16px;
+  margin: 12px 0 16px;
   font-size: 14px;
+}
+#panel .join-versions {
+  margin-top: 18px;
 }
 #panel .join-legend span::before {
   content: '';

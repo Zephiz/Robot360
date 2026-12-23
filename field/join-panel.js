@@ -424,7 +424,7 @@ function mapScreen(site) {
         '/joins?' + new URLSearchParams({ op: 'cloud', session: site.id, version: data.current })
       body.append(link)
     }
-    body.append(el('h3', 'Versions'))
+    body.append(el('h3', 'Versions', 'join-versions'))
     const rows = el('div', '', 'rows')
     for (const v of data.versions) {
       const text = button(`Version ${v.number}`, () => versionScreen(site, v, self), 'item')
