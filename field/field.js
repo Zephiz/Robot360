@@ -181,7 +181,7 @@ function failed() {
   // An open screen stays, with a warning on top, so nothing typed is lost and Stop can still be tried.
   fieldPanel.offline(current ? lastAnswer() + '.' : '')
   $('lastKnown').textContent = current ? lastKnown() : ''
-  $('current').hidden = true
+  $('current').hidden = $('watching').hidden = true
   clearPlan()
   online = false
   last = ''
@@ -212,7 +212,7 @@ async function beginSection(group) {
   $('section').value = ''
   return true
 }
-function pairing(takenOver) {
+function pairing() {
   selectGroup('')
   fieldPanel.reset()
   clearPlan()
@@ -222,11 +222,9 @@ function pairing(takenOver) {
   $('ask').close()
   $('title').textContent = 'Map a site'
   $('prefix').textContent = $('site').value = $('floor').value = $('section').value = ''
-  showError(
-    takenOver
-      ? `Another device signed in at ${clock(takenOver)} and took over. That did not stop anything on the robot. Sign in here only to take control back.`
-      : '',
-  )
+  showError('')
+  $('watching').hidden = true
+  document.body.classList.remove('watching')
   $('mode').textContent = 'PRIVATE ACCESS'
   $('controls').hidden =
     $('offline').hidden =
@@ -235,7 +233,7 @@ function pairing(takenOver) {
     $('unpair').hidden =
       true
   $('pair').hidden = false
-  $('foot').textContent = 'Only one operator can be paired at a time.'
+  $('foot').textContent = 'One device controls the robot at a time.'
   connection('Pair to use', true)
 }
 // The run this device should pick up, before anything new is started on it.
@@ -261,17 +259,67 @@ function showCurrent({ routing, routeStatus: run }) {
         : `stopped ${clock(run.endedAt)}`)
 }
 $('openCurrent').onclick = () => fieldPanel.openRun()
+const ago = (ms) => (ms < 60000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60000)} min`)
+function showWatching({ control }) {
+  const watching = !control.mine
+  document.body.classList.toggle('watching', watching)
+  $('watching').hidden = $('panelWatching').hidden = !watching
+  if (!watching) return
+  const { other, lostAt, now } = control
+  // The robot's clock and this device's clock can differ
+  const lost = lostAt
+    ? `Another device took control at ${clock(Date.now() - (now - lostAt))}. `
+    : ''
+  const quiet = other && now - other.seen > 15000
+  $('watchText').textContent =
+    lost +
+    (!other
+      ? 'No device controls the robot now.'
+      : quiet
+        ? `The device in control has not answered for ${ago(now - other.seen)}.`
+        : lost
+          ? 'That did not stop anything on the robot.'
+          : 'Another device controls the robot.')
+}
+// Two taps in different places, and the second one says what is going on.
+function takeControl() {
+  if (!online || sending || !current || current.control.mine) return
+  const { id, other } = current.control
+  const { routing, routeStatus: run, phase } = current
+  const doing = routing
+    ? run.manual
+      ? `“${run.routeName}” is recording. It goes on. `
+      : `The robot is walking the route “${run.routeName}”. It goes on. `
+    : ['starting', 'building', 'stopping', 'checking'].includes(phase)
+      ? 'The robot is mapping. It goes on. '
+      : ''
+  ask(
+    'Take control?',
+    doing +
+      (other
+        ? 'The other device can then only watch. Tell the person who holds it first.'
+        : 'No other device controls the robot now.'),
+    'Take control',
+    () => request('control', { id, confirmed: true }),
+  )
+}
+$('takeControl').onclick = $('panelTake').onclick = takeControl
 function render(s) {
   online = true
-  const mapChanged = current?.activeMap !== s.activeMap
+  const mapChanged = current?.activeMap !== s.activeMap || current?.control.mine !== s.control.mine
+  if (current?.control.mine && !s.control.mine) navigator.vibrate?.([200, 100, 200])
   current = s
   seenAt = Date.now()
   showCurrent(s)
+  showWatching(s)
   $('offline').hidden = $('retry').hidden = $('pair').hidden = true
   $('controls').hidden = false
   $('unpair').hidden = s.practice || s.busy
   document.body.classList.toggle('practice', s.practice)
-  connection(s.practice ? 'Practice' : 'Paired', s.practice)
+  connection(
+    s.practice ? 'Practice' : s.control.mine ? 'In control' : 'Watching',
+    s.practice || !s.control.mine,
+  )
   const switched = !!s.activeMap && s.activeMap !== s.result
   $('mode').textContent = s.practice ? 'SIMULATION' : s.activeMap ? 'ACTIVE MAP' : 'MAPPING'
   $('foot').textContent = s.practice
@@ -294,6 +342,10 @@ function render(s) {
   const [title, detail, buttons] = screens[s.phase]
   $('phase').textContent = s.phase === 'idle' && groupId ? 'New section' : title
   $('detail').textContent = detail
+  if (!s.control.mine && s.phase === 'idle') {
+    $('phase').textContent = 'No walk is being mapped'
+    $('detail').textContent = ''
+  }
   if (s.phase === 'finished') {
     if (s.practice) {
       $('detail').textContent =
@@ -352,13 +404,20 @@ async function request(path = 'status', body) {
     const data = await response.json()
     if (id !== flight) return
     if (response.status === 401 || (path === 'unpair' && response.ok)) {
-      pairing(data.takenOver)
+      pairing()
       if (path === 'pair') showError(data.error)
     } else if (!response.ok) {
       if (path === 'status') throw new Error()
       showError(data.error)
+      if (path === 'control' && $('panel').open) {
+        $('panelError').textContent = data.error
+        $('panelError').hidden = false
+      }
     } else {
-      if (path === 'pair') $('code').value = ''
+      if (path === 'pair') {
+        $('code').value = ''
+        $('watch').checked = false
+      }
       if (body?.op === 'new') {
         selectGroup('')
         $('section').value = ''
@@ -394,14 +453,25 @@ function choose(op) {
     unpair: 'You will need to sign in again to return. This does not stop mapping.',
   }[op]
   if (!warning) return request('action', { op, version })
-  $('question').textContent = labels[op] + '?'
-  $('warning').textContent = (current.practice ? 'Practice only. ' : '') + warning
-  $('confirm').textContent = labels[op]
-  $('confirm').className = style[op] === 'danger' ? 'danger' : ''
+  ask(
+    labels[op] + '?',
+    (current.practice ? 'Practice only. ' : '') + warning,
+    labels[op],
+    () => {
+      if (version === current?.version)
+        request(op === 'unpair' ? 'unpair' : 'action', { op, version, confirmed: true })
+    },
+    style[op] === 'danger' ? 'danger' : '',
+  )
+}
+function ask(question, warning, label, yes, look = '') {
+  $('question').textContent = question
+  $('warning').textContent = warning
+  $('confirm').textContent = label
+  $('confirm').className = look
   $('confirm').onclick = () => {
     $('ask').close()
-    if (online && version === current?.version)
-      request(op === 'unpair' ? 'unpair' : 'action', { op, version, confirmed: true })
+    if (online) yes()
   }
   $('ask').showModal()
 }
@@ -420,7 +490,7 @@ $('pair').onsubmit = (event) => {
   event.preventDefault()
   const code = $('code').value
   $('code').value = ''
-  request('pair', { code })
+  request('pair', { code, watch: $('watch').checked })
 }
 $('cancel').onclick = () => $('ask').close()
 $('unpair').onclick = () => choose('unpair')

@@ -1,6 +1,6 @@
 import { runRecord } from './run-record.mjs'
 import { readFileSync } from 'node:fs'
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createAccess, same } from './access.mjs'
 import { examplePlan, readGrid, readPlan } from './plan.mjs'
 import { library, gridReply } from './api.mjs'
 import { activeMap, FieldError, location, mapTrace, roots } from './storage.mjs'
@@ -30,13 +30,6 @@ const assets = new Map(
     ['/field.js', ['text/javascript', 'field.js']],
   ].map(([path, [type, name]]) => [path, [type, readFileSync(new URL(name, import.meta.url))]]),
 )
-
-function same(a, b) {
-  if (typeof a !== 'string' || !b) return false
-  const bytes = Buffer.from(a)
-  return bytes.length === Buffer.byteLength(b) && timingSafeEqual(bytes, Buffer.from(b))
-}
-const digest = (token) => createHash('sha256').update(token).digest('hex')
 
 export function serveField({
   sessions,
@@ -76,26 +69,24 @@ export function serveField({
   if (!practice && (!tls?.cert || !tls?.key || (!code && !login)))
     throw new Error('Live mode requires TLS and pairing.')
   if (practice && host !== '127.0.0.1') throw new Error('Practice is local only.')
-  // Kept on disk without the token itself, so Stop needs no password after Field restarts
-  let { hash = null, expires = 0 } = signIns?.read() || {}
-  function keepSignIn() {
-    try {
-      signIns?.write({ hash, expires })
-    } catch {
-      // Signing in still works. It only does not outlive a restart.
-    }
-  }
-  let replaced = null,
-    failures = 0,
+  const access = createAccess({ keep: signIns })
+  let failures = 0,
     retry = 0
+  // Several screens can ask at once. The robot is asked once for all of them.
+  let reading = null
+  const overview = () =>
+    (reading ??= routeService.overview().finally(() => {
+      reading = null
+    }))
   const currentMap = (s) =>
     !practice && ['idle', 'connected', 'finished'].includes(s.phase) ? activeMap(mapDirs) : null
-  const status = async () => {
+  const status = async (device) => {
     const snapshot = field.state()
     const active = await currentMap(snapshot)
     const r = routeService?.statusSnapshot()
     return {
       ...snapshot,
+      control: practice ? { mine: true } : access.view(device),
       activeMap: active,
       recording: !!(recording?.busy() || recording?.tracking?.()),
       hasLibrary: !!api,
@@ -158,12 +149,10 @@ export function serveField({
         return send(200, asset[1], asset[0])
       }
       const cookie = /(?:^|; *)__Host-field=([a-f0-9]+)(?:;|$)/.exec(req.headers.cookie || '')?.[1]
-      const mine = cookie && digest(cookie)
-      const paired = () => practice || (Date.now() < expires && same(mine, hash))
-      const signIn = () =>
-        replaced && same(mine, replaced.hash)
-          ? send(401, { error: 'Another device signed in.', takenOver: replaced.at })
-          : fail(401, 'Pair this device to continue.')
+      const device = practice ? null : access.find(cookie)
+      const paired = () => practice || !!access.find(cookie)
+      const controls = () => practice || access.controls(access.find(cookie))
+      const signIn = () => fail(401, 'Pair this device to continue.')
       if (api && req.method === 'GET' && req.url.startsWith('/library?')) {
         if (!paired()) return signIn()
         try {
@@ -186,9 +175,9 @@ export function serveField({
         try {
           const query = new URL(req.url, 'https://field.invalid').searchParams
           const op = query.get('op') || 'overview'
-          if (op === 'overview') return send(200, await routeService.overview())
+          if (op === 'overview') return send(200, await overview())
           if (op === 'status') {
-            const info = await routeService.overview()
+            const info = await overview()
             return send(200, {
               rev: info.rev,
               activeMap: info.activeMap,
@@ -202,8 +191,8 @@ export function serveField({
             })
           }
           if (op === 'recorders')
-            return send(200, { recorders: await routeService.recorders(true) })
-          if (op === 'x5clips') return send(200, await routeService.x5Clips())
+            return send(200, { recorders: await routeService.recorders(controls()) })
+          if (op === 'x5clips') return send(200, await routeService.x5Clips(controls()))
           if (op === 'runs')
             return send(200, { runs: routeService.listRuns(), rev: routeService.revision() })
           if (op === 'record')
@@ -214,7 +203,8 @@ export function serveField({
           if (op === 'video')
             return await clips.send(query.get('id'), query.get('format'), req, res)
           if (op === 'run') return send(200, await routeService.runDetail(query.get('id')))
-          if (op === 'resume') return send(200, await routeService.previewContinue(query.get('id')))
+          if (op === 'resume')
+            return send(200, await routeService.previewContinue(query.get('id'), controls()))
           if (op === 'sources') {
             const mapName = query.get('map') || ''
             return send(200, { sources: await routeService.importSources(mapName) })
@@ -243,7 +233,7 @@ export function serveField({
       }
       if (req.url === '/status' && req.method === 'GET') {
         if (!paired()) return signIn()
-        const snapshot = await status()
+        const snapshot = await status(device)
         return paired() ? send(200, snapshot) : signIn()
       }
       if (req.url === '/plan' && req.method === 'GET') {
@@ -268,7 +258,7 @@ export function serveField({
       }
       if (
         req.method !== 'POST' ||
-        !['/pair', '/action', '/unpair', '/library', '/routes'].includes(req.url)
+        !['/pair', '/control', '/action', '/unpair', '/library', '/routes'].includes(req.url)
       )
         return fail(404, 'Unknown route.')
       if (
@@ -305,30 +295,44 @@ export function serveField({
           return fail(401, login ? 'Check the robot account password.' : 'Check the pairing code.')
         }
         failures = 0
-        if (hash && Date.now() < expires) replaced = { hash, at: Date.now() }
-        const token = randomBytes(32).toString('hex')
-        hash = digest(token)
-        expires = Date.now() + 12 * 3600000
-        keepSignIn()
+        // The same device again, with its earlier sign-in
+        if (device) access.signOut(device)
+        const added = access.signIn(body.watch === true)
         res.setHeader(
           'Set-Cookie',
-          '__Host-field=' + token + '; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=43200',
+          '__Host-field=' +
+            added.token +
+            '; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=43200',
         )
-        return send(200, await status())
+        return send(200, await status(added.device))
       }
       if (!paired()) return signIn()
       if (req.url === '/unpair') {
-        hash = null
-        keepSignIn()
+        if (device) access.signOut(device)
         res.setHeader(
           'Set-Cookie',
           '__Host-field=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0',
         )
         return send(200, {})
       }
+      if (req.url === '/control') {
+        if (practice) return fail(404, 'Unknown route.')
+        if (body.confirmed !== true) return fail(409, 'Confirm before taking control.')
+        if (!access.take(device, body.id))
+          return fail(
+            409,
+            'Another device took control in the meantime. Check the screen and try again.',
+          )
+        return send(200, await status(device))
+      }
+      if (!controls())
+        return send(403, {
+          error: 'This device is only watching. Take control first.',
+          watching: true,
+        })
       if (req.url === '/library' && api) {
         try {
-          return send(200, await api.mutate(body, paired))
+          return send(200, await api.mutate(body, controls))
         } catch (e) {
           return fail(409, e instanceof FieldError ? e.message : 'Check robot status and refresh.')
         }
@@ -383,7 +387,7 @@ export function serveField({
       if (req.url !== '/action') return fail(404, 'Unknown route.')
       try {
         field.act(body)
-        return send(200, await status())
+        return send(200, await status(device))
       } catch (e) {
         return fail(409, e.message)
       }

@@ -539,3 +539,51 @@ dialog::backdrop {
 .during-run > :not(#mapName) {
   display: none;
 }
+.watching [data-control] {
+  display: none !important;
+}
+#watching:not([hidden]),
+#panelWatching:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  padding: 12px 14px;
+  margin-bottom: 16px;
+  background: #fff6dc;
+  border: 1px solid #c79a1e;
+  border-radius: 12px;
+  color: #4d3a05;
+}
+#watching strong {
+  flex: 1 0 100%;
+}
+#watchText,
+#panelWatching span {
+  flex: 1 1 160px;
+}
+#watching button,
+#panelWatching button {
+  width: auto;
+  margin: 0;
+  padding-inline: 18px;
+}
+#panel #panelWatching {
+  padding: 8px 16px;
+  border-width: 0 0 1px;
+  border-radius: 0;
+}
+#panel #panelWatching button {
+  margin: 0;
+}
+.tick {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 44px;
+}
+.tick input {
+  width: 22px;
+  height: 22px;
+  margin: 0;
+}

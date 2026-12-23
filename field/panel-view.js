@@ -26,6 +26,12 @@ function button(text, fn, cls = 'secondary') {
   b.onclick = fn
   return b
 }
+// Marks what only the device in control may use. CSS hides it on a device that watches, and the robot refuses it too.
+function control(node) {
+  node.dataset.control = ''
+  return node
+}
+const watching = () => panel.state?.control?.mine === false
 function line(...nodes) {
   const box = el('div', '', 'line')
   box.append(...nodes)
@@ -124,6 +130,8 @@ export {
   panel,
   view,
   button,
+  control,
+  watching,
   byId,
   body,
   el,

@@ -1,6 +1,6 @@
 # Robot360 Field · Maps, recording and routes
 
-Field is a separate, local browser interface for one operator. The design puts mapping, recording and autonomous route execution directly on the M20 navigation computer (`10.21.31.106`). Once a supported host is configured and running, a phone or G20 can open the same page without a laptop. The desktop Wizard and public demo keep their existing access boundaries.
+Field is a separate, local browser interface. One device controls it, and up to seven others can watch. The design puts mapping, recording and autonomous route execution directly on the M20 navigation computer (`10.21.31.106`). Once a supported host is configured and running, a phone or G20 can open the same page without a laptop. The desktop Wizard and public demo keep their existing access boundaries.
 
 The team has saved maps on the M20 and tested stationary camera and path recording. Mapping walks still use the existing controller for movement. Autonomous **Routes** have been verified in simulation, loopback TCP protocol tests and Edge browser disconnect tests; physical movement on the M20 awaits supervised field testing. Field does not automatically import recordings into a desktop visit.
 
@@ -14,7 +14,7 @@ For the Windows Wizard, team workspace and processing instructions see the [desk
 
 For another robot, select **Enter another IP address…** and enter its private IPv4 address without the port. This browser remembers the last address opened and up to eight recent custom addresses. Select a custom entry and tap **Forget address** to remove it. **Forget selection** clears the last preset choice.
 
-Cloudflare serves the connection page only. On the team's M20, enter the Linux account password used for SSH on the private HTTPS page. Password changes apply at the next sign-in. Pairing replaces the previous operator and lasts up to 12 hours. Unpair when finished. Verify the certificate before entering credentials.
+Cloudflare serves the connection page only. On the team's M20, enter the Linux account password used for SSH on the private HTTPS page. Password changes apply at the next sign-in. The first device to pair is in control, and later ones only watch. Pairing lasts up to 12 hours. Unpair when finished. Verify the certificate before entering credentials.
 
 ## Map a site in sections
 
@@ -155,17 +155,20 @@ Before any live operation, verify all of the following on the specific robot.
 2. Provide `cert.pem` and `key.pem` under that same directory. Use a certificate trusted by the operator devices with the chosen private IP in its subject alternative names. Keep the directory private (0700) and key and pairing file owner-only (0600). Resolve any trust error before pairing.
 3. Set `FIELD_ADDRESS` to that private IPv4 address and `FIELD_DRMAP` to the verified, root-owned adapter for the installed firmware. Run `node field/run.mjs --inspect` from the extracted folder. This reads prerequisites without running mapping commands. It cannot validate sudo policy, browser trust or behavior on hardware.
 4. After approval, use a supervised onboard process independent of the SSH terminal for `node field/run.mjs --live`. Use a single instance. Keep it running for the whole walk. Do not run it in a terminal that will close during a walk. Review the supplied systemd unit and account paths for each host.
-5. Open `https://<FIELD_ADDRESS>:8388/` and pair. A new pairing replaces the previous operator. Browser authorization lasts up to 12 hours. Unpair after use. In code mode, anyone who retains the pairing code can pair again. To revoke a lost code, retire the old code and initialize a replacement with Field stopped after verifying that no walk is active.
+5. Open `https://<FIELD_ADDRESS>:8388/` and pair. The first device to pair is in control. Browser authorization lasts up to 12 hours. Unpair after use. In code mode, anyone who retains the pairing code can pair again. To revoke a lost code, retire the old code and initialize a replacement with Field stopped after verifying that no walk is active.
 6. With the robot stationary, test pairing, walk details and **Check connection** only. It reads the map inventory. It does not prove start and stop permissions. Agree on the manual recovery process before the first supervised mapping trial.
 
 ## Continue on another device
 
 A run belongs to the robot, not to the screen that started it.
 
-- **Pick it up:** Sign in on the other device. The run that is going on, or the last unfinished one, is at the top with **Open**. The first device is signed out and says when that happened. Nothing on the robot stops.
+- **Watch:** Sign in on the other device. It shows **Only watching** while another device is in control. It can open the live run, the map, the cameras, saved runs and files. It has no buttons that start, stop, move, save or delete anything, and the robot refuses such a request from it, including **Stop** and **Soft E-stop**. Use the controller or the physical E-stop if you see a danger.
+- **Take control:** Tap **Take control**, read what the robot is doing and confirm. The robot carries on. The first device stays signed in and can now only watch. It says when that happened. If control changed hands while you were reading, nothing happens and you look again.
+- **Who is in control:** Signing in never takes control from another device. If nobody is in control, the next sign-in gets it, unless **Only watch on this device** is ticked. When the device in control signs out, no other device gets control by itself. A device whose battery died keeps control until someone else takes it or 12 hours pass.
+- **Pick up a run:** The run that is going on, or the last unfinished one, is at the top with **Open**. Take control to stop or continue it.
 - **Lost connection:** An open screen stays, with a warning and the time of the robot's last answer. It carries on by itself when the connection returns. If you tap **Stop** without a connection, a red message says that the robot may not have received it. This device keeps sending it until the robot answers, also after you close the screen. Use the controller to stop the robot at once.
-- **One run:** Starting a new run while the last one is unfinished offers **Continue the unfinished run** first. A screen that is out of date cannot start, continue or finish a run. **Stop** is never refused.
-- **After a Field restart:** This device stays signed in, so **Stop** works without a password. Field stops the robot first, and the run is shown as not finished.
+- **One run:** Starting a new run while the last one is unfinished offers **Continue the unfinished run** first. A screen that is out of date cannot start, continue or finish a run. **Stop** from the device in control is never refused.
+- **After a Field restart:** Every device stays signed in and the same one stays in control, so **Stop** works without a password. Field stops the robot first, and the run is shown as not finished.
 
 `node test/field-devices.mjs` runs this handover on a simulated robot, with and without a route. It has not been tried with a real controller and phone.
 

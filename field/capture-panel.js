@@ -1,4 +1,15 @@
-import { panel, view, button, body, byId, el, line, zoomable, error } from './panel-view.js'
+import {
+  panel,
+  view,
+  button,
+  control,
+  body,
+  byId,
+  el,
+  line,
+  zoomable,
+  error,
+} from './panel-view.js'
 import { drawMarks, drawRobot, drawRouteOverlay, drawTrack } from './route-map.js'
 import { getRouteApi, loadRouteGrid, poseSummary, postRouteApi } from './route-api.js'
 import { RECORDER, markEditor, recordChoice, runBanner, runsList, unfinished } from './run-panel.js'
@@ -29,7 +40,7 @@ export function captureHome(openRoute) {
     body.append(host)
 
     const card = el('section')
-    card.append(el('h3', 'New capture'))
+    card.append(control(el('h3', 'New capture')))
     const { place } = info
     card.append(
       el(
@@ -48,7 +59,8 @@ export function captureHome(openRoute) {
     name.setAttribute('aria-label', name.placeholder)
     const record = recordChoice(info.recorders)
     const note = el('p')
-    let go = button('Start recording', start, '')
+    for (const node of [route, name, record.box, note]) control(node)
+    let go = control(button('Start recording', start, ''))
     let asked = false
     const describe = () => {
       const manual = !route.value
@@ -84,7 +96,7 @@ export function captureHome(openRoute) {
         )
       if (lastRun.canContinue && !asked) {
         asked = true
-        const fresh = button('Start a new run', start)
+        const fresh = control(button('Start a new run', start))
         go.replaceWith(...unfinished(lastRun, here), fresh)
         go = fresh
         return
@@ -134,8 +146,8 @@ export function liveRun(openRoute) {
     const pictures = el('div', '', 'run-cameras')
     const mapHost = el('div')
     const last = el('p', '', 'mark-last')
-    const mark = button('Mark location', addMark, 'mark-button')
-    const describe = button('Add a description', null)
+    const mark = control(button('Mark location', addMark, 'mark-button'))
+    const describe = control(button('Add a description', null))
     describe.hidden = true
     const alert = el('p', '', 'recorder-alert')
     alert.setAttribute('role', 'alert')
