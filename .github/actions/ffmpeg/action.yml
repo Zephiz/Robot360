@@ -1,0 +1,22 @@
+name: Install FFmpeg
+description: Installs FFmpeg from saved packages, so a slow Ubuntu server can't hold up a check
+runs:
+  using: composite
+  steps:
+    # The packages that are needed depend on what the runner image already has
+    - id: image
+      shell: bash
+      run: echo "key=ffmpeg-$ImageOS-$ImageVersion-$RUNNER_ARCH" >> "$GITHUB_OUTPUT"
+    - id: saved
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: ~/ffmpeg-packages
+        key: ${{ steps.image.outputs.key }}
+    - if: steps.saved.outputs.cache-hit != 'true'
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/download.sh" ~/ffmpeg-packages
+    - shell: bash
+      run: |
+        sudo dpkg --install ~/ffmpeg-packages/*.deb
+        ffmpeg -hide_banner -encoders | grep libx264
+        ffprobe -version | head -n 1
