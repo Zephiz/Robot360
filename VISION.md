@@ -44,7 +44,7 @@ Back at the office, you retrieve the files, bring them into the desktop workflow
 ### Eventually
 
 1. **Open Robot360.** The dashboard shows the nearby robot, its battery, available storage and camera readiness.
-2. **Select Tondong Substation.** Pick the section you are visiting. Leave the floor blank for an outdoor area.
+2. **Select the site, such as a substation.** Pick the section you are visiting. Leave the floor blank for an outdoor area.
 3. **Select the robot.** Confirm its identity, connection, active map and localisation before proceeding.
 4. **Choose an existing inspection route or create a new one.** If part of the site is missing, continue the mapping session and save another section alongside the original walks.
 5. **Press Start inspection.** Robot360 coordinates the X5, front and rear cameras and pose logger. Each recorder confirms that data is arriving. If one fails, you can see which one and decide what to do before walking away.
