@@ -631,7 +631,7 @@ test('HTTPS /routes API enforces pairing, origin, body limit and autonomous run 
   const ops = [...new Set([...source.matchAll(/op === '(\w+)'/g)].map((m) => m[1]))]
   assert.ok(ops.includes('stop') && ops.includes('estop') && ops.includes('localize'))
   for (const op of ops)
-    for (const url of ['/routes', '/action', '/library']) {
+    for (const url of ['/routes', '/action', '/library', '/joins']) {
       const refused = await send(url, { op, id: routeId, confirmed: true }, watcher)
       assert.equal(refused.status, 403, url + ' ' + op)
       assert.equal(refused.json.watching, true)

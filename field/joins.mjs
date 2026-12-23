@@ -230,7 +230,6 @@ export function createJoins({
     start,
     expect: ({ session: id }) => expect(id),
     forget({ session: id }) {
-      session(id)
       writeJobs(id, { ...readJobs(id), next: null })
       return {}
     },
@@ -312,7 +311,7 @@ export function createJoins({
     const first = jobs.find((j) => j.state === 'ready' && !outdated(id, j, map))
     if (first && job.kind === 'join') return 'It waits for your answer on the walk before it.'
     if (running && running.id !== job.id) return 'Another join is running.'
-    return trouble
+    return ''
   }
 
   async function runJob(id, job) {
@@ -363,7 +362,11 @@ export function createJoins({
         files,
         into,
         busy: () => !!busy(),
-        step: (step) => change(id, job.id, { step }),
+        // Until the second computer answers, the join is still waiting
+        step: (step) => {
+          trouble = ''
+          change(id, job.id, { state: 'running', step })
+        },
         signal: stop.signal,
       })
       await alone(async () => {
@@ -455,9 +458,10 @@ export function createJoins({
     if (job.kind === 'remove') await dropDraft(id, job.version)
   }
 
-  let ticking = false
+  let ticking = false,
+    closed = false
   async function tick() {
-    if (ticking || running) return
+    if (ticking || running || closed) return
     ticking = true
     try {
       await alone(async () => {
@@ -468,11 +472,10 @@ export function createJoins({
         .flatMap((id) => readJobs(id).jobs.map((job) => ({ id, job })))
         .filter(({ job }) => ['waiting', 'running'].includes(job.state))
         .sort((a, b) => a.job.changed - b.job.changed)
-      trouble = ''
       const next = waiting.find(({ id, job }) => !reason(id, job))
       if (next) void work(next.id, next.job)
     } catch (e) {
-      console.error('Joining maps:', e)
+      if (!closed) console.error('Joining maps:', e)
     } finally {
       ticking = false
     }
@@ -502,7 +505,7 @@ export function createJoins({
   async function work(id, job) {
     running = { session: id, id: job.id, stop: new AbortController() }
     try {
-      change(id, job.id, { state: 'running', step: '', problem: '' })
+      change(id, job.id, { state: 'waiting', step: '', problem: '' })
       await runJob(id, job)
     } catch (e) {
       if (e instanceof JoinStopped) return
@@ -558,7 +561,12 @@ export function createJoins({
         walk: job.walk,
         label: job.walk ? label(job.walk) : 'Version ' + job.version,
         first: job.first ? label(job.first) : '',
-        reason: job.state === 'waiting' ? reason(id, job) : job.state === 'running' ? busy() : '',
+        reason:
+          job.state === 'waiting'
+            ? reason(id, job) || trouble
+            : job.state === 'running'
+              ? busy()
+              : '',
         problem: job.problem || '',
         version: job.version || 0,
         base: job.base || 0,
@@ -585,9 +593,11 @@ export function createJoins({
 
   return {
     act(body) {
-      const { op } = body
-      if (!Object.hasOwn(actions, op)) throw new FieldError('Unknown action.')
-      return alone(async () => actions[op](body))
+      return alone(async () => {
+        if (!Object.hasOwn(actions, body.op)) throw new FieldError('Unknown action.')
+        session(body.session)
+        return actions[body.op](body)
+      })
     },
     view,
     file,
@@ -600,6 +610,7 @@ export function createJoins({
         ]),
       ),
     close() {
+      closed = true
       clearInterval(timer)
       running?.stop.abort()
     },

@@ -1,6 +1,6 @@
 # Add a section to a combined map
 
-`mapstitch` joins a newly recorded walk to a map you already accepted. The accepted map stays exactly where it is and only the new walk moves. It runs offline on a PC. It never contacts the robot and never changes your original map folders.
+`mapstitch` joins a newly recorded walk to a map you already accepted. The accepted map stays exactly where it is and only the new walk moves. It never changes your original map folders. This page is for the command line. Field uses the same tool in a [draft that is not on the robot yet](../field/README.md#join-sections-into-one-map).
 
 Results are for review. Field and the Wizard show them as **Preview only** and will not load them for navigation.
 
@@ -25,7 +25,9 @@ Walks are the original map folders from the robot, each with `full_cloud.pcd`, `
 | Add a walk with a rough start position | `python -m mapstitch add MAP WALK --near X Y DEGREES` |
 | See revisions and removed objects | `python -m mapstitch show MAP` |
 | Go back, or accept a draft | `python -m mapstitch use MAP REVISION` |
+| Remove objects that are gone | `python -m mapstitch remove MAP R0001 R0002`, or `remove MAP --all` |
 | Put a removed object back | `python -m mapstitch restore MAP R0001` |
+| Repair a damaged revision | `python -m mapstitch rebuild MAP REVISION` |
 
 `MAP` is a new folder that the tool manages. It keeps its own checked copy of each walk, so allow for that disk space.
 
@@ -51,21 +53,21 @@ For a dependable join, start the new walk inside the mapped area, and meet the m
 - Earlier revisions stay on disk. Going back does not rebuild or delete anything.
 - The same recording is refused the second time, even if the folder was renamed or the recording was trimmed.
 - If any stored file of a walk is missing or changed, or a section no longer lands on its accepted position, the tool names it and stops.
-- A damaged earlier revision is not used. The current map stays as it is.
+- A damaged earlier revision is not used. The current map stays as it is. `rebuild` makes its files again from the original walks and checks that they came out the same.
 - If a save is interrupted, the accepted map stays current and the next save works. The unfinished folder stays in `revisions` and is not used.
 - Maps made before 23 December 2026 have fewer stored checks. They still open, and new revisions get the full checks.
 
 ## Objects that are gone
 
-When a later walk looks straight through a solid object, the tool leaves that object out of the new revision and lists it. Its points stay in the original walk, and `restore` brings it back. Glass, mesh and railings that let some beams through are kept. This check needs the separate scans in both walks (`lidar_cloud`). If something as large as a wall seems to be gone, the result is **Weak**, because the walk may be in the wrong place.
+When a later walk looks straight through a solid object, the tool lists that object. It stays in the map until you approve it with `remove`, which saves a new revision without it. Its points stay in the original walk, and `restore` brings it back. Glass, mesh and railings that let some beams through are kept. This check needs the separate scans in both walks (`lidar_cloud`). If something as large as a wall seems to be gone, the result is **Weak**, because the walk may be in the wrong place.
 
 ## Limits
 
 - Open outdoor areas have few walls to match. A walk there is often refused.
 - The new walk may bend to fit the map. The accepted map never does, so an error already in it stays.
 - Localizing the robot on a combined map has not been tested.
-- Long walks take several minutes.
+- Long walks take several minutes. Matching one substation walk to a map of 19.7 million points took 4 minutes and 2.9 GB of memory on two processor cores.
 
 ## Tests
 
-`python -m unittest mapstitch.test_mapstitch` in `workshop` records walks through a made-up building and checks joining, refusing, removing, restoring and going back.
+`python -m unittest mapstitch.test_mapstitch` in `workshop` records walks through a made-up building and checks joining, refusing, removing, restoring, repairing and going back. `node test/join-real.mjs` runs a whole join the way Field does.

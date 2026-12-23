@@ -341,18 +341,21 @@ function review(host, site, job, { act, retry, walkAgain, run }) {
     const box = el('section')
     box.append(
       el('h3', 'Objects that seem to be gone'),
-      el('p', 'They stay in the map unless you tick them. The original walks always keep them.'),
+      el(
+        'p',
+        'They stay in the map unless you tick them to be removed. The original walks always keep them.',
+      ),
     )
     const ticks = job.objects.map((o, index) => {
-      const tick = el('input')
+      const tick = control(el('input'))
       tick.type = 'checkbox'
-      const row = control(el('label', '', 'tick'))
+      const row = el('label', '', 'tick')
       tick.onchange = () => {
         if (tick.checked) removed.add(o.id)
         else removed.delete(o.id)
         mark(removed)
       }
-      row.append(tick, el('span', `Remove ${index + 1}: ${objectSize(o)}, from ${o.walk}`))
+      row.append(tick, el('span', `${index + 1}: ${objectSize(o)}, from ${o.walk}`))
       box.append(row)
       return tick
     })

@@ -16,7 +16,7 @@ Robot360 turns a robot walk into a site inspection you can revisit. Follow the r
 | [Field](#field-on-the-robot) | Phone, tablet, G20 controller or laptop browser | Operate the onboard service without a laptop at the site |
 | [Routes](#autonomous-routes) | Field → Routes | Implemented and tested in simulation. Physical navigation awaits supervised validation |
 | [Demo and feedback](#sharing-and-feedback) | Public website or private workspace | Guided demonstrations and separate visitor and team feedback |
-| [Map stitching](#partial-map-stitching) | Offline command line tool | Add a new walk to an accepted map without moving it, with revisions and rollback. Review only |
+| [Map stitching](#partial-map-stitching) | Command line tool. Field draft, not on the robot | Add a new walk to an accepted map without moving it, with revisions and rollback. Review only |
 | [Wireless integration](#wireless-connections) | M20 onboard computers | Office access deployed. Direct X5 transfer tested with partial files |
 | [Mobile companion](VISION.md#should-we-build-a-flutter-app) | Proposed Flutter app | No native app is included yet |
 
@@ -82,7 +82,7 @@ Field includes waypoint editing, path import, position and heading initializatio
 
 ### Partial map stitching
 
-[Add a section](docs/map-sections.md) joins a new walk to an accepted map from the command line. The accepted map stays fixed and only the new walk moves. Unclear matches are refused or saved as drafts, and every earlier revision is kept. Objects that a later walk looks straight through are left out and listed. It has joined two indoor walks. In a first outdoor trial it refused the walks because too little matched. It is not connected to Field or the Wizard yet.
+[Add a section](docs/map-sections.md) joins a new walk to an accepted map from the command line. The accepted map stays fixed and only the new walk moves. Unclear matches are refused or saved as drafts, and every earlier revision is kept. Objects that a later walk looks straight through are listed and stay until you approve their removal. It has joined two indoor walks. In a first outdoor trial it refused the walks because too little matched. In a [Field draft](field/README.md#join-sections-into-one-map), any device can start a join and accept the result, and the robot's second computer does the work. That draft has not run on a robot.
 
 Offline trials used a custom initial alignment search, [RKO-SLAM](https://github.com/PRBonn/rko_slam) refinement and pose graph optimization. The team also tested trimming an unreliable tail from a derived map, combining trajectories and exporting transparent overlays. One experimental package could be activated on the M20. Its localization accuracy remains unverified.
 

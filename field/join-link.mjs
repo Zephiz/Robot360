@@ -84,7 +84,8 @@ export function joinerLink({ command, checkMs = 1000 }) {
       paused = false
     const write = async (data) => {
       if (child.exitCode !== null || child.signalCode || signal?.aborted) return
-      if (!child.stdin.write(data)) await Promise.race([once(child.stdin, 'drain'), gone])
+      if (!child.stdin.write(data))
+        await Promise.race([once(child.stdin, 'drain').catch(() => gone), gone])
     }
     const say = (row) => write(JSON.stringify(row) + '\n')
     const free = async () => {
