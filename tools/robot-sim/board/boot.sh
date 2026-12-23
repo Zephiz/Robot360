@@ -33,13 +33,15 @@ gos)
   install -m 755 $SIM/lsusb /usr/local/bin/
   echo "import sys; sys.path.append('$SIM'); import sim_bluetooth; sim_bluetooth.install()" \
     > /usr/lib/python3/dist-packages/sim_bluetooth.pth
-  # The adapter as /sys shows it. /sys itself cannot be written, so a copy with two extra entries goes on top.
+  # The adapter as /sys shows it: the driver on the robot gives the one stick two Wi-Fi interfaces. /sys itself cannot
+  # be written, so a copy with these extra entries goes on top.
   if ! [ -e /sys/class/bluetooth/hci0/device ]; then
     usb=/run/robot-sim/usb/7-1 class=/run/robot-sim/class
-    mkdir -p $usb/7-1:1.0 $class/bluetooth/hci0 $class/net/wlan0
+    mkdir -p $usb/7-1:1.0 $class/bluetooth/hci0 $class/net/wlan0 $class/net/wlan1
     echo 0bda > $usb/idVendor; echo c820 > $usb/idProduct
     cp -a /sys/class/net/. $class/net/
-    ln -s $usb/7-1:1.0 $class/bluetooth/hci0/device; ln -s $usb/7-1:1.0 $class/net/wlan0/device
+    ln -s $usb/7-1:1.0 $class/bluetooth/hci0/device
+    for name in wlan0 wlan1; do ln -s $usb/7-1:1.0 $class/net/$name/device; done
     for entry in /sys/class/*; do
       name=${entry##*/}
       [ $name = net ] || [ $name = bluetooth ] || ln -s ../devices/virtual/$name $class/$name
