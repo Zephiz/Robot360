@@ -42,9 +42,9 @@ if (!phone) throw new Error('Xcode has no simulated iPhone.')
 console.log(`Simulated phone: ${phone.name} with iOS ${phone.ios.replaceAll('-', '.')}`)
 
 // Flutter gives Xcode one minute to answer. A phone that is starting keeps a small Mac too busy for that.
-run(6, 'flutter', 'build', 'ios', '--simulator', '--debug', '--config-only')
-simctl(10, 'bootstatus', phone.udid, '-b')
-for (let i = 0; i < 18 && loadavg()[0] > cpus().length; i++) await delay(10_000)
+run(4, 'flutter', 'build', 'ios', '--simulator', '--debug', '--config-only')
+simctl(8, 'bootstatus', phone.udid, '-b')
+for (let i = 0; i < 12 && loadavg()[0] > cpus().length; i++) await delay(10_000)
 console.log(`The phone has started. Load of the Mac: ${loadavg()[0].toFixed(1)}`)
 
 const problems = []
@@ -77,7 +77,7 @@ const test = spawn(
 const late = setTimeout(() => {
   problems.push('The test on the simulated iPhone took too long.')
   test.kill('SIGKILL')
-}, 15 * 60_000)
+}, 12 * 60_000)
 createInterface({ input: test.stdout }).on('line', (line) => {
   console.log(line)
   const name = /SHOT (\S+)/.exec(line)?.[1]
@@ -97,7 +97,7 @@ if (changes.join() !== 'POST /pair,POST /unpair')
 // The parts written in Swift
 try {
   run(
-    15,
+    8,
     ...['xcodebuild', 'test', '-workspace', 'ios/Runner.xcworkspace', '-scheme', 'Runner'],
     ...['-only-testing:RunnerTests', '-parallel-testing-enabled', 'NO'],
     ...['-destination', `id=${phone.udid}`],
