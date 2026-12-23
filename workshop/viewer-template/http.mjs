@@ -11,8 +11,10 @@ import { gzip } from 'node:zlib'
 // between them that is faster.
 const zip = promisify(gzip),
   ROOM = 50e6, // bytes of compressed files kept in memory
+  AT_ONCE = 16, // more than this at the same time go out plain, so no guest can fill the memory with waiting answers
   zipped = new Map() // key -> { bytes (a promise), size }
-let kept = 0
+let kept = 0,
+  busy = 0
 const forget = (key) => {
   kept -= zipped.get(key)?.size || 0
   zipped.delete(key)
@@ -38,6 +40,7 @@ async function compressed(key, read) {
 }
 const canZip = (req, type, size) =>
   !!req?.overNetwork &&
+  busy < AT_ONCE &&
   req.method === 'GET' &&
   size > 1000 &&
   size < 20e6 &&
@@ -46,6 +49,7 @@ const canZip = (req, type, size) =>
 // A compressed answer has a name of its own. A tunnel may mark the name as weak (W/).
 const packed = (etag) => etag.slice(0, -1) + '-gz"'
 async function sendZipped(res, code, { 'Accept-Ranges': _, ...headers }, key, read) {
+  busy++
   try {
     const body = await compressed(key, read)
     if (headers.ETag) headers.ETag = packed(headers.ETag)
@@ -58,6 +62,8 @@ async function sendZipped(res, code, { 'Accept-Ranges': _, ...headers }, key, re
     res.end(body)
   } catch {
     res.destroy()
+  } finally {
+    busy--
   }
 }
 // key: names this exact text, so that it is compressed once
@@ -130,8 +136,8 @@ export function sendFile(req, res, file, type, cacheControl, useEtag = true) {
     return res.end()
   }
   if (canZip(req, headers['Content-Type'], size)) {
-    // Size and time can miss a quick second save. Where the caller doesn't trust them, compress the file each time.
-    const key = useEtag ? file + etag : ''
+    // Size and time can miss a second save right after the first, so a file is only kept once it is a few seconds old.
+    const key = useEtag && Date.now() - entry.mtimeMs > 5000 ? file + etag : ''
     return void sendZipped(res, 200, headers, key, () => readFile(file))
   }
   res.writeHead(200, { ...headers, 'Content-Length': size })

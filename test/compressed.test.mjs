@@ -40,6 +40,7 @@ async function servers(t) {
     ['cloud.bin', script],
   ])
     await writeFile(join(dir, name), text)
+  const crowd = []
   const handle = (req, res) => {
     const name = new URL(req.url, 'http://local').pathname.replace('/_tpl/', '')
     if (name === 'track.js') {
@@ -53,6 +54,11 @@ async function servers(t) {
     if (name === 'saved.js')
       return sendFile(req, res, join(dir, name), 'application/json', 'no-store', false)
     if (name === 'list.js') return json(res, 200, list)
+    // Answers nobody until 40 guests have asked, then all of them at the same moment.
+    if (name === 'crowd.js') {
+      if (crowd.push(res) === 40) for (const each of crowd.splice(0)) json(each, 200, list)
+      return
+    }
     if (name === 'page.js') return html(res, 200, script)
     return sendFile(req, res, join(dir, name))
   }
@@ -122,14 +128,38 @@ test('a phone gets smaller answers with the same content, and this computer plai
   const changed = await far('a.js', GZIP)
   assert.equal(gunzipSync(changed.body).length, size - 10)
 
-  // Saved measurements: two saves of the same length in the same moment must not show the first one.
-  const saved = join(dir, 'saved.js'),
-    moment = new Date(1767225600000)
-  for (const digit of ['1', '2']) {
-    await writeFile(saved, JSON.stringify({ items: digit.repeat(2000) }))
-    await utimes(saved, moment, moment)
-    const now = await far('saved.js', GZIP)
-    assert.equal(now.headers['content-encoding'], 'gzip')
-    assert.equal(JSON.parse(gunzipSync(now.body).toString()).items[0], digit)
+  // Two saves of the same length in the same moment must not show the first one, for saved measurements or any file
+  // that was just written.
+  for (const [name, moment] of [
+    ['saved.js', new Date(1767225600000)],
+    ['a.js', new Date()],
+  ])
+    for (const digit of ['1', '2']) {
+      await writeFile(join(dir, name), JSON.stringify({ items: digit.repeat(2000) }))
+      await utimes(join(dir, name), moment, moment)
+      const now = await far(name, GZIP)
+      assert.equal(now.headers['content-encoding'], 'gzip')
+      assert.equal(JSON.parse(gunzipSync(now.body).toString()).items[0], digit)
+    }
+})
+
+test('answers past the first sixteen at the same moment go out plain', async (t) => {
+  const { share } = await servers(t),
+    { base, cookie } = await phone(share)
+  t.after(() => share.close())
+  const get = (name) => ask(base, '/_tpl/' + name, { cookie, ...GZIP })
+  const answers = await Promise.all(Array.from({ length: 40 }, () => get('crowd.js')))
+  let packed = 0
+  for (const { status, headers, body } of answers) {
+    assert.equal(status, 200)
+    const small = headers['content-encoding'] === 'gzip'
+    packed += Number(small)
+    assert.deepEqual(JSON.parse((small ? gunzipSync(body) : body).toString()), list)
   }
+  assert.equal(packed, 16)
+  assert.equal(
+    (await get('list.js')).headers['content-encoding'],
+    'gzip',
+    'normal again afterwards',
+  )
 })

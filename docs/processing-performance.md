@@ -52,15 +52,15 @@ Two made-up 10-minute visits of the same route at different speeds, 3840 × 1920
 
 ### Shared links on a slow connection
 
-Pages, scripts and lists go out compressed to phones and guests. This PC's own browser gets them as they are. Measured on 23 December 2026 on the cloud machine, with Chrome slowed to 10 Mbit/s and 40 ms, nothing kept from before, and a made-up site of 50 visits. Median of three.
+Pages, scripts and lists go out compressed to phones and guests. This PC's own browser gets them as they are. Measured on 24 December 2026 on the cloud machine, with Chrome slowed to 10 Mbit/s and 40 ms, nothing kept from before, and a made-up site of 50 visits. Median of three.
 
 | Page through the phone link | Before | Now | Pages, scripts and data |
 | --- | --- | --- | --- |
-| Site | 0.58 s | 0.41 s | 415 KB to 107 KB |
-| 360, short walk | 1.36 s | 0.66 s | 1,010 KB to 312 KB |
-| 360, hour-long walk | 5.6 s | 2.4 s | 2,881 KB to 690 KB |
+| Site | 0.58 s | 0.40 s | 415 KB to 107 KB |
+| 360, short walk | 1.39 s | 0.60 s | 1,010 KB to 312 KB |
+| 360, hour-long walk | 5.4 s | 2.3 s | 2,881 KB to 690 KB |
 
-Unpacked, 44 answers were the same as before. Pictures and video are not compressed again. A real phone and a real outside link are still to be tried.
+Unpacked, 44 answers were the same as before. Pictures and video are not compressed again. At most 16 answers are compressed at the same moment and the rest go out plain, so one guest cannot fill this PC's memory with waiting answers. A real phone and a real outside link are still to be tried.
 
 ### Checks that need a person
 
