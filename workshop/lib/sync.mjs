@@ -9,29 +9,63 @@ export function fitRobot(imu, W, poses) {
   const pairs = [];
   for (let i = 1; i < K.length; i++) { let d = K[i].yaw - K[i - 1].yaw; if (d > 180) d -= 360; if (d < -180) d += 360; pairs.push({ a: K[i - 1].t, b: K[i].t, d }); }
   const turn = Math.sqrt(pairs.reduce((s, p) => s + p.d * p.d, 0) / pairs.length);
-  const at = t => interp(T, C, t), evalD = D => {
-    const x = pairs.map(p => at(p.b - D) - at(p.a - D));
-    let sxy = 0, sxx = 0; pairs.forEach((p, i) => { sxy += x[i] * p.d; sxx += x[i] * x[i]; });
+  // Every pair starts where the one before it ends, so one look-up for each keyframe is enough.
+  const N = pairs.length, X = Float64Array.from(K, p => p.t), d = Float64Array.from(pairs, p => p.d), sdd = d.reduce((s, v) => s + v * v, 0);
+  const evalD = D => {
+    const x = new Float64Array(N); let sxy = 0, sxx = 0, r = 0;
+    for (let i = 0, from = interp(T, C, X[0] - D); i < N; i++) { const to = interp(T, C, X[i + 1] - D); x[i] = to - from; from = to; sxy += x[i] * d[i]; sxx += x[i] * x[i]; }
     // the camera turns with the robot, never against it: a mirrored match (k < 0) is no match
-    const k = sxx > 0 ? Math.max(0, sxy / sxx) : 0; let r = 0; pairs.forEach((p, i) => { r += (p.d - k * x[i]) ** 2; });
-    return { D, k, rms: Math.sqrt(r / pairs.length), x };
+    const k = sxx > 0 ? Math.max(0, sxy / sxx) : 0; for (let i = 0; i < N; i++) r += (d[i] - k * x[i]) ** 2;
+    return { D, k, rms: Math.sqrt(r / N), x };
   };
-  const lo = -(T[n - 1]) - 2, hi = K.at(-1).t + 2, coarse = [];
-  // The first search tries every offset, so its work grows with the square of the length. An even table of the camera's
-  // turning answers each look-up at once, and the sums need no second pass: rest = Σd² - k (2 Σxd - k Σx²).
-  const table = evenly(T, C), A = Float64Array.from(pairs, p => p.a), B = Float64Array.from(pairs, p => p.b), d = Float64Array.from(pairs, p => p.d);
-  const sdd = d.reduce((s, v) => s + v * v, 0);
+  // The first search covers every offset. An even table of the camera's turning answers each look-up at once, and the sums
+  // need no second pass: rest = Σd² - k (2 Σxd - k Σx²).
+  const { t0, step, V } = evenly(T, C), last = V.length - 1;
+  const at = t => { const p = (t - t0) / step; if (p <= 0) return V[0]; if (p >= last) return V[last]; const i = Math.floor(p); return V[i] + (V[i + 1] - V[i]) * (p - i); };
   const quick = D => {
-    let sxy = 0, sxx = 0; for (let i = 0; i < d.length; i++) { const x = table(B[i] - D) - table(A[i] - D); sxy += x * d[i]; sxx += x * x; }
-    const k = sxx > 0 ? Math.max(0, sxy / sxx) : 0; return { D, rms: Math.sqrt(Math.max(0, sdd - k * (2 * sxy - k * sxx)) / d.length) };
+    let sxy = 0, sxx = 0;
+    for (let i = 0, from = at(X[0] - D); i < N; i++) { const to = at(X[i + 1] - D), x = to - from; from = to; sxy += x * d[i]; sxx += x * x; }
+    const k = sxx > 0 ? Math.max(0, sxy / sxx) : 0; return Math.sqrt(Math.max(0, sdd - k * (2 * sxy - k * sxx)) / N);
   };
-  let best = null;
-  for (let D = lo; D <= hi; D += 0.05) { const e = quick(D); coarse.push({ D, rms: e.rms }); if (!best || e.rms < best.rms) best = e; }
-  let fine = evalD(best.D); for (let D = best.D - 0.1; D <= best.D + 0.1; D += 0.002) { const e = evalD(D); if (e.rms < fine.rms) fine = e; }
-  const runner = coarse.filter(e => Math.abs(e.D - fine.D) > 2).sort((a, b) => a.rms - b.rms)[0] || { D: NaN, rms: NaN };
+  const lo = -(T[n - 1]) - 2, hi = X[N] + 2, Ds = []; for (let D = lo; D <= hi; D += 0.05) Ds.push(D);
+  // Best offset. What the biggest turns leave over can only grow with the other turns, so they alone rule out nearly every
+  // offset, and the full sum is done only where that floor is below the best full sum so far.
+  const big = Array.from(d.keys()).sort((i, j) => Math.abs(d[j]) - Math.abs(d[i])).slice(0, Math.max(32, N >> 7));
+  const a = Float64Array.from(big, i => X[i]), b = Float64Array.from(big, i => X[i + 1]), db = Float64Array.from(big, i => d[i]), sbb = db.reduce((s, v) => s + v * v, 0);
+  const floor = Float64Array.from(Ds, D => {
+    let sxy = 0, sxx = 0; for (let i = 0; i < a.length; i++) { const x = at(b[i] - D) - at(a[i] - D); sxy += x * db[i]; sxx += x * x; }
+    const k = sxx > 0 ? Math.max(0, sxy / sxx) : 0; return Math.sqrt(Math.max(0, sbb - k * (2 * sxy - k * sxx) - 1e-9 * sdd) / N);
+  });
+  const order = Uint32Array.from(Ds.keys()).sort((i, j) => floor[i] - floor[j]);
+  let best = { i: 0, rms: quick(Ds[0]) };
+  for (const i of order) {
+    if (floor[i] > best.rms) break;
+    const rms = quick(Ds[i]); if (rms < best.rms || (rms === best.rms && i < best.i)) best = { i, rms };
+  }
+  let fine = evalD(Ds[best.i]); for (let D = Ds[best.i] - 0.1, end = Ds[best.i] + 0.1; D <= end; D += 0.002) { const e = evalD(D); if (e.rms < fine.rms) fine = e; }
+  let second = null; // every offset has to be tried for it, so only when it is asked for
+  // The turning pairs hold nearly all of Σd². With them first most offsets are ruled out before the straight stretches.
+  const turning = [...d.keys()].filter(i => Math.abs(d[i]) >= 1);
+  const above = (D, limit) => { // true when this offset certainly leaves more than limit
+    let sxy = 0, sxx = 0, s = 0, from = 0, end = -1;
+    for (let j = 0; j < turning.length; j++) {
+      const i = turning[j]; if (i !== end) from = at(X[i] - D);
+      const to = at(X[i + 1] - D), x = to - from; from = to; end = i + 1; sxy += x * d[i]; sxx += x * x; s += d[i] * d[i];
+      if ((j & 127) === 127) { const k = sxx > 0 ? Math.max(0, sxy / sxx) : 0; if (Math.sqrt(Math.max(0, s - k * (2 * sxy - k * sxx) - 1e-9 * sdd) / N) > limit) return true; }
+    }
+    return false;
+  };
+  const runnerUp = () => {
+    let r = { i: -1, D: NaN, rms: Infinity };
+    for (const i of order) {
+      const D = Ds[i]; if (!(Math.abs(D - fine.D) > 2) || above(D, r.rms)) continue;
+      const rms = quick(D); if (rms < r.rms || (rms === r.rms && i < r.i)) r = { i, D, rms };
+    }
+    return second = { D: r.D, rms: r.i < 0 ? NaN : r.rms };
+  };
   const turns = pairs.map((p, i) => ({ i, a: p.a, b: p.b, robot: p.d, camera: fine.k * fine.x[i] })).filter(p => Math.abs(p.robot) > 20);
   const inVideo = pairs.filter(p => p.a - fine.D >= T[0] && p.b - fine.D <= T[n - 1]).length / pairs.length;
-  return { D: fine.D, k: fine.k, lsbPerDps: 1 / fine.k, rms: fine.rms, runnerUp: { D: runner.D, rms: runner.rms }, keyframeTurnRms: turn,
+  return { D: fine.D, k: fine.k, lsbPerDps: 1 / fine.k, rms: fine.rms, get runnerUp() { return second || runnerUp(); }, keyframeTurnRms: turn,
     pairs: pairs.length, inVideo, robotT0: r0, turns };
 }
 
@@ -47,9 +81,13 @@ function evenly(T, V, step = 0.005) {
     const t = Math.min(T.at(-1), t0 + i * step); while (k < T.length - 2 && T[k + 1] < t) k++;
     const d = T[k + 1] - T[k]; out[i] = d > 0 ? V[k] + (V[k + 1] - V[k]) * (t - T[k]) / d : V[k];
   }
-  const last = out.length - 1;
-  return t => { const p = (t - t0) / step; if (p <= 0) return out[0]; if (p >= last) return out[last]; const i = Math.floor(p); return out[i] + (out[i + 1] - out[i]) * (p - i); };
+  return { t0, step, V: out };
 }
+
+const lookup = ({ t0, step, V }) => {
+  const last = V.length - 1;
+  return t => { const p = (t - t0) / step; if (p <= 0) return V[0]; if (p >= last) return V[last]; const i = Math.floor(p); return V[i] + (V[i + 1] - V[i]) * (p - i); };
+};
 
 // Two clocks never run at quite the same rate, and one offset for a long walk is then wrong at both ends. This fits the
 // offset again in every 5 minutes, near the one found for the whole walk, and draws a line through the answers.
@@ -58,7 +96,7 @@ function evenly(T, V, step = 0.005) {
 export function clockDrift(imu, W, poses, fit, { part = 300, reach = 1 } = {}) {
   const r0 = poses[0].t, length = poses.at(-1).t - r0, count = Math.floor(length / part);
   if (count < 3) return null;
-  const at = evenly(imu.T, turned(imu, W)), sums = Array.from({ length: count }, () => []);
+  const at = lookup(evenly(imu.T, turned(imu, W))), sums = Array.from({ length: count }, () => []);
   for (let i = 1; i < poses.length; i++) {
     const d = (poses[i].yaw - poses[i - 1].yaw + 540) % 360 - 180;
     sums[Math.min(count - 1, Math.floor((poses[i].t - r0) / length * count))].push({ a: poses[i - 1].t - r0, b: poses[i].t - r0, d });
