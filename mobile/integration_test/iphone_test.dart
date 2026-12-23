@@ -65,21 +65,27 @@ void main() {
     await _shot(tester, '2-connected');
     await tester.tap(find.text('Maps'));
     await _see(tester, find.text('example-l1-20261221-140000'));
+    await tester.tap(find.text('example-l1-20261221-140000'));
+    await _see(tester, find.textContaining('Tracking jump'));
+    await _shot(tester, '3-map');
+    await tester.pageBack();
+    await _see(tester, find.text('Sign out'));
+    await tester.pump(const Duration(seconds: 1));
     await tester.tap(find.text('Sign out'));
     await _see(tester, find.text('Connect to the robot'));
 
     await tester.tap(find.text('Look around with sample data'));
     await _see(tester, find.text('Walking the route'));
-    await _shot(tester, '3-robot');
+    await _shot(tester, '4-robot');
     await tester.tap(find.text('Maps'));
     await _see(tester, find.text('Active'));
-    await _shot(tester, '4-maps');
+    await _shot(tester, '5-maps');
     await tester.tap(find.text('Runs'));
     await _see(tester, find.text('Example loop'));
-    await _shot(tester, '5-runs');
+    await _shot(tester, '6-runs');
     await tester.tap(find.text('Example loop').first);
     await _see(tester, find.text('Recordings'));
-    await _shot(tester, '6-run');
+    await _shot(tester, '7-run');
     await tester.pageBack();
     await _see(tester, find.text('Close'));
     await tester.pump(const Duration(seconds: 1));
@@ -88,6 +94,7 @@ void main() {
 
     // The iPhone's own file picker. A test cannot tap in it, so the picture shows that it opens.
     await tester.tap(find.text('Replace'));
-    await _shot(tester, '7-choose-certificate');
+    await _shot(tester, '8-choose-certificate');
+    expect(find.text('The file picker could not open.'), findsNothing);
   });
 }
