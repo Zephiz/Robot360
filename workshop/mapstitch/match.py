@@ -131,7 +131,7 @@ def plan_score(base, new, transform):
     return hit + back_hit - clash - back_clash
 
 
-def locate(map_cloud, map_plan, walk, walk_plan, heading=None, guess=None, say=print):
+def locate(map_cloud, map_plan, walk, walk_plan, heading=None, guess=None):
     """Return the best whole-walk position, its score, the next different score and the share of clashing walls."""
     own = walk.cloud[:, :3].astype(float)
     map_walls, own_walls = walls(map_cloud), walls(own)
@@ -168,7 +168,6 @@ def locate(map_cloud, map_plan, walk, walk_plan, heading=None, guess=None, say=p
         if np.linalg.norm((gap @ centre - centre)[:2]) > 1.0 or abs(Rotation.from_matrix(gap[:3, :3]).magnitude()) > 0.1:
             rival = max(score, 0)
             break
-    say(f'Best position scores {best}. The next different one scores {rival}.')
     hit, clash = map_plan.judge(walk_plan.points @ flat(placed)[0].T + placed[:2, 3])
     return placed, best, rival, clash / max(hit + clash, 1) if column == 0 else None
 

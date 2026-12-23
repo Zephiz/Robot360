@@ -7,7 +7,7 @@ from scipy.spatial import cKDTree
 
 from .match import Plan, gps_heading, locate
 from .objects import find_gone
-from .solve import RANGE, Patch, at, expected_error, inner_links, link, miss, solve
+from .solve import RANGE, Patch, Patches, at, expected_error, inner_links, link, miss, solve
 from .store import Section, compose
 from .walk import StitchError, apply, read_grid, thin
 
@@ -41,10 +41,9 @@ def map_links(targets, patches, pieces, overlap, reach):
     return out
 
 
-def on_map(sections, walk, pieces):
+def on_map(cloud, walk, pieces):
     """Which pieces lie mostly on ground the map already covers, so they should match it."""
-    points = np.vstack([section.points[section.kept] for section in sections])[:, :2]
-    known, out = {tuple(cell) for cell in np.unique(np.floor(points).astype(int), axis=0)}, []
+    known, out = {tuple(cell) for cell in np.unique(np.floor(cloud[:, :2]).astype(int), axis=0)}, []
     for index, centre in enumerate(walk.centres):
         own = walk.piece_cloud(index) - centre
         own = apply(pieces[index], own[np.linalg.norm(own[:, :2], axis=1) < NEAR])[:, :2]
@@ -119,25 +118,28 @@ def verdict(report):
     return ('not joined' if bad else 'weak' if doubt else 'good'), bad + doubt
 
 
-def fit(sections, walk, guess=None, say=print):
-    """Find, solve and check the position of a walk. Returns pieces and a report."""
-    everything = np.vstack([section.points[section.kept] for section in sections])
+def fit(sections, walk, guess=None, say=lambda step, text: print(text)):
+    """Find, solve and check the position of a walk. Returns pieces and a report.
+
+    `say` is told which step has started, as a short key and as text.
+    """
+    say('place', 'Looking for the place on the map ...')
+    clouds = [(section.name, thin(section.points[section.kept], 0.08)) for section in sections]
+    everything = np.vstack([points for _, points in clouds])
     image, origin, _, _ = compose(sections)
-    say('Looking for the place on the map ...')
     heading = None if guess is not None else expected_heading(sections, walk)
     placed, best, rival, clash = locate(
-        everything, Plan(image, origin), walk, Plan(*read_grid(walk.folder)), heading, guess, say,
+        everything, Plan(image, origin), walk, Plan(*read_grid(walk.folder)), heading, guess,
     )
-    centres = walk.centres
-    patches = [Patch(thin(walk.piece_cloud(i), 0.06), centres[i]) for i in range(len(centres))]
+    say('match', f'Best position scores {best}. The next different one scores {rival}.')
+    centres, patches = walk.centres, Patches(walk)
     start = np.array([placed @ at(centre) for centre in centres])
     inner = inner_links(walk, patches)
     up = None
     if walk.up is not None:
         ups = [s.walk.up.mean(0) for s in sections if s.walk.up is not None]
         up = np.mean(ups, 0) / np.linalg.norm(np.mean(ups, 0)) if ups else np.array([0, 0, 1.0])
-    say(f'Matching {len(centres)} pieces of the walk ...')
-    clouds = [(section.name, thin(section.points[section.kept], 0.08)) for section in sections]
+    say('match', f'Matching {len(centres)} pieces of the walk ...')
     targets = [(name, points, cKDTree(points[:, :2])) for name, points in clouds]
     pieces = start
     for overlap, reach in ((0.3, (1.0, 0.5, 0.25)), (0.3, (0.6, 0.3, 0.15)), (0.3, (0.3, 0.15))):
@@ -159,7 +161,7 @@ def fit(sections, walk, guess=None, say=print):
                   place_spread_m=0.0, match_gap_cm=None, hidden_match_cm=None, hidden_place_cm=None,
                   largest_bend_deg=0.0, largest_stretch_cm=0.0)
     if links:
-        say('Hiding matches to test the result ...')
+        say('check', 'Hiding matches to test the result ...')
         spread, first, second = split_places(links, pieces)
         second = second if spread >= SPREAD else set()
         some, ends = hidden_tests(walk, start, inner, links, first, second, up)
@@ -170,7 +172,7 @@ def fit(sections, walk, guess=None, say=print):
             step = np.linalg.inv(pieces[i]) @ pieces[i + 1]
             bends.append(np.degrees(np.arccos(np.clip((np.trace(step[:3, :3]) - 1) / 2, -1, 1))))
             stretches.append(100 * np.linalg.norm(step[:3, 3] - (centres[i + 1] - centres[i])))
-        matched, covered = {k['piece'] for k in links}, on_map(sections, walk, pieces)
+        matched, covered = {k['piece'] for k in links}, on_map(everything, walk, pieces)
         report.update(
             matched_pieces=len(matched), links=len(links), pieces_on_map=int(covered.sum()),
             matched_share=round(len(matched) / max(len(matched | set(np.flatnonzero(covered).tolist())), 1), 2),
@@ -191,21 +193,21 @@ def placed_scans(section):
     """Robot position and points of every original scan, in map axes."""
     walk, poses = section.walk, section.poses()
     return [
-        (pose[:3, 3], apply(pose @ np.linalg.inv(raw), walk.scan(index)))
+        (pose[:3, 3], apply(pose @ np.linalg.inv(raw), walk.scan(index)).astype(np.float32))
         for index, (pose, raw) in enumerate(zip(poses, walk.poses))
     ]
 
 
 def gone_objects(sections, section):
-    """Objects that earlier walks saw and this later walk looked through."""
+    """Objects that earlier walks saw and this later walk looked through. Nothing is removed here."""
     if not section.walk.scans:
         return [], ['This walk has no separate scans, so removed objects could not be checked.']
     scans, out, notes = placed_scans(section), [], []
     for old in sections:
         if old.record['recorded'] >= section.record['recorded']:
-            notes.append(f'{old.name} was recorded later, so nothing was removed from it.')
+            notes.append(f'{old.name} was recorded later, so nothing is removed from it.')
         elif not old.walk.scans:
-            notes.append(f'{old.name} has no separate scans, so nothing was removed from it.')
+            notes.append(f'{old.name} has no separate scans, so nothing is removed from it.')
         else:
             index = np.flatnonzero(old.kept)
             found = find_gone(old.points[index], placed_scans(old), scans, section.points)
