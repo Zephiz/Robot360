@@ -12,6 +12,7 @@ import { serveField } from '../field/server.mjs'
 import { createField } from '../field/session.mjs'
 import { practiceDriver } from '../field/driver.mjs'
 import { createRouteRunner, PRACTICE_MAP } from '../field/routes.mjs'
+import { FieldError } from '../field/storage.mjs'
 import { practiceNavClient } from '../field/nav.mjs'
 import { practiceCapture } from '../field/capture.mjs'
 import { practiceX5, x5Camera } from '../field/x5.mjs'
@@ -461,6 +462,23 @@ try {
   await phone.page.locator('.recorders .on').first().waitFor()
   await phone.tap('Mark location')
   await phone.text(/^Marked at [\d:]+ [AP]M$/)
+  // A full disk can pass, so the mark waits. A clear no is said at once.
+  const { mark } = routes
+  routes.mark = async () => {
+    throw Error('ENOSPC')
+  }
+  await phone.tap('Mark location')
+  await phone.text(/It waits on this device until the robot answers/)
+  routes.mark = mark
+  await phone.text(/^Marked at [\d:]+ [AP]M$/)
+  assert.equal(routes.statusSnapshot().run.marks.length, 2)
+  routes.mark = async () => {
+    throw new FieldError('This run has too many marks.')
+  }
+  await phone.tap('Mark location')
+  await phone.page.locator('#panel').getByText('This run has too many marks.').waitFor()
+  assert.equal(await phone.page.getByText(/It waits on this device/).count(), 0)
+  routes.mark = mark
   await phone.offline(true)
   await phone.tap('Mark location')
   await phone.text(/It waits on this device until the robot answers/)
@@ -475,7 +493,7 @@ try {
   await phone.page.locator('#panel #dismiss').tap()
   await phone.text('2 marks wait on this device and are sent when the robot answers.')
   await phone.snap('marks-waiting-home')
-  assert.equal(routes.statusSnapshot().run.marks.length, 1)
+  assert.equal(routes.statusSnapshot().run.marks.length, 2)
   await nav.initLocation({ x: 3, y: 2 })
   await phone.offline(false)
   await phone.page.locator('#marksWaiting').waitFor({ state: 'hidden' })
@@ -483,6 +501,7 @@ try {
   assert.deepEqual(
     marks.map((m) => [m.note, m.pose?.x]),
     [
+      ['', 1],
       ['', 1],
       ['Wet wall', 1],
       ['', 1],
@@ -493,7 +512,7 @@ try {
   await phone.page.locator('button:enabled').getByText('Finish', { exact: true }).tap()
   await phone.text('“Basement” is saved. You find it under Runs.')
   await phone.snap('finished')
-  assert.equal(routes.listRuns().find((r) => r.runId === runId).marks, 3)
+  assert.equal(routes.listRuns().find((r) => r.runId === runId).marks, 4)
   await phone.page.locator('#panel #dismiss').tap()
   console.log('marks without a connection arrive with their own time and place')
 

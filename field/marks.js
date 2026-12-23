@@ -38,7 +38,9 @@ export async function addMark(run) {
   const mark = { run, id: crypto.randomUUID(), t: Date.now(), note: '' }
   waiting.push(mark)
   keep()
-  const saved = await sendMarks()
+  const { saved, lost } = await sendMarks()
+  const no = lost.find((l) => l.id === mark.id)
+  if (no) throw Error(no.reason)
   return saved.find((m) => m.id === mark.id) || { ...mark, pose: null, waiting: true }
 }
 
@@ -58,6 +60,7 @@ let round = null
 export const sendMarks = () => (round ||= send().finally(() => (round = null)))
 async function send() {
   const saved = []
+  const lost = []
   while (waiting.length) {
     const mark = waiting[0]
     const { run, id, t, note } = mark
@@ -69,8 +72,9 @@ async function send() {
       if (mark.note !== note) continue
       saved.push(answer.mark)
     } catch (e) {
-      // Not signed in or not in control. That can change, so the mark waits.
-      if (!e.answered || [401, 403].includes(e.status)) break
+      // No connection, not signed in, not in control or a full disk can all change, so the mark waits
+      if (e.status !== 409) break
+      lost.push({ id, reason: e.message })
       onChange({ lost: mark, reason: e.message })
     } finally {
       sending = ''
@@ -78,5 +82,5 @@ async function send() {
     waiting = waiting.filter((m) => m !== mark)
     keep()
   }
-  return saved
+  return { saved, lost }
 }

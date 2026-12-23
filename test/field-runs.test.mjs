@@ -933,6 +933,7 @@ test('a mark that waited on the phone gets the place where the robot was at the 
     [early.mark.t, mark.t],
   )
   await assert.rejects(e.runner.mark({ id: run.runId, mark: '../x' }), /Invalid mark/)
+  await assert.rejects(e.runner.mark({ id: run.runId, ago: 8 * 24 * 3600000 }), /a week old/)
   await assert.rejects(e.runner.mark({ id: id, mark: id }), /Run not found/)
 })
 

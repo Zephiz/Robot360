@@ -429,7 +429,9 @@ export function serveField({
           if (op === 'clear') return send(200, await routeService.clearHistory())
           return fail(400, 'Unknown route action.')
         } catch (e) {
-          return fail(409, e instanceof FieldError ? e.message : 'Check robot status and refresh.')
+          // 409 is a no. After 503 the same request can still work later, so a waiting mark is kept.
+          if (e instanceof FieldError) return fail(409, e.message)
+          return fail(503, 'Check robot status and refresh.')
         }
       }
       if (body.op === 'start' && (api?.blocked() || routeService?.active()))

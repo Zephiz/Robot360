@@ -1088,7 +1088,8 @@ export function createRouteRunner({
   // sends them later: `ago` says how many milliseconds have passed since the tap, `id` names the run, and `mark` makes
   // sure that a tap is saved once, however often it arrives.
   async function mark({ id, mark: markId, ago = 0, note = '' } = {}) {
-    const waited = Math.max(0, Math.min(MARK_WAITS_MS, Number(ago) || 0))
+    const waited = Math.max(0, Number(ago) || 0)
+    if (waited > MARK_WAITS_MS) throw new FieldError('This mark is more than a week old.')
     const at = Math.round(Date.now() - waited)
     if (id === undefined && (!active() || launching || !run.parts.length))
       throw new FieldError('Start a run first. A mark belongs to a run.')

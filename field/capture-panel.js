@@ -173,7 +173,13 @@ export function liveRun(openRoute, kept = null) {
         if (!saved.waiting) info.run.marks = [...info.run.marks, saved]
         sayMarked(saved)
         draw()
-      }, error)
+      }, notMarked)
+    }
+
+    function notMarked(e) {
+      if (token !== panel.generation) return
+      last.textContent = ''
+      error(e)
     }
 
     let latest = null
