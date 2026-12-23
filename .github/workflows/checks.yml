@@ -5,7 +5,7 @@ permissions:
 jobs:
   synthetic:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -17,9 +17,23 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: ${{ matrix.node-version }}
-      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - uses: ./.github/actions/ffmpeg
       - run: npm ci --ignore-scripts
       - run: npm run check
+  field:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - run: npm run test:field
+        env:
+          BROWSER_PATH: /usr/bin/google-chrome
   mapstitch:
     runs-on: ubuntu-latest
     timeout-minutes: 12
