@@ -52,7 +52,9 @@ def settings(text):
 
 
 def adapter(root=Path('/sys/class/net')):
-    found = []
+    # The driver gives this one adapter two interfaces, wlan0 and wlan1. The first carries the office connection and the
+    # firewall rules, so it is the one to use. Two adapters of this kind are still refused.
+    found = {}
     for item in sorted(root.iterdir()):
         usb = (item / 'device').resolve().parent
         try:
@@ -60,10 +62,10 @@ def adapter(root=Path('/sys/class/net')):
         except OSError:
             continue
         if ident == ADAPTER:
-            found.append(item.name)
+            found.setdefault(usb, item.name)
     if len(found) != 1:
         raise Problem('The Wi-Fi adapter was not found on this computer.')
-    return found[0]
+    return next(iter(found.values()))
 
 
 def profile(ssid, password, device):
