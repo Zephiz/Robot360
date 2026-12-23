@@ -51,7 +51,7 @@ For a local training visit without equipment, use [standalone review](README.md#
 | **Cloud** | Explore LiDAR geometry from robot, free or top views. Cut away layers such as the ceiling and export LAS data. |
 | **Split** | Put the panorama and point cloud side by side, or stack them on portrait phones. Link the viewing directions or explore independently. |
 | **Measure** | Measure distances and height differences, adjust endpoints and position, review accuracy indicators, check against a tape and export CSV. Verify the scan date and a known dimension before relying on a result. [Tape check](docs/measuring-check.md) |
-| **Notes and Inspect** | Outline a defect, save its location and time, track severity and status, jump back to evidence and work through unchecked findings. Closing an issue is a separate action. |
+| **Notes and Inspect** | Click a defect and describe it. Draw around it in one stroke, or along a crack. Save its location and time, track severity and status, jump back to evidence and work through unchecked findings. Closing an issue is a separate action. |
 
 **On a slow connection**, use **Display → Lower resolution** when the host has prepared smaller videos. **On a slower device**, use **Performance mode** to reduce rendering work while playing. Paused views and saved images retain full rendering detail. The viewer also caches repeated assets, preloads previews and keeps the previous frame visible while seeking. [Viewer operating guide](README.md#review-a-visit)
 

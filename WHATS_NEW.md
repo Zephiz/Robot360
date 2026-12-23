@@ -1,5 +1,13 @@
 # What's new in Robot360
 
+## 24 Dec 2026
+
+- **Note** in the 360 view takes one click on the problem. Write what is wrong, choose how serious it is and save. Category, status, who fixes it and the due date are under **More details**.
+- **Draw around it** on that form marks the problem in one stroke of the mouse or finger. You can also click its corners one by one, or draw a line along a crack. Drag a white point to correct it. The mark shows in reports as before.
+- **Opening a note** shows what it says, how serious it is, who fixes it, how late it is and the comments. **Change** opens the form. **Mark as fixed** closes the issue, and **Undo** takes that back.
+- **Closing a note without saving** can be undone, with everything you typed and drew.
+- **On a phone** the note opens along the bottom, and the picture turns so that the problem stays in view above it.
+
 ## 23 Dec 2026
 
 - **Share → Phone or tablet** is now view only. Choose **Can edit notes** to allow changes. That makes a new QR code and ends the previous link.

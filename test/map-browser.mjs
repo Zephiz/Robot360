@@ -555,7 +555,7 @@ async function olderFaults(page, { drawn, original, read, mfile, placed, state, 
   }, longer[1].a)
   await page.mouse.click(...(await planAt(longer[1].a)))
   await page.locator('#noteCard').getByText('#77').waitFor()
-  await page.locator('#noteCard').getByRole('button', { name: 'Cancel' }).click()
+  await page.locator('#noteCard').getByRole('button', { name: 'Close' }).click()
   await M(() => {
     const { doc, refresh } = window.__notes
     doc.items = doc.items.filter((n) => n.id !== 'onend')
