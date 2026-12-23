@@ -181,7 +181,7 @@ if (TL && TL.menuButton) {
   syncSplit();
 }
 const gNotes = group();
-const noteP = proxy($('addNote'), 'note', 'Note', 'Add a note: click around the object on the view (N)', o => /Finish/.test(o.textContent) ? { label: 'Finish' } : { label: 'Note' });
+const noteP = proxy($('addNote'), 'note', 'Note', 'Add a note: click the problem on the view (N)', o => ({ label: /Finish|Cancel/.exec(o.textContent)?.[0] || 'Note' }));
 noteP.classList.add('ly-360only'); noteP.id = 'lyNote';
 const listP = proxy($('notesBtn'), 'list', 'Notes', 'Show / hide notes & inspection (L)', o => { const m = /\((\d+)\)/.exec(o.textContent); return { label: m ? `Notes ${m[1]}` : 'Notes' }; });
 listP.id = 'lyNotesBtn';

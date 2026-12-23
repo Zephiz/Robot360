@@ -21,7 +21,7 @@ export async function portable(page, id, { state, extract }) {
       const issue = snap && /#(\d+)/.exec(page.slice(page.indexOf(url)))
       throw new Error(
         issue
-          ? `The picture for issue #${issue[1]} is missing. Restore it, or open the issue in the 360 view and use Edit points to take a new one.`
+          ? `The picture for issue #${issue[1]} is missing. Restore it, or open the issue in the 360 view, press Change and Save, and a new one is taken.`
           : 'A picture in this report is missing. Restore it and try again.',
       )
     }

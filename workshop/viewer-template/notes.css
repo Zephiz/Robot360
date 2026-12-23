@@ -110,7 +110,7 @@ body.touch #noteCard :is(input, .nc-catbtn, .nc-cpost) { height: 44px; }
 body.touch #noteCard :is(.nc-more, .nc-del, .nc-seg button) { height: 44px; margin-top: 0; }
 body.touch #noteCard .nc-more { margin-bottom: -6px; }
 body.touch #noteCard .nc-sevs { flex-basis: 240px; }
-body.touch #noteCard .nc-sevs button { height: 42px; }
+body.touch #noteCard .nc-sevs button { min-width: 0; height: 42px; }
 body.touch #noteCard .nc-btns button { height: 48px; font-size: 15px; }
 body.touch #noteCard .nc-time { height: 36px; }
 body.touch #noteCard .nc-catitem { padding: 10px 8px; }
@@ -124,8 +124,8 @@ body.ly.phone.note-drawing #fbBtn { display: none; }
 
 body.phone #noteCard .nc-head { cursor: default; touch-action: auto; }
 body.phone.note-open #noteToast { bottom: auto; top: calc(12px + var(--safeT)); }
-body.phone-p.note-open #noteBanner:not(.hidden) { top: calc(8px + var(--safeT)); }
 body.phone #noteBanner:not(.hidden) { left: 50%; right: auto; transform: translateX(-50%); max-width: calc(100vw - 16px); }
+body.phone-p.note-open #noteBanner:not(.hidden) { top: calc(8px + var(--safeT)); left: calc((100vw - 52px) / 2); max-width: calc(100vw - 68px); }   /* beside Feedback */
 body.phone-l.note-open #noteBanner:not(.hidden) { left: calc((100vw - min(360px, 48vw) - 8px) / 2); }
 body.phone #noteCard { background: #12151c; }
 body.phone-p #noteCard:not(.hidden) { left: 0 !important; right: 0; bottom: var(--kb, 0px); top: auto; width: auto; max-width: none; max-height: calc(min(62dvh, 100dvh - var(--kb, 0px) - 40px)); border-width: 1px 0 0; border-radius: 18px 18px 0 0; overflow: visible;

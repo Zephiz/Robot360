@@ -256,7 +256,7 @@ function begin(d) {
   pv.pause();
   drawing = { frame: st.frame, dirs: [], mouse: null, path: null, ...d };
   cv.style.cursor = 'crosshair'; document.body.classList.add('note-drawing'); bannerText();
-  addBtn.textContent = '✓ Finish'; addBtn.classList.add('on'); render();
+  addBtn.textContent = drawing.place ? '× Cancel' : '✓ Finish'; addBtn.classList.add('on'); render();
 }
 function startDrawing() {
   if (!V.frameReady()) { toast('Wait for the selected frame to load'); return; }
@@ -491,7 +491,7 @@ function commitCard(leaving = false) {
   }
   closeCard();
   if (changed) { save(); refreshAll(); }
-  if ((isNew || moved || c.ptsMoved) && st.frame === target.frame) takeSnapshot(target);   // the picture shows the outline as it is now
+  if ((isNew || moved || c.ptsMoved || c.form && !target.snapshot) && st.frame === target.frame) takeSnapshot(target);   // the picture shows the outline as it is now
   const reading = { ...c, note, edit: copy(note), orig: copy(note), form: false, more: false, ptsMoved: false };
   if (text && c.form && !leaving) showCard(reading);   // a comment was begun before the change: it is still there to post
   else if (text && by) postComment(note, by, text, c.quiet);
@@ -726,7 +726,7 @@ function showBeside() {
   if (!card || !isPhone() || drawing || card.more) return;   // with the details open there is no room for the picture
   viewBack();
   const r = cardEl.getBoundingClientRect(), W = innerWidth, H = innerHeight, upright = document.body.classList.contains('phone-p');
-  const free = upright ? { x0: 10, x1: W - 10, y0: r.top > 240 ? 62 : 14, y1: r.top - 12 } : { x0: 10, x1: r.left - 12, y0: 12, y1: H - 12 };
+  const free = upright ? { x0: 10, x1: W - 10, y0: r.top > 240 ? 62 : 14, y1: r.top - 12 } : { x0: 10, x1: r.left - 12, y0: card.editPts ? 62 : 12, y1: H - 12 };
   if (free.y1 - free.y0 < 60 || free.x1 - free.x0 < 60) return;
   const was = viewNow(), cx = (free.x0 + free.x1) / 2, cy = (free.y0 + free.y1) / 2;
   let moved = false;
