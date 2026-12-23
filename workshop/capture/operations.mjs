@@ -371,6 +371,7 @@ async function collect(dir, robot, progress, skipMissing = false) {
   const mapping = isMapping(dir);
   const retryMs = 60000 - (now - (lastRobotTry.get(sess) || 0));
   // The X5 card has its own link (card reader or USB), so its copy starts first and the robot files come at the same time.
+  /** @type {boolean | string} */
   let cardNote = false;
   if (!fs.has.insv && !left.has('insv') && !(job && job.state === 'copying')) cardNote = await fromCard();
   const copying = job && job.state === 'copying' && !(job.card && job.session === sess);

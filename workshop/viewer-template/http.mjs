@@ -40,8 +40,10 @@ async function sendZipped(res, code, headers, key, read) {
 }
 // key: names this exact text, so that it is compressed once
 export function sendText(res, code, headers, text, key) {
-  if (canZip(res.req, headers['Content-Type'], text.length))
-    return sendZipped(res, code, headers, key, () => text)
+  if (canZip(res.req, headers['Content-Type'], text.length)) {
+    void sendZipped(res, code, headers, key, () => text)
+    return
+  }
   res.writeHead(code, headers)
   res.end(text)
 }
