@@ -367,12 +367,15 @@ try {
   await phone.text('Stop requested on a device that was not in control.')
   await phone.snap('stopped-elsewhere')
   await leave()
-  for (const open of ['Runs', 'Capture', '+ New route', 'details', 'map', 'question']) {
+  for (const open of [
+    ...['Runs', 'Capture', '+ New route'],
+    ...['description', 'details', 'map', 'question'],
+  ]) {
     await running()
     await leave()
     const { page } = phone
     let screen = '#panel'
-    if (open === 'Capture') await phone.tap('Capture')
+    if (open === 'Capture' || open === 'description') await page.locator('#captureButton').tap()
     else if (open === 'map') {
       // This robot has no map to expand, so the screen opens empty
       await page.evaluate(() => document.getElementById('viewer').showModal())
@@ -384,6 +387,11 @@ try {
       await page.locator('#routesButton').tap()
       await phone.tap(open === 'details' ? 'Runs' : open)
       if (open === 'details') await page.locator('#body .item').first().tap()
+    }
+    if (open === 'description') {
+      await phone.tap('Mark location')
+      await phone.tap('Add a description')
+      await page.getByLabel('Description').fill('Water on the floor')
     }
     await page.locator(screen).waitFor()
     await phone.snap('stop-' + open.replace(/\W/g, ''))

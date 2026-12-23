@@ -69,6 +69,9 @@ const still = async () => {
   return Math.hypot(a.x - b.x, a.y - b.y) < 0.01
 }
 
+// Field may still be looking at the robot before it sends the next point
+const walks = () => until('the robot walks', async () => !(await still()))
+
 async function calm() {
   await setPhone(true)
   await setRobot({ ...OK, robot: CALM })
@@ -279,7 +282,9 @@ const checks = [
     async run() {
       await route()
       await p.reached(1)
-      await setRobot({ link: 'closed', speed: 0.3 })
+      await setRobot({ speed: 0.3 })
+      await walks()
+      await setRobot({ link: 'closed' })
       const { run } = await p.ended(20)
       same(run.status, 'failed', 'Route')
       const moves = !(await still())
@@ -345,17 +350,17 @@ const checks = [
     needs: 'anyStop',
     async run() {
       const said = []
-      for (const robot of [{ x: 0, y: 3 }, { located: false }]) {
+      for (const change of [{ x: 0, y: 3 }, { located: false }]) {
         await setRobot({ robot: CALM })
         await setX5({ wake_s: 8, camera: { asleep: true } })
         await route({ record: { x5: true } })
         await delay(3000)
-        await setRobot({ robot })
+        await setRobot({ robot: change })
         const { run } = await p.ended(120)
         same(run.status, 'failed', 'Route')
-        const at = await until('the robot stands still', async () => (await still()) && robot, 10)
-        must(at, 'The robot moved')
-        must(Math.hypot((await state()).robot.x - 4, 0) > 3, 'The robot walked to its point')
+        must(await still(), 'The robot moved')
+        const { x, y } = await robot()
+        must(Math.hypot(x, y - (change.y || 0)) < 0.1, 'The robot walked off')
         said.push(run.lastError)
       }
       return said.join(' ')
@@ -369,7 +374,7 @@ const checks = [
         on('nos', `iptables ${how} OUTPUT -d 10.21.31.103 -p tcp --dport 30001 -j DROP`)
       await setRobot({ speed: 0.2 })
       await route()
-      await until('the robot walks', async () => !(await still()))
+      await walks()
       let old
       await cut('-I')
       try {
@@ -399,7 +404,9 @@ const checks = [
     async run() {
       await route()
       await p.reached(1)
-      await setRobot({ link: 'silent', speed: 0.3 })
+      await setRobot({ speed: 0.3 })
+      await walks()
+      await setRobot({ link: 'silent' })
       await delay(300)
       const { run } = await p.routes(op)
       const moves = !(await still())
@@ -441,6 +448,7 @@ const checks = [
       await route({ record: { path: true } })
       await p.reached(1)
       await setRobot({ speed: 0.3 })
+      await walks()
       const from = await robot()
       await on('nos', command)
       // The page asks again and again, with the sign-in it has
@@ -501,6 +509,7 @@ const checks = [
     async run() {
       await route()
       await p.reached(1)
+      await walks()
       const { run } = await p.routes('estop')
       same(run.status, 'stopped', 'Route')
       must((await robot()).soft_stop, 'The robot is not in emergency stop')
