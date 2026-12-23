@@ -12,7 +12,7 @@ download() {
 }
 
 sudo apt-get clean
-if ! download 90; then
+if ! download 1; then
   echo '::warning::The usual Ubuntu server was too slow or failed. Trying the main one.'
   if [ -f "$mirrors" ]; then echo 'http://archive.ubuntu.com/ubuntu/' | sudo tee "$mirrors"; fi
   download 240 || download 240

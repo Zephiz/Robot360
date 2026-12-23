@@ -6,7 +6,7 @@ runs:
     # The packages that are needed depend on what the runner image already has
     - id: image
       shell: bash
-      run: echo "key=ffmpeg-$ImageOS-$ImageVersion-$RUNNER_ARCH" >> "$GITHUB_OUTPUT"
+      run: echo "key=try-second-server-ffmpeg-$ImageOS-$ImageVersion-$RUNNER_ARCH" >> "$GITHUB_OUTPUT"
     - id: saved
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
