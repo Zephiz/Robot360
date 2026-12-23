@@ -279,7 +279,7 @@ try {
     assert.match(text, /From the earlier map demo-L1-20260101-090000\. Drawn dashed/)
     assert.match(text, /match to about 3 cm/)
     assert.match(text, /\b(89|90) cm\b[^]*\b(5\.99|6\.0\d) m\b/, text)
-    // it can be selected in the picture, and neither moved nor deleted
+    // it is moved, deleted and brought back like any other
     const middle = await face(page, onMap(B, [8, 3, 1.2]), 15)
     await page.waitForFunction(() => window.__viewer.frameReady())
     await page.mouse.move(middle[0], middle[1])
@@ -287,11 +287,46 @@ try {
     await page.mouse.up()
     assert.equal(await page.evaluate(() => window.__measure.selected), original[0].id)
     await shot(page, '4-door-from-earlier-map')
-    await page.mouse.down()
-    await page.mouse.move(middle[0] + 60, middle[1] + 40, { steps: 4 })
-    await page.mouse.up()
-    await page.keyboard.press('Delete')
-    assert.deepEqual(await placed(), drawn)
+    const drag = async (from, by) => {
+      await page.mouse.move(from[0], from[1])
+      await page.mouse.down()
+      await page.mouse.move(from[0] + by[0], from[1] + by[1], { steps: 4 })
+      await page.mouse.up()
+    }
+    const state = () =>
+      page.evaluate(() => {
+        const M = window.__measure
+        return [M.placed.length, M.doc.items.length, M.undoDepth]
+      })
+    // the middle: the whole line goes up, on both maps, and keeps its length
+    assert.equal(await saved(page, 'measurements', () => drag(middle, [0, -40])), 200)
+    let up = (await placed())[0]
+    const raised = up.a[2] - drawn[0].a[2]
+    assert.ok(raised > 0.05, `raised by ${raised}`)
+    assert.ok(Math.abs(up.length - drawn[0].length) < 1e-9)
+    const kept = read().earlier[0].items.find((m) => m.id === original[0].id)
+    assert.ok(Math.abs(kept.a[2] - original[0].a[2] - raised) < 1e-9, 'saved on its own map')
+    assert.deepEqual(kept.picked.a, original[0].a)
+    await page.locator('.ms-reset').click()
+    up = (await placed())[0]
+    assert.deepEqual([up.a, up.b], [drawn[0].a, drawn[0].b], 'Reset ends')
+    await page.evaluate(() => [window.__measure.undo(), window.__measure.undo()])
+    assert.deepEqual(await placed(), drawn, 'undone')
+    // an end: a new reading on this map, which remembers the first one
+    const end = await page.evaluate((p) => window.__scene.project(p), drawn[0].a)
+    await drag(end, [0, 60])
+    assert.deepEqual(await state(), [1, 1, 1])
+    const moved = await page.evaluate(() => window.__measure.doc.items[0])
+    assert.deepEqual(moved.from, { map: A, a: original[0].a, b: original[0].b })
+    assert.equal(moved.num, original[0].num)
+    await page.evaluate(() => window.__measure.undo())
+    assert.deepEqual(await placed(), drawn, 'undone')
+    // deleted, for good unless it is undone
+    assert.equal(await saved(page, 'measurements', () => page.keyboard.press('Delete')), 200)
+    assert.deepEqual(await state(), [1, 0, 1])
+    assert.deepEqual(read().earlier[0].items, original.slice(1))
+    await page.evaluate(() => window.__measure.undo())
+    assert.deepEqual(await placed(), drawn, 'undone')
     await page.locator('.ms-earlier').nth(1).click()
     assert.equal(await page.evaluate(() => window.__measure.selected), original[1].id)
     // a new length saved beside them leaves the old ones as they were stored
