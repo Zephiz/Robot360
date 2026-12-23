@@ -1,4 +1,5 @@
 // Stage 4: the stitched 360 export, from the Insta360 MediaSDK or Insta360 Studio.
+import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
@@ -16,7 +17,9 @@ import {
   stitch,
 } from '../lib/stitch.mjs'
 import {
+  FFPROBE,
   decodeCheck,
+  endRunning,
   ffBuffer,
   ffmpeg,
   fileSig,
@@ -67,10 +70,11 @@ function studioInstructions(sess, insv, lrv) {
   ].join('\n')
 }
 
-async function stitchFile(exe, input, output, size) {
+async function stitchFile(exe, input, output, size, signal = undefined) {
   log(`  stitching ${basename(input)} at ${size.toUpperCase()} with ${exe}`)
   const r = await stitch(exe, input, output, size, {
     onProgress: (f) => progress('stitching', f),
+    signal,
   }).catch((e) => {
     if (e.log && e.log.length)
       e.message +=
@@ -104,35 +108,111 @@ const lastPicture = (file, frame, fps, crop = '') =>
     ...['-vf', `${crop}scale=3840:-1:flags=area,format=gray`, '-f', 'rawvideo'],
   ])
 
+// The joined export holds the very pictures that were checked file by file: the same data, read back from the disk, for a
+// decoder that is set up the same way. Anything else is decoded in full, as a single file is.
+const HASH = 'murmur3'
+const decoderSetup = (file) =>
+  /extradata_hash=(.*)/.exec(
+    spawnSync(
+      FFPROBE,
+      [
+        ...['-v', 'error', '-select_streams', 'v:0', '-show_data_hash', 'md5'],
+        ...['-show_entries', 'stream=extradata_hash', file],
+      ],
+      { encoding: 'utf8', windowsHide: true },
+    ).stdout,
+  )?.[1]
+async function joinedAsChecked(file, { sent, made }) {
+  const { codec } = probe(file).video,
+    setup = decoderSetup(made[0])
+  let got = ''
+  if (sent)
+    await ffmpeg(
+      [
+        ...['-i', file, '-map', '0:v:0', '-c', 'copy', '-bsf:v', `${codec}_metadata`],
+        ...['-f', 'hash', '-hash', HASH, '-'],
+      ],
+      { stdout: (s) => s.on('data', (c) => (got += c)) },
+    ).catch(() => {}) // the full decode tells what is wrong
+  if (sent && got === sent && setup && [file, ...made].every((f) => decoderSetup(f) === setup)) {
+    log('  the joined file holds exactly the pictures that were checked')
+    return { ok: true, errors: 0, first: '' }
+  }
+  log('  the joined file cannot be compared with its parts, so all of it is decoded')
+  return decodeCheck(file)
+}
+
 // Several files of one recording: each is stitched on its own, cut to the frames its original holds (the stitcher can
 // add one) and joined without encoding again. turns: how far each part has to be turned to go on facing the same way.
+// Every stitched file is checked while the next one is stitched. Its movement comes from that same read, turned like the
+// first file, so how it is turned is measured first.
 async function stitchParts(run, { exe, clips, size, output, turnsFile, dir }) {
-  const made = []
+  const made = [],
+    checks = [],
+    bad = [],
+    damaged = new AbortController() // stops the work on the next file
   let seconds = 0
+  const starts = startsOf(clips),
+    frame0 = starts.map((s) => Math.round(s * clips[0].fps)),
+    parts = [{ frame: 0, turn: 0, clear: null }],
+    originals = clips.reduce((n, c) => n + c.size, 0)
+  const checkFile = async (i) => {
+    const file = made[i],
+      // the files to come, all of them joined, and the joined file in the session (often a copy on the same disk)
+      rest = clips.slice(i + 1).reduce((n, c) => n + c.size, 2 * originals),
+      c = await run.audit.time(`stitch_file${i + 1} decode`, () =>
+        run.movement
+          ? run.movement.check(file, {
+              width: probe(file).video.width,
+              frames: clips[i].frames,
+              turn: parts[i].turn,
+              back: i < clips.length - 1,
+              toCome: rest * (statSync(file).size / clips[i].size),
+            })
+          : decodeCheck(file, { back: i < clips.length - 1 }),
+      )
+    if (c.ok) return
+    if (c.stopped) throw new Error(`the check of ${basename(file)} was stopped`) // it stays for the next run
+    bad.push(file) // stitched again next time
+    throw new Error(`${basename(clips[i].file)}: its stitched file failed decoding: ${c.first}`)
+  }
+  // Nothing may still be reading these files when a failure clears them away. A damaged file explains a failure best.
+  const fail = async (e) => {
+    const why = damaged.signal.reason || e
+    endRunning()
+    await Promise.allSettled(checks)
+    for (const file of bad) rmSync(file, { force: true, maxRetries: 10, retryDelay: 100 })
+    throw why
+  }
   for (const [i, clip] of clips.entries()) {
     const file = join(dir, `${i + 1}_${size}.mp4`)
     log(`  file ${i + 1} of ${clips.length}`)
-    await run.videoStep(
-      `stitch_file${i + 1}`,
-      `${STITCH_VERSION}|${fileSig(clip.file)}|${size}`,
-      [file],
-      async () => {
-        seconds += await stitchFile(exe, clip.file, part(file), size)
-      },
-      async (f) => {
-        const frames = probe(f).video?.frames || 0
-        return {
-          ok: frames >= clip.frames && frames <= clip.frames + 2,
-          first: `${frames} frames, the original has ${clip.frames}`,
-        }
-      },
-    )
-    made.push(file)
+    try {
+      await run.videoStep(
+        `stitch_file${i + 1}`,
+        `${STITCH_VERSION}|${fileSig(clip.file)}|${size}`,
+        [file],
+        async () => {
+          seconds += await stitchFile(exe, clip.file, part(file), size, damaged.signal)
+        },
+        async (f) => {
+          const frames = probe(f).video?.frames || 0
+          return {
+            ok: frames >= clip.frames && frames <= clip.frames + 2,
+            first: `${frames} frames, the original has ${clip.frames}`,
+          }
+        },
+      )
+      damaged.signal.throwIfAborted()
+      made.push(file)
+      if (i) parts.push(measureTurn(i))
+    } catch (e) {
+      await fail(e)
+    }
+    checks.push(checkFile(i))
+    checks[i].catch((e) => damaged.abort(e))
   }
-  const starts = startsOf(clips),
-    frame0 = starts.map((s) => Math.round(s * clips[0].fps)),
-    parts = [{ frame: 0, turn: 0, clear: null }]
-  for (let i = 1; i < clips.length; i++) {
+  function measureTurn(i) {
     // While a route was stopped the surroundings can change and the robot can be turned. Only its own body, at the bottom
     // of the picture, is sure to look the same.
     const stopped = clips[i].part !== clips[i - 1].part,
@@ -143,39 +223,57 @@ async function stitchParts(run, { exe, clips, size, output, turnsFile, dir }) {
         3840,
         stopped ? 480 : 1920,
       )
-    parts.push({
-      ...{ frame: frame0[i], turn: (parts[i - 1].turn + turn) % 1, clear: +clear.toFixed(2) },
-      ...(stopped ? { stopped } : {}),
-    })
     log(
       `  file ${i + 1} starts turned ${(turn > 0.5 ? turn * 360 - 360 : turn * 360).toFixed(1)} deg from the end of file ${i} (${clear.toFixed(1)}x clearer than other directions)`,
     )
+    return {
+      ...{ frame: frame0[i], turn: (parts[i - 1].turn + turn) % 1, clear: +clear.toFixed(2) },
+      ...(stopped ? { stopped } : {}),
+    }
   }
-  const list = join(dir, 'list.txt')
-  writeFileSync(
-    list,
-    made
-      .map((file, i) => {
-        const { frames, fps } = clips[i]
-        return [
-          `file '${file.replaceAll('\\', '/').replaceAll("'", "'\\''")}'`,
-          `outpoint ${((frames - 0.5) / fps).toFixed(6)}`,
-          `duration ${(frames / fps).toFixed(6)}`,
-        ].join('\n')
+  let sent = ''
+  // The export is only read from a disk, so its index can stay at the end: moving it to the front writes the file twice.
+  const joinFiles = async () => {
+    const list = join(dir, 'list.txt')
+    writeFileSync(
+      list,
+      made
+        .map((file, i) => {
+          const { frames, fps } = clips[i]
+          return [
+            `file '${file.replaceAll('\\', '/').replaceAll("'", "'\\''")}'`,
+            `outpoint ${((frames - 0.5) / fps).toFixed(6)}`,
+            `duration ${(frames / fps).toFixed(6)}`,
+          ].join('\n')
+        })
+        .join('\n') + '\n',
+    )
+    const { codec } = probe(made[0]).video,
+      input = ['-y', '-f', 'concat', '-safe', '0', '-i', list],
+      // -copyts: without it the picture starts 21 ms late, after the sound's encoder delay, and a seek lands a frame early
+      copy = ['-map', '0:v:0', '-map', '0:a:0?', '-c', 'copy', '-copyts', part(output)],
+      hash = [
+        ...['-map', '0:v:0', '-c', 'copy', '-bsf:v', `${codec}_metadata`],
+        ...['-f', 'hash', '-hash', HASH, '-'],
+      ]
+    try {
+      await ffmpeg([...input, ...copy, ...hash], {
+        stdout: (s) => s.on('data', (c) => (sent += c)),
       })
-      .join('\n') + '\n',
-  )
-  await ffmpeg([
-    ...['-y', '-f', 'concat', '-safe', '0', '-i', list, '-map', '0:v:0', '-map', '0:a:0?'],
-    // -copyts: without it the picture starts 21 ms late, after the sound's encoder delay, and a seek lands a frame early
-    ...['-c', 'copy', '-copyts', '-movflags', '+faststart', part(output)],
-  ])
+    } catch {
+      // The hash reads the video's headers more strictly than a decoder does. The joined file is decoded in full then.
+      sent = ''
+      await ffmpeg([...input, ...copy])
+    }
+  }
+  const [joined] = await Promise.allSettled([run.audit.time('stitch join', joinFiles), ...checks])
+  if (damaged.signal.aborted || joined.status === 'rejected') await fail(joined.reason)
   const want = clips.reduce((n, c) => n + c.frames, 0),
     { frames: got, start } = probe(part(output)).video
   if (start) throw new Error(`The joined export starts at ${start} s, not at 0.`)
   if (got !== want) throw new Error(`The joined export has ${got} frames, expected ${want}.`)
   writeJson(part(turnsFile), { parts })
-  return seconds
+  return { seconds, sent, made }
 }
 
 // How the parts of a joined export are turned: [{ frame (first export frame), turn (share of the width) }].
@@ -236,9 +334,14 @@ async function sdkStitch(run, inp) {
             `Not enough free space to stitch: ${gb(free)} free on ${driveOf(PART_DIR)} (the temp folder ${PART_DIR}), it needs about ${gb(need)} (${many ? 'three times the X5 files' : 'twice the X5 file'} plus 1 GB). Nothing was written. Free space there, or in the wizard's Process step set the temp folder to a drive with more room (Change, beside Free space).`,
           )
         const dir = waitingRoom(id)
-        await videoStep('stitch', key, outs, async () => {
-          stitchSecs = many
-            ? await stitchParts(run, {
+        let joined
+        await videoStep(
+          'stitch',
+          key,
+          outs,
+          async () => {
+            if (many)
+              joined = await stitchParts(run, {
                 exe,
                 clips: inp.clips,
                 size: stitchWant,
@@ -246,8 +349,17 @@ async function sdkStitch(run, inp) {
                 turnsFile,
                 dir,
               })
-            : await stitchFile(exe, inp.insv, part(out), stitchWant)
-        })
+            stitchSecs = many
+              ? joined.seconds
+              : await stitchFile(exe, inp.insv, part(out), stitchWant)
+          },
+          (file) => {
+            if (many) return joinedAsChecked(file, joined)
+            if (!run.movement) return decodeCheck(file)
+            const { width, frames, start } = probe(file).video
+            return run.movement.check(file, { width, frames, start, toCome: statSync(file).size })
+          },
+        )
         rmSync(dir, { recursive: true, force: true })
         // an export of the other size that this pipeline made earlier is replaced (never a Studio export)
         for (const f of listFiles(join(sess, 'export'), /_360_sdk_\w+\.mp4$/i))

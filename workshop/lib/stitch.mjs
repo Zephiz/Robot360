@@ -25,11 +25,11 @@ export const stitchArgs = (input, output, size) => {
 
 // Runs the stitcher. MediaSDKTest.exe exits with 0 even when stitching fails, so success needs its "process = 100%"
 // line, no "error:" line and an output file; the caller decode-checks the video as well.
-// onProgress(fraction) is called as the stitcher reports percentages. Resolves with { seconds, lines }.
-export function stitch(exe, input, output, size, { onProgress = undefined } = {}) {
+// onProgress(fraction) is called as the stitcher reports percentages. signal stops it. Resolves with { seconds, lines }.
+export function stitch(exe, input, output, size, { onProgress = undefined, signal = undefined } = {}) {
   return new Promise((resolve, reject) => {
     const t0 = Date.now();
-    const p = spawn(exe, stitchArgs(input, output, size), { cwd: dirname(exe), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const p = spawn(exe, stitchArgs(input, output, size), { cwd: dirname(exe), windowsHide: true, signal, stdio: ['ignore', 'pipe', 'pipe'] });
     const lines = [], errors = []; let buf = '', done = false;
     const take = d => {
       buf += d; const parts = buf.split(/\r\n|\r|\n/); buf = parts.pop();
@@ -42,8 +42,9 @@ export function stitch(exe, input, output, size, { onProgress = undefined } = {}
       }
     };
     p.stdout.on('data', take); p.stderr.on('data', take);
-    p.on('error', e => reject(new Error(`Could not start ${exe}: ${e.message}`)));
+    p.on('error', e => { if (!signal?.aborted) reject(new Error(`Could not start ${exe}: ${e.message}`)); }); // stopped: 'close' follows
     p.on('close', code => {
+      if (signal?.aborted) return reject(signal.reason);
       take('\n');
       const seconds = (Date.now() - t0) / 1000;
       const why = errors.length ? errors.join('; ') : code !== 0 ? `exit code ${code}` : !done ? 'it stopped before 100%'

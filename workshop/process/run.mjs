@@ -206,6 +206,7 @@ export function startRun(sess, { flag, opt }) {
     images,
     head,
     videoStep,
+    movement: null, // what the check of a new export read beside it (process/video.mjs)
     finish,
   }
 }

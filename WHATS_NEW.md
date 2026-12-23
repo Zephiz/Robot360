@@ -12,6 +12,7 @@
 - **Process** shows a route that was stopped and continued as one run. The timeline marks each stop and how long it was, such as "Stopped for 5 min 6 s, then part 2". It needs the list of parts that Collect writes for such a route. A part without its robot path or X5 video is left out, and the QA report says so.
 - **Process** is about three times as fast on the team's gaming PC. A visit that took 6 minutes takes 2. It makes the 4K copy once instead of twice and uses the graphics card for it.
 - **Process** needs less time to match the robot's clock, follow its body in the picture and measure where the camera sits. The results are exactly the same.
+- **Process** reads the stitched 360 video once instead of several times. When the X5 saved a walk in several files, each file is checked while the next one is stitched, so a damaged one is found sooner. A good one is kept for the next try.
 - **Process** keeps track of which way the robot faces in the picture on long walks and through rooms with different light. It also measures the camera's position at places all over a long walk.
 - **Process** follows the X5's real frame rate. On long recordings the robot's position ran up to a quarter of a second off for every 30 minutes. It also corrects a robot clock that slowly drifts from the camera's on walks over 15 minutes.
 - **Process** no longer keeps large temporary picture files in the visit, so Google Drive has several gigabytes less to upload for a long visit. Processing an older visit again removes them there too.
