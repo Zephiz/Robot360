@@ -544,7 +544,7 @@ function goTo(p, first) {
   return true;
 }
 function pathHitAt(x, y) {
-  if (!pathOn || !NT || !pathScreen.length) return null;
+  if (!pathOn || !NT || !pathOnScreen().length) return null;
   let best = null, bestScore = Infinity;
   for (const s of pathScreen) {
     const dist = Math.hypot(s.sx - x, s.sy - y), hitR = Math.max(18, s.w * 0.65 + 8);
@@ -579,14 +579,38 @@ hooks.panoDoubleTap = (ev, first) => {
 // ---------------- the robot's path on the floor of the 360 view ----------------
 // True 3D perspective floor ribbon (OpenSpace style): flat translucent blue ribbon projected on the floor plane,
 // hidden behind walls (lidar wall grid), clipped cleanly at the near plane so there are no seams or round-cap blobs.
+// How many plan cells lie between each cell and the nearest wall (0 = a wall, up to 255). A line of sight can then
+// step over open floor instead of looking at every cell on the way. Made once for each wall map.
+let clearOf = null, clear = null;
+function clearance(src, isWall) {
+  if (clearOf === src) return clear;
+  const { w, h } = MP, d = new Uint8Array(w * h), near = (a, b) => a < b ? a : b;
+  for (let y = 0, k = 0; y < h; y++) for (let x = 0; x < w; x++, k++) {
+    if (isWall(src[k])) continue;
+    let m = 254;
+    if (x) m = near(m, d[k - 1]);
+    if (y) { m = near(m, d[k - w]); if (x) m = near(m, d[k - w - 1]); if (x < w - 1) m = near(m, d[k - w + 1]); }
+    d[k] = m + 1;
+  }
+  for (let y = h - 1, k = w * h - 1; y >= 0; y--) for (let x = w - 1; x >= 0; x--, k--) {
+    let m = d[k]; if (!m) continue; m--;
+    if (x < w - 1) m = near(m, d[k + 1]);
+    if (y < h - 1) { m = near(m, d[k + w]); if (x) m = near(m, d[k + w - 1]); if (x < w - 1) m = near(m, d[k + w + 1]); }
+    d[k] = m + 1;
+  }
+  clearOf = src; return clear = d;
+}
 function lineOfSight(x0, y0, x1, y1) {
   const walls = NT && SC.wallGrid, occ = V.occRaw; if (!walls && !occ) return true;
-  const g = (x, y) => [Math.floor((x - MP.origin[0]) / MP.res), Math.floor(MP.h - (y - MP.origin[1]) / MP.res)];
-  const L = Math.hypot(x1 - x0, y1 - y0), n = Math.ceil(L / (MP.res / 2));
-  for (let k = 1; k < n; k++) {
-    const t = k / n; if (t * L < 0.5 || (1 - t) * L < 0.15) continue;   // not the robot itself, not the floor cell of the point
-    const [X, Y] = g(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t); if (X < 0 || Y < 0 || X >= MP.w || Y >= MP.h) continue;
-    if (walls ? walls[Y * MP.w + X] : occ[Y * MP.w + X] <= 100) return false;
+  const open = walls ? clearance(walls, v => v) : clearance(occ, v => v <= 100);
+  const { w, h, res, origin: [ox, oy] } = MP;
+  const L = Math.hypot(x1 - x0, y1 - y0), n = Math.ceil(L / (res / 2));
+  for (let k = 1; k < n;) {
+    const t = k / n; if (t * L < 0.5 || (1 - t) * L < 0.15) { k++; continue; }   // not the robot itself, not the floor cell of the point
+    const X = Math.floor((x0 + (x1 - x0) * t - ox) / res), Y = Math.floor(h - (y0 + (y1 - y0) * t - oy) / res);
+    if (X < 0 || Y < 0 || X >= w || Y >= h) { k++; continue; }
+    const far = open[Y * w + X]; if (!far) return false;
+    k += Math.max(1, 2 * far - 2);   // a step is at most half a cell, so none of the steps left out can reach a wall
   }
   return true;
 }
@@ -654,23 +678,55 @@ function buildStaticPath() {
     }
     return out;
   }).filter(p => p.length >= 2);
+  // the box around every 32 points, so that a long route is not read whole for each picture
+  for (const part of staticPathParts) {
+    part.boxes = [];
+    for (let from = 0; from < part.length; from += 32) {
+      const b = { from, to: Math.min(part.length, from + 32), x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+      for (let k = from; k < b.to; k++) { const { x, y } = part[k]; b.x0 = Math.min(b.x0, x); b.x1 = Math.max(b.x1, x); b.y0 = Math.min(b.y0, y); b.y1 = Math.max(b.y1, y); }
+      part.boxes.push(b);
+    }
+  }
   return staticPathParts;
 }
 function pathPoints() {   // per frame: visibility + walked state over the static pre-smoothed route
   if (pathCache.frame === st.frame && pathCache.walls === !!(NT && SC.wallGrid)) return pathCache.parts;
   const i0 = st.frame, cx = fx(i0), cy = fy(i0);
-  const parts = buildStaticPath().map(part => part.map(p => {
-    const d = Math.hypot(p.x - cx, p.y - cy);
-    return d < 0.35 || d > 15 ? null : { p, d, walked: p.i <= i0, seen: lineOfSight(cx, cy, p.x, p.y) };
-  }));
+  const parts = [];   // stretches of the route within 15 m; null separates them
+  for (const part of buildStaticPath()) {
+    const near = [];
+    for (const b of part.boxes) {
+      if (Math.max(b.x0 - cx, cx - b.x1) > 15 || Math.max(b.y0 - cy, cy - b.y1) > 15) { if (near.length && near.at(-1)) near.push(null); continue; }
+      for (let k = b.from; k < b.to; k++) {
+        const p = part[k], d = Math.hypot(p.x - cx, p.y - cy);
+        near.push(d < 0.35 || d > 15 ? null : { p, d, walked: p.i <= i0, seen: lineOfSight(cx, cy, p.x, p.y) });
+      }
+    }
+    parts.push(near);
+  }
   pathCache = { frame: i0, walls: !!(NT && SC.wallGrid), parts };
   return parts;
 }
+// where the drawn ribbon is on the screen, worked out when the mouse asks for it
+let pathRuns = null;
+function pathOnScreen() {
+  if (!pathRuns) return pathScreen;
+  const { items, on, hw, z } = pathRuns; pathRuns = null;
+  for (const { p, d } of items) {
+    const sC = on.point([p.x, p.y, z]);
+    if (!sC) continue;
+    const sL = on.point([p.x + p.nx * hw, p.y + p.ny * hw, z]), sR = on.point([p.x - p.nx * hw, p.y - p.ny * hw, z]);
+    const w = sL && sR ? Math.hypot(sR[0] - sL[0], sR[1] - sL[1]) : Math.max(20, 48 / Math.max(0.8, d));
+    pathScreen.push({ i: p.i, x: p.x, y: p.y, sx: sC[0], sy: sC[1], w, d });
+  }
+  return pathScreen;
+}
 function drawFloorPath(c) {
-  pathScreen = [];
+  pathScreen = []; pathRuns = null;
   if (!pathOn || !NT || cloudOn()) return;
-  const parts = pathPoints(), z = CAM.floorZ + 0.015;
+  const parts = pathPoints(), z = CAM.floorZ + 0.015, on = SC.projector();
   const a = pathStyle.opacity, hw = 0.14 * pathStyle.width;
+  pathRuns = { items: [], on, hw, z };
   c.save();
   c.lineJoin = 'round';
   for (const part of parts) {
@@ -680,7 +736,7 @@ function drawFloorPath(c) {
     for (let k = 0; k < part.length; k++) {
       const item = part[k];
       if (!item || !item.seen) { cur = null; behind = 0; continue; }
-      const sc = SC.project([item.p.x, item.p.y, z]);
+      const sc = on.point([item.p.x, item.p.y, z]);
       if (!sc) {
         behind++;
         if (behind > 2) { cur = null; continue; }
@@ -695,22 +751,17 @@ function drawFloorPath(c) {
       if (run.items.length < 2) continue;
       const left3 = [], right3 = [];
       for (let k = 0; k < run.items.length; k++) {
-        const { p, d } = run.items[k];
+        const { p } = run.items[k];
         const Lp = [p.x + p.nx * hw, p.y + p.ny * hw, z], Rp = [p.x - p.nx * hw, p.y - p.ny * hw, z];
         // Guard against inner-edge fold-back on very tight turns at maximum width
         const pL = left3[left3.length - 1], pR = right3[right3.length - 1];
         if (!pL || (Lp[0] - pL[0]) * p.tx + (Lp[1] - pL[1]) * p.ty >= -0.01) left3.push(Lp);
         if (!pR || (Rp[0] - pR[0]) * p.tx + (Rp[1] - pR[1]) * p.ty >= -0.01) right3.push(Rp);
-        const sC = SC.project([p.x, p.y, z]);
-        if (sC) {
-          const sL = SC.project(Lp), sR = SC.project(Rp);
-          const w = sL && sR ? Math.hypot(sR[0] - sL[0], sR[1] - sL[1]) : Math.max(20, 48 / Math.max(0.8, d));
-          pathScreen.push({ i: p.i, x: p.x, y: p.y, sx: sC[0], sy: sC[1], w, d });
-        }
+        pathRuns.items.push(run.items[k]);
       }
       if (left3.length < 2 || right3.length < 2) continue;
       const worldPoly = [...left3, ...right3.reverse()];
-      const poly = SC.projectPoly(worldPoly);
+      const poly = on.poly(worldPoly);
       if (!poly || poly.length < 3) continue;
       c.beginPath();
       poly.forEach((pt, idx) => idx ? c.lineTo(pt[0], pt[1]) : c.moveTo(pt[0], pt[1]));

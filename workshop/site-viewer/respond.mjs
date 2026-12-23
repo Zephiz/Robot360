@@ -1,13 +1,12 @@
 // Small helpers shared by the site server's handlers.
 import { dirname, join, normalize, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { readBody } from '../viewer-template/http.mjs'
+import { readBody, sendText } from '../viewer-template/http.mjs'
 
 export const HERE = dirname(fileURLToPath(import.meta.url)),
   TEMPLATE = join(HERE, '..', 'viewer-template')
 export const html = (res, code, text) => {
-  res.writeHead(code, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' })
-  res.end(text)
+  sendText(res, code, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }, text)
 }
 export const bodyJson = async (req) =>
   JSON.parse((await readBody(req, 20e6)).toString('utf8') || '{}')

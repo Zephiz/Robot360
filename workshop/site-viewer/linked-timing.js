@@ -7,6 +7,25 @@ window.R360Link = (() => {
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const distance = (t, i, x, y) => Math.hypot(t.rows[4 * i] / 100 - x, t.rows[4 * i + 1] / 100 - y);
 
+  // The box around every 64 frames of a route, made once. A box farther away than the best so far need not be opened.
+  const boxesOf = new WeakMap();
+  function boxes(t) {
+    let list = boxesOf.get(t.rows);
+    if (list) return list;
+    list = [];
+    for (let from = 0; from < t.frames; from += 64) {
+      const b = { from, to: Math.min(t.frames, from + 64), x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+      for (let i = from; i < b.to; i++) {
+        const x = t.rows[4 * i] / 100, y = t.rows[4 * i + 1] / 100;
+        b.x0 = Math.min(b.x0, x); b.x1 = Math.max(b.x1, x); b.y0 = Math.min(b.y0, y); b.y1 = Math.max(b.y1, y);
+      }
+      list.push(b);
+    }
+    boxesOf.set(t.rows, list);
+    return list;
+  }
+  const beyond = (b, x, y, d) => Math.max(b.x0 - x, x - b.x1) > d || Math.max(b.y0 - y, y - b.y1) > d;
+
   // Compare: the frame nearest to (x, y), looking near the frame shown now first (a route can pass the same place
   // twice). A tiny penalty per second away keeps it from jumping between equally near frames (a stop's hold).
   function matchFrame(t, x, y, near) {
@@ -30,17 +49,23 @@ window.R360Link = (() => {
   // within 25 cm of it. On that pass the nearest frame wins, so a moving robot is not shown up to 25 cm behind.
   function matchPass(t, x, y, prev) {
     let d0 = Infinity, best = 0;
-    for (let i = 0; i < t.frames; i++) {
-      const d = distance(t, i, x, y);
-      if (d < d0) { d0 = d; best = i; }
+    for (const b of boxes(t)) {
+      if (beyond(b, x, y, d0)) continue;
+      for (let i = b.from; i < b.to; i++) {
+        const d = distance(t, i, x, y);
+        if (d < d0) { d0 = d; best = i; }
+      }
     }
     if (prev >= 0 && d0 <= NEAR_SPOT_M) {
       let bd = Infinity;
       const lim = d0 + 0.25;
-      for (let i = 0; i < t.frames; i++) {
-        if (distance(t, i, x, y) > lim) continue;
-        const dt = Math.abs(i - prev);
-        if (dt < bd) { bd = dt; best = i; }
+      for (const b of boxes(t)) {
+        if (beyond(b, x, y, lim)) continue;
+        for (let i = b.from; i < b.to; i++) {
+          if (distance(t, i, x, y) > lim) continue;
+          const dt = Math.abs(i - prev);
+          if (dt < bd) { bd = dt; best = i; }
+        }
       }
       const pen = 0.01 / t.fps, score = i => distance(t, i, x, y) + pen * Math.abs(i - prev);
       for (const step of [1, -1]) {

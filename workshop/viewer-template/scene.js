@@ -228,6 +228,15 @@ window.__scene = { CAM, ZN, camAt, camZ, loadCloud, buildWalls, raycast, anchor,
   // lidar points within r of p (is there really a surface there?)
   pointsNear(p, r) { if (!cloud) return 0; let n = 0; const r2 = r * r, near = index.around(p[0], p[1], r); for (let j = 0; j < near.length; j += 2) for (let k = near[j]; k < near[j + 1]; k += 3) { const dx = cloud[k] - p[0], dy = cloud[k + 1] - p[1], dz = cloud[k + 2] - p[2]; if (dx * dx + dy * dy + dz * dz < r2) n++; } return n; },
   project(p, i = st.frame) { const P = viewParams(), cam = camAt(i), v = c2v(P, w2c(cam, p[0] - cam.x, p[1] - cam.y, p[2] - cam.z)); return v[2] > ZN ? v2s(P, v) : null; },
+  // project and projectPoly for many points of one picture: the view and the camera are read once
+  projector(i = st.frame) {
+    const P = viewParams(), cam = camAt(i), s = Math.sin(cam.K), c = Math.cos(cam.K);
+    const view = p => { const vx = p[0] - cam.x, vy = p[1] - cam.y; return c2v(P, [s * vx - c * vy, p[2] - cam.z, c * vx + s * vy]); };
+    return {
+      point: p => { const v = view(p); return v[2] > ZN ? v2s(P, v) : null; },
+      poly: pts => { const q = clipPoly(pts.map(view)); return q.length >= 3 ? q.map(v => v2s(P, v)) : null; },
+    };
+  },
   projectPoly(pts, i = st.frame) {
     const P = viewParams(), cam = camAt(i);
     const vs = pts.map(p => c2v(P, w2c(cam, p[0] - cam.x, p[1] - cam.y, p[2] - cam.z)));

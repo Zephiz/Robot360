@@ -198,7 +198,7 @@ function keepRobotInView() {
 let mapHover = -1;
 // Keep the three static layers separate so dynamic overlays retain their order.
 // The cached bitmap includes the current transform (rotation and device scale).
-const routeLayer = {}, dotsLayer = {}, ticksLayer = {};
+const routeLayer = {}, dotsLayer = {}, ticksLayer = {}, walkedLayer = {}, walkedTo = {};
 function staticLayer(ctx, layer, key, paint) {
   const { width, height } = ctx.canvas;
   if (N < 900 || !width || !height || width * height > 4000000) {
@@ -228,16 +228,26 @@ function drawMap() {
   if (hooks.beforePath) hooks.beforePath(mctx);
   const cur = st.frame;
   const key = [S, viewX0, viewY0, mv.ox, mv.oy];
-  function path(ctx, end, color, width) {
+  function path(ctx, end, color, width, start = 0) {
     ctx.beginPath();
-    for (let i = 0; i <= end; i += 3) {
+    for (let i = start; i <= end; i += 3) {
       const x = msx(fx(i)), y = msy(fy(i));
-      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      if (i === start) ctx.moveTo(x, y); else ctx.lineTo(x, y);
     }
     ctx.strokeStyle = color; ctx.lineWidth = width; ctx.lineJoin = 'round'; ctx.stroke();
   }
   staticLayer(mctx, routeLayer, key, ctx => path(ctx, N - 1, 'rgba(255,179,71,.35)', 2));
-  path(mctx, cur, 'rgba(255,179,71,.95)', 2.5);
+  // Walked so far. On a long route the finished part is kept and only the last stretch is drawn for each picture. Both are
+  // painted solid and blended together once, so that crossing an earlier pass does not get brighter.
+  const kept = cur - cur % 600, last = cur - cur % 3;
+  if (kept) {
+    mctx.save(); mctx.globalAlpha = 0.95;
+    staticLayer(mctx, walkedTo, [...key, last], ctx => {
+      if (!ctx.canvas.isConnected) staticLayer(ctx, walkedLayer, [...key, kept], base => path(base, kept, 'rgb(255,179,71)', 2.5));
+      path(ctx, last, 'rgb(255,179,71)', 2.5, ctx.canvas.isConnected ? 0 : kept - 30);   // a little overlap keeps the corner where they meet round
+    });
+    mctx.restore(); mctx.lineJoin = 'round';   // the robot below is drawn with round corners too
+  } else path(mctx, cur, 'rgba(255,179,71,.95)', 2.5);
   staticLayer(mctx, dotsLayer, key, ctx => {
     ctx.fillStyle = 'rgba(255,255,255,.55)';
     for (const k of kfs) { ctx.beginPath(); ctx.arc(msx(k.x), msy(k.y), 1.6, 0, 7); ctx.fill(); }

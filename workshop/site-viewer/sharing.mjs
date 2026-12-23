@@ -73,6 +73,7 @@ export function sharing(handle, title, findAddresses = addresses) {
     )
       return deny()
     res.setHeader('X-Robots-Tag', 'noindex')
+    req.overNetwork = true
     return handle(req, res, { edit })
   }
   async function startLan() {
