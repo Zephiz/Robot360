@@ -97,49 +97,38 @@ export async function startTestRobot({
 
   const ssl = (...args) => execFileSync('openssl', args, { cwd: root, stdio: 'pipe' })
   const ec = ['-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes']
-  ssl(
-    'req',
-    '-new',
-    '-x509',
-    ...ec,
-    '-days',
-    '30',
-    '-keyout',
-    'ca-key.pem',
-    '-out',
-    'ca.pem',
-    '-subj',
-    '/CN=Robot360 test certificate',
+  // The same limits as the robot's own certificates (field/host/issue-local.py), because phones differ in
+  // what they accept.
+  const ips = (list, prefix, suffix = '') => list.map((ip) => prefix + ip + suffix).join(',')
+  const allowed = [...new Set([...hosts, listen])]
+  writeFileSync(
+    join(root, 'ca.cnf'),
+    `[req]
+distinguished_name=name
+x509_extensions=limits
+[name]
+[limits]
+basicConstraints=critical,CA:TRUE,pathlen:0
+keyUsage=critical,keyCertSign,cRLSign
+subjectKeyIdentifier=hash
+nameConstraints=critical,${ips(allowed, 'permitted;IP:', '/255.255.255.255')}
+`,
   )
-  ssl(
-    'req',
-    '-new',
-    ...ec,
-    '-keyout',
-    'key.pem',
-    '-out',
-    'server.csr',
-    '-subj',
-    '/CN=Robot360 test robot',
+  writeFileSync(
+    join(root, 'server.ext'),
+    `basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature
+extendedKeyUsage=serverAuth
+authorityKeyIdentifier=keyid
+subjectAltName=${ips(hosts, 'IP:')}
+`,
   )
-  writeFileSync(join(root, 'san.ext'), 'subjectAltName=' + hosts.map((h) => 'IP:' + h).join(','))
-  ssl(
-    'x509',
-    '-req',
-    '-in',
-    'server.csr',
-    '-CA',
-    'ca.pem',
-    '-CAkey',
-    'ca-key.pem',
-    '-CAcreateserial',
-    '-days',
-    '30',
-    '-out',
-    'cert.pem',
-    '-extfile',
-    'san.ext',
-  )
+  const ca = ['-config', 'ca.cnf', '-keyout', 'ca-key.pem', '-out', 'ca.pem', '-days', '366']
+  ssl('req', '-new', '-x509', ...ec, ...ca, '-subj', '/CN=Robot360 test certificate')
+  const request = ['-keyout', 'key.pem', '-out', 'server.csr', '-subj', '/CN=Robot360 test robot']
+  ssl('req', '-new', ...ec, ...request)
+  const signed = ['-CA', 'ca.pem', '-CAkey', 'ca-key.pem', '-CAcreateserial', '-extfile', 'server.ext']
+  ssl('x509', '-req', '-in', 'server.csr', ...signed, '-days', '365', '-out', 'cert.pem')
 
   const field = createField({
     connect: practiceDriver,

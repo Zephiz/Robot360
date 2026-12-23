@@ -8,11 +8,12 @@ import 'package:robot360_field/field/certificate.dart';
 class TestRobot {
   TestRobot._(this._process, this.port, this.certificate, this.password);
 
-  static Future<TestRobot> start() async {
+  static Future<TestRobot> start([List<String> options = const []]) async {
     final field = Platform.environment['FIELD_DIR'];
     final process = await Process.start('node', [
       'tool/test_robot.mjs',
       if (field != null) ...['--field', field],
+      ...options,
     ]);
     final requests = <String>[];
     final errors = process.stderr

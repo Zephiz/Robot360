@@ -30,10 +30,10 @@ bool isRobotAddress(String text) {
 class FieldClient implements FieldSource {
   FieldClient(
     this.address,
-    RobotCertificate certificate, {
+    this._certificate, {
     this.port = fieldPort,
     this.wait = const Duration(seconds: 12),
-  }) : _http = HttpClient(context: certificate.context()) {
+  }) : _http = HttpClient(context: _certificate.context()) {
     _http
       ..connectionTimeout = const Duration(seconds: 6)
       ..findProxy = ((_) => 'DIRECT')
@@ -49,6 +49,7 @@ class FieldClient implements FieldSource {
   static const _maxBytes = 8 * 1024 * 1024;
 
   final String address;
+  final RobotCertificate _certificate;
   final int port;
   final Duration wait;
   final HttpClient _http;
@@ -154,6 +155,9 @@ class FieldClient implements FieldSource {
   }) async {
     if (method != 'GET' && path != '/pair' && path != '/unpair') {
       throw ArgumentError('Not allowed: $method $path');
+    }
+    if (!_certificate.covers(address)) {
+      throw FieldProblem('The chosen certificate is not for $address. Check the address and the certificate.');
     }
     final uri = Uri.https('$address:$port', path, query.isEmpty ? null : query);
     HttpClientRequest? request;

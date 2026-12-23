@@ -192,14 +192,34 @@ void main() {
 
     test('an address outside the certificate is refused', () async {
       final before = robot.requests.length;
-      final field = FieldClient(
-        '127.0.0.2',
-        robot.certificate,
-        port: robot.port,
-        wait: const Duration(seconds: 3),
-      );
+      expect((robot.certificate.covers('127.0.0.1'), robot.certificate.covers('127.0.0.2')), (true, false));
+      final field = FieldClient('127.0.0.2', robot.certificate, port: robot.port);
       addTearDown(field.close);
-      await expectLater(field.signIn('secret'), throwsA(isA<FieldProblem>()));
+      await expectLater(field.signIn('secret'), problem('not for 127.0.0.2'));
+      expect(robot.requests.length, before);
+
+      // The chosen certificate allows this address, but the robot's own certificate does not name it.
+      final other = await TestRobot.start(['--host', '127.0.0.9', '--listen', '127.0.0.1']);
+      addTearDown(other.stop);
+      expect(other.certificate.covers('127.0.0.1'), true);
+      final unnamed = FieldClient('127.0.0.1', other.certificate, port: other.port);
+      addTearDown(unnamed.close);
+      await expectLater(unnamed.signIn('secret'), problem('Nothing was sent'));
+      expect(other.requests, isEmpty);
+    });
+
+    test('a limit that the app cannot read is never left out', () async {
+      final der = base64.decode(robot.certificate.pem.split('\n').where((l) => !l.startsWith('-')).join());
+      expect(AddressLimits.find(der), isNotNull);
+      // Turns "only these addresses" into "all but these addresses".
+      final at = Iterable<int>.generate(der.length - 3)
+          .firstWhere((i) => der[i] == 0x55 && der[i + 1] == 0x1D && der[i + 2] == 0x1E);
+      der[der.indexOf(0xA0, at)] = 0xA1;
+      expect(AddressLimits.find(der), isNull);
+      final before = robot.requests.length;
+      final field = FieldClient('127.0.0.1', RobotCertificate.read(der), port: robot.port);
+      addTearDown(field.close);
+      await expectLater(field.signIn('secret'), problem('Nothing was sent'));
       expect(robot.requests.length, before);
     });
 
