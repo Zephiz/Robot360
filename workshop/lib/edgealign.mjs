@@ -6,28 +6,55 @@
 // the shift where they sit on the strongest picture edges (gradient across the line, so a vertical door frame only
 // counts horizontal brightness changes). Nothing here is a fixed number: every frame is measured, smoothYaw (calib.mjs)
 // keeps the clear matches and blends them over +-2 s, and the result is added to the heading the viewer uses.
+import { EDGE, hyp, near2, turn360 } from './angles.mjs';
+
 const D2R = Math.PI / 180;
 
 // gradient images (Sobel on a light blur) of a W x H gray picture, scaled so the mean magnitude is 1 and the strongest
 // 1% are clipped: one very bright window frame must not decide the whole match
+let room = {}; // big arrays, used again for the next picture
 export function gradients(gray, W, H, { elMin = -44, elMax = 67 } = {}) {
   // only the rows the edges are matched in (not the poles, not the robot body)
   const y0 = Math.max(1, Math.floor(H * (0.5 - elMax / 180))), y1 = Math.min(H - 2, Math.ceil(H * (0.5 - elMin / 180)));
-  const b = new Float32Array(W * H), t = new Float32Array(W * H);
-  for (let y = y0 - 1; y <= y1 + 1; y++) for (let x = 0; x < W; x++) { const r = y * W; t[r + x] = (gray[r + ((x + W - 1) % W)] + 2 * gray[r + x] + gray[r + ((x + 1) % W)]) / 4; }
-  for (let y = y0 - 1; y <= y1 + 1; y++) for (let x = 0; x < W; x++) { const a = Math.max(0, y - 1), c = Math.min(H - 1, y + 1); b[y * W + x] = (t[a * W + x] + 2 * t[y * W + x] + t[c * W + x]) / 4; }
-  const gx = new Float32Array(W * H), gy = new Float32Array(W * H), G = (y, x) => b[y * W + ((x + W) % W)];
-  for (let y = y0; y <= y1; y++) for (let x = 0; x < W; x++) {
-    gx[y * W + x] = G(y - 1, x + 1) + 2 * G(y, x + 1) + G(y + 1, x + 1) - G(y - 1, x - 1) - 2 * G(y, x - 1) - G(y + 1, x - 1);
-    gy[y * W + x] = G(y + 1, x - 1) + 2 * G(y + 1, x) + G(y + 1, x + 1) - G(y - 1, x - 1) - 2 * G(y - 1, x) - G(y - 1, x + 1);
+  const i0 = y0 * W, i1 = (y1 + 1) * W;
+  if (room.W !== W || room.H !== H) { const f = n => new Float32Array(n); room = { W, H, b: f(W * H), t: f(W * H), gx: f(W * H), gy: f(W * H), mag: f(i1 - i0), smp: f(Math.ceil((i1 - i0) / 7)) }; }
+  const { b, t, gx, gy, mag, smp } = room, e = W - 1;
+  for (let y = y0 - 1; y <= y1 + 1; y++) {
+    const r = y * W;
+    t[r] = (gray[r + e] + 2 * gray[r] + gray[r + 1]) / 4;
+    for (let i = r + 1; i < r + e; i++) t[i] = (gray[i - 1] + 2 * gray[i] + gray[i + 1]) / 4;
+    t[r + e] = (gray[r + e - 1] + 2 * gray[r + e] + gray[r]) / 4;
   }
-  const i0 = y0 * W, i1 = (y1 + 1) * W, mag = new Float32Array(i1 - i0);
-  for (let i = i0; i < i1; i++) mag[i - i0] = Math.hypot(gx[i], gy[i]);
-  const smp = new Float32Array(Math.ceil(mag.length / 7)); for (let i = 0, j = 0; i < mag.length; i += 7) smp[j++] = mag[i];
-  smp.sort(); const cap = smp[Math.floor(smp.length * 0.99)] || 1;
-  let mean = 0; for (const v of mag) mean += Math.min(v, cap); mean = mean / mag.length || 1;
-  for (let i = i0; i < i1; i++) { const m = mag[i - i0], k = m > cap ? cap / m : 1; gx[i] *= k / mean; gy[i] *= k / mean; }
+  for (let y = y0 - 1; y <= y1 + 1; y++) {
+    const a = Math.max(0, y - 1) * W - y * W, c = Math.min(H - 1, y + 1) * W - y * W;
+    for (let i = y * W, end = i + W; i < end; i++) b[i] = (t[a + i] + 2 * t[i] + t[c + i]) / 4;
+  }
+  let k = 0;
+  for (let y = y0; y <= y1; y++) {
+    const m = y * W, u = m - W, d = m + W;
+    for (let x = 0; x < W; x++, k++) {
+      const l = x ? x - 1 : e, r = x < e ? x + 1 : 0;
+      const gh = b[u + r] + 2 * b[m + r] + b[d + r] - b[u + l] - 2 * b[m + l] - b[d + l];
+      const gv = b[d + l] + 2 * b[d + x] + b[d + r] - b[u + l] - 2 * b[u + x] - b[u + r];
+      gx[m + x] = gh; gy[m + x] = gv; mag[k] = Math.sqrt(gh * gh + gv * gv);
+    }
+  }
+  for (let i = 0, j = 0; i < mag.length; i += 7) smp[j++] = mag[i];
+  const cap = nth(smp, Math.floor(smp.length * 0.99)) || 1;
+  let mean = 0; for (let i = 0; i < mag.length; i++) { const v = mag[i]; mean += v < cap ? v : cap; } mean = mean / mag.length || 1;
+  const all = 1 / mean;
+  for (let i = i0; i < i1; i++) { const m = mag[i - i0], f = m > cap ? cap / m / mean : all; gx[i] *= f; gy[i] *= f; }
   return { gx, gy, W, H };
+}
+// what sorting would put at place k (the values move around)
+function nth(v, k) {
+  let lo = 0, hi = v.length - 1;
+  while (lo < hi) {
+    const p = v[(lo + hi) >> 1]; let i = lo, j = hi;
+    while (i <= j) { while (v[i] < p) i++; while (v[j] > p) j--; if (i <= j) { const s = v[i]; v[i++] = v[j]; v[j--] = s; } }
+    if (k <= j) hi = j; else if (k >= i) lo = i; else return v[k];
+  }
+  return v[k];
 }
 
 // points every `step` metres along the edges worth matching: corners, door / opening sides and heads, wall-floor and
@@ -53,15 +80,20 @@ function project(cam, x, y, z, W, H) {
 }
 
 // a coarse depth picture from the cloud, to leave out edges hidden behind something
-const DW = 720, DH = 360;
+const DW = 720, DH = 360, seen = new Float32Array(DW * DH);
 function depthPano(cloud, cam, rMax) {
-  const d = new Float32Array(DW * DH).fill(Infinity), r2 = (rMax + 2) ** 2;
+  const { x, y, z, F } = cam, r2 = (rMax + 2) ** 2, d = seen.fill(Infinity);
   for (let i = 0; i < cloud.length; i += 3) {
-    const vx = cloud[i] - cam.x, vy = cloud[i + 1] - cam.y; if (vx * vx + vy * vy > r2) continue;
-    const p = project(cam, cloud[i], cloud[i + 1], cloud[i + 2], DW, DH); if (p.r < 0.3) continue;
-    const rad = p.r < 1.5 ? 2 : p.r < 4 ? 1 : 0, u0 = Math.floor(p.u), v0 = Math.floor(p.v);
+    const vx = cloud[i] - x, vy = cloud[i + 1] - y; if (vx * vx + vy * vy > r2) continue;
+    const vz = cloud[i + 2] - z, hd = hyp(vx, vy), r = hyp(hd, vz); if (r < 0.3) continue;
+    const column = az => ((turn360(F - az + 180) - 180) / 360 + 0.5) * DW, col = column(near2(vy, vx)), row = (0.5 - near2(vz, hd) / 180) * DH;
+    let u0 = Math.floor(col), v0 = Math.floor(row);
+    if (col - u0 < EDGE || col - u0 > 1 - EDGE) u0 = Math.floor(column(Math.atan2(vy, vx) / D2R));
+    if (row - v0 < EDGE || row - v0 > 1 - EDGE) v0 = Math.floor((0.5 - Math.atan2(vz, hd) / D2R / 180) * DH);
+    if (r >= 4) { if (v0 < DH) { const k = v0 * DW + (u0 < DW ? u0 : 0); if (r < d[k]) d[k] = r; } continue; }
+    const rad = r < 1.5 ? 2 : 1;
     for (let dv = -rad; dv <= rad; dv++) { const v = v0 + dv; if (v < 0 || v >= DH) continue;
-      for (let du = -rad; du <= rad; du++) { const k = v * DW + ((u0 + du + DW) % DW); if (p.r < d[k]) d[k] = p.r; } }
+      for (let du = -rad; du <= rad; du++) { const k = v * DW + ((u0 + du + DW) % DW); if (r < d[k]) d[k] = r; } }
   }
   return d;
 }
