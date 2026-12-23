@@ -85,7 +85,13 @@ async function calm() {
 
 async function route(options = {}, points = POINTS) {
   const saved = await p.routes('save', { route: { name: 'Test loop', map: mapName, points } })
-  return p.routes('start', { id: saved.route.id, confirmed: true, ...options })
+  // The first point is 4 m away. Newer versions of Field want a yes to that.
+  return p.routes('start', {
+    id: saved.route.id,
+    confirmed: true,
+    acceptOffRoute: true,
+    ...options,
+  })
 }
 
 const all = { path: true, cameras: ['front', 'rear'] }
@@ -292,14 +298,17 @@ const checks = [
       const second = phone(HOTSPOT)
       const seen = await second.watch()
       must(seen.routing, 'The second device does not see the route')
-      for (const op of ['stop', 'estop', 'start', 'continue', 'manual', 'localize', 'clear'])
+      // Newer versions let every device stop the robot
+      const anyStop = 'stop' in seen
+      const ops = ['estop', 'start', 'continue', 'manual', 'localize', 'clear']
+      for (const op of anyStop ? ops : ['stop', ...ops])
         await refused(() => second.routes(op, { confirmed: true }), 'only watching')
       await refused(() => second.act('start'), 'only watching')
       must((await p.see()).active, 'The route stopped')
       must(!(await still()), 'The robot stopped')
       await second.takeControl(seen)
       must(!(await still()), 'Taking control stopped the robot')
-      await refused(() => p.routes('stop'), 'only watching')
+      if (!anyStop) await refused(() => p.routes('stop'), 'only watching')
       const { run } = await second.routes('stop')
       same(run.status, 'stopped', 'Route')
       must(await still(), 'The robot did not stop')
@@ -310,6 +319,78 @@ const checks = [
       const done = (await p.ended(90)).run
       same(done.status, 'completed', 'Route')
       same(done.parts.length, 2, 'Parts of the run')
+    },
+  },
+  {
+    name: 'A watching device and one that signed out can stop the route',
+    needs: 'anyStop',
+    async run() {
+      const second = phone(HOTSPOT)
+      await second.watch()
+      for (const signedOut of [false, true]) {
+        await route()
+        await p.reached(1)
+        if (signedOut)
+          same((await second.ask('/unpair', {})).stop, 'route', 'Stop after signing out')
+        await second.routes('stop')
+        must(await still(), 'The robot did not stop')
+        const { run } = await p.ended()
+        same(run.status, 'stopped', 'Route')
+        same((await p.ask('/status')).control.mine, true, 'The first device is in control')
+      }
+    },
+  },
+  {
+    name: 'The robot is moved or lost while the recordings start: it does not get its first point',
+    needs: 'anyStop',
+    async run() {
+      const said = []
+      for (const robot of [{ x: 0, y: 3 }, { located: false }]) {
+        await setRobot({ robot: CALM })
+        await setX5({ wake_s: 8, camera: { asleep: true } })
+        await route({ record: { x5: true } })
+        await delay(3000)
+        await setRobot({ robot })
+        const { run } = await p.ended(120)
+        same(run.status, 'failed', 'Route')
+        const at = await until('the robot stands still', async () => (await still()) && robot, 10)
+        must(at, 'The robot moved')
+        must(Math.hypot((await state()).robot.x - 4, 0) > 3, 'The robot walked to its point')
+        said.push(run.lastError)
+      }
+      return said.join(' ')
+    },
+  },
+  {
+    name: 'The link to the robot fails: Field says how old the position is, and a Soft E-stop does not arrive late',
+    needs: 'anyStop',
+    async run() {
+      const cut = (how) =>
+        on('nos', `iptables ${how} OUTPUT -d 10.21.31.103 -p tcp --dport 30001 -j DROP`)
+      await setRobot({ speed: 0.2 })
+      await route()
+      await until('the robot walks', async () => !(await still()))
+      let old
+      await cut('-I')
+      try {
+        old = await until(
+          'Field says that the robot is silent',
+          async () => {
+            const { routeStatus } = await p.ask('/status')
+            return routeStatus.silent > 5 && routeStatus.silent
+          },
+          20,
+        )
+        const { run } = await p.routes('estop')
+        must(run.unconfirmed, 'Field said that the robot stopped')
+        await delay(7000)
+      } finally {
+        await cut('-D')
+      }
+      await until('the robot confirms the stop', async () => !(await p.see()).run.unconfirmed, 40)
+      must(await still(), 'The robot still walks')
+      must(!(await robot()).soft_stop, 'The Soft E-stop arrived after the link came back')
+      return `Silent for ${old} s`
     },
   },
   ...['stop', 'estop'].map((op) => ({
@@ -614,8 +695,9 @@ checks.push(
 async function functions() {
   // Before the X5 helper, Field had no recordings with a route, no Continue and no list of recorders
   const { recorders } = await p.ask('/routes?op=recorders').catch(() => ({}))
-  const { control } = await p.ask('/status')
+  const { control, stop } = await p.ask('/status')
   return {
+    anyStop: stop !== undefined,
     runs: !!recorders,
     x5: !!recorders?.x5,
     details: !!recorders?.x5?.canRead,
