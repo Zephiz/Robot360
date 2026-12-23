@@ -1,4 +1,5 @@
 // Stage 8: the robot's front and rear cameras, placed on the time of the 360 video.
+import { existsSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { robotCamClock } from '../lib/session-inputs.mjs'
 import { xcorrMotion } from '../lib/sync.mjs'
@@ -93,11 +94,11 @@ function cameraWork(run, { inp, plog, fps, fpsStr, rfps }, name, only, outName, 
             ...['-sc_threshold', '0', '-pix_fmt', 'yuv420p', '-video_track_timescale', '1000'],
             ...['-movflags', '+faststart', '-f', 'mp4', part(out)],
           ],
-          { total: back ? 0 : pf.duration, label: `${name}-camera copy`, back },
+          { total: pf.duration, label: `${name}-camera copy`, back },
         ),
       (f) => decodeCheck(f, { back }),
     )
-  return { file, clk, onRobotClock, zero, toVideo, readMotion, copy }
+  return { file, clk, onRobotClock, zero, toVideo, readMotion, copy, out }
 }
 
 const robotCameras = (inp) =>
@@ -108,26 +109,32 @@ const robotCameras = (inp) =>
 
 // Camera copies and movement made while the stitcher or the graphics card has the slow work. They land in the step cache,
 // where the stages that need them find them. Whatever could not be made ahead is made there, with its own message, so
-// every stage waits here first: await previews() or cameras().
+// every stage waits here first: await previews() or cameras(). A copy that is already in the viewer stays until its own
+// stage: the old viewer must keep working when this run fails.
 export function workAhead(run, clocks, { previews = false } = {}) {
+  const back = { quiet: true } // no percentages between those of the slow work
   const settled = (jobs) => {
     let busy = true
     const all = Promise.allSettled(jobs)
     all.then(() => (busy = false))
     return async (waiting) => {
-      if (busy && waiting) log(`  ${waiting}`)
+      if (busy && waiting) {
+        log(`  ${waiting}`)
+        back.quiet = false
+      }
       for (const r of await all)
         if (r.status === 'rejected')
           log(`  not made ahead of time: ${r.reason.message.split('\n')[0]}`)
     }
   }
   return {
-    previews: settled(previews ? [previewMotion(run, clocks.inp, clocks.fpsStr, true)] : []),
+    previews: settled(previews ? [previewMotion(run, clocks.inp, clocks.fpsStr, back)] : []),
     cameras: settled(
       robotCameras(clocks.inp).flatMap((cam) => {
         try {
-          const work = cameraWork(run, clocks, ...cam, true)
-          return work.copy ? [work.readMotion(), work.copy()] : []
+          const work = cameraWork(run, clocks, ...cam, back)
+          if (!work.copy) return []
+          return [work.readMotion(), ...(existsSync(work.out) ? [] : [work.copy()])]
         } catch (e) {
           return [Promise.reject(e)]
         }

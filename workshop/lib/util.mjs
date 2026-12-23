@@ -132,8 +132,9 @@ function inBackground(p) {
 export const endBackground = () => { ended = true; for (const p of background) { stopped.add(p); p.kill('SIGKILL'); } };
 
 // Runs ffmpeg; shows a percentage when `total` (seconds of output) and `label` are given.
-// `stdout(stream)` receives ffmpeg's stdout when the output is '-'. back: it runs in the background.
-export function ffmpeg(args, { total = 0, label = '', stdout = null, back = false } = {}) {
+// `stdout(stream)` receives ffmpeg's stdout when the output is '-'. back: it runs in the background,
+// without a percentage while back.quiet.
+export function ffmpeg(args, { total = 0, label = '', stdout = null, back = undefined } = {}) {
   return new Promise((resolve, reject) => {
     const p = spawn(FFMPEG, ['-hide_banner', '-nostats', '-v', 'error', '-progress', 'pipe:2', ...args],
       { windowsHide: true, stdio: ['ignore', stdout ? 'pipe' : 'ignore', 'pipe'] });
@@ -144,14 +145,14 @@ export function ffmpeg(args, { total = 0, label = '', stdout = null, back = fals
       while ((i = buf.indexOf('\n')) >= 0) {
         const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
         const m = /^out_time_us=(\d+)/.exec(line);
-        if (m) { if (total && label) { const pct = Math.min(100, Math.floor(Number(m[1]) / 1e4 / total)); if (pct >= last + 5) { last = pct; show(`${label} ${pct}%   `); } } }
+        if (m) { if (total && label && !back?.quiet) { const pct = Math.min(100, Math.floor(Number(m[1]) / 1e4 / total)); if (pct >= last + 5) { last = pct; show(`${label} ${pct}%   `); } } }
         else if (line && !/^[a-z_0-9.]+=/.test(line)) err += line + '\n';
       }
     });
     if (stdout) stdout(p.stdout);
     p.on('error', reject);
     p.on('close', code => {
-      if (total && label) show(`${label} done      `, true);
+      if (total && label && !back?.quiet) show(`${label} done      `, true);
       code === 0 ? resolve(err) : reject(new Error(`ffmpeg failed (${code}): ${err.slice(-1500)}`));
     });
   });

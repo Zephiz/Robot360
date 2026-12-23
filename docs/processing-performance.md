@@ -4,7 +4,7 @@
 
 Run **Process** as usual. The terminal identifies the longest stage. Open **QA report → Processing time before report creation** for the elapsed time of each completed stage and the list of reused steps. Compare the same visit and cache state. A rerun that reused the 4K video is a different workload from a new encode.
 
-The session's `work/performance.json` also covers report creation and any Site rebuild. It lists the frame and point counts, raw file sizes, verification results and timed operations. Each encode, decode and publish operation is part of its parent stage. Adding it to the stage time would count it twice. Elapsed time includes waiting for external tools. CPU time and peak resident memory cover the Node process only. These figures do not measure the GPU, FFmpeg memory or SDK CPU usage.
+The session's `work/performance.json` also covers report creation and any Site rebuild. It lists the frame and point counts, raw file sizes, verification results and timed operations. Each encode, decode and publish operation is listed under the stage it started in. Adding it to the stage time would count it twice. The robot camera copies of a new visit start with the stitch and can run on into later stages. Elapsed time includes waiting for external tools. CPU time and peak resident memory cover the Node process only. These figures do not measure the GPU, FFmpeg memory or SDK CPU usage.
 
 Stitch alone writes `work/performance-stitch.json`. A caught error writes a separate file with the suffix `-failed.json`. Waiting for a Studio export uses `-waiting.json`. These files describe the latest attempt of each kind. A forced termination may leave no new report. Check the start time and QA verdict. Completing processing does not guarantee passing QA.
 

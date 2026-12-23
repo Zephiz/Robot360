@@ -2,7 +2,7 @@
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { endBackground, probe, readJson } from '../workshop/lib/util.mjs'
@@ -41,31 +41,33 @@ async function logged(work) {
   return lines.join('\n')
 }
 
-test('copies made ahead are not made again in the same run, also not with --redo', async () => {
+const copies = (sess) => ['controller.mp4', 'rear.mp4'].map((f) => join(sess, 'viewer/media', f))
+const ALL = ['front_video', 'motion_front', 'motion_rear', 'rear_video']
+
+test('a copy made ahead counts as done in the same run, also with --redo', async () => {
   const { sess, clocks } = visit(),
-    copies = ['controller.mp4', 'rear.mp4'].map((f) => join(sess, 'viewer/media', f)),
-    times = () => copies.map((f) => statSync(f).mtimeMs)
-  let made
-  for (const redo of ['', 'front', 'all']) {
-    const run = begin(sess, redo),
-      before = made
-    await workAhead(run, clocks).cameras()
-    made = times()
-    assert.deepEqual(
-      [...run.made].sort(),
-      {
-        '': ['front_video', 'motion_front', 'motion_rear', 'rear_video'],
-        front: ['front_video', 'motion_front'],
-        all: ['front_video', 'motion_front', 'motion_rear', 'rear_video'],
-      }[redo],
-    )
-    if (redo === 'front') assert.ok(made[0] > before[0] && made[1] === before[1])
-    const text = await logged(() => workAhead(run, clocks).cameras())
-    assert.match(text, /controller\.mp4 was made during the stages before this one/)
-    assert.deepEqual(times(), made)
-  }
-  for (const f of copies) assert.equal(probe(f).video.frames, 60)
+    run = begin(sess, 'all')
+  await workAhead(run, clocks).cameras()
+  assert.deepEqual([...run.made].sort(), ALL)
+  for (const f of copies(sess)) assert.equal(probe(f).video.frames, 60)
   assert.equal(readJson(join(sess, 'work/motion_front.json')).length, 96)
+  const { key } = run.steps.info('front_video'),
+    done = (r) => r.done('front_video', key, copies(sess))
+  assert.ok(done(run))
+  assert.ok(done(begin(sess)))
+  assert.ok(!done(begin(sess, 'front')) && !done(begin(sess, 'all')))
+})
+
+test('a copy that the viewer already shows is left to its own stage', async () => {
+  const { sess, clocks } = visit()
+  for (const f of copies(sess)) {
+    mkdirSync(join(f, '..'), { recursive: true })
+    writeFileSync(f, 'the copy of an earlier run')
+  }
+  const run = begin(sess)
+  await workAhead(run, clocks).cameras()
+  assert.deepEqual([...run.made].sort(), ['motion_front', 'motion_rear'])
+  for (const f of copies(sess)) assert.equal(readFileSync(f, 'utf8'), 'the copy of an earlier run')
 })
 
 test('a camera that cannot be copied ahead is named and left to its own stage', async () => {

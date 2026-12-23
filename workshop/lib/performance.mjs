@@ -1,5 +1,6 @@
-// Timings are sequential. Operations are nested inside a stage, never added
-// to its wall time. CPU and peak RSS refer to this Node process only.
+// Stage timings are sequential. An operation is listed under the stage it
+// started in and never added to its wall time: work that is done ahead can
+// run on into later stages. CPU and peak RSS refer to this Node process only.
 import { performance } from 'node:perf_hooks';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';

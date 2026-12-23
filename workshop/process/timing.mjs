@@ -421,7 +421,7 @@ export async function cachedMotion(run, name, file, w, h, fpsStr, back = false) 
   }
   const m = await motionSignal(file, w, h, {
     fps: fpsStr,
-    total: back ? 0 : probe(file).duration,
+    total: probe(file).duration,
     label: `motion of ${basename(file)}`,
     back,
   })
