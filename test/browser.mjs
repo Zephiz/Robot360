@@ -602,6 +602,8 @@ try {
     await page.getByRole('button', { name: /^Comments \(0\)/ }).click()
     const wide = page.viewportSize()
     await page.setViewportSize({ width: 390, height: 844 })
+    // The browser applies the phone rules with the next picture it draws.
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
     assert.ok((await page.locator('.iss-ctxt').boundingBox()).height >= 28, 'the comment box is not squashed on a phone')
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll')
     await page.setViewportSize(wide)
