@@ -104,10 +104,10 @@ class _ConnectScreenState extends State<ConnectScreen> {
       _busy = true;
       _problem = null;
     });
-    final client = FieldClient(address, certificate!, port: widget.port);
+    final client = FieldClient(address, certificate!, port: widget.port, wifi: widget.device.wifiName);
     var signedIn = false;
     try {
-      final wifi = await widget.device.useWifi();
+      final wifi = await widget.device.useWifi(address, widget.port);
       if (!wifi) {
         throw const FieldProblem(
           'The phone is not on Wi-Fi. Join the office Wi-Fi or the robot hotspot first.',
@@ -120,6 +120,8 @@ class _ConnectScreenState extends State<ConnectScreen> {
       widget.onSignedIn(client);
     } on FieldProblem catch (e) {
       if (mounted) setState(() => _problem = e.message);
+    } on PlatformException catch (e) {
+      if (mounted) setState(() => _problem = e.message ?? 'The phone could not use the Wi-Fi.');
     } finally {
       if (!signedIn) {
         client.close();
