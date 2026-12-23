@@ -345,7 +345,7 @@ async function clickAt(x, y, view, ev) {
   mode.a = null; hoverPt = null; paintBar(); openPanel(); refreshList(); redraw();
   const p = parts(m.a, m.b);
   const door = EDG && a.open && h.open === a.open && /^jamb/.test(a.kind) && /^jamb/.test(h.kind) ? EDG.opening(a.open) : null;
-  if (heightsApart(m, view === 'cloud' && C.view === 'top')) {
+  if (heightsApart(m, view === 'cloud' && C.view === 'orbit' && C.cam.pitch > 85)) {   // the Top view, as layout.js tells it
     toast(`#${m.num} is ${fmtLen(p.d)}, but one end is ${fmtLen(p.v)} higher than the other. Across it is ${fmtLen(p.h)}.`, 12000, { label: 'Make it level', fn: () => makeLevel(m.id) });
     return;
   }
@@ -898,10 +898,11 @@ function rowOf(m, here = true) {   // here: it has a place on this map
   row.dataset.id = m.id; row.append(top);
   if (sel) {
     const lab = mk('input', 'ms-label'); lab.placeholder = 'Name it (e.g. door width, plant room)'; lab.value = m.label || '';
-    let step = null;   // one name is one step to undo, however many letters it has
+    let step = null, at = 0;   // one name is one step to undo, however many letters it has
     lab.oninput = () => {
-      const q = findAny(m.id); if (!q) return;
-      if (!step || undoStack.at(-1) !== step) { remember('name of #' + m.num); step = undoStack.at(-1); }
+      const q = findAny(m.id); if (!q) { toast(`#${m.num} was deleted by someone else`, 5000); return; }
+      // a new step once someone else's changes came in, so that undoing the name leaves those alone
+      if (!step || at !== merges || undoStack.at(-1) !== step) { remember('name of #' + m.num); step = undoStack.at(-1); at = merges; }
       q.label = lab.value; if (q.was) q.was.label = lab.value;
       step.to = null; save(); draw360(); if (C) C.redraw();
     };
@@ -954,7 +955,12 @@ const alike = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const placesIn = d => new Map([...(d.items || []).map((m, k) => [m.id, { map: null, k, m }]), ...(d.earlier || []).flatMap(e => e.items.map((m, k) => [m.id, { map: e.map, k, m, calib: e.calib }]))]);
 // Makes on the current measurements the change that led from one state to another: field by field, so it can be made
 // on measurements that have changed otherwise since (undo, redo, and a save that meets someone else's).
-function patch(from, to) {
+// late: the change was made a while ago. What someone else has changed since then stays as they left it.
+const PLACE = new Set(['a', 'b', 'ea', 'eb', 'srcA', 'srcB', 'lock', 'picked', 'rays', 'view', 'frame', 'from']);   // these belong together
+const changed = (f, g) => [...new Set([...Object.keys(f), ...Object.keys(g)])].filter(k => !alike(f[k], g[k]));
+// the same object with other contents: the tape check, a name being typed and a drag hold on to it
+const become = (m, next) => { for (const k of Object.keys(m)) if (!(k in next)) delete m[k]; return Object.assign(m, next); };
+function patch(from, to, late = false) {
   const F = placesIn(from), G = placesIn(to), added = new Set();
   const listOf = (map, calib) => {
     if (map === null) return doc.items;
@@ -963,15 +969,19 @@ function patch(from, to) {
   };
   for (const id of new Set([...F.keys(), ...G.keys()])) {
     const f = F.get(id), g = G.get(id), now = placesIn(doc).get(id); if (f && g && f.map === g.map && alike(f.m, g.m)) continue;
-    if (!g) { if (now) listOf(now.map).splice(now.k, 1); continue; }
+    if (late && f && (!now || now.map !== f.map)) continue;
+    const theirs = late && f ? changed(f.m, now.m) : [];
+    if (!g) { if (now && !theirs.length) listOf(now.map).splice(now.k, 1); continue; }
     if (!f && now) continue;
     const m = now ? { ...now.m } : { ...g.m };
-    if (now) for (const k of new Set([...Object.keys(f.m), ...Object.keys(g.m)])) if (!alike(f.m[k], g.m[k])) { if (k in g.m) m[k] = g.m[k]; else delete m[k]; }
-    if (now && (f.map === g.map || now.map === g.map)) { listOf(now.map)[now.k] = m; continue; }
+    const kept = k => theirs.includes(k) || (PLACE.has(k) && theirs.some(q => PLACE.has(q)));
+    if (now && f.map !== g.map && theirs.some(q => PLACE.has(q))) continue;
+    if (now) for (const k of changed(f.m, g.m)) if (!kept(k)) { if (k in g.m) m[k] = g.m[k]; else delete m[k]; }
+    if (now && (f.map === g.map || now.map === g.map)) { become(now.m, m); continue; }
     if (now) listOf(now.map).splice(now.k, 1); else added.add(id);
     listOf(g.map, g.calib).splice(g.k, 0, m);
   }
-  if (!alike(from.calib, to.calib)) { if (to.calib) doc.calib = to.calib; else delete doc.calib; }
+  if (!alike(from.calib, to.calib) && (!late || alike(doc.calib, from.calib))) { if (to.calib) doc.calib = to.calib; else delete doc.calib; }
   if (doc.earlier) doc.earlier = [...doc.earlier];   // placed() works them out again
   // a number belongs to one measurement: a new one that met someone else's takes the next
   const all = [...earlier().flatMap(e => e.items), ...doc.items];
@@ -1020,10 +1030,18 @@ statusLine.hidden = true; panel.insertBefore(statusLine, list);
 let revision = null, writing = false, dirty = false, retryTimer = 0;
 let base = null;    // the measurements as the server last had them: what differs from it was changed on this page
 let draft = null;   // on a view-only link: changes from an earlier opening that could not be saved, not shown yet
+// Each save says which page made it and how many changes that page had made (`saves` in the file). A page that closes
+// before the answer comes can so find out later that its changes did arrive, and does not make them a second time.
+const page = Date.now().toString(36) + Math.random().toString(36).slice(2, 8), PAGES_KEPT = 60;
+let made = 0, sent = null, merges = 0;   // sent: { n, doc } on its way to the server, no answer yet
+const arrived = (d, q, n) => !!(d.saves && d.saves[q] >= n);
+const stamp = () => { const { [page]: _, ...others } = doc.saves || {}; doc.saves = Object.fromEntries([...Object.entries(others), [page, made]].slice(-PAGES_KEPT)); };
+function keepDraft() { try { localStorage.setItem(LS, JSON.stringify(doc)); localStorage.setItem(draftKey, JSON.stringify({ doc, base, revision, page, made, sent })); } catch { } }
+function dropDraft() { try { if ((JSON.parse(localStorage.getItem(draftKey)) || {}).page === page) localStorage.removeItem(draftKey); } catch { } }   // another window's stays
 function status(text) { statusLine.textContent = text; statusLine.hidden = !text; }
 function save() {
-  settle(); dirty = true; if (draft) openDraft();
-  try { localStorage.setItem(LS, JSON.stringify(doc)); localStorage.setItem(draftKey, JSON.stringify({ doc, base, revision })); } catch { }
+  settle(); dirty = true; made++; if (draft) openDraft();
+  keepDraft();
   status(storage === 'file' ? 'Saving…' : 'Kept in this browser only. Export CSV before leaving.');
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => flush(), 300);
@@ -1031,18 +1049,19 @@ function save() {
 async function flush(keepalive = false) {
   clearTimeout(retryTimer);
   if (storage !== 'file' || writing || !dirty || drag) return;   // a drag saves when it ends
-  dirty = false; writing = true;
+  dirty = false; writing = true; stamp();
   const body = JSON.stringify(doc); let more = true;
+  sent = { n: made, doc: JSON.parse(body) }; keepDraft();
   try {
     const headers = { 'Content-Type': 'application/json' };
     if (revision) headers['If-Match'] = revision;
     const r = await fetch('api/measurements', { method: 'PUT', headers, body, keepalive });
-    if (r.status === 412) { dirty = true; if (drag) more = false; else await meet(); }   // someone else saved this visit meanwhile
+    if (r.status === 412) { dirty = true; more = await meet(); }   // someone else saved this visit meanwhile
     else if (r.status === 403) { dirty = true; more = false; status('This link is view only, so nothing was saved. Export CSV before reloading.'); }
     else if (!r.ok) throw new Error('HTTP ' + r.status);
     else {
-      revision = r.headers.get('ETag'); base = JSON.parse(body);
-      if (!dirty) { status(''); try { localStorage.removeItem(draftKey); } catch { } }
+      revision = r.headers.get('ETag'); base = sent.doc; sent = null;
+      if (dirty) keepDraft(); else { status(''); dropDraft(); }
     }
   } catch (e) {
     console.warn('measurements not saved', e); dirty = true; more = false; if (!keepalive) retryTimer = setTimeout(() => flush(), RETRY_MS);
@@ -1053,27 +1072,36 @@ async function flush(keepalive = false) {
 const fetchSaved = async () => {
   const r = await fetch('api/measurements', { cache: 'no-store' }); if (!r.ok) throw new Error('HTTP ' + r.status);
   const j = await r.json(); if (!Array.isArray(j.items)) throw new Error('bad file');
-  revision = r.headers.get('ETag'); return { version: 1, ...j };
+  return [{ version: 1, ...j }, r.headers.get('ETag')];
 };
-// Someone else saved this visit: their measurements come in, and what was changed here is put on top.
+// Someone else saved this visit: their measurements come in, and what was changed here is put on top. Not while one is
+// being dragged: the save at the end of the drag comes back here.
 async function meet() {
-  const theirs = await fetchSaved(), mine = JSON.parse(JSON.stringify(doc)), was = base || { items: [] };
-  base = JSON.parse(JSON.stringify(theirs)); doc = theirs; patch(was, mine);
+  const [theirs, tag] = await fetchSaved(); if (drag) return false;
+  const mine = JSON.parse(JSON.stringify(doc)), was = sent && arrived(theirs, page, sent.n) ? sent.doc : base || { items: [] };
+  const had = new Map([...placesIn(doc)].map(([id, q]) => [id, q.m])), same = m => had.has(m.id) ? become(had.get(m.id), m) : m;
+  revision = tag; base = JSON.parse(JSON.stringify(theirs)); doc = theirs; sent = null; patch(was, mine);
+  doc.items = doc.items.map(same); if (doc.earlier) doc.earlier = doc.earlier.map(e => ({ ...e, items: e.items.map(same) }));
+  merges++; keepDraft();
   if (selected && !findAny(selected)) selected = null; hoverGrab = null;
-  if (!typing({ target: document.activeElement })) refreshList(); redraw();
+  if (!typing({ target: document.activeElement })) refreshList(); redraw(); if (window.__measure.onMerge) window.__measure.onMerge();
+  return true;
 }
 // Changes that an earlier opening of this page could not save, put on the measurements as they are now.
 function openDraft() {
   const d = draft; draft = null;
-  // a draft from before this kept no `base`. On the same saved version that version is it.
-  patch(d.base || (d.revision === revision ? base : { items: [], earlier: d.doc.earlier }), d.doc);
+  // Part of it may have arrived: then what arrived is the start. A draft from before this kept no `base`; on the same
+  // saved version that version is it.
+  const from = d.sent && arrived(doc, d.page, d.sent.n) ? d.sent.doc : d.base;
+  patch(from || (d.revision === revision ? base : { items: [], earlier: d.doc.earlier }), d.doc, true);
 }
 async function load() {
   let local = null; try { local = JSON.parse(localStorage.getItem(LS) || 'null'); } catch { }
   try {
-    doc = await fetchSaved(); base = JSON.parse(JSON.stringify(doc)); storage = 'file';
+    [doc, revision] = await fetchSaved(); base = JSON.parse(JSON.stringify(doc)); storage = 'file';
     try { draft = JSON.parse(localStorage.getItem(draftKey)); } catch { }
     if (!Array.isArray(draft?.doc?.items) || alike(draft.doc, doc)) draft = null;
+    else if (draft.page && arrived(doc, draft.page, draft.made)) { draft = null; localStorage.removeItem(draftKey); }   // all of it was saved after all
     if (draft) {
       if (document.readyState === 'loading') await new Promise(r => document.addEventListener('DOMContentLoaded', r, { once: true }));   // feedback.js, last on the page, says if this link is view only
       if (NT.viewOnly()) {

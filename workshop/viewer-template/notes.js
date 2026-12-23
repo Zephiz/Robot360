@@ -524,7 +524,7 @@ function buildCard() {
     const paintAct = () => {
       if (!card) return;
       const cur = card.note, draft = card.draft, cmts = [...(Array.isArray(cur.comments) ? cur.comments : []), ...unsent.filter(c => c.note === cur.id)], hist = historyRows(cur);
-      const tab = card.tab || 'comments', typing = body.contains(document.activeElement) ? document.activeElement : null;
+      const tab = card.tab || 'comments', typing = body.contains(document.activeElement) && document.activeElement.matches('input, textarea') ? document.activeElement : null;
       const at = typing && [typing.className, typing.selectionStart, typing.selectionEnd];
       tabs.innerHTML = '';
       for (const [k, label] of [['comments', cmts.length ? `Comments (${cmts.length})` : 'Comments'], ['history', `History (${hist.length})`]]) {
@@ -1224,8 +1224,9 @@ async function postComment(n, by, text) {
     const at = nowIso(); (n.comments = Array.isArray(n.comments) ? n.comments : []).push({ id, at, by, text }); n.updated = at; save();
     if (card) refreshCard(n.id); refreshList(); toast('Comment added in this browser only'); return;
   }
-  unsent.push({ id, note: n.id, by, text }); if (card) refreshCard(n.id);
-  await flush();
+  unsent.push({ id, note: n.id, by, text });
+  const saved = flush(); if (card) refreshCard(n.id);   // sent first: nothing on the card can hold it up
+  await saved;
   if (unsent.some(c => c.id === id)) toast('Your comment is kept here and is added as soon as the connection is back', 6000);
   else if ((n.comments || []).some(c => c.id === id)) toast('Comment added');
 }

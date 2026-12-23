@@ -17,7 +17,7 @@ If one length is metres off, a click probably went past an edge or through a gap
 ## Undo, saving and heights
 
 - **Ctrl+Z** takes back one thing at a time: a new measurement, a moved end, a name, a tape length or a correction. **Ctrl+Y** or **Ctrl+Shift+Z** puts it back. While you are still dragging, **Ctrl+Z** or **Esc** cancels the drag.
-- Everything is saved as you go. If a save fails, the list says **Not saved yet, trying again** and keeps trying. Your changes also stay in that browser, so they come back and are saved when you open the visit there again.
+- Everything is saved as you go. If a save fails, the list says **Not saved yet, trying again** and keeps trying. Your changes also stay in that browser, so they come back and are saved when you open the visit there again. If someone else has changed the same measurement in the meantime, theirs stays.
 - Two people can measure on the same visit. Each save keeps what the other added or changed.
 - In a top view, one click can land on the floor and the other on something high up. The line then slopes and reads too long. Robot360 tells you when the ends are at different heights and shows the distance across. **Make it level** measures across at the height of the first point.
 

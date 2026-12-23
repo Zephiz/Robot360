@@ -5,9 +5,10 @@
 //   test:  regular expression, matched against the result's headline and its details
 //   boxes: optional, only for these result boxes (ready, x5ready, run, bag, cams, x5start, discard, session, export, notes,
 //          copy, process, alert)
-//   try:   what to do, in plain words (HTML allowed)
+//   try:   what to do, in plain words (HTML allowed). A function gets the result text, for a refusal that says it itself
 //   fix:   optional [label, code] for a button; code runs in the page (this = the button). Fix buttons only check things,
 //          open a step or start a recording part: never robot motion, never a delete.
+const REFUSED_MOVE = /^.*(Not moved to |so it can't move to another site).*$/m;
 const FIXES = [
   // ---- robot connection ----
   { g: 'robot', test: /Robot not reachable yet: nothing stopped/i,
@@ -151,7 +152,11 @@ const FIXES = [
   { g: 'export', test: /Export not found|export: not found/i,
     try: 'Stitch the 360 video first (the Stitch step), then press it again.',
     fix: ['Go to Stitch', "goStep('stitch')"] },
+
+  // ---- a visit's site, floor and route ----
+  { g: 'site', test: REFUSED_MOVE, try: t => REFUSED_MOVE.exec(t)[0].replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])) },
 ];
+const tryText = (f, text) => typeof f.try === 'function' ? f.try(String(text || '')) : f.try;
 // shown for a failure that is not in the list
 const FIX_UNKNOWN = 'Not a known problem yet. Open Details and press it once more. If it fails again, copy the Details into the chat so it gets added here.';
 
@@ -163,8 +168,8 @@ function fixesFor(text, box) {
 // the "Try this" block under a failed result (cls bad or warn)
 function fixHtml(text, box) {
   const m = fixesFor(text, box);
-  const rows = m.length ? m.map((f, i) => `<div>${f.try}${f.fix ? ` <button class="b" onclick="${f.fix[1].replace(/"/g, '&quot;')}">${f.fix[0]}</button>` : ''}</div>`).join('') : `<div>${FIX_UNKNOWN}</div>`;
+  const rows = m.length ? m.map((f, i) => `<div>${tryText(f, text)}${f.fix ? ` <button class="b" onclick="${f.fix[1].replace(/"/g, '&quot;')}">${f.fix[0]}</button>` : ''}</div>`).join('') : `<div>${FIX_UNKNOWN}</div>`;
   return `<div class="fix"><b>Try this</b>${rows}</div>`;
 }
 // plain text for alert() boxes
-function fixText(text, box) { const m = fixesFor(text, box); return m.length ? '\n\nTry this: ' + m.map(f => f.try.replace(/<[^>]+>/g, '')).join('\n') : ''; }
+function fixText(text, box) { const m = fixesFor(text, box); return m.length ? '\n\nTry this: ' + m.map(f => tryText(f, text).replace(/<[^>]+>/g, '')).join('\n') : ''; }

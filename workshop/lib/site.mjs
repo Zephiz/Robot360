@@ -133,6 +133,7 @@ export const mapOfRun = (R, T) => trackMap(T) || R.map;
 // now. A run that Process moved since then was named just before it moved (nameRunMap).
 function nameMaps(old, runs) {
   const mapOf = id => (old.runs || []).find(q => q.id === id)?.map || runs.find(q => q.id === id)?.map || null;
+  for (const q of old.runs || []) q.map ||= mapOf(q.id);   // a site from before December 2026 did not name them
   for (const F of old.floors || []) {
     F.map ||= mapOf(F.planRun);
     for (const q of (F.routes || []).flatMap(x => x.stops || [])) q.map ||= mapOf(q.firstRun) || F.map;
@@ -284,8 +285,8 @@ export function buildSite(siteId, { check = false, assume = {}, sessionsDir = un
   if (old.name) site.name = old.name;
   const removed = (old.runs || []).filter(before => !elsewhere.has(before.id) && !site.runs.some(run => run.id === before.id));
   const why = removed.map(run => ({ id: run.id, ...site.skipped.find(q => q.id === run.id) })), apart = why.find(q => q.map);
-  if (apart) throw new Error(`The site was not refreshed and nothing was changed. ${why.filter(q => q.map).map(q => q.id).join(', ')}: recorded on another map than the plan of the floor. ${apart.id} ${apart.reason}.`);
-  if (removed.length) throw new Error('Local runs are missing or incompatible. Restore them before refreshing: ' + why.map(q => q.id + (q.reason ? ` (${q.reason})` : '')).join(', '));
+  if (apart) throw Object.assign(new Error(`The site was not refreshed and nothing was changed. ${why.filter(q => q.map).map(q => q.id).join(', ')}: recorded on another map than the plan of the floor. ${apart.id} ${apart.reason}.`), { visits: why.filter(q => q.map).map(q => q.id) });
+  if (removed.length) throw Object.assign(new Error('Local runs are missing or incompatible. Restore them before refreshing: ' + why.map(q => q.id + (q.reason ? ` (${q.reason})` : '')).join(', ')), { visits: why.map(q => q.id) });
   if (check) return site;
   writeJsonAtomic(join(dir, 'site.json'), site, { backup: true });
   const imp = whileLocked(join(dir, 'issues.json'), () => importNotes(dir, site, kept, mapWas));

@@ -542,11 +542,12 @@ export const actions = {
     const raised = list ? mine(loadIssues(list)) : [];
     if (raised.length && from.site !== to.site) throw new Error(`${raised.length} issue(s) of site ${from.site} were raised in this run, so it can't move to another site here. Change the floor or route only.`);
     // Can the sites be built with this change? Nothing is saved before that is known. A site that could not be built
-    // before either is no reason to refuse, unless it is about this run: the change may be one of several that mend it.
-    const blocked = (id, assume) => { try { buildSite(id, { ...at, check: true, assume }); return null; } catch (e) { return e.message; } };
+    // before either is no reason to refuse, unless it is about this run or the site is new: the change may be one of
+    // several that mend it.
+    const blocked = (id, assume) => { try { buildSite(id, { ...at, check: true, assume }); return null; } catch (e) { return e; } };
     for (const id of sites) {
       const why = blocked(id, { [session]: to });
-      if (why && (why.includes(session) || !blocked(id, {}))) throw new Error(`Not moved to ${[to.site, to.floor, to.route].join(' / ')}: ${why}`);
+      if (why && (why.visits?.includes(session) || !existsSync(join(SITES, id)) || !blocked(id, {}))) throw new Error(`Not moved to ${[to.site, to.floor, to.route].join(' / ')}: ${why.message}`);
     }
     const refile = (test, floor) => whileLocked(join(list, 'issues.json'), () => {
       const doc = loadIssues(list), moving = mine(doc).filter(test);

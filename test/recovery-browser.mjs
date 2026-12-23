@@ -128,6 +128,15 @@ async function twoTabs(url) {
     [['Ann', 'Seen today']],
   )
 
+  // Post, by a click on the button, saves the comment at once.
+  await first.evaluate(() => window.__notes.openCard(window.__notes.doc.items[0]))
+  await card.locator('.nc-cby').fill('Ann')
+  await card.locator('.nc-ctxt').fill('Posted')
+  await card.getByRole('button', { name: 'Post', exact: true }).click()
+  await first.getByText('Comment added').waitFor()
+  assert.equal((await stored(url))[0].comments.at(-1).text, 'Posted')
+  assert.equal(await card.getByText('not saved yet').count(), 0)
+
   // Closing the card without saving can be taken back, with everything typed.
   await card.locator('textarea').fill('typed, then Escape')
   await card.locator('.nc-ctxt').fill('half a comment')
