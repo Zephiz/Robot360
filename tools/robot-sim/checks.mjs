@@ -352,7 +352,7 @@ const checks = [
   },
   ...[
     ['Field is restarted', 'systemctl restart robot360-field'],
-    ['Field crashes', 'systemctl kill -s KILL robot360-field'],
+    ['Field crashes', 'kill -9 $(systemctl show -p MainPID --value robot360-field)'],
   ].map(([what, command]) => ({
     name: `${what} during a route: the robot stops, Stop needs no password and nothing starts by itself`,
     needs: 'runs',
