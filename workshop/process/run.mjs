@@ -118,13 +118,17 @@ export function startRun(sess, { flag, opt }) {
 
   // A video step: encode into the temp folder, decode-check every frame, then move into place. A cached video made
   // before this check existed is checked once, and made again if it is damaged. outs[0] is the video.
-  const videoStep = async (name, key, outs, encode, verify = decodeCheck) => {
+  const made = new Set() // steps done earlier in this same run
+  const videoStep = async (name, key, outs, encode, verify = decodeCheck, later = false) => {
     const vid = outs[0]
     const sizes = steps.info(name).sizes
     if (done(name, key, outs) && (!sizes || outs.every((o, i) => statSync(o).size === sizes[i]))) {
       if (steps.info(name).decoded) {
-        audit.reuse(name)
-        log('  already done')
+        if (made.has(name)) log(`  ${basename(vid)} was made during the stages before this one`)
+        else {
+          audit.reuse(name)
+          log('  already done')
+        }
         return
       }
       const c = await audit.time(name + ' cached decode', () => decodeCheck(vid))
@@ -148,23 +152,44 @@ export function startRun(sess, { flag, opt }) {
       e.message = [h + ' (the unfinished file was deleted; nothing was saved)', ...r].join('\n')
       throw e
     }
-    log(`  checking every frame of ${basename(vid)} decodes…`)
-    try {
-      await audit.time(
-        name === 'transcode' ? '4K decode and preview generation' : name + ' decode',
-        async () => {
-          const result = await verify(part(vid))
-          if (!result.ok) throw new Error(basename(vid) + ' failed decoding: ' + result.first)
-        },
-      )
-    } catch (e) {
-      dropParts(...outs)
-      throw e
+    const checked = async () => {
+      log(`  checking every frame of ${basename(vid)} decodes…`)
+      try {
+        await audit.time(
+          name === 'transcode' ? '4K decode and preview generation' : name + ' decode',
+          async () => {
+            const result = await verify(part(vid))
+            if (!result.ok) throw new Error(basename(vid) + ' failed decoding: ' + result.first)
+          },
+        )
+      } catch (e) {
+        dropParts(...outs)
+        throw e
+      }
+      log(`  decode check: ${basename(vid)} decodes cleanly`)
     }
-    log(`  decode check: ${basename(vid)} decodes cleanly`)
-    await audit.time(name + ' publish', () => commit(...outs))
-    steps.mark(name, key, { decoded: true, sizes: outs.map((f) => statSync(f).size) })
+    const publish = async () => {
+      await audit.time(name + ' publish', () => commit(...outs))
+      steps.mark(name, key, { decoded: true, sizes: outs.map((f) => statSync(f).size) })
+    }
+    made.add(name)
+    if (!later) {
+      await checked()
+      return publish()
+    }
+    const check = checked()
+    check.catch(() => {}) // thrown again by publish
+    return {
+      file: part(vid),
+      publish: async () => {
+        await check
+        await publish()
+      },
+    }
   }
+  // The same, but it returns after the encode: { file, publish }. The check goes on while others read the file.
+  videoStep.later = async (name, key, outs, encode, verify) =>
+    (await videoStep(name, key, outs, encode, verify, true)) || { file: outs[0], publish: async () => {} }
   let finished = false
   function finish(status) {
     if (finished) return
@@ -206,6 +231,7 @@ export function startRun(sess, { flag, opt }) {
     images,
     head,
     videoStep,
+    made,
     finish,
   }
 }

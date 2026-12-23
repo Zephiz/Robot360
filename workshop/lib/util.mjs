@@ -96,6 +96,7 @@ export class Steps {
   }
   ok(name, key, outputs = []) { const e = this.s[name]; return !!e && sameStepKey(e.key, key) && outputs.every(o => existsSync(o) && statSync(o).size > 0); }
   mark(name, key, info = {}) { this.s[name] = { key, at: new Date().toISOString(), ...info }; writeJson(this.file, this.s); }
+
   info(name) { return this.s[name] || {}; }
 }
 
@@ -120,10 +121,19 @@ export function probe(file) {
 
 // Runs ffmpeg; shows a percentage when `total` (seconds of output) and `label` are given.
 // `stdout(stream)` receives ffmpeg's stdout when the output is '-'.
-export function ffmpeg(args, { total = 0, label = '', stdout = null } = {}) {
+// Work done while something slower has the machine: it gives way to it (priority), and ends with the run (endBackground).
+const background = new Set();
+export function inBackground(p) {
+  background.add(p); p.on('close', () => background.delete(p));
+  try { os.setPriority(p.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { } // it only runs a little less politely
+  return p;
+}
+export const endBackground = () => { for (const p of background) p.kill('SIGKILL'); };
+export function ffmpeg(args, { total = 0, label = '', stdout = null, back = false } = {}) {
   return new Promise((resolve, reject) => {
     const p = spawn(FFMPEG, ['-hide_banner', '-nostats', '-v', 'error', '-progress', 'pipe:2', ...args],
       { windowsHide: true, stdio: ['ignore', stdout ? 'pipe' : 'ignore', 'pipe'] });
+    if (back) inBackground(p);
     let err = '', last = -1, buf = '';
     p.stderr.on('data', d => {
       buf += d; let i;
@@ -143,16 +153,44 @@ export function ffmpeg(args, { total = 0, label = '', stdout = null } = {}) {
   });
 }
 
+// Makes a video and decodes it while it is being made: the encoder's packets go to the file and, at the same time, to a
+// second ffmpeg that decodes every frame (and makes the previews). sameAs then only has to show that the file on the disk
+// holds those packets, which is a read, not a second decode. args end before the output file.
+const PACKETS = ['-map', '0:v:0', '-c', 'copy', '-bsf:v', 'h264_metadata', '-f', 'hash', '-hash', 'murmur3', '-'];
+const listen = (p) => new Promise((resolve, reject) => {
+  let out = '', err = '';
+  p.stdout?.on('data', d => { out += d; }); p.stderr.on('data', d => { err += d; });
+  p.on('error', reject); p.on('close', code => resolve({ code, out: out.trim(), err: err.trim() }));
+});
+export async function encodeAndDecode(args, file, { previews = null, ...options } = {}) {
+  const check = spawn(FFMPEG, ['-hide_banner', '-nostats', '-v', 'error', '-y', '-f', 'nut', '-i', 'pipe:0', '-map', '0:v:0', '-f', 'null', '-',
+    ...(previews ? thumbnailOutput(previews) : []), ...PACKETS], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  const checked = listen(check);
+  check.stdin.on('error', () => { }); // it stopped early: its exit code says so
+  try {
+    await ffmpeg([...args, '-flags', '+global_header', '-f', 'tee', `[movflags=+faststart]${file.replaceAll('\\', '/').replaceAll("'", "'\\''")}|[select=v:f=nut]pipe\\:1`],
+      { ...options, stdout: s => s.pipe(check.stdin) });
+  } catch (e) { check.kill(); await checked.catch(() => { }); throw e; }
+  const { code, out, err } = await checked, first = err.split('\n')[0];
+  return { ok: code === 0 && !err && /^murmur3=\w+$/m.test(out), first: first || (code ? `ffmpeg exit code ${code}` : ''), packets: out };
+}
+export async function holdsPackets(file, packets) {
+  const [all, start] = await Promise.all([['-i', file, ...PACKETS], ['-t', '0.5', '-i', file, '-map', '0:v:0', '-f', 'null', '-']].map(a =>
+    listen(spawn(FFMPEG, ['-hide_banner', '-nostats', '-v', 'error', ...a], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }))));
+  return all.code === 0 && !all.err && all.out === packets && start.code === 0 && !start.err;
+}
+
 // Decodes every frame of a video and reports decoder errors. A damaged mp4 once passed silently (test capture's
 // controller.mp4 had two moov boxes after ffmpeg's +faststart rewrite inside the Google Drive folder), so every
 // encode is checked before it is used. The null muxer's "non monotonically increasing dts" lines come from some
 // cameras' timestamps, not from damage, so they don't count.
-export function decodeCheck(file, { previews = null } = {}) {
+export function decodeCheck(file, { previews = null, before = [], outputs = [], back = false } = {}) {
   // Keep the full-rate null output. A second output can sample that same
   // decode for previews without decoding the whole 4K movie a second time.
-  const extra = previews ? thumbnailOutput(previews) : [];
+  const extra = [...(previews ? thumbnailOutput(previews) : []), ...outputs];
   return new Promise((resolve, reject) => {
-    const p = spawn(FFMPEG, ['-hide_banner', '-nostats', '-v', 'error', '-i', file, '-map', '0:v:0', '-f', 'null', '-', ...extra], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+    const p = spawn(FFMPEG, ['-hide_banner', '-nostats', '-v', 'error', '-y', '-i', file, ...before, '-map', '0:v:0', '-f', 'null', '-', ...extra], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+    if (back) inBackground(p);
     let err = ''; p.stderr.on('data', d => { err += d; });
     p.on('error', reject);
     p.on('close', code => {
@@ -164,10 +202,10 @@ export function decodeCheck(file, { previews = null } = {}) {
 }
 
 // Decodes a video to small gray frames and hands each frame (a Buffer, valid only during the call) to onFrame.
-export async function grayFrames(input, w, h, onFrame, { pre = [], vf = '', total = 0, label = '', fps = '30000/1001' } = {}) {
+export async function grayFrames(input, w, h, onFrame, { pre = [], vf = '', total = 0, label = '', fps = '30000/1001', back = false } = {}) {
   const F = w * h; let pending = Buffer.alloc(0), n = 0;
   const filter = `${vf ? vf + ',' : ''}fps=${fps},scale=${w}:${h}:flags=area,format=gray`;
-  await ffmpeg([...pre, '-i', input, '-map', '0:v:0', '-vf', filter, '-f', 'rawvideo', '-'], { total, label, stdout: s => s.on('data', c => {
+  await ffmpeg([...pre, '-i', input, '-map', '0:v:0', '-vf', filter, '-f', 'rawvideo', '-'], { total, label, back, stdout: s => s.on('data', c => {
     pending = pending.length ? Buffer.concat([pending, c]) : c;
     let off = 0; while (pending.length - off >= F) { onFrame(pending.subarray(off, off + F), n++); off += F; }
     pending = Buffer.from(pending.subarray(off));

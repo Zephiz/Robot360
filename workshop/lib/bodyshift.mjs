@@ -3,12 +3,14 @@ import { inPool } from './pool.mjs';
 
 // Borrow one frame until the next call. Every pass reads in ascending order.
 // Use positioned block reads so a long route never needs a multi-GB Buffer.
-function withFrames(file, size, run) {
+// at: { first, count }, the frames of a longer file that are meant; null for all of them.
+function withFrames(file, size, run, at = null) {
   const fd = openSync(file, 'r');
   try {
     const bytes = fstatSync(fd).size;
     if (!bytes || bytes % size) throw new Error('Incomplete raw frames in ' + file);
-    const count = bytes / size;
+    const all = bytes / size, skip = at?.first || 0, count = at?.count ?? all;
+    if (skip + count > all) throw new Error('Too few raw frames in ' + file);
     const block = Math.max(1, Math.floor(8 * 1024 * 1024 / size));
     const buf = Buffer.allocUnsafe(Math.min(count, block) * size);
     let start = -1;
@@ -19,7 +21,7 @@ function withFrames(file, size, run) {
         start = first;
         const length = Math.min(block, count - first) * size;
         for (let offset = 0; offset < length;) {
-          const n = readSync(fd, buf, offset, length - offset, first * size + offset);
+          const n = readSync(fd, buf, offset, length - offset, (skip + first) * size + offset);
           if (!n) throw new Error('Unexpected end of raw frames in ' + file);
           offset += n;
         }
@@ -30,7 +32,7 @@ function withFrames(file, size, run) {
   } finally { closeSync(fd); }
 }
 
-export function motionFromFile(file, w, h) {
+export function motionFromFile(file, w, h, at = null) {
   const size = w * h;
   return withFrames(file, size, (frame, count) => {
     const motion = new Array(count).fill(0), prev = Buffer.from(frame(0));
@@ -42,7 +44,7 @@ export function motionFromFile(file, w, h) {
       prev.set(current);
     }
     return motion;
-  });
+  }, at);
 }
 
 // Where the robot body sits horizontally in every frame of the stitched export.
@@ -57,14 +59,14 @@ export function motionFromFile(file, w, h) {
 //    frames, and once more with a sharper one.
 export const BLOCK = 300; // frames, a multiple of WIDE_EVERY
 const WIDE_EVERY = 30;
-export async function trackFile(file, W, H, REF, onProgress = () => { }) {
-  const N = fstatFrames(file, W * H), degPerPx = 360 / W, { R0, R1 } = rowsOf(H);
-  const keys = findBody(file, W, H, REF, N);
+export async function trackFile(file, W, H, REF, onProgress = () => { }, at = null) {
+  const N = fstatFrames(file, W * H, at), degPerPx = 360 / W, { R0, R1 } = rowsOf(H);
+  const keys = findBody(file, W, H, REF, N, at);
   // follows the body through every frame
   async function track({ T, mask }, pass) {
     const blocks = Array.from({ length: Math.ceil(N / BLOCK) }, (_, i) => ({ from: i * BLOCK, to: Math.min(N, (i + 1) * BLOCK),
       keys: keys.slice(i * BLOCK / WIDE_EVERY, (i + 1) * BLOCK / WIDE_EVERY) }));
-    const shared = { file, W, H, T, mask };
+    const shared = { file, W, H, T, mask, at };
     const parts = blocks.length === 1 ? [trackBlock(shared, blocks[0])]
       : await inPool('body', shared, blocks, n => onProgress((pass - 1 + n / blocks.length) / 2));
     if (blocks.length === 1) onProgress(pass / 2);
@@ -77,10 +79,10 @@ export async function trackFile(file, W, H, REF, onProgress = () => { }) {
     return { sh, sc };
   }
   const rough = Array.from(keys, (sh, i) => ({ f: i * WIDE_EVERY, sh }));
-  let look = bodyPicture(file, W, H, rough, null), { sh, sc } = await track(look, 1);
+  let look = bodyPicture(file, W, H, rough, null, at), { sh, sc } = await track(look, 1);
   const good = quantile(sc, 0.25), exact = [];
   for (let f = 0; f < N; f += 7) if (sc[f] >= good) exact.push({ f, sh: sh[f] });
-  look = bodyPicture(file, W, H, exact, look.mask);
+  look = bodyPicture(file, W, H, exact, look.mask, at);
   ({ sh, sc } = await track(look, 2));
   const ref = sh[REF], deg = Array.from(sh, v => +((v - ref) * degPerPx).toFixed(3)), ncc_ = Array.from(sc, v => +v.toFixed(3));
   let mean = 0, low = 0; for (const v of sc) { mean += v / N; if (v < POOR) low++; }
@@ -96,7 +98,7 @@ const EVEN = 40, NEAR = 6; // gray levels: the spread every frame is brought to,
 // What the body looks like: the median of frames turned to lie on each other, and the pixels that stay the same in more
 // than half of them. Rooms differ in brightness, so every frame is first brought to the same middle and spread, measured
 // on the body (mask), or on the lower half while that is not known. use: [{ f, sh (px) }].
-function bodyPicture(file, W, H, use, mask) {
+function bodyPicture(file, W, H, use, mask, at_) {
   const { R0, R1 } = rowsOf(H), F = W * H, low = Math.round(H / 2), at = [];
   for (let i = (mask ? R0 : low) * W; i < R1 * W; i++) if (!mask || mask[i]) at.push(i);
   // Gray values are bytes. A histogram gives the exact upper median without sorting per pixel.
@@ -118,7 +120,7 @@ function bodyPicture(file, W, H, use, mask) {
         }
       }
     }
-  });
+  }, at_);
   const T = new Float32Array(F), M = new Uint8Array(F);
   let stable = 0;
   for (let i = R0 * W, b = 0; i < R1 * W; i++, b += 256) {
@@ -153,7 +155,7 @@ function steadiest(scores) {
 
 // Where the body is (px) in one frame of every WIDE_EVERY, searched all the way round in a copy of 1/SMALL the size.
 const SMALL = 4;
-function findBody(file, W, H, REF, N) {
+function findBody(file, W, H, REF, N, at) {
   const { R0, R1 } = rowsOf(H), w = Math.floor(W / SMALL), rows = Math.floor((R1 - R0) / SMALL), size = w * rows;
   const shrink = f => {
     const o = new Float32Array(size);
@@ -164,7 +166,7 @@ function findBody(file, W, H, REF, N) {
   const { small, first } = withFrames(file, W * H, frame => {
     const small = []; for (let n = 0; n < N; n += WIDE_EVERY) small.push(shrink(frame(n)));
     return { small, first: shrink(frame(REF)) };
-  });
+  }, at);
   // how well one small frame matches the template at every turn, on the pixels that stay the same
   const search = (f, T, weight) => {
     let sw = 0, st = 0; for (let i = 0; i < size; i++) { sw += weight[i]; st += weight[i] * T[i]; }
@@ -194,11 +196,11 @@ function findBody(file, W, H, REF, N) {
 }
 
 const rowsOf = H => ({ R0: Math.round(H * 22 / 120), R1: H - 2 });
-const fstatFrames = (file, size) => withFrames(file, size, (_, count) => count);
+const fstatFrames = (file, size, at) => withFrames(file, size, (_, count) => count, at);
 
 // One pass over frames from..to against the template T: follows the body frame to frame (+/-14 px). Every WIDE_EVERY frames
 // keys says where it was found all the way round, and the better of the two counts. mask: the pixels that count (null = all).
-export function trackBlock({ file, W, H, T, mask }, { from, to, keys }) {
+export function trackBlock({ file, W, H, T, mask, at }, { from, to, keys }) {
   const { R0, R1 } = rowsOf(H), I = indexOf(W, H, mask), N = to - from;
   // Template sums are identical for every shift in a pass.
   I.st = I.stt = 0;
@@ -245,7 +247,7 @@ export function trackBlock({ file, W, H, T, mask }, { from, to, keys }) {
       sh[j] = bs + Math.max(-0.5, Math.min(0.5, d)); sc[j] = best; prev = bs;
     }
     return { sh, sc };
-  });
+  }, at);
 }
 
 function indexOf(W, H, mask) {
