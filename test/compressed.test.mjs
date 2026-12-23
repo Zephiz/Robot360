@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { mkdtemp, rm, stat, truncate, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, stat, truncate, utimes, writeFile } from 'node:fs/promises'
 import http from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -50,6 +50,8 @@ async function servers(t) {
       res.writeHead(304, headers)
       return res.end()
     }
+    if (name === 'saved.js')
+      return sendFile(req, res, join(dir, name), 'application/json', 'no-store', false)
     if (name === 'list.js') return json(res, 200, list)
     if (name === 'page.js') return html(res, 200, script)
     return sendFile(req, res, join(dir, name))
@@ -119,4 +121,15 @@ test('a phone gets smaller answers with the same content, and this computer plai
   await truncate(join(dir, 'a.js'), size - 10)
   const changed = await far('a.js', GZIP)
   assert.equal(gunzipSync(changed.body).length, size - 10)
+
+  // Saved measurements: two saves of the same length in the same moment must not show the first one.
+  const saved = join(dir, 'saved.js'),
+    moment = new Date(1767225600000)
+  for (const digit of ['1', '2']) {
+    await writeFile(saved, JSON.stringify({ items: digit.repeat(2000) }))
+    await utimes(saved, moment, moment)
+    const now = await far('saved.js', GZIP)
+    assert.equal(now.headers['content-encoding'], 'gzip')
+    assert.equal(JSON.parse(gunzipSync(now.body).toString()).items[0], digit)
+  }
 })

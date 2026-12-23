@@ -6,6 +6,7 @@
 - **Notes, comments and rooms** on a view-only link now say each time that they are not saved. After the first note, later ones looked saved.
 - **Feedback** on a shared link can be sent, but the team's feedback can no longer be read, changed or deleted there.
 - **BIM** on a shared link now shows the model where you placed it, with the saved design measurements. Guests can see both but not change them.
+- **Shared links open faster on phones and for guests.** Pages, scripts and lists now go out compressed. On a slow connection, the 360 page of an hour-long walk opened in 2.4 seconds instead of 5.6. Nothing changes on this PC.
 - The **QA report** links no longer show on a shared link. Guests could not open the report, because it names folders on your PC.
 - **Share → Outside this network → Can edit notes** now needs a password of at least 8 characters.
 - **Process** joins a walk that the X5 saved in several files. The camera starts a new file about every 30 minutes. Copy all of them into the visit's `x5` folder. The view keeps facing the same way from one file to the next, and a stopped run continues with the files it had already stitched.

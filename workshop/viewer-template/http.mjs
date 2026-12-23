@@ -10,7 +10,7 @@ import { gzip } from 'node:zlib'
 // sharing servers mark their requests (overNetwork). This computer's own browser gets plain files: without a network
 // between them that is faster.
 const zip = promisify(gzip),
-  ROOM = 50e6, // bytes of compressed files kept
+  ROOM = 50e6, // bytes of compressed files kept in memory
   zipped = new Map() // key -> { bytes (a promise), size }
 let kept = 0
 const forget = (key) => {
@@ -129,8 +129,11 @@ export function sendFile(req, res, file, type, cacheControl, useEtag = true) {
     res.writeHead(304, { ...headers, ETag: held })
     return res.end()
   }
-  if (canZip(req, headers['Content-Type'], size))
-    return void sendZipped(res, 200, headers, file + etag, () => readFile(file))
+  if (canZip(req, headers['Content-Type'], size)) {
+    // Size and time can miss a quick second save. Where the caller doesn't trust them, compress the file each time.
+    const key = useEtag ? file + etag : ''
+    return void sendZipped(res, 200, headers, key, () => readFile(file))
+  }
   res.writeHead(200, { ...headers, 'Content-Length': size })
   if (req.method === 'HEAD') return res.end()
   pipeline(createReadStream(file), res, () => {})

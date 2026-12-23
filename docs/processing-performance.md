@@ -50,6 +50,18 @@ Two made-up 10-minute visits of the same route at different speeds, 3840 × 1920
 - **Panning**: floor plan, timeline and run info took about 1 ms per picture, also at the end of a 10-minute route. While a 4K video played, copying each picture took about 85 ms without a graphics card. Not changed.
 - Two 4K videos at once were too much for this machine at any setting. **Lower resolution** is the way out on such a PC.
 
+### Shared links on a slow connection
+
+Pages, scripts and lists go out compressed to phones and guests. This PC's own browser gets them as they are. Measured on 23 December 2026 on the cloud machine, with Chrome slowed to 10 Mbit/s and 40 ms, nothing kept from before, and a made-up site of 50 visits. Median of three.
+
+| Page through the phone link | Before | Now | Pages, scripts and data |
+| --- | --- | --- | --- |
+| Site | 0.58 s | 0.41 s | 415 KB to 107 KB |
+| 360, short walk | 1.36 s | 0.66 s | 1,010 KB to 312 KB |
+| 360, hour-long walk | 5.6 s | 2.4 s | 2,881 KB to 690 KB |
+
+Unpacked, 44 answers were the same as before. Pictures and video are not compressed again. A real phone and a real outside link are still to be tried.
+
 ### Checks that need a person
 
 Use a copied visit on each operator PC, then a phone. Note the browser, and whether hardware acceleration is on.
