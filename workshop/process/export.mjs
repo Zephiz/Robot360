@@ -157,7 +157,8 @@ async function stitchParts(run, { exe, clips, size, output, turnsFile, dir }) {
     originals = clips.reduce((n, c) => n + c.size, 0)
   const checkFile = async (i) => {
     const file = made[i],
-      rest = clips.slice(i + 1).reduce((n, c) => n + c.size, originals), // the files to come, then all of them joined
+      // the files to come, all of them joined, and the joined file in the session (often a copy on the same disk)
+      rest = clips.slice(i + 1).reduce((n, c) => n + c.size, 2 * originals),
       c = await run.audit.time(`stitch_file${i + 1} decode`, () =>
         run.movement
           ? run.movement.check(file, {
