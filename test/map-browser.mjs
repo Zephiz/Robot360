@@ -518,6 +518,32 @@ async function olderFaults(page, { drawn, original, read, mfile, placed, state, 
   await touch([end])
   assert.equal(await M(() => window.__measure.selected), original[1].id)
 
+  // A name typed after a move survives undoing the move alone, and Reset ends stays while it is still moved.
+  await page.reload()
+  await page.waitForFunction(
+    () => window.__measure?.storage === 'file' && window.__viewer.frameReady(),
+  )
+  const plan = async (by) => {
+    const from = await planAt(mid((await placed())[1]))
+    await drag(from, by)
+  }
+  await M((id) => window.__measure.select(id), original[1].id)
+  await plan([12, -12])
+  const once = (await placed())[1]
+  await plan([12, -12])
+  await M(() => window.__measure.undo())
+  assert.deepEqual((await placed())[1], once)
+  assert.equal(await page.locator('.ms-reset').count(), 1, 'moved once still, so it can be reset')
+  await page.locator('.ms-label').pressSequentially('Named later ')
+  await page.locator('.ms-label').press('Enter')
+  const named = () =>
+    M((id) => window.__measure.placed.find((m) => m.id === id).label, original[1].id)
+  const text = await named()
+  assert.match(text, /^Named later/)
+  await page.locator('.ms-reset').click()
+  assert.equal(await named(), text)
+  assert.deepEqual((await placed())[1].a, longer[1].a)
+
   // A note's pin on top of an older end still opens.
   await M((world) => {
     window.__measure.select(null)

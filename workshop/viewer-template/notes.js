@@ -1436,8 +1436,10 @@ function openFromHash() {
 addEventListener('hashchange', openFromHash);
 
 window.__notes = { get doc() { return doc; }, occluded, get storage() { return storage; }, get shown() { return shown; }, get card() { return card; }, get drawing() { return drawing; },
-  refresh: refreshAll, refreshCard, drawAround, listedItems, printReport, get filter() { return filter; }, roomName, get waiting() { return waiting; }, get unsent() { return unsent; },
-  synced(n) { if (base.has(n.id)) base.set(n.id, { ...base.get(n.id), ...copy(Object.fromEntries(['status', 'updated'].map(k => [k, n[k]]))) }); },   // changed on the server by the run panel
+  refresh: refreshAll, refreshCard, drawAround, get waiting() { return waiting; }, get unsent() { return unsent; },
+  // the run panel changed this note on the server
+  synced(n) { if (base.has(n.id)) base.set(n.id, { ...base.get(n.id), ...copy(Object.fromEntries(['status', 'updated'].map(k => [k, n[k]]))) }); },
+  listedItems, printReport, get filter() { return filter; }, roomName,
   pinAt, startDrawing, finishDrawing, addVertex, jumpTo, openCard, commitCard, toggleList, attachInspect, setDrawerTab, setInspectBadge, get activeTab() { return activeTab; }, get drawerOpen() { return !panel.classList.contains('hidden'); }, exportCsv, render, save, flush, toast, refusal, viewOnly };
 load();
 })();
