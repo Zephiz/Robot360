@@ -179,4 +179,6 @@ test('the gyro match finds the best offset and the next best one of all', () => 
     Math.abs(fit.runnerUp.rms - next) < 1e-3,
     `next best ${fit.runnerUp.rms}, by hand ${next}`,
   )
+  // an answer that is no number must not turn into a good match
+  assert.ok(Number.isNaN(fitRobot({ T, n: T.length }, W.with(5000, Infinity), poses).rms))
 })

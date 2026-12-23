@@ -90,6 +90,19 @@ One real walk on the gaming PC (Ryzen 7 7800X3D and RTX 4070 SUPER, 150.8 s reco
 
 The clocks are measured on small streams first, so the route is cut once. The graphics card encodes the 4K copy. On 20 seconds of a real walk it took 3.5 s where the processor took 10.7 s, at 47.0 and 45.6 MB and a VMAF score of 97.3 and 96.5. Without an NVIDIA card, or if it fails, the processor makes the copy. Heading checks, body tracking and the camera fit run on all cores, a few frames at a time, so their memory does not grow with the length of the walk.
 
+### The same sums with less work
+
+The gyro match, body tracking, camera fit, heading check and edge alignment do the same sums in fewer steps. Measured on a cloud computer with 4 cores and made-up recordings, one run each:
+
+| Step | Before | Now |
+|---|---:|---:|
+| Gyro match, hour-long walk | 22 s | 4 s |
+| Body tracking, 3 minutes of video | 23 s | 4.4 s |
+| Camera fit | 75 s | 23 s |
+| Heading check and edge alignment | 15 s | 7 s |
+
+Two made-up visits, one with one X5 file and one with two, gave the same videos and data files byte for byte, apart from times and folder names. `test/sums.test.mjs` compares the new sums with the plain ones. The body sums run in WebAssembly. Its source is `workshop/lib/bodysums.wat`. The gaming PC has not been timed yet.
+
 ### A walk of an hour
 
 The same walk was repeated 24 times in two X5 files of 30 minutes (12 GB each, 86,832 frames), with a robot clock that drifts by 0.14 s. Other tests ran at the same time, so the times are upper bounds.
