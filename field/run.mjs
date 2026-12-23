@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process'
 import {
   accessSync,
   constants,
+  existsSync,
   mkdirSync,
   writeFileSync,
   readFileSync,
@@ -18,6 +19,9 @@ import { practiceDriver, localDriver } from './driver.mjs'
 import { recorder, robotLogin } from './record.mjs'
 import { createNavClient, practiceNavClient } from './nav.mjs'
 import { createRouteRunner } from './routes.mjs'
+import { readJson, writeAtomic } from './runs.mjs'
+import { fieldCapture, practiceCapture } from './capture.mjs'
+import { helperLink, practiceX5, x5Camera } from './x5.mjs'
 import { serveField } from './server.mjs'
 
 const args = process.argv.slice(2)
@@ -137,10 +141,32 @@ const nav = practice
       host: process.env.FIELD_ROBOT_HOST || undefined,
       port: process.env.FIELD_ROBOT_PORT ? Number(process.env.FIELD_ROBOT_PORT) : undefined,
     })
+const recording = practice ? null : recorder(config)
+// Like the real camera, which gives its battery and card space only on request
+const PRACTICE_DETAILS = { battery: 98, card: 'pass', free: 84e9, total: 128e9 }
+const fileMemory = (file) => ({
+  read: () => readJson(file),
+  write: (data) => writeAtomic(file, data),
+})
+// The private file names the helper program that has the camera link. Without it, Field works without the X5.
+function liveX5() {
+  const file = join(config, 'x5.json')
+  if (!existsSync(file)) return null
+  const { command, name, canWake, canRead } = JSON.parse(readFileSync(file, 'utf8'))
+  if (!Array.isArray(command) || !command.length || command.some((c) => typeof c !== 'string'))
+    throw new Error('Check the X5 helper command in the private configuration.')
+  const can = { canWake: canWake === true, canRead: canRead === true }
+  return x5Camera(helperLink({ command, name, ...can }), {
+    keep: fileMemory(join(config, 'x5-card.json')),
+  })
+}
+const x5 = practice ? x5Camera(practiceX5({ battery: null, details: PRACTICE_DETAILS })) : liveX5()
 const routes = createRouteRunner({
   configDir: practice ? null : config,
   nav,
   field,
+  capture: practice ? practiceCapture({ x5 }) : fieldCapture({ recording, x5 }),
+  sessions,
   practice,
 })
 const server = serveField({
@@ -152,7 +178,8 @@ const server = serveField({
   tls,
   code,
   login: useRobot ? robotLogin : null,
-  recording: practice ? null : recorder(config),
+  signIns: practice ? null : fileMemory(join(config, 'signin.json')),
+  recording,
   routes,
 })
 server.on('listening', () => {
@@ -165,9 +192,20 @@ server.on('listening', () => {
     )
   }
 })
+function close() {
+  x5?.close()
+  nav.close()
+  process.exit(0)
+}
+// How systemd stops Field, also when the robot computer shuts down
+process.once('SIGTERM', () => {
+  // systemd ends Field by force after 90 seconds
+  setTimeout(close, 75000).unref()
+  void routes.shutDown().finally(close)
+})
 process.on('SIGINT', () => {
   if (!practice && routes.active()) {
-    console.error('Stop the active route before closing Field.')
+    console.error('Stop the active run before closing Field.')
     return
   }
   if (
@@ -179,6 +217,5 @@ process.on('SIGINT', () => {
     console.error('Resolve mapping before closing Field.')
     return
   }
-  nav.close()
-  process.exit(0)
+  close()
 })

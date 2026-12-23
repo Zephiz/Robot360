@@ -9,11 +9,13 @@ import {
   gridImage,
   zoomable,
   problem,
+  NO_ANSWER,
   error,
   dialog,
   clean,
 } from './panel-view.js'
-import { routesHome } from './route-panel.js'
+import { routeDetail, routesHome } from './route-panel.js'
+import { captureHome } from './capture-panel.js'
 
 // The public launcher never loads this module. All data comes from the paired M20.
 export function createPanel(beginSection) {
@@ -714,6 +716,7 @@ export function createPanel(beginSection) {
   byId('recordButton').onclick = record
 
   byId('routesButton').onclick = routesHome
+  byId('captureButton').onclick = () => captureHome(routeDetail)
   let healthKey
   function checkHealth(s) {
     if (!s || s.practice || !['idle', 'finished', 'connected'].includes(s.phase)) return
@@ -734,7 +737,24 @@ export function createPanel(beginSection) {
       .catch(() => {})
   }
   return {
+    openRun: () => captureHome(routeDetail),
+    offline(text) {
+      byId('panelOffline').hidden = false
+      if (problem.textContent === NO_ANSWER) problem.hidden = true
+      const route = panel.state?.routing && !panel.state.routeStatus?.manual
+      byId('panelOffline').textContent =
+        (route
+          ? 'No connection. The robot carries on with the route, and Stop on this screen may not reach it. To stop it now, use the controller. '
+          : 'No connection to the robot. What you see may be out of date, and the robot carries on by itself. ') +
+        text
+    },
     update(s) {
+      if (!byId('panelOffline').hidden) {
+        byId('panelOffline').hidden = true
+        problem.hidden = true
+        // A screen that never loaded has nothing to keep
+        if (dialog.open && panel.broken) panel.here()
+      }
       if (
         panel.state?.phase !== s.phase &&
         ['starting', 'building', 'checking'].includes(s.phase)
@@ -749,20 +769,25 @@ export function createPanel(beginSection) {
       byId('filesButton').hidden = !hasLib
       byId('sessionsButton').hidden = !s.hasSessions
       byId('recordButton').hidden = !hasLib
-      byId('routesButton').hidden = !hasRoutes
+      byId('routesButton').hidden = byId('captureButton').hidden = !hasRoutes
       if (!dialog.open) byId('recordButton').textContent = s.recording ? '● Recording' : 'Record'
       byId('recordButton').disabled =
         !s.recording && !['idle', 'connected', 'finished', 'building'].includes(s.phase)
       const rs = s.routeStatus
-      byId('routesButton').classList.toggle('active-route', !!s.routing)
-      byId('routesButton').textContent = s.routing
-        ? `● Routing (${Math.min(rs.total, Math.max(1, rs.currentIndex + 1))}/${rs.total})`
-        : 'Routes'
+      const manual = s.routing && rs.manual
+      byId('captureButton').classList.toggle('active-route', !!manual)
+      byId('captureButton').textContent = manual ? '● Capture' : 'Capture'
+      byId('routesButton').classList.toggle('active-route', s.routing && !manual)
+      byId('routesButton').textContent =
+        s.routing && !manual
+          ? `● Routing (${Math.min(rs.total, Math.max(1, rs.currentIndex + 1))}/${rs.total})`
+          : 'Routes'
       checkHealth(s)
     },
     reset() {
       clean()
       dialog.close()
+      byId('panelOffline').hidden = true
       panel.state = null
       healthKey = null
       byId('health').hidden = true

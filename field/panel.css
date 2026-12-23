@@ -193,6 +193,17 @@ main:has(#tools:not([hidden])) {
   margin-bottom: 12px;
 }
 #health,
+#panel .recorder-alert {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin: 0 0 12px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: #b5382a;
+  color: white;
+  font-weight: 700;
+}
 #panel .caution {
   background: #feead9;
   color: #852b0e;
@@ -404,4 +415,210 @@ main:has(#tools:not([hidden])) {
   #panel .bar {
     padding-top: max(10px, env(safe-area-inset-top));
   }
+}
+#panel .record-choice {
+  margin: 14px 0;
+  padding: 10px 14px;
+  border: 1px solid #c9d9e6;
+  border-radius: 12px;
+  background: white;
+}
+#panel .record-choice legend {
+  padding: 0 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #31485e;
+}
+#panel .record-choice label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  margin: 0;
+}
+#panel #body .record-choice input {
+  width: 22px;
+  height: 22px;
+  min-height: 0;
+  margin: 0;
+  flex: none;
+}
+#panel .run-part {
+  margin-top: 14px;
+}
+#panel .run-cameras {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+#panel .run-camera {
+  position: relative;
+  margin: 0;
+  aspect-ratio: 4 / 3;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #101d2b;
+}
+#panel .run-camera video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+#panel .run-camera p {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: 12px;
+  text-align: center;
+  font-size: 13px;
+  color: #d6e4ef;
+  pointer-events: none;
+}
+#panel .run-camera figcaption {
+  position: absolute;
+  left: 8px;
+  bottom: 6px;
+  padding: 1px 7px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: white;
+  background: rgb(16 29 43 / 70%);
+}
+#panel .run-clock {
+  display: block;
+  margin-top: 10px;
+  font-variant-numeric: tabular-nums;
+}
+#panel .run-jumps {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  margin: 10px 0;
+}
+#panel .run-jumps button {
+  flex: none;
+  width: auto;
+  margin: 0;
+  min-height: 40px;
+  padding: 6px 12px;
+  font-size: 14px;
+}
+#panel .run-file {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  margin-top: 6px;
+  border: 1px solid #dbe4ec;
+  border-radius: 10px;
+  background: white;
+  font-size: 14px;
+}
+#panel .run-file span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#panel .run-file strong {
+  flex: none;
+  color: #147a61;
+}
+#panel .run-file.incomplete strong,
+#panel .run-file.missing strong {
+  color: #b5382a;
+}
+#panel .run-file.recording strong {
+  color: #0d72b8;
+}
+#panel .record-choice label small {
+  display: block;
+  color: #51677c;
+}
+#panel .record-choice p {
+  margin: 6px 0 0;
+  font-size: 14px;
+}
+#panel .recorders {
+  margin: 10px 0;
+}
+#panel .recorders > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 0;
+  border-top: 1px solid #d5e3ee;
+}
+#panel .recorders strong {
+  text-align: right;
+}
+#panel .recorders .on strong {
+  color: #147a61;
+}
+#panel .recorders .off strong {
+  color: #b5382a;
+}
+#panel .mark-button {
+  min-height: 64px;
+  font-size: 19px;
+  background: #c2185b;
+  color: white;
+}
+#panel .mark-last {
+  flex: 1;
+}
+#panel .run-camera img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+#panel .run-jumps button.mark {
+  border-color: #c2185b;
+  color: #a01049;
+}
+#panel textarea {
+  width: 100%;
+  padding: 12px;
+  border: 1px solid #b9cbd9;
+  border-radius: 10px;
+  font: inherit;
+}
+#panel .run-file.unconfirmed strong {
+  color: #b5382a;
+}
+#panel .record-choice label button {
+  width: auto;
+  min-height: 40px;
+  margin: 0 0 0 auto;
+  padding: 6px 14px;
+  flex: none;
+}
+/* Lies over the page, so it does not push the stop buttons off a small screen */
+#panel .stop-waiting:not([hidden]) {
+  position: sticky;
+  top: 72px;
+  z-index: 2;
+  height: 0;
+}
+/* The red message already says that there is no answer */
+#panel .stop-waiting:not([hidden]) + #panelOffline {
+  display: none;
+}
+.stop-waiting p {
+  margin: 0;
+  padding: 14px 16px;
+  background: #b3261e;
+  color: #fff;
+  font-size: 16px;
+  font-weight: 600;
+}
+#panelOffline:not([hidden]) {
+  position: sticky;
+  top: 72px;
+  z-index: 1;
+  padding: 12px 16px;
+  background: #fff0eb;
+  color: #8b2e1f;
+  font-size: 15px;
 }

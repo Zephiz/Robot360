@@ -53,7 +53,8 @@ const STEPS = [
       : 'Press <b>Collect the files</b> to start. The log shows which files are present and where the wizard is looking. It checks every 5 seconds while this page is open, even on another step.<ul>' +
         '<li><b>Map and on-board recording</b>: copied from the robot while the laptop is still on the robot Wi-Fi.</li>' +
         '<li><b>Robot front and rear cameras</b>: copied from the robot at the same time, checked, then deleted on the robot.</li>' +
-        '<li><b>X5</b>: downloaded over the X5 Wi-Fi after the robot files (about 30 s per GB; the laptop switches the X5 Wi-Fi on over Bluetooth, then leaves the robot Wi-Fi meanwhile). Or put the X5 card in a card reader and it is copied from there. The card is never wiped.</li></ul>' +
+        '<li><b>X5</b>: downloaded over the X5 Wi-Fi after the robot files (about 30 s per GB; the laptop switches the X5 Wi-Fi on over Bluetooth, then leaves the robot Wi-Fi meanwhile). Or put the X5 card in a card reader and it is copied from there. The card is never wiped.</li>' +
+        '<li><b>Recorded with Field?</b> Choose the run first. Its record names every file, so the whole run arrives as one session.</li></ul>' +
         'Then put the laptop on a Wi-Fi with internet so Google Drive uploads the session.',
     expect: () => isMap() ? 'New map ✓, saved in the map library.' : 'Map, on-board recording, X5, front and rear camera all ✓.' },
   { id: 'mapsave', where: 'laptop', title: 'Save the map', kind: 'mapsave', when: isMap,
@@ -347,6 +348,36 @@ function statusTable(r) {
     return `<tr><td class="mk ${cls}">${mk}</td><td><b>${esc(x.name)}</b>${x.need ? '' : ' <span class="note">(optional)</span>'}</td><td class="${x.active ? '' : 'note'}">${esc(x.detail)}</td></tr>`;
   }).join('') + '</table>';
 }
+// ---------- a run recorded with Field on the robot ----------
+let FIELD = { session: null };
+const fieldOf = () => ST.sessions?.find(s => s.name === S.session)?.field;
+function fieldHtml() {
+  const mine = fieldOf();
+  if (mine) return `<div class="note">Field run: <b>${esc(mine.name)}</b>. Its files are matched by name. The robot keeps its copies.</div>`;
+  if (FIELD.session !== S.session) return '<div class="row"><button class="b" onclick="listFieldRuns()">Recorded with Field?</button></div>';
+  if (FIELD.busy) return `<div class="waiting spin">${esc(FIELD.busy)}</div>`;
+  if (FIELD.error) return `<div class="warnbox">${esc(FIELD.error)}<div class="row"><button class="b" onclick="listFieldRuns()">Try again</button></div></div>`;
+  if (!FIELD.runs.length) return '<div class="note">No Field runs on the robot.</div>';
+  const when = t => new Date(t).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  return '<div class="label">Field runs on the robot</div><table class="st">' + FIELD.runs.map((r, i) => `<tr><td><b>${esc(r.name)}</b><div class="note">${esc([when(r.startedAt), [r.site, r.floor].filter(Boolean).join(' '), `${Math.round(r.seconds / 60)} min`, r.parts > 1 ? `${r.parts} parts` : '', r.x5 ? `${r.x5} X5 clip${r.x5 > 1 ? 's' : ''}` : 'no X5 clip', r.finished ? '' : 'not finished'].filter(Boolean).join(' · '))}</div>${r.session ? `<div class="note">Already in session ${esc(r.session)}</div>` : ''}</td>` +
+    `<td><button class="b" onclick="useFieldRun(${i})">Collect this run</button></td></tr>`).join('') + '</table>';
+}
+async function fieldAction(busy, work) {
+  FIELD = { ...FIELD, session: S.session, busy, error: '' };
+  drawCollect();
+  try { await work(FIELD.session); }
+  catch (e) { FIELD.error = e.message; }
+  FIELD.busy = '';
+  await refresh();
+  drawCollect();
+}
+const fieldCall = async (name, body) => { const r = await api(name, body); if (r.error) throw new Error(r.error); return r; };
+const listFieldRuns = () => fieldAction('Reading the runs from the robot…', async () => { FIELD.runs = []; FIELD.runs = (await fieldCall('fieldRuns')).runs; });
+function useFieldRun(i) {
+  const run = FIELD.runs[i];
+  if (run.session && !confirm(`"${run.name}" is already in session ${run.session}. Collect it a second time here?`)) return;
+  return fieldAction('Reading the run…', async session => { await fieldCall('useFieldRun', { session, id: run.id }); if (S.session === session) startCollect(); });
+}
 function drawCollect() {
   const el = document.getElementById('collectBox'); if (!el) return;
   if (!S.session) { el.innerHTML = '<div class="warnbox">Pick the session first (step 1).</div>'; return; }
@@ -354,7 +385,7 @@ function drawCollect() {
   if (COL_ON !== S.session) {
     el.innerHTML = mapOnly
       ? '<div class="row"><button class="b primary" onclick="startCollect()">Collect the map</button></div><div class="note">Copies the finished map from the robot into this session (laptop on the robot Wi-Fi) and saves a dated copy in the map library. Keeps checking every 5 s until it is in. Originals on the robot are only read.</div>'
-      : '<div class="row"><button class="b primary" onclick="startCollect()">Collect the files</button></div><div class="note">Start on the robot Wi-Fi. Verified robot camera recordings are removed from the robot after copying. Files on the X5 card and in Downloads stay in place.</div>';
+      : '<div class="row"><button class="b primary" onclick="startCollect()">Collect the files</button></div><div class="note">Start on the robot Wi-Fi. Verified robot camera recordings are removed from the robot after copying. Files on the X5 card and in Downloads stay in place.</div>' + fieldHtml();
     return;
   }
   const live = colBusy === S.session && ST.collecting?.session === S.session ? ST.collecting.log : null;
@@ -379,8 +410,10 @@ function drawCollect() {
     <div class="row"><button class="b" onclick="startCollect()">Check again</button>${COL.paused ? '<button class="b primary" onclick="continueCollect()">Collect everything else</button>' : ''}</div></div>`;
   const headline = searching || (COL.paused ? 'Your choice is needed' : done ? issues?.length ? 'Everything else is in the session' : (mapOnly ? 'Map collected and saved' : 'All files of the run are in the session')
     : copying && mineJob.stage ? mineJob.stage : 'Collecting… (checks every 5 s)');
-  setBox(el, `${choice}<div class="verdict ${done && !issues?.length ? 'ok' : 'warn'}">${esc(headline)}</div>
-    ${mapOnly ? '' : `<div class="note">Run: ${w.known ? `${f(w.from)} – ${f(w.to)} (from the on-board recording)` : `since the session was made, ${f(w.from)} (no recording start noted)`}</div>`}
+  const warned = COL.warnings?.length ? `<div class="warnbox">${COL.warnings.map(esc).join('<br>')}</div>` : '';
+  setBox(el, `${choice}${warned}<div class="verdict ${done && !issues?.length ? 'ok' : 'warn'}">${esc(headline)}</div>
+    ${mapOnly || !fieldOf() ? '' : fieldHtml()}
+    ${mapOnly ? '' : `<div class="note">Run: ${w.known ? `${f(w.from)} – ${f(w.to)} (from the ${fieldOf() ? 'Field run' : 'on-board recording'})` : `since the session was made, ${f(w.from)} (no recording start noted)`}</div>`}
     ${statusTable(COL.status)}${jobHtml(mineJob)}`, text);
 }
 function renderNav() {

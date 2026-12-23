@@ -1,5 +1,6 @@
 import { readFileSync, existsSync, readdirSync, statSync, statfsSync } from 'node:fs'
 import { MAP_FILES } from './mapping.mjs'
+import { fieldMissing } from './field-run.mjs'
 import { sessionSources } from '../lib/session-inputs.mjs'
 import { join, basename, dirname } from 'node:path'
 import { workDir, onDriveStream } from '../lib/paths.mjs'
@@ -49,6 +50,8 @@ function spaceRows(dir, f) {
     stream: onDriveStream(dir),
   })
 }
+const recordedCamera = ({ cams }, camera) =>
+  Array.isArray(cams) ? cams.includes(camera) : !!cams || camera === 'front'
 function folderStatus(dir, activeJob = null) {
   const meta = readJson(join(dir, 'session.json')) || {}
   const runInfo = meta.run || {}
@@ -70,17 +73,25 @@ function folderStatus(dir, activeJob = null) {
     extra ? { name, ok, detail, need, ...extra } : { name, ok, detail, need }
   const mapping = /-mapping$/.test(meta.route || '')
   const sessName = basename(dir)
+  // A Field run names every file, so one of several is not enough
+  const lack = runInfo.field ? fieldMissing(dir, runInfo) : null
+  const x5Left = lack?.x5 || []
   const hasMap = !!map,
-    hasInsv = !!insv,
+    hasInsv = !!insv && !x5Left.length,
     hasLrv = !!lrv,
-    hasFront = !!frontcam,
-    hasRear = !!rearcam
+    hasFront = !!frontcam && !lack?.frontcam.length,
+    hasRear = !!rearcam && !lack?.rearcam.length,
+    hasBag = !!bags.length && !lack?.bag.length
+  // Without a list, the front camera comes from the robot or the controller
+  const recorded = (camera) => recordedCamera(runInfo, camera)
+  const x5Recorded =
+    !lack || runInfo.field.record.parts.some((p) => p.recordings.some((r) => r.kind === 'x5'))
   // session.json input names still to come from the robot
   const robotMissing = [
     !hasMap && 'map',
-    !mapping && !bags.length && 'bag',
-    !mapping && runInfo.cams && !hasFront && 'frontcam',
-    !mapping && runInfo.cams && !hasRear && 'rearcam',
+    !mapping && !hasBag && (!lack || lack.bag.length) && 'bag',
+    !mapping && runInfo.cams && recorded('front') && !hasFront && 'frontcam',
+    !mapping && recorded('rear') && !hasRear && 'rearcam',
   ].filter(Boolean)
   const robotDone = !robotMissing.length
   const x5Active = !!(
@@ -100,14 +111,17 @@ function folderStatus(dir, activeJob = null) {
     x5Active && activeJob.total > 0 ? Math.round((100 * activeJob.done) / activeJob.total) : null
   const x5Stage = x5Active ? activeJob.stage || 'Downloading over X5 Wi-Fi…' : ''
   const x5Progress = x5Pct !== null ? `${x5Stage} (${x5Pct}% of ${gb(activeJob.total)})` : x5Stage
+  const x5Name = x5Left.join(', ') || runInfo.x5File
   const x5InsvDetail = hasInsv
-    ? basename(insv)
+    ? runInfo.x5Files?.length > 1
+      ? runInfo.x5Files.map((c) => c.name).join(', ')
+      : basename(insv)
     : x5Active
       ? x5Progress
       : x5WaitingRobot
-        ? `waiting for robot files first: ${runInfo.x5File} will download over X5 Wi-Fi next (or copy from card)`
+        ? `waiting for robot files first: ${x5Name} will download over X5 Wi-Fi next (or copy from card)`
         : runInfo.x5File
-          ? `missing: ${runInfo.x5File} downloads over the X5 Wi-Fi (or copy it from the card)`
+          ? `missing: ${x5Name} downloads over the X5 Wi-Fi (or copy it from the card)`
           : 'missing: copy from the X5 card'
   const x5LrvDetail = hasLrv
     ? basename(lrv)
@@ -149,7 +163,7 @@ function folderStatus(dir, activeJob = null) {
         row('robot\\ map', hasMap, map ? basename(map) : 'missing: "Copy map into session"'),
         row(
           'robot\\ path (on-board recording)',
-          poseLogs.length > 0 || bags.length > 0,
+          poseLogs.length > 0 || hasBag,
           [
             poseLogs.length ? `pose log: ${poseLogs.join(', ')}` : '',
             bags.length
@@ -162,8 +176,8 @@ function folderStatus(dir, activeJob = null) {
         row(
           'x5\\ 360 original',
           hasInsv,
-          x5InsvDetail,
-          true,
+          x5Recorded ? x5InsvDetail : 'not recorded in this run',
+          x5Recorded,
           !hasInsv && x5Active
             ? { active: true }
             : !hasInsv && x5WaitingRobot
@@ -173,8 +187,8 @@ function folderStatus(dir, activeJob = null) {
         row(
           'x5\\ .lrv',
           hasLrv,
-          x5LrvDetail,
-          true, // Collect accounts for both files. Process can run without the preview.
+          x5Recorded ? x5LrvDetail : 'not recorded in this run',
+          x5Recorded, // Collect accounts for both files. Process can run without the preview.
           !hasLrv && x5Active
             ? { active: true }
             : !hasLrv && x5WaitingRobot
@@ -184,8 +198,8 @@ function folderStatus(dir, activeJob = null) {
         row(
           'frontcam\\ front camera',
           hasFront,
-          frontDetail,
-          true,
+          recorded('front') || !lack ? frontDetail : 'not recorded in this run',
+          recorded('front') || !lack,
           !hasFront && frontActive ? { active: true } : null,
         ),
         row(
@@ -193,10 +207,10 @@ function folderStatus(dir, activeJob = null) {
           hasRear,
           hasRear
             ? basename(rearcam)
-            : runInfo.cams
+            : recorded('rear')
               ? 'missing: copied from the robot'
               : 'not recorded',
-          !!runInfo.cams,
+          recorded('rear'),
         ),
         row(
           'export\\ stitched .mp4',
@@ -231,7 +245,7 @@ function folderStatus(dir, activeJob = null) {
     ? { map: rows[0].ok, bag: false, insv: false, front: false, rear: false, export: false }
     : {
         map: rows[0].ok,
-        bag: bags.length > 0,
+        bag: hasBag,
         insv: rows[2].ok,
         front: rows[4].ok,
         rear: hasRear,
@@ -425,8 +439,9 @@ async function checkFiles(dir) {
     run0.cams
       ? 'missing: the robot front camera video was not copied from the robot'
       : 'missing: send the front camera video from the controller (ShareMe)',
+    !run0.field || recordedCamera(run0, 'front'),
   )
-  if (run0.cams)
+  if (run0.cams && recordedCamera(run0, 'rear'))
     await vid(
       'Rear camera',
       rearcam,

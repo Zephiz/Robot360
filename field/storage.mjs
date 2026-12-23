@@ -31,6 +31,7 @@ function kind(name) {
   if (/\.db3$/i.test(name) || name === 'poses.txt' || /^pose_log.*\.jsonl$/.test(name))
     return 'path'
   if (/\.(pcd|yaml|yml|txt|csv|json|jsonl|bag|mcap|jpg|jpeg|png)$/i.test(name)) return 'file'
+  return undefined
 }
 export class FieldError extends Error {}
 export async function location(id, dirs = roots) {

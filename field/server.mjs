@@ -1,9 +1,13 @@
+import { runRecord } from './run-record.mjs'
 import { readFileSync } from 'node:fs'
-import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { examplePlan, readGrid, readPlan } from './plan.mjs'
 import { library, gridReply } from './api.mjs'
 import { activeMap, FieldError, location, mapTrace, roots } from './storage.mjs'
 import { createRouteRunner, PRACTICE_META } from './routes.mjs'
+import { practiceCapture } from './capture.mjs'
+import { practiceX5, x5Camera } from './x5.mjs'
+import { clipPlayer } from './clips.mjs'
 import { practiceNavClient } from './nav.mjs'
 import http from 'node:http'
 import https from 'node:https'
@@ -15,6 +19,12 @@ const assets = new Map(
     ['/panel.css', ['text/css', 'panel.css']],
     ['/panel-view.js', ['text/javascript', 'panel-view.js']],
     ['/route-panel.js', ['text/javascript', 'route-panel.js']],
+    ['/route-api.js', ['text/javascript', 'route-api.js']],
+    ['/run-view.js', ['text/javascript', 'run-view.js']],
+    ['/run-time.js', ['text/javascript', 'run-time.js']],
+    ['/capture-panel.js', ['text/javascript', 'capture-panel.js']],
+    ['/x5-panel.js', ['text/javascript', 'x5-panel.js']],
+    ['/run-panel.js', ['text/javascript', 'run-panel.js']],
     ['/route-map.js', ['text/javascript', 'route-map.js']],
     ['/panel.js', ['text/javascript', 'panel.js']],
     ['/field.js', ['text/javascript', 'field.js']],
@@ -26,6 +36,7 @@ function same(a, b) {
   const bytes = Buffer.from(a)
   return bytes.length === Buffer.byteLength(b) && timingSafeEqual(bytes, Buffer.from(b))
 }
+const digest = (token) => createHash('sha256').update(token).digest('hex')
 
 export function serveField({
   sessions,
@@ -39,6 +50,7 @@ export function serveField({
   recording,
   routes,
   login,
+  signIns,
   dirs,
   command,
 }) {
@@ -46,17 +58,34 @@ export function serveField({
   const mapDirs = dirs || (mapRoot ? { ...roots, maps: mapRoot } : roots)
   const routeService =
     routes ||
-    (practice ? createRouteRunner({ practice: true, nav: practiceNavClient(), field, dirs }) : null)
+    (practice
+      ? createRouteRunner({
+          practice: true,
+          nav: practiceNavClient(),
+          capture: practiceCapture({ x5: x5Camera(practiceX5()) }),
+          field,
+          dirs,
+        })
+      : null)
   const api =
     recording && !practice
       ? library({ field, recording, sessions, routes: routeService, dirs: mapDirs, command })
       : null
+  const clips = clipPlayer({ dirs: mapDirs })
   let loggingIn = false
   if (!practice && (!tls?.cert || !tls?.key || (!code && !login)))
     throw new Error('Live mode requires TLS and pairing.')
   if (practice && host !== '127.0.0.1') throw new Error('Practice is local only.')
-  let token,
-    expires = 0,
+  // Kept on disk without the token itself, so Stop needs no password after Field restarts
+  let { hash = null, expires = 0 } = signIns?.read() || {}
+  function keepSignIn() {
+    try {
+      signIns?.write({ hash, expires })
+    } catch {
+      // Signing in still works. It only does not outlive a restart.
+    }
+  }
+  let replaced = null,
     failures = 0,
     retry = 0
   const currentMap = (s) =>
@@ -76,7 +105,13 @@ export function serveField({
       routeStatus: r
         ? {
             status: r.run.status,
+            manual: r.run.kind === 'manual',
             routeName: r.run.routeName,
+            startedAt: r.run.startedAt,
+            endedAt: r.run.endedAt,
+            elapsedSec: r.run.elapsedSec,
+            canContinue: r.run.canContinue,
+            unconfirmed: r.run.unconfirmed || '',
             currentIndex: r.run.currentIndex,
             total: r.run.total,
             pointStatus: r.run.pointStatus,
@@ -123,9 +158,14 @@ export function serveField({
         return send(200, asset[1], asset[0])
       }
       const cookie = /(?:^|; *)__Host-field=([a-f0-9]+)(?:;|$)/.exec(req.headers.cookie || '')?.[1]
-      const paired = () => practice || (Date.now() < expires && same(cookie, token))
+      const mine = cookie && digest(cookie)
+      const paired = () => practice || (Date.now() < expires && same(mine, hash))
+      const signIn = () =>
+        replaced && same(mine, replaced.hash)
+          ? send(401, { error: 'Another device signed in.', takenOver: replaced.at })
+          : fail(401, 'Pair this device to continue.')
       if (api && req.method === 'GET' && req.url.startsWith('/library?')) {
-        if (!paired()) return fail(401, 'Pair this device to continue.')
+        if (!paired()) return signIn()
         try {
           return await api.get(req, res, send, paired)
         } catch (e) {
@@ -142,7 +182,7 @@ export function serveField({
         req.method === 'GET' &&
         (req.url === '/routes' || req.url.startsWith('/routes?'))
       ) {
-        if (!paired()) return fail(401, 'Pair this device to continue.')
+        if (!paired()) return signIn()
         try {
           const query = new URL(req.url, 'https://field.invalid').searchParams
           const op = query.get('op') || 'overview'
@@ -150,13 +190,31 @@ export function serveField({
           if (op === 'status') {
             const info = await routeService.overview()
             return send(200, {
+              rev: info.rev,
               activeMap: info.activeMap,
               mapWarning: info.mapWarning,
               run: info.run,
               pose: info.pose,
               active: info.active,
+              saving: info.saving,
+              unsaved: info.unsaved,
+              recorders: info.recorders,
             })
           }
+          if (op === 'recorders')
+            return send(200, { recorders: await routeService.recorders(true) })
+          if (op === 'x5clips') return send(200, await routeService.x5Clips())
+          if (op === 'runs')
+            return send(200, { runs: routeService.listRuns(), rev: routeService.revision() })
+          if (op === 'record')
+            return send(200, runRecord((await routeService.runDetail(query.get('id'))).run))
+          if (op === 'view') return send(200, await routeService.viewRun(query.get('id')))
+          if (op === 'clip')
+            return send(200, await clips.prepare(query.get('id'), query.get('format')))
+          if (op === 'video')
+            return await clips.send(query.get('id'), query.get('format'), req, res)
+          if (op === 'run') return send(200, await routeService.runDetail(query.get('id')))
+          if (op === 'resume') return send(200, await routeService.previewContinue(query.get('id')))
           if (op === 'sources') {
             const mapName = query.get('map') || ''
             return send(200, { sources: await routeService.importSources(mapName) })
@@ -173,7 +231,7 @@ export function serveField({
             const meta = await mapTrace(mapId, mapDirs)
             const { path } = await location(mapId + '/occ_grid.pgm', mapDirs)
             const grid = await readGrid(path)
-            if (!paired()) return fail(401, 'Pair this device to continue.')
+            if (!paired()) return signIn()
             res.setHeader('X-Grid-Resolution', String(meta.resolution))
             res.setHeader('X-Grid-Origin', meta.origin.join(','))
             return gridReply(grid, res, send)
@@ -184,12 +242,12 @@ export function serveField({
         }
       }
       if (req.url === '/status' && req.method === 'GET') {
-        if (!paired()) return fail(401, 'Pair this device to continue.')
+        if (!paired()) return signIn()
         const snapshot = await status()
-        return paired() ? send(200, snapshot) : fail(401, 'Pair this device to continue.')
+        return paired() ? send(200, snapshot) : signIn()
       }
       if (req.url === '/plan' && req.method === 'GET') {
-        if (!paired()) return fail(401, 'Pair this device to continue.')
+        if (!paired()) return signIn()
         const s = field.state()
         const active = await currentMap(s)
         const name = active || (s.phase === 'finished' && s.result)
@@ -247,17 +305,21 @@ export function serveField({
           return fail(401, login ? 'Check the robot account password.' : 'Check the pairing code.')
         }
         failures = 0
-        token = randomBytes(32).toString('hex')
+        if (hash && Date.now() < expires) replaced = { hash, at: Date.now() }
+        const token = randomBytes(32).toString('hex')
+        hash = digest(token)
         expires = Date.now() + 12 * 3600000
+        keepSignIn()
         res.setHeader(
           'Set-Cookie',
           '__Host-field=' + token + '; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=43200',
         )
         return send(200, await status())
       }
-      if (!paired()) return fail(401, 'Pair this device to continue.')
+      if (!paired()) return signIn()
       if (req.url === '/unpair') {
-        token = null
+        hash = null
+        keepSignIn()
         res.setHeader(
           'Set-Cookie',
           '__Host-field=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0',
@@ -274,23 +336,43 @@ export function serveField({
       if (req.url === '/routes' && routeService) {
         try {
           const { op } = body
+          // Stop is never refused. The rest needs a screen that shows the run as it is now.
+          if (
+            ['start', 'manual', 'continue', 'clear'].includes(op) &&
+            body.rev !== undefined &&
+            body.rev !== routeService.revision()
+          )
+            return fail(
+              409,
+              'The run changed since this screen was opened. Check it and try again.',
+            )
           if (op === 'save') return send(200, { route: routeService.saveRoute(body.route) })
           if (op === 'delete') return send(200, routeService.deleteRoute(body.id))
           if (op === 'localize') return send(200, await routeService.localize(body))
-          if (op === 'start') {
+          if (op === 'ready') return send(200, routeService.ready())
+          if (op === 'start' || op === 'continue') {
+            routeService.usePass(body.pass, op === 'continue' && body.id)
             if (body.version && body.version !== field.state().version)
               return fail(409, 'Status changed. Refresh and review before starting.')
+            const { confirmed, acceptWarning, acceptUnconfirmed, acceptOffRoute, record } = body
+            const options = { confirmed, acceptWarning, acceptUnconfirmed, acceptOffRoute, record }
             return send(
               200,
-              await routeService.startRoute(body.id, {
-                confirmed: body.confirmed,
-                acceptWarning: body.acceptWarning,
-              }),
+              op === 'start'
+                ? await routeService.startRoute(body.id, options)
+                : await routeService.continueRun(body.id, options),
             )
           }
+          if (op === 'manual') return send(200, await routeService.startManual(body))
+          if (op === 'wakeX5') return send(200, routeService.wakeX5())
+          if (op === 'readX5') return send(200, routeService.readX5())
+          if (op === 'mark') return send(200, await routeService.mark())
+          if (op === 'describeMark')
+            return send(200, routeService.describeMark(body.id, body.mark, body.note))
+          if (op === 'removeMark') return send(200, routeService.removeMark(body.id, body.mark))
           if (op === 'stop') return send(200, await routeService.stopRoute())
           if (op === 'estop') return send(200, await routeService.emergencyStop())
-          if (op === 'clear') return send(200, routeService.clearHistory())
+          if (op === 'clear') return send(200, await routeService.clearHistory())
           return fail(400, 'Unknown route action.')
         } catch (e) {
           return fail(409, e instanceof FieldError ? e.message : 'Check robot status and refresh.')

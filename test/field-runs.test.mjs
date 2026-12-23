@@ -1,0 +1,1074 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { execFileSync } from 'node:child_process'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
+import {
+  appendFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { setTimeout as delay } from 'node:timers/promises'
+import { practiceNavClient } from '../field/nav.mjs'
+import { createRouteRunner } from '../field/routes.mjs'
+import { fieldCapture, practiceCapture } from '../field/capture.mjs'
+import { helperLink, practiceX5, x5Camera } from '../field/x5.mjs'
+import { runRecord } from '../field/run-record.mjs'
+import { previewName } from '../workshop/lib/session-inputs.mjs'
+import { poseAt, timeline } from '../field/run-time.js'
+import { clipPlayer } from '../field/clips.mjs'
+import { firstFrame } from '../field/record.mjs'
+import { catalog, FieldError } from '../field/storage.mjs'
+
+const MAP = 'yard-20261222-100000'
+const OTHER = 'yard-20261222-110000'
+const yes = { confirmed: true }
+
+function env(t, { points, speed = 4, capture = null, sessions = null, start } = {}) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'robot360-runs-')))
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }))
+  const dirs = {}
+  for (const name of ['maps', 'tracks', 'cameras']) {
+    dirs[name] = join(root, name)
+    mkdirSync(dirs[name])
+  }
+  for (const name of [MAP, OTHER]) {
+    mkdirSync(join(dirs.maps, name))
+    writeFileSync(join(dirs.maps, name, 'occ_grid.yaml'), 'resolution: 0.05\norigin: [0, 0, 0]\n')
+  }
+  const activate = (name) => {
+    rmSync(join(dirs.maps, 'active'), { force: true, recursive: true })
+    symlinkSync(join(dirs.maps, name), join(dirs.maps, 'active'), 'junction')
+  }
+  activate(MAP)
+  const nav = practiceNavClient({ speedMps: speed, tickMs: 10, startPose: start })
+  t.after(() => nav.close())
+  // Every point the robot is told to go to, in order
+  const sent = []
+  const issue = nav.issuePoint
+  nav.issuePoint = (point, value, options) => {
+    sent.push([point.x, point.y])
+    return issue(point, value, options)
+  }
+  const config = join(root, 'config')
+  const open = (extra = {}) =>
+    createRouteRunner({
+      ...{ configDir: config, dirs, nav, capture, sessions, pollMs: 20, restMs: 60 },
+      ...extra,
+    })
+  const runner = open()
+  const route = runner.saveRoute({ name: 'Yard loop', map: MAP, points })
+  return { runner, route, nav, sent, dirs, config, activate, open }
+}
+
+async function until(check, message = 'condition') {
+  for (let i = 0; i < 400; i++) {
+    if (await check()) return
+    await delay(5)
+  }
+  assert.fail('Timed out waiting for ' + message)
+}
+const passed = (nav, axis, value) =>
+  until(async () => (await nav.queryPose())[axis] >= value, `${axis} to pass ${value}`)
+
+const line = [
+  { x: 1, y: 0 },
+  { x: 4, y: 0 },
+  { x: 4, y: 1 },
+]
+
+test('a run stopped on a leg continues to the same point and stays one record', async (t) => {
+  const e = env(t, { points: line })
+  const { run } = await e.runner.startRoute(e.route.id, yes)
+  await passed(e.nav, 'x', 2)
+  const stopped = await e.runner.stopRoute()
+  assert.equal(stopped.run.status, 'stopped')
+  assert.equal(stopped.run.done, 1)
+  assert.equal(stopped.run.canContinue, true)
+
+  // Changing or deleting the saved route must not change what is left of this run
+  e.runner.saveRoute({ ...e.route, points: [{ x: 9, y: 9 }] })
+  e.runner.deleteRoute(e.route.id)
+  e.sent.length = 0
+  await assert.rejects(e.runner.continueRun(run.runId, {}), /Confirm/)
+  await e.runner.settled()
+  await e.runner.continueRun(run.runId, yes)
+  await e.runner.settled()
+  assert.deepEqual(e.sent, [
+    [4, 0],
+    [4, 1],
+  ])
+  const runs = e.runner.listRuns()
+  assert.equal(runs.length, 1)
+  assert.equal(runs[0].status, 'completed')
+  assert.equal(runs[0].parts, 2)
+  const { run: saved } = await e.runner.runDetail(run.runId)
+  assert.deepEqual(
+    saved.visits.map((v) => [v.index, v.part]),
+    [
+      [0, 1],
+      [1, 2],
+      [2, 2],
+    ],
+  )
+  await assert.rejects(e.runner.continueRun(run.runId, yes), /nothing left/)
+})
+
+test('a stop is only reported as done when the robot confirms it, and Field keeps asking', async (t) => {
+  const e = env(t, { points: line })
+  const runner = e.open({ stopAgainMs: 10 })
+  const { cancelTask, queryNavState } = e.nav
+  let asked = 0
+  let soft = 0
+  // The robot keeps walking and answers nothing
+  const deaf = () => {
+    e.nav.cancelTask = async () => ({ ok: !++asked, timedOut: true })
+    e.nav.softStop = async () => ({ ok: !++soft })
+    e.nav.queryNavState = async () => Promise.reject(new Error('No response'))
+  }
+  const answers = () => Object.assign(e.nav, { cancelTask, queryNavState })
+  // Like the real client, giving up on a point says nothing about the robot
+  e.nav.issuePoint = (point, value, { signal }) =>
+    new Promise((resolve, reject) => {
+      const stop = () => reject(Object.assign(new Error('Cancelled'), { aborted: true }))
+      signal.addEventListener('abort', stop, { once: true })
+    })
+  const now = () => runner.statusSnapshot().run
+  const start = async () => {
+    answers()
+    const { run } = await runner.startRoute(e.route.id, yes)
+    assert.equal(run.unconfirmed, '')
+    await until(() => now().pointStatus === 'navigating', 'the first leg')
+    deaf()
+    asked = soft = 0
+    return run.runId
+  }
+  const reason = async (id) => (await runner.runDetail(id)).run.parts[0].reason
+  for (const stop of ['stopRoute', 'emergencyStop']) {
+    const id = await start()
+    const { run } = await runner[stop]()
+    assert.match(run.unconfirmed, /may still be walking/)
+    assert.match(run.lastError, /controller/)
+    assert.equal(
+      run.log.some((l) => /^(Stopped|Cancelled)/.test(l.text)),
+      false,
+    )
+    assert.match(await reason(id), /may still be walking/)
+    await assert.rejects(runner.stopRoute(), /may still be walking/)
+    const before = asked
+    await until(() => asked > before + 2, 'Field to ask again')
+    // Someone may be driving by now, so only the task is cancelled again
+    assert.equal(soft, stop === 'emergencyStop' ? 1 : 0)
+    if (stop === 'emergencyStop') await runner.clearHistory()
+    answers()
+    await until(() => !runner.listRuns()[0].unconfirmed, 'the robot to confirm')
+    assert.equal(now().lastError, '')
+    assert.match(await reason(id), /confirmed the stop/)
+    await runner.settled()
+  }
+
+  // The robot does not answer the stop, but says that it has no task
+  await start()
+  e.nav.queryNavState = async () => ({ status: 0 })
+  assert.equal((await runner.stopRoute()).run.lastError, '')
+  await runner.settled()
+
+  // The connection drops on the way to a point
+  answers()
+  e.nav.issuePoint = async () => {
+    deaf()
+    throw new Error('Robot protocol connection closed.')
+  }
+  await runner.startRoute(e.route.id, yes)
+  await runner.settled()
+  assert.equal(now().status, 'failed')
+  assert.match(now().lastError, /may still be walking.*connection closed/)
+  answers()
+  await until(() => !now().unconfirmed, 'the robot to confirm')
+  assert.equal(now().lastError, 'Point 1: Robot protocol connection closed.')
+})
+
+test('a stop during a wait returns to that point and waits again', async (t) => {
+  const e = env(t, { points: [{ x: 1, y: 0, kind: 1, dwellSec: 1 }, line[1]] })
+  const { run } = await e.runner.startRoute(e.route.id, yes)
+  await until(() => /waiting/.test(e.runner.statusSnapshot().run.pointStatus), 'the wait')
+  const stopped = await e.runner.stopRoute()
+  assert.equal(stopped.run.done, 0)
+  await e.runner.settled()
+  e.sent.length = 0
+  const began = Date.now()
+  await e.runner.continueRun(run.runId, yes)
+  await e.runner.settled()
+  assert.ok(Date.now() - began >= 1000)
+  assert.deepEqual(e.sent, [
+    [1, 0],
+    [4, 0],
+  ])
+  const { run: saved } = await e.runner.runDetail(run.runId)
+  assert.equal(saved.visits[0].leftAt, 0)
+  assert.ok(saved.visits[1].leftAt)
+})
+
+test('a route that crosses itself never skips to the other leg', async (t) => {
+  // The last leg crosses the first one at (2, 0)
+  const points = [
+    { x: 0.1, y: 0 },
+    { x: 4, y: 0 },
+    { x: 4, y: 2 },
+    { x: 2, y: 2 },
+    { x: 2, y: -2 },
+  ]
+  const e = env(t, { points })
+  const first = await e.runner.startRoute(e.route.id, yes)
+  await passed(e.nav, 'x', 1.9)
+  await e.runner.stopRoute()
+  await e.runner.settled()
+  e.sent.length = 0
+  await e.runner.continueRun(first.run.runId, yes)
+  await until(() => e.sent.length === 4, 'the last leg')
+  await until(async () => (await e.nav.queryPose()).y <= 0.2, 'the crossing')
+  await e.runner.stopRoute()
+  await e.runner.settled()
+  assert.deepEqual(
+    e.sent,
+    points.slice(1).map((p) => [p.x, p.y]),
+  )
+  e.sent.length = 0
+  await e.runner.continueRun(first.run.runId, yes)
+  await e.runner.settled()
+  assert.deepEqual(e.sent, [[2, -2]])
+  assert.equal(e.runner.listRuns()[0].parts, 3)
+})
+
+test('a moved robot returns to the unfinished leg only after the warning is accepted', async (t) => {
+  const e = env(t, { points: line })
+  const { run } = await e.runner.startRoute(e.route.id, yes)
+  await passed(e.nav, 'x', 2)
+  await e.runner.stopRoute()
+  await e.runner.settled()
+  await e.nav.initLocation({ x: 2, y: 3 })
+  const preview = await e.runner.previewContinue(run.runId)
+  assert.equal(preview.plan.offRoute, true)
+  assert.equal(preview.plan.away, 3)
+  e.sent.length = 0
+  await assert.rejects(e.runner.continueRun(run.runId, yes), /3\.0 m from the unfinished/)
+  assert.deepEqual(e.sent, [])
+  await e.runner.continueRun(run.runId, { ...yes, acceptOffRoute: true })
+  await e.runner.settled()
+  assert.deepEqual(e.sent, [
+    [2, 0],
+    [4, 0],
+    [4, 1],
+  ])
+})
+
+test('Continue waits for the right map, a known position and a robot at rest', async (t) => {
+  const e = env(t, { points: line })
+  const { run } = await e.runner.startRoute(e.route.id, yes)
+  await passed(e.nav, 'x', 2)
+  await e.runner.stopRoute()
+  await e.runner.settled()
+  e.sent.length = 0
+  e.activate(OTHER)
+  await assert.rejects(e.runner.continueRun(run.runId, yes), /belongs to/)
+  e.activate(MAP)
+  const { queryPose, queryNavState } = e.nav
+  e.nav.queryPose = async () => ({ ...(await queryPose()), loc: 1 })
+  await assert.rejects(e.runner.continueRun(run.runId, yes), /localization is lost/)
+  e.nav.queryPose = queryPose
+  e.nav.queryNavState = async () => ({ status: 3 })
+  await assert.rejects(e.runner.continueRun(run.runId, yes), /still moving/)
+  e.nav.queryNavState = queryNavState
+  assert.deepEqual(e.sent, [])
+  assert.equal(e.runner.statusSnapshot().run.status, 'stopped')
+  // Two taps at once must start one part
+  const taps = await Promise.allSettled([
+    e.runner.continueRun(run.runId, yes),
+    e.runner.continueRun(run.runId, yes),
+  ])
+  assert.deepEqual(taps.map((r) => r.status).sort(), ['fulfilled', 'rejected'])
+  await e.runner.settled()
+  assert.equal(e.runner.listRuns()[0].parts, 2)
+})
+
+// A robot that takes orders but walks on along x until `stands` is set
+function stubborn(e) {
+  const robot = {
+    x: 0,
+    stands: false,
+    numbers: [],
+    cancels: 0,
+    soft: { ok: true, cancelled: true },
+  }
+  const timer = setInterval(() => (robot.x += robot.stands ? 0 : 0.03), 5)
+  const { queryPose } = e.nav
+  Object.assign(e.nav, {
+    queryPose: async () => ({ ...(await queryPose()), x: robot.x, y: 0 }),
+    queryNavState: async () => ({ status: robot.stands ? 0 : (robot.status ?? 3) }),
+    cancelTask: async () => ({ ok: !!++robot.cancels }),
+    softStop: async () => robot.soft,
+    issuePoint: (point, value, { signal }) => {
+      robot.numbers.push(value)
+      if (robot.answer) return Promise.resolve(robot.answer)
+      return new Promise((resolve, reject) => {
+        const stop = () => reject(Object.assign(new Error('Cancelled'), { aborted: true }))
+        signal.addEventListener('abort', stop, { once: true })
+      })
+    },
+  })
+  return { robot, end: () => clearInterval(timer) }
+}
+
+test('a stop counts only once the robot stands still, however a leg ends', async (t) => {
+  const e = env(t, { points: line })
+  const runner = e.open({ stopAgainMs: 10 })
+  const now = () => runner.statusSnapshot().run
+  const { robot, end } = stubborn(e)
+  t.after(end)
+  const start = async () => {
+    robot.stands = true
+    await until(() => !now().unconfirmed, 'the last stop to be confirmed')
+    await runner.settled()
+    await runner.startRoute(e.route.id, yes)
+    robot.stands = false
+    robot.cancels = 0
+  }
+  // It says yes to the cancel and walks on, also when it calls itself idle or paused
+  for (const status of [3, 0, 255]) {
+    await start()
+    robot.status = status
+    assert.match((await runner.stopRoute()).run.unconfirmed, /may still be walking/)
+    await until(() => robot.cancels > 2, 'Field to ask again')
+  }
+  // Any answer except "reached" stops the robot
+  robot.answer = { ok: false, errorCode: 0xa341, errorName: 'a task is already running' }
+  await start()
+  await until(() => now().unconfirmed, 'the warning')
+  assert.equal(now().status, 'failed')
+  assert.match(now().lastError, /may still be walking.*already running/)
+  assert.ok(robot.cancels > 0)
+  // The Soft E-stop works, but the robot keeps its route
+  robot.answer = null
+  robot.soft = { ok: true, cancelled: false }
+  await start()
+  const { run } = await runner.emergencyStop()
+  assert.match(run.unconfirmed, /may walk on when it stands up/)
+  await until(() => robot.cancels > 1, 'Field to ask again')
+  // It says yes to both and walks on
+  robot.soft = { ok: true, cancelled: true }
+  await start()
+  assert.match((await runner.emergencyStop()).run.unconfirmed, /may still be walking/)
+  await until(() => robot.cancels > 1, 'Field to ask again')
+  // The operator can start again, but only after reading that
+  await runner.settled()
+  await assert.rejects(runner.startRoute(e.route.id, yes), /not confirmed the last stop/)
+  assert.match((await runner.previewContinue(run.runId)).unconfirmed, /may still be walking/)
+  robot.status = 0
+  await runner.startRoute(e.route.id, { ...yes, acceptUnconfirmed: true })
+  // A second tap sends the cancel at once, while Field still watches the robot after the first
+  robot.cancels = 0
+  const taps = [runner.stopRoute(), runner.stopRoute()]
+  assert.equal(robot.cancels, 2)
+  await Promise.all(taps)
+  robot.stands = true
+  await until(() => !now().unconfirmed, 'the robot to confirm')
+  assert.equal(new Set(robot.numbers).size, robot.numbers.length)
+})
+
+test('a recording without a route keeps an open stop, and its Stop also stops the robot', async (t) => {
+  const e = env(t, { points: line })
+  const runner = e.open({ stopAgainMs: 10 })
+  const now = () => runner.statusSnapshot().run
+  const { robot, end } = stubborn(e)
+  t.after(end)
+  robot.stands = true
+  const { run } = await runner.startRoute(e.route.id, yes)
+  robot.stands = false
+  await runner.stopRoute()
+  await runner.settled()
+  await runner.startManual({ record: {} })
+  assert.match(now().unconfirmed, /may still be walking/)
+  const before = robot.cancels
+  await until(() => robot.cancels > before + 1, 'Field to ask again')
+  assert.match((await runner.stopRoute()).run.lastError, /may still be walking/)
+  await runner.settled()
+  await runner.continueRun(now().runId, { record: {} })
+  robot.stands = true
+  await until(() => !now().unconfirmed, 'the robot to confirm')
+  assert.equal(now().status, 'running')
+  assert.equal(runner.listRuns().find((r) => r.runId === run.runId).unconfirmed, '')
+  const asked = robot.cancels
+  await runner.stopRoute()
+  assert.equal(robot.cancels, asked)
+})
+
+test('a robot that walks on without Field is stopped when Field comes back', async (t) => {
+  const e = env(t, { points: line, speed: 0.5 })
+  const { run } = await e.runner.startRoute(e.route.id, yes)
+  await passed(e.nav, 'x', 0.1)
+  const file = join(e.config, 'runs', run.runId + '.json')
+  const crash = readFileSync(file, 'utf8')
+  await e.runner.stopRoute()
+  await e.runner.settled()
+  writeFileSync(file, crash)
+  // The robot still has its point and does not answer at first
+  let asked = 0
+  const real = { cancelTask: e.nav.cancelTask, queryNavState: e.nav.queryNavState }
+  e.nav.cancelTask = async () => ({ ok: !++asked, timedOut: true })
+  e.nav.queryNavState = async () => ({ status: 3 })
+  e.sent.length = 0
+  const next = e.open({ stopAgainMs: 10 })
+  const now = () => next.statusSnapshot().run
+  assert.equal(now().status, 'interrupted')
+  assert.match(now().unconfirmed, /may still be walking/)
+  await until(() => asked > 2, 'Field to ask again')
+  assert.match(now().lastError, /may still be walking.* Field restarted during this route/)
+  // Another restart goes on asking
+  const third = e.open({ stopAgainMs: 10 })
+  Object.assign(e.nav, real)
+  await until(() => !third.statusSnapshot().run.unconfirmed, 'the robot to confirm')
+  assert.equal(third.statusSnapshot().run.lastError, 'Field restarted during this route.')
+  assert.match((await third.runDetail(run.runId)).run.parts[0].reason, /confirmed the stop/)
+  assert.deepEqual(e.sent, [])
+})
+
+test('Field stops the robot before it closes, and leaves a recording without a route alone', async (t) => {
+  const e = env(t, { points: line, speed: 0.5 })
+  await e.runner.startRoute(e.route.id, yes)
+  await passed(e.nav, 'x', 0.1)
+  await e.runner.shutDown()
+  assert.equal(e.runner.statusSnapshot().run.status, 'stopped')
+  assert.equal((await e.nav.queryNavState()).status, 0)
+  await assert.rejects(e.runner.startRoute(e.route.id, yes), /closing/)
+
+  const manual = e.open()
+  await manual.clearHistory()
+  await manual.startManual({ record: {} })
+  await manual.shutDown()
+  assert.equal(manual.active(), true)
+  await manual.stopRoute()
+})
+
+test('a run survives a Field restart, and starting again makes a new run', async (t) => {
+  const sessions = {
+    list: () => [{ id: 's1', site: 'Yard', floor: '', sections: [{ map: MAP }] }],
+  }
+  const e = env(t, { points: line, sessions })
+  const { run } = await e.runner.startRoute(e.route.id, yes)
+  await passed(e.nav, 'x', 2)
+  // The state on disk while moving is what a crash leaves behind
+  const file = join(e.config, 'runs', run.runId + '.json')
+  const crash = readFileSync(file, 'utf8')
+  await e.runner.stopRoute()
+  await e.runner.settled()
+  writeFileSync(file, crash)
+  e.sent.length = 0
+
+  const next = e.open()
+  assert.equal(next.active(), false)
+  assert.equal(next.statusSnapshot().run.status, 'interrupted')
+  await delay(50)
+  assert.deepEqual(e.sent, [])
+  assert.equal(next.listRuns()[0].site, 'Yard')
+
+  // Start again leaves the old run as it was
+  await until(() => !next.statusSnapshot().run.unconfirmed, 'the robot to confirm')
+  await next.startRoute(e.route.id, yes)
+  await next.settled()
+  assert.deepEqual(
+    next.listRuns().map((r) => r.status),
+    ['completed', 'interrupted'],
+  )
+  await next.clearHistory()
+  assert.equal(next.statusSnapshot().run.status, 'idle')
+  assert.equal(e.open().statusSnapshot().run.status, 'idle')
+
+  // The older one can still be finished
+  await next.continueRun(run.runId, { ...yes, acceptOffRoute: true })
+  await next.settled()
+  assert.deepEqual(
+    next.listRuns().map((r) => r.status),
+    ['completed', 'completed'],
+  )
+  const saved = readdirSync(join(e.config, 'runs')).filter((name) => name.endsWith('.json'))
+  assert.equal(saved.length, 2)
+})
+
+test('recordings start before the robot moves, stop with it and belong to their part', async (t) => {
+  const record = { path: true, cameras: ['front', 'rear'] }
+  let problem = [{ id: 'rear', text: 'The rear camera is not sending pictures.' }]
+  const e = env(t, {
+    points: line,
+    capture: practiceCapture({ fail: (c) => (c.cameras.includes('rear') ? problem : []) }),
+  })
+  const { run } = await e.runner.startRoute(e.route.id, { ...yes, record })
+  await e.runner.settled()
+  const failed = e.runner.statusSnapshot().run
+  assert.equal(failed.status, 'failed')
+  assert.match(failed.lastError, /rear camera.*did not move/)
+  assert.deepEqual(e.sent, [])
+  assert.ok(failed.parts[0].files.every((f) => f.state === 'saved'))
+
+  problem = []
+  await e.runner.continueRun(run.runId, { ...yes, record: { path: true, cameras: ['front'] } })
+  await passed(e.nav, 'x', 2)
+  const live = await e.runner.runDetail(run.runId)
+  assert.deepEqual(
+    live.run.parts[1].files.map((f) => [f.kind, f.state]),
+    [
+      ['path', 'recording'],
+      ['camera', 'recording'],
+    ],
+  )
+  await e.runner.stopRoute()
+  await e.runner.settled()
+  await e.runner.continueRun(run.runId, { ...yes, record })
+  await e.runner.settled()
+  const { run: saved } = await e.runner.runDetail(run.runId)
+  assert.deepEqual(
+    saved.parts.map((p) => p.files.length),
+    [2, 2, 3],
+  )
+  assert.ok(saved.parts.flatMap((p) => p.files).every((f) => f.state === 'saved'))
+  // A soft stop afterwards must not rewrite the finished run
+  await e.runner.emergencyStop()
+  assert.equal(e.runner.statusSnapshot().run.status, 'completed')
+})
+
+test('live capture closes only its own recordings and reports what is on disk', async (t) => {
+  const e = env(t, { points: line })
+  let folder = ''
+  let feeds = []
+  let sending = true
+  const calls = []
+  const recording = {
+    configured: ['front', 'rear'],
+    feeds: () => feeds,
+    status: async () => ({
+      tracking: !!folder,
+      folder,
+      cameras: feeds.map((f) => ({ name: f.name, receiving: sending })),
+    }),
+    async operate(op) {
+      calls.push(op)
+      if (op === 'start') {
+        folder = 'route-20261222-101010'
+        mkdirSync(join(e.dirs.tracks, folder))
+        writeFileSync(join(e.dirs.tracks, folder, folder + '_0.db3'), 'data')
+        return folder
+      }
+      writeFileSync(join(e.dirs.tracks, folder, 'metadata.yaml'), 'ok')
+      folder = ''
+    },
+    async startCameras(names) {
+      feeds = names.map((name) => ({ name, epoch: 77 }))
+      for (const name of names)
+        writeFileSync(join(e.dirs.cameras, `${name}_t77_p01.mkv.part`), 'video')
+      return 77
+    },
+    async stopCameras(epoch) {
+      calls.push('cameras ' + epoch)
+      feeds = feeds.filter((f) => f.epoch !== epoch)
+    },
+  }
+  const capture = fieldCapture({ recording, dirs: e.dirs, readyMs: 30, pollMs: 5 })
+  const choice = { path: true, cameras: ['front', 'rear'] }
+  const signal = new AbortController().signal
+  const states = async (h) => (await capture.inspect(h)).map((f) => f.state)
+
+  const handles = {}
+  let saves = 0
+  await capture.start(choice, handles, () => saves++, signal)
+  assert.equal(saves, 2)
+  assert.deepEqual(await states(handles), ['recording', 'recording', 'recording'])
+  // One camera closed its clip, the other was cut off
+  writeFileSync(join(e.dirs.cameras, 'front_t77_p01.mkv'), 'video')
+  rmSync(join(e.dirs.cameras, 'front_t77_p01.mkv.part'))
+  assert.equal(await capture.stop(handles), '')
+  assert.deepEqual(await states(handles), ['saved', 'saved', 'incomplete'])
+  assert.deepEqual(calls.sort(), ['cameras 77', 'start', 'stop'])
+
+  // A path started by hand afterwards is left alone
+  folder = 'route-20261222-111111'
+  await capture.stop(handles)
+  assert.equal(calls.filter((c) => c === 'stop').length, 1)
+  // Every recorder is tried and each problem is named
+  const [busy, ...others] = await capture.start(choice, {}, () => {}, signal)
+  assert.match(busy.text, /already running/)
+  assert.deepEqual(others, [])
+
+  folder = ''
+  sending = false
+  const silent = {}
+  assert.deepEqual(
+    await capture.start({ path: false, cameras: ['rear'] }, silent, () => {}, signal),
+    [{ id: 'rear', text: 'The rear camera is not sending pictures.' }],
+  )
+  assert.deepEqual(silent.cameras, { names: ['rear'], epoch: 77 })
+
+  // The recorder may run although its start was not confirmed. The run must still own it.
+  recording.operate = async () => {
+    folder = 'route-20261222-121212'
+    throw new FieldError('Path stream unconfirmed.')
+  }
+  const unsure = {}
+  const [unconfirmed] = await capture.start({ path: true, cameras: [] }, unsure, () => {}, signal)
+  assert.match(unconfirmed.text, /unconfirmed/)
+  assert.equal(unsure.path.folder, 'route-20261222-121212')
+  assert.deepEqual(await states({ path: { folder: 'route-20260101-000000' } }), ['missing'])
+})
+
+test('the robot path is saved with the run and survives a cut-off line', async (t) => {
+  const e = env(t, { points: line })
+  const { run } = await e.runner.startRoute(e.route.id, yes)
+  await e.runner.settled()
+  const { track } = await e.runner.viewRun(run.runId)
+  assert.ok(track.length > 5)
+  assert.ok(track.every((row) => row[0] === 1 && row.length === 6))
+  assert.ok(track.at(-1)[2] > 3.5)
+  appendFileSync(join(e.config, 'runs', run.runId + '.track'), '[1,17')
+  assert.equal((await e.open().viewRun(run.runId)).track.length, track.length)
+  assert.equal(e.runner.listRuns().length, 1)
+})
+
+test('the run timeline skips the time between parts and follows the robot clock', () => {
+  const run = {
+    parts: [
+      { n: 1, startedAt: 10_000, endedAt: 14_000 },
+      { n: 2, startedAt: 90_000, endedAt: 96_000 },
+    ],
+  }
+  const line1 = timeline(run)
+  assert.equal(line1.length, 10_000)
+  assert.deepEqual(line1.clock(3_000), { part: 1, t: 13_000 })
+  assert.deepEqual(line1.clock(4_000), { part: 2, t: 90_000 })
+  assert.deepEqual(line1.clock(10_000), { part: 2, t: 96_000 })
+  assert.equal(line1.position(92_000, 2), 6_000)
+  // Turning through 180 degrees takes the short way round
+  const track = [
+    [1, 10, 0, 0, 3, 0],
+    [1, 12, 2, 0, -3, 0],
+    [2, 90, 9, 9, 0, 0],
+  ]
+  const pose = poseAt(track, 1, 11_000)
+  assert.equal(pose.x, 1)
+  assert.ok(Math.abs(Math.abs(pose.yaw) - Math.PI) < 0.001)
+  assert.equal(poseAt(track, 1, 99_000).x, 2)
+  assert.equal(poseAt(track, 3, 0), null)
+})
+
+test('camera clips become seekable MP4s without touching the original', async (t) => {
+  const log =
+    "Input #0, rtsp, from 'rtsp://x':\n  Duration: N/A, start: 1766381234.567890, bitrate: N/A"
+  assert.equal(firstFrame(log), 1766381234568)
+  assert.equal(firstFrame('Duration: 00:00:02.00, start: 0.000000'), 0)
+
+  const e = env(t, { points: line })
+  const clip = join(e.dirs.cameras, 'front_t77_p01.mkv')
+  const encode = (codec, file) =>
+    execFileSync('ffmpeg', [
+      ...['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=160x120:rate=15:duration=2'],
+      ...['-c:v', codec, ...(codec === 'libx265' ? ['-x265-params', 'log-level=error'] : [])],
+      ...['-pix_fmt', 'yuv420p', file],
+    ])
+  encode('libx265', clip)
+  const original = readFileSync(clip)
+  const player = clipPlayer({ dirs: e.dirs })
+  const ready = async (format, id = 'cameras/front_t77_p01.mkv') => {
+    let state
+    await until(async () => (state = await player.prepare(id, format)).ready, 'the clip')
+    return state.format
+  }
+  assert.equal(await ready('copy'), 'copy')
+  assert.equal(await ready('auto'), 'h264')
+  encode('libx264', join(e.dirs.cameras, 'rear_t77_p01.mkv'))
+  assert.equal(await ready('auto', 'cameras/rear_t77_p01.mkv'), 'copy')
+  const made = (name) => readFileSync(join(e.dirs.cameras, '.playback', name))
+  assert.ok(made('front_t77_p01.copy.mp4').includes('hvc1'))
+  assert.ok(made('front_t77_p01.h264.mp4').includes('avc1'))
+  assert.deepEqual(readFileSync(clip), original)
+  // The playback copies stay out of Files
+  const { files } = await catalog('cameras', e.dirs)
+  assert.deepEqual(files.map((f) => f.name).sort(), ['front_t77_p01.mkv', 'rear_t77_p01.mkv'])
+
+  const server = createServer((req, res) =>
+    player.send('cameras/front_t77_p01.mkv', 'copy', req, res).catch(() => res.destroy()),
+  )
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  const whole = made('front_t77_p01.copy.mp4')
+  const get = async (range) => {
+    const r = await fetch('http://127.0.0.1:' + server.address().port, { headers: { range } })
+    return [r.status, r.headers.get('content-range'), Buffer.from(await r.arrayBuffer())]
+  }
+  assert.deepEqual(await get('bytes=10-19'), [
+    206,
+    `bytes 10-19/${whole.length}`,
+    whole.subarray(10, 20),
+  ])
+  assert.deepEqual((await get('bytes=-5'))[2], whole.subarray(-5))
+  assert.equal((await get(`bytes=${whole.length}-`))[0], 416)
+
+  await assert.rejects(player.prepare('maps/' + MAP + '/occ_grid.yaml', 'copy'), /finished camera/)
+  await assert.rejects(player.prepare('cameras/../x.mkv', 'copy'), /Unknown folder/)
+  await assert.rejects(player.prepare('cameras/front_t77_p01.mkv', 'exe'), /Unknown video/)
+  writeFileSync(join(e.dirs.cameras, 'rear_t78_p01.mkv'), 'not a video')
+  await assert.rejects(ready('copy', 'cameras/rear_t78_p01.mkv'), /could not be prepared/)
+})
+
+const everything = { path: true, cameras: ['front', 'rear'], x5: true }
+const quick = { staleMs: 0, settleMs: 0 }
+const files = (run, part = 0) => run.parts[part].files.map((f) => [f.camera || f.kind, f.state])
+
+test('a manual run records without moving the robot and continues as one record', async (t) => {
+  const x5 = x5Camera(practiceX5(), quick)
+  const e = env(t, { points: line, capture: practiceCapture({ x5 }) })
+  const commands = []
+  for (const name of ['setNavigationMode', 'cancelTask', 'issuePoint', 'softStop'])
+    e.nav[name] = async () => commands.push(name)
+  const { run } = await e.runner.startManual({ name: ' Roof walk ', record: everything })
+  await until(() => e.runner.statusSnapshot().run.status === 'running', 'recording')
+  await delay(60) // long enough for the first positions
+  await assert.rejects(e.runner.startManual({}), /already recording/)
+  await assert.rejects(e.runner.startRoute(e.route.id, yes), /already recording/)
+  await e.runner.stopRoute()
+  await e.runner.settled()
+  const stopped = e.runner.statusSnapshot().run
+  assert.equal(stopped.routeName, 'Roof walk')
+  assert.equal(stopped.status, 'stopped')
+  assert.equal(stopped.canContinue, true)
+
+  await e.runner.continueRun(run.runId, { record: { path: true } })
+  await until(() => e.runner.statusSnapshot().run.status === 'running', 'recording again')
+  await delay(60)
+  await e.runner.stopRoute()
+  await e.runner.settled()
+  const { run: saved } = await e.runner.runDetail(run.runId)
+  assert.deepEqual(files(saved), [
+    ['path', 'saved'],
+    ['front', 'saved'],
+    ['rear', 'saved'],
+    ['x5', 'oncamera'],
+  ])
+  assert.deepEqual(files(saved, 1), [['path', 'saved']])
+  assert.ok(saved.parts[0].files.at(-1).start >= saved.parts[0].startedAt)
+  const { track } = await e.runner.viewRun(run.runId)
+  assert.deepEqual([...new Set(track.map((r) => r[0]))], [1, 2])
+
+  await e.runner.clearHistory()
+  const [row] = e.runner.listRuns()
+  assert.deepEqual([row.status, row.kind, row.unsaved], ['completed', 'manual', 0])
+  await assert.rejects(e.runner.continueRun(run.runId, {}), /nothing left/)
+  assert.deepEqual(commands, [])
+})
+
+test('a manual run names the recorder that failed, keeps the others and saves later gaps', async (t) => {
+  const link = practiceX5()
+  const x5 = x5Camera(link, quick)
+  const rear = [{ id: 'rear', text: 'The rear camera is not sending pictures.' }]
+  const e = env(t, { points: line, capture: practiceCapture({ x5, fail: () => rear }) })
+  const runner = e.open({ watchMs: 10 })
+  const { run } = await runner.startManual({ record: everything })
+  await until(() => runner.statusSnapshot().run.live.length === 4, 'the recorder list')
+  const now = runner.statusSnapshot().run
+  assert.equal(now.status, 'running')
+  assert.match(now.lastError, /rear camera/)
+  assert.deepEqual(
+    now.live.map((r) => [r.id, r.ok]),
+    [
+      ['path', true],
+      ['front', true],
+      ['rear', false],
+      ['x5', true],
+    ],
+  )
+  const x5Gaps = async () =>
+    (await runner.runDetail(run.runId)).run.parts[0].gaps.filter((g) => g.id === 'x5')
+  link.set({ reach: false })
+  await until(async () => (await x5Gaps()).length === 1, 'the lost contact')
+  link.set({ reach: true })
+  await until(async () => (await x5Gaps())[0].to > 0, 'the contact again')
+
+  // The X5 goes out of reach before Stop. The run says so and asks again later.
+  link.set({ reach: false })
+  await runner.stopRoute()
+  await runner.settled()
+  const lost = (await runner.runDetail(run.runId)).run.parts[0]
+  assert.equal(lost.files.at(-1).state, 'unconfirmed')
+  assert.match(lost.problem, /Could not confirm that the X5 stopped/)
+  link.set({ reach: true })
+  await runner.clearHistory()
+  const closed = (await runner.runDetail(run.runId)).run.parts[0]
+  assert.equal(closed.files.at(-1).state, 'oncamera')
+  assert.equal((await link.status()).recording, false)
+})
+
+test('marks keep the moment and the place, and can be described later', async (t) => {
+  const e = env(t, { points: line, start: { x: 2, y: 3, yaw: 1 } })
+  await assert.rejects(e.runner.mark(), /Start a run first/)
+  const { run } = await e.runner.startManual({})
+  await until(() => e.runner.statusSnapshot().run.status === 'running', 'recording')
+  const { mark } = await e.runner.mark()
+  assert.deepEqual([mark.pose.x, mark.pose.y, mark.part], [2, 3, 1])
+  e.nav.queryPose = async () => {
+    throw Error('no answer')
+  }
+  await delay(2100)
+  const blind = (await e.runner.mark()).mark
+  assert.equal(blind.pose, null)
+  await e.runner.stopRoute()
+  await e.runner.settled()
+  await e.runner.clearHistory()
+  e.runner.describeMark(run.runId, mark.id, ' Water on the floor ')
+  e.runner.removeMark(run.runId, blind.id)
+  assert.throws(() => e.runner.describeMark(run.runId, blind.id, 'x'), /not found/)
+  assert.throws(() => e.runner.describeMark(run.runId, mark.id, 'x'.repeat(501)), /500/)
+  const { run: saved } = await e.open().runDetail(run.runId)
+  assert.deepEqual(
+    saved.marks.map((m) => m.note),
+    ['Water on the floor'],
+  )
+})
+
+test('a route does not start the robot while the X5 is busy, and never stops a clip it did not start', async (t) => {
+  const link = practiceX5()
+  await link.start()
+  const e = env(t, { points: line, capture: practiceCapture({ x5: x5Camera(link, quick) }) })
+  await e.runner.startRoute(e.route.id, { ...yes, record: { x5: true } })
+  await e.runner.settled()
+  assert.match(
+    e.runner.statusSnapshot().run.lastError,
+    /X5 is already recording.*robot did not move/,
+  )
+  assert.deepEqual(e.sent, [])
+  assert.equal((await link.status()).recording, true)
+})
+
+test('a camera without a battery reading still records', async () => {
+  const capture = practiceCapture({ x5: x5Camera(practiceX5({ battery: null }), quick) })
+  const handles = {}
+  assert.deepEqual(await capture.start({ x5: true, cameras: [] }, handles, () => {}), [])
+  const [row] = await capture.watch({ x5: true, cameras: [] }, handles)
+  assert.deepEqual([row.ok, row.text], [true, 'Recording'])
+  assert.ok(Date.now() - row.since < 5000)
+})
+
+test('the helper link speaks to the Bluetooth program and survives its end', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'robot360-x5-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }))
+  const program = join(dir, 'helper.mjs')
+  // Answers in the format of workshop/lib/x5ble.py serve
+  writeFileSync(
+    program,
+    `import { createInterface } from 'node:readline'
+     let recording = false
+     const say = (o) => console.log(JSON.stringify(o))
+     console.log('Welcome to this computer')
+     say({ ready: true, name: 'X5 TEST' })
+     for await (const line of createInterface({ input: process.stdin })) {
+       const { id, op } = JSON.parse(line)
+       if (op === 'start') recording = true
+       if (op === 'stop') {
+         recording = false
+         say({ id, ok: true, recording, file: ' /DCIM/VID_20261222_140000_00_001.insv' })
+         process.exit(0)
+       }
+       say(op === 'wifi-on' ? { id, ok: false, error: 'no' } : { id, ok: true, recording, battery: 87 })
+     }`,
+  )
+  const link = helperLink({ command: [process.execPath, program] })
+  t.after(() => link.close())
+  const x5 = x5Camera(link, quick)
+  assert.equal((await x5.check()).battery, 87)
+  await x5.start(() => {})
+  assert.equal(x5.snapshot().recording, true)
+  // The program ends right after its answer. The next question opens it again.
+  assert.equal((await x5.stop()).file, 'VID_20261222_140000_00_001.insv')
+  assert.equal(x5.snapshot().recording, false)
+
+  const missing = x5Camera(helperLink({ command: [join(dir, 'nothing')] }), quick)
+  await assert.rejects(missing.check(), /No contact with the X5/)
+  const silent = x5Camera({ name: 'Silent', status: () => new Promise(() => {}) }, { answerMs: 20 })
+  await assert.rejects(silent.check(), /did not answer/)
+})
+
+test('battery and card space are read on request, with their time, and never during a run', async (t) => {
+  const link = practiceX5({
+    battery: null,
+    details: { battery: 64, card: 'pass', free: 5, total: 9 },
+  })
+  const x5 = x5Camera(link, quick)
+  const e = env(t, { points: line, capture: practiceCapture({ x5 }) })
+  await x5.check()
+  assert.equal(e.runner.readX5().x5.reading, true)
+  await until(() => !x5.snapshot().reading, 'the reading')
+  const { at, ...details } = x5.snapshot().details
+  assert.deepEqual(details, {
+    battery: 64,
+    card: 'pass',
+    free: 5,
+    total: 9,
+    clips: [],
+    problem: '',
+  })
+  assert.ok(Date.now() - at < 5000)
+  link.set({ reach: false })
+  await x5.readDetails()
+  assert.match(x5.snapshot().details.problem, /No contact with the X5/)
+  // The last good reading stays, with its own time
+  assert.deepEqual([x5.snapshot().details.battery, x5.snapshot().details.at], [64, at])
+  link.set({ reach: true })
+  await e.runner.startManual({ record: { x5: true } })
+  assert.throws(() => e.runner.readX5(), /before a run or after it/)
+  await until(() => e.runner.statusSnapshot().run.status === 'running', 'recording')
+  await e.runner.stopRoute()
+  await e.runner.settled()
+})
+
+test('clips on the X5 card belong to runs by name, and a missing clip is noticed', async (t) => {
+  const kept = []
+  const details = { battery: 64, card: 'pass', free: 5, total: 9 }
+  const link = practiceX5({ details })
+  const keep = { read: () => null, write: (d) => kept.push(d) }
+  const x5 = x5Camera(link, { ...quick, keep })
+  const e = env(t, { points: line, capture: practiceCapture({ x5 }) })
+  const { run } = await e.runner.startManual({ name: 'Roof', record: { x5: true } })
+  await until(() => e.runner.statusSnapshot().run.status === 'running', 'recording')
+  await delay(20)
+  await e.runner.stopRoute()
+  await e.runner.settled()
+  const state = async () => (await e.runner.runDetail(run.runId)).run.parts[0].files[0].state
+  // Not read yet, so Field only knows that it was recorded
+  assert.equal(await state(), 'oncamera')
+  assert.equal((await e.runner.x5Clips()).clips, null)
+  await x5.readDetails()
+  const { clips } = await e.runner.x5Clips()
+  assert.equal(clips.length, 1)
+  assert.deepEqual(clips[0].run, { runId: run.runId, name: 'Roof', part: 1 })
+  assert.equal(await state(), 'oncard')
+  assert.equal(kept.at(-1).clips[0].name, clips[0].name)
+  // The ordinary status leaves the list out
+  assert.equal('clips' in (await e.runner.recorders()).x5.details, false)
+  // The same reading without the clip
+  const bare = x5Camera({ ...link, details: async () => ({ ...details, clips: [] }) }, quick)
+  await bare.readDetails()
+  const files = await practiceCapture({ x5: bare }).inspect({
+    x5: { sentAt: 1, startedAt: 1, stoppedAt: 2, file: 'example-x5-1.insv' },
+  })
+  assert.equal(files[0].state, 'notoncard')
+})
+
+test('an X5 recording over half an hour is not reported as one complete clip', async () => {
+  const file = 'example-x5-1.insv'
+  const clips = [{ name: file, bytes: 9, preview: 1 }]
+  const x5 = x5Camera({ ...practiceX5(), details: async () => ({ battery: 64, clips }) }, quick)
+  await x5.readDetails()
+  const look = async (minutes) => {
+    const clip = { sentAt: 1, startedAt: 1, stoppedAt: 1 + minutes * 60e3, file }
+    const files = await practiceCapture({ x5 }).inspect({ x5: clip })
+    const { parts } = runRecord({ parts: [{ n: 1, capture: { x5: clip }, files }] })
+    return [files[0].state, /every 30 minutes/.test(files[0].note), parts[0].recordings[0].complete]
+  }
+  assert.deepEqual(await look(29), ['oncard', false, true])
+  assert.deepEqual(await look(31), ['oncamera', true, false])
+})
+
+test('the run record names the X5 clip and its preview for the Wizard and the phone', () => {
+  const x5 = { file: 'VID_20261222_152933_00_042.insv', startedAt: 10, stoppedAt: 90 }
+  const record = runRecord({
+    runId: 'r',
+    routeName: 'Roof',
+    kind: 'manual',
+    map: 'm',
+    status: 'stopped',
+    startedAt: 5,
+    endedAt: 95,
+    secret: 'stays on the robot',
+    parts: [
+      {
+        n: 1,
+        startedAt: 5,
+        endedAt: 95,
+        capture: { x5 },
+        gaps: [{ id: 'x5', from: 20, to: 30, text: 'No contact' }],
+        files: [
+          { kind: 'path', name: 'track-1', bytes: 7, state: 'saved' },
+          { kind: 'camera', camera: 'front', name: 'front camera', bytes: 0, state: 'missing' },
+          { kind: 'x5', name: x5.file, bytes: 0, start: 10, end: 90, state: 'oncamera' },
+        ],
+      },
+      // The X5 stopped by itself, so nobody knows the name
+      {
+        n: 2,
+        startedAt: 100,
+        capture: { x5: { file: '' } },
+        files: [{ kind: 'x5', name: 'X5 clip', bytes: 0, start: 100, end: 0, state: 'oncamera' }],
+      },
+    ],
+    marks: [{ id: 'a', t: 50, part: 1, note: 'Leak', pose: { x: 1, y: 2, z: 0, yaw: 0, loc: 0 } }],
+  })
+  assert.deepEqual([record.format, record.version], ['robot360-run', 1])
+  assert.deepEqual(record.run, {
+    id: 'r',
+    name: 'Roof',
+    kind: 'manual',
+    site: '',
+    floor: '',
+    map: 'm',
+    status: 'stopped',
+    finished: false,
+    startedAt: 5,
+    endedAt: 95,
+  })
+  const [path, front, clip] = record.parts[0].recordings
+  assert.equal(path.folder, 'track-1')
+  assert.equal(front.file, '')
+  assert.deepEqual(clip, {
+    kind: 'x5',
+    files: [{ name: x5.file, preview: previewName(x5.file), bytes: 0 }],
+    complete: true,
+    start: 10,
+    end: 90,
+    state: 'oncamera',
+  })
+  assert.deepEqual(record.parts[0].gaps, [{ recorder: 'x5', from: 20, to: 30, text: 'No contact' }])
+  const unnamed = record.parts[1].recordings[0]
+  assert.deepEqual([unnamed.files, unnamed.complete], [[], false])
+  assert.deepEqual(record.marks[0].pose, { x: 1, y: 2, z: 0, yaw: 0 })
+})
+
+test('Stop does not wait for a camera that is still waking up', async (t) => {
+  const link = practiceX5()
+  link.set({ asleep: true })
+  let finish
+  const awake = link.wake
+  link.wake = () => new Promise((resolve) => (finish = resolve)).then(awake)
+  const x5 = x5Camera(link, quick)
+  const e = env(t, { points: line, capture: practiceCapture({ x5 }) })
+  await e.runner.startManual({ record: { x5: true } })
+  await until(() => finish, 'the wake signal')
+  assert.equal(x5.snapshot().waking, true)
+  await e.runner.stopRoute()
+  await e.runner.settled()
+  assert.equal(e.runner.statusSnapshot().run.status, 'stopped')
+  finish()
+  await until(() => !x5.snapshot().waking, 'the camera')
+  await delay(20)
+  assert.equal((await link.status()).recording, false)
+  link.wake = awake
+  // Awake now, so the same run records
+  const { run } = e.runner.statusSnapshot()
+  await e.runner.continueRun(run.runId, { record: { x5: true } })
+  await until(async () => (await link.status()).recording, 'the X5 recording')
+  await e.runner.stopRoute()
+  await e.runner.settled()
+})

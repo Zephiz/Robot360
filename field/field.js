@@ -54,6 +54,7 @@ const labels = {
 }
 const style = { edit: 'secondary', release: 'secondary', stop: 'danger' }
 let current,
+  seenAt = 0,
   online = false,
   sending = false,
   last = '',
@@ -159,8 +160,28 @@ async function showPlan(s) {
   }
 }
 $('retryPlan').onclick = () => showPlan(current)
+const clock = (t) => new Date(t).toLocaleTimeString()
+const elapsed = (sec) =>
+  [Math.floor(sec / 3600), Math.floor(sec / 60) % 60, Math.floor(sec) % 60]
+    .map((n) => String(n).padStart(2, '0'))
+    .join(':')
+const lastAnswer = () =>
+  `Last answer at ${clock(seenAt)}, ${Math.round((Date.now() - seenAt) / 1000)} s ago`
+// What the robot was doing when it last answered. Afterwards it goes on without this screen.
+function lastKnown() {
+  const { routeStatus: run, routing, phase, seconds } = current
+  const doing = routing
+    ? `${run.manual ? 'recording' : 'running route'} “${run.routeName}”, ${elapsed(run.elapsedSec)}`
+    : ['starting', 'building', 'stopping', 'checking'].includes(phase)
+      ? `${screens[phase][0].replace('…', '').toLowerCase()}, ${elapsed(seconds)}`
+      : 'nothing running'
+  return `${lastAnswer()}: ${doing}.`
+}
 function failed() {
-  fieldPanel.reset()
+  // An open screen stays, with a warning on top, so nothing typed is lost and Stop can still be tried.
+  fieldPanel.offline(current ? lastAnswer() + '.' : '')
+  $('lastKnown').textContent = current ? lastKnown() : ''
+  $('current').hidden = true
   clearPlan()
   online = false
   last = ''
@@ -191,16 +212,21 @@ async function beginSection(group) {
   $('section').value = ''
   return true
 }
-function pairing() {
+function pairing(takenOver) {
   selectGroup('')
   fieldPanel.reset()
   clearPlan()
   current = null
   last = ''
+  $('current').hidden = true
   $('ask').close()
   $('title').textContent = 'Map a site'
   $('prefix').textContent = $('site').value = $('floor').value = $('section').value = ''
-  showError('')
+  showError(
+    takenOver
+      ? `Another device signed in at ${clock(takenOver)} and took over. That did not stop anything on the robot. Sign in here only to take control back.`
+      : '',
+  )
   $('mode').textContent = 'PRIVATE ACCESS'
   $('controls').hidden =
     $('offline').hidden =
@@ -212,10 +238,35 @@ function pairing() {
   $('foot').textContent = 'Only one operator can be paired at a time.'
   connection('Pair to use', true)
 }
+// The run this device should pick up, before anything new is started on it.
+function showCurrent({ routing, routeStatus: run }) {
+  const shown = !!run && (routing || run.canContinue || !!run.unconfirmed)
+  $('current').hidden = !shown
+  $('controls').classList.toggle('during-run', routing)
+  if (!shown) return
+  $('currentState').textContent = !routing
+    ? run.unconfirmed
+      ? 'Stop not confirmed'
+      : 'Not finished'
+    : run.manual
+      ? '● Recording now'
+      : '● Route running now'
+  $('currentName').textContent = run.routeName
+  $('currentTime').textContent =
+    `${elapsed(run.elapsedSec)} · ` +
+    (routing
+      ? `started ${clock(run.startedAt)}`
+      : run.unconfirmed
+        ? 'the robot may still be walking'
+        : `stopped ${clock(run.endedAt)}`)
+}
+$('openCurrent').onclick = () => fieldPanel.openRun()
 function render(s) {
   online = true
   const mapChanged = current?.activeMap !== s.activeMap
   current = s
+  seenAt = Date.now()
+  showCurrent(s)
   $('offline').hidden = $('retry').hidden = $('pair').hidden = true
   $('controls').hidden = false
   $('unpair').hidden = s.practice || s.busy
@@ -233,10 +284,7 @@ function render(s) {
       : 'Map a site'
   $('timer').hidden =
     switched || s.recovered || !['building', 'stopping', 'checking', 'finished'].includes(s.phase)
-  const t = s.seconds
-  $('time').textContent = [Math.floor(t / 3600), Math.floor(t / 60) % 60, t % 60]
-    .map((n) => String(n).padStart(2, '0'))
-    .join(':')
+  $('time').textContent = elapsed(s.seconds)
   fieldPanel.update(s)
   if (last === s.version && !mapChanged) return
   $('ask').close()
@@ -304,7 +352,7 @@ async function request(path = 'status', body) {
     const data = await response.json()
     if (id !== flight) return
     if (response.status === 401 || (path === 'unpair' && response.ok)) {
-      pairing()
+      pairing(data.takenOver)
       if (path === 'pair') showError(data.error)
     } else if (!response.ok) {
       if (path === 'status') throw new Error()
@@ -378,6 +426,7 @@ $('cancel').onclick = () => $('ask').close()
 $('unpair').onclick = () => choose('unpair')
 $('retry').onclick = () => request()
 window.addEventListener('field-map-changed', () => request())
+window.addEventListener('field-run-changed', () => request())
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) {
     $('ask').close()

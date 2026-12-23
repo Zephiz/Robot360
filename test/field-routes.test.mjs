@@ -15,6 +15,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { request } from 'node:https'
+import { setTimeout as delay } from 'node:timers/promises'
 import { Deframer, encode } from '../workshop/lib/robotproto.mjs'
 import {
   buildNavTaskItems,
@@ -28,6 +29,8 @@ import {
 import { createRouteRunner, simplifyPath, validateRoute } from '../field/routes.mjs'
 import { library } from '../field/api.mjs'
 import { serveField } from '../field/server.mjs'
+
+const PASS_MS = 400
 import { createField, journal } from '../field/session.mjs'
 import { practiceDriver } from '../field/driver.mjs'
 import { mapClickWorld, routeGrid } from '../field/route-map.js'
@@ -360,7 +363,7 @@ test('route runner blocks unsafe maps, lost localization, conflicts, and recover
       { op: 'apply', id: 'maps/' + goodEnv.name, key: 'k', version: '1', confirmed: true },
       () => true,
     ),
-    /Stop the active route/i,
+    /Stop the active run/i,
   )
 
   await runner.settled()
@@ -452,18 +455,23 @@ test('HTTPS /routes API enforces pairing, origin, body limit and autonomous run 
     nav,
     field,
     pollMs: 40,
+    passMs: PASS_MS,
   })
   const code = 'pair-code'
-  const server = serveField({
-    host,
-    extraHosts: ['10.21.41.1'],
-    port: 0,
-    field,
-    routes,
-    tls,
-    code,
-    mapRoot: env.dirs.maps,
-  })
+  let kept = null
+  const serve = () =>
+    serveField({
+      host,
+      extraHosts: ['10.21.41.1'],
+      port: 0,
+      field,
+      routes,
+      tls,
+      code,
+      mapRoot: env.dirs.maps,
+      signIns: { read: () => kept, write: (data) => (kept = data) },
+    })
+  const server = serve()
   t.after(() => {
     nav.close()
     server.close()
@@ -479,7 +487,7 @@ test('HTTPS /routes API enforces pairing, origin, body limit and autonomous run 
       const r = request(
         {
           host,
-          port,
+          port: Number(hostHeader.split(':')[1]),
           path,
           ca: tls.cert,
           method: body !== null ? 'POST' : 'GET',
@@ -561,7 +569,25 @@ test('HTTPS /routes API enforces pairing, origin, body limit and autonomous run 
   assert.equal(locRes.json.ok, true)
   assert.equal(locRes.json.pose.x, 0.5)
 
-  const started = await send('/routes', { op: 'start', id: routeId, confirmed: true }, cookie)
+  // A start needs a fresh pass that works once, so a request that the network held back moves nothing
+  const begin = { op: 'start', id: routeId, confirmed: true }
+  const ready = async () => (await send('/routes', { op: 'ready' }, cookie)).json.pass
+  const refused = async (extra, reason) => {
+    const answer = await send('/routes', { ...begin, ...extra }, cookie)
+    assert.equal(answer.status, 409)
+    assert.match(answer.json.error, reason)
+    assert.equal(routes.active(), false)
+  }
+  await refused({}, /Reload the page/)
+  await refused({ pass: 'x' }, /too late/)
+  const old = await ready()
+  await delay(PASS_MS + 50)
+  await refused({ pass: old }, /too late/)
+  const cancelled = await ready()
+  assert.equal((await send('/routes', { op: 'stop' }, cookie)).status, 200)
+  await refused({ pass: cancelled }, /too late/)
+  const pass = await ready()
+  const started = await send('/routes', { ...begin, pass }, cookie)
   assert.equal(started.status, 200)
   assert.equal(started.json.active, true)
 
@@ -572,7 +598,50 @@ test('HTTPS /routes API enforces pairing, origin, body limit and autonomous run 
   const stopped = await send('/routes', { op: 'stop' }, cookie)
   assert.equal(stopped.status, 200)
   assert.equal(stopped.json.active, false)
+  await refused({ pass }, /too late/)
+
+  // A request from a screen that was read before this run cannot start another one. Stop is never refused.
+  const again = { op: 'start', id: routeId, confirmed: true }
+  const { runId } = stopped.json.run
+  const late = await send('/routes', { ...again, rev: started.json.rev }, cookie)
+  assert.equal(late.status, 409)
+  assert.match(late.json.error, /run changed/)
+  assert.equal((await send('/routes', { op: 'clear', rev: started.json.rev }, cookie)).status, 409)
+  assert.equal((await send('/routes', { op: 'stop', rev: started.json.rev }, cookie)).status, 200)
+  assert.equal((await send('/routes?op=runs', null, cookie)).json.runs[0].runId, runId)
+  const now = (await send('/routes?op=status', null, cookie)).json.rev
+  const next = await send('/routes', { ...again, rev: now, pass: await ready() }, cookie)
+  assert.equal(next.status, 200)
+  assert.equal((await send('/routes', { op: 'stop' }, cookie)).status, 200)
 
   const del = await send('/routes', { op: 'delete', id: routeId }, cookie)
   assert.equal(del.status, 200)
+
+  // After a restart the same device can still press Stop. The file does not hold what the device sends.
+  assert.equal(cookie.includes(kept.hash), false)
+  const second = serve()
+  await once(second, 'listening')
+  const restarted = origin.replace(':' + port, ':' + second.address().port)
+  const again2 = await send('/routes', { op: 'stop' }, cookie, restarted, restarted.slice(8))
+  assert.equal(again2.status, 200)
+  second.close()
+
+  // The device that was replaced learns why. A stranger does not.
+  await send('/pair', { code })
+  const replaced = await send('/routes', null, cookie)
+  assert.equal(replaced.status, 401)
+  assert.ok(Date.now() - replaced.json.takenOver < 5000)
+  assert.equal('takenOver' in (await send('/status')).json, false)
+})
+
+test('a robot that stops answering never counts as stopped', async (t) => {
+  const server = net.createServer((socket) => socket.resume().on('error', () => {}))
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const client = createNavClient({ host: '127.0.0.1', port: server.address().port })
+  t.after(() => {
+    client.close()
+    server.close()
+  })
+  assert.deepEqual(await client.cancelTask(50), { ok: false, timedOut: true })
+  assert.deepEqual(await client.softStop(50), { ok: false, cancelled: false })
 })

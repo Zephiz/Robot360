@@ -1,0 +1,295 @@
+// Start on one device, cut its connection, finish on another, and end with one run.
+// Live sign-in over HTTPS, with a simulated robot behind it. Run with `node test/field-devices.mjs`.
+import { chromium } from 'playwright'
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { once } from 'node:events'
+import { setTimeout as delay } from 'node:timers/promises'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { serveField } from '../field/server.mjs'
+import { createField } from '../field/session.mjs'
+import { practiceDriver } from '../field/driver.mjs'
+import { createRouteRunner, PRACTICE_MAP } from '../field/routes.mjs'
+import { practiceNavClient } from '../field/nav.mjs'
+import { practiceCapture } from '../field/capture.mjs'
+import { practiceX5, x5Camera } from '../field/x5.mjs'
+
+const dir = mkdtempSync(join(tmpdir(), 'field-devices-'))
+const gitSsl = 'C:/Program Files/Git/usr/bin/openssl.exe'
+execFileSync(
+  process.platform === 'win32' && existsSync(gitSsl) ? gitSsl : 'openssl',
+  (
+    'req -new -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 ' +
+    '-keyout key.pem -out cert.pem -subj /CN=localhost -addext subjectAltName=IP:127.0.0.1'
+  ).split(' '),
+  { cwd: dir, windowsHide: true, stdio: 'pipe' },
+)
+const field = createField({
+  connect: practiceDriver,
+  store: { read: () => null, write: () => {} },
+})
+const routes = createRouteRunner({
+  practice: true,
+  nav: practiceNavClient({ speedMps: 1.2, tickMs: 60 }),
+  field,
+  capture: practiceCapture({ x5: x5Camera(practiceX5(), { staleMs: 300, settleMs: 50 }) }),
+  pollMs: 120,
+  watchMs: 300,
+})
+const code = 'test-only'
+const server = serveField({
+  host: '127.0.0.1',
+  port: 0,
+  field,
+  routes,
+  code,
+  mapRoot: dir,
+  tls: { key: readFileSync(join(dir, 'key.pem')), cert: readFileSync(join(dir, 'cert.pem')) },
+})
+await once(server, 'listening')
+const url = 'https://127.0.0.1:' + server.address().port
+const browser = await chromium.launch({
+  ...(process.env.BROWSER_PATH
+    ? { executablePath: process.env.BROWSER_PATH }
+    : { channel: process.platform === 'win32' ? 'msedge' : undefined }),
+})
+const errors = []
+
+async function device(width, height) {
+  const context = await browser.newContext({
+    ignoreHTTPSErrors: true,
+    viewport: { width, height },
+    isMobile: true,
+    hasTouch: true,
+  })
+  const page = await context.newPage()
+  page.setDefaultTimeout(20000)
+  page.on('pageerror', (e) => errors.push(e.message))
+  await page.goto(url)
+  return {
+    page,
+    offline: (off) => context.setOffline(off),
+    tap: (name) => page.getByRole('button', { name, exact: true }).tap(),
+    text: (text) => page.getByText(text).first().waitFor(),
+    async signIn() {
+      await page.locator('#code').fill(code)
+      await page.getByRole('button', { name: 'Pair device', exact: true }).tap()
+      await page.locator('#tools').waitFor()
+    },
+    async snap(step) {
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+      if (process.env.R360_SHOTS)
+        await page.screenshot({ path: join(tmpdir(), `field-devices-${width}-${step}.png`) })
+    },
+    close: () => context.close(),
+  }
+}
+
+try {
+  for (const withRoute of [false, true]) {
+    const controller = await device(960, 600)
+    await controller.signIn()
+    assert.equal(await controller.page.locator('#current').isVisible(), false)
+    await controller.tap('Capture')
+    if (withRoute) {
+      await controller.page
+        .getByLabel('Route', { exact: true })
+        .selectOption({ label: 'Route: Example Patrol Loop' })
+      await controller.tap('Review route')
+      await controller.tap('Start route')
+      await controller.tap('Start route now')
+      await controller.page.locator('.route-card.running').waitFor()
+    } else {
+      await controller.page.getByLabel('Name (optional)').fill('Handover check')
+      await controller.tap('Start recording')
+      await controller.page.locator('.recorders .on').first().waitFor()
+    }
+    const { runId, routeName } = routes.statusSnapshot().run
+
+    // The connection drops. The screen stays, says how old it is, and comes back by itself.
+    await controller.offline(true)
+    await controller.text(
+      withRoute
+        ? /Stop on this screen may not reach it.*Last answer at .* s ago/
+        : /No connection to the robot.*Last answer at .* s ago/,
+    )
+    assert.ok(await controller.page.locator('.route-card.running').isVisible())
+    await controller.snap(withRoute ? 'route-offline' : 'offline')
+    await controller.offline(false)
+    await controller.page.locator('#panelOffline').waitFor({ state: 'hidden' })
+    assert.ok(await controller.page.locator('.route-card.running').isVisible())
+    await controller.offline(true)
+
+    await controller.page.locator('#panel #dismiss').tap()
+    await controller.text(/Last answer at .*: (recording|running route) “/)
+
+    // The phone signs in and sees the run before anything else
+    const phone = await device(390, 844)
+    await phone.signIn()
+    await phone.text(withRoute ? '● Route running now' : '● Recording now')
+    assert.equal(await phone.page.locator('#currentName').textContent(), routeName)
+    assert.equal(await phone.page.locator('#setup').isVisible(), false)
+    await phone.snap(withRoute ? 'route-running' : 'running')
+    await phone.tap('Open')
+    await phone.tap(withRoute ? 'Stop route' : 'Stop recording')
+    await phone.page.locator('button:enabled').getByText('Continue', { exact: true }).waitFor()
+
+    // The controller returns: it says who took over, and stopped nothing
+    await controller.offline(false)
+    await controller.text(/Another device signed in at .* and took over/)
+    await controller.snap('taken-over')
+    await controller.close()
+
+    // An unfinished run is offered before a second one is started
+    await phone.page.locator('#panel #dismiss').tap()
+    await phone.text('Not finished')
+    await phone.tap('Open')
+    await phone.tap('Start recording')
+    await phone.text(/is not finished\. Continue it to keep one run/)
+    await phone.snap(withRoute ? 'route-unfinished' : 'unfinished')
+    assert.equal(routes.active(), false)
+    await phone.tap('Continue the unfinished run')
+    await phone.tap(withRoute ? 'Continue run' : 'Continue recording')
+    await phone.page.locator('.route-card.running').waitFor()
+    if (withRoute) await phone.text('Completed')
+    else {
+      await phone.tap('Stop recording')
+      await phone.page.locator('button:enabled').getByText('Finish', { exact: true }).tap()
+      await phone.page.locator('.route-card').waitFor({ state: 'detached' })
+    }
+    await routes.settled()
+    const runs = routes.listRuns().filter((r) => r.routeName === routeName)
+    assert.deepEqual(
+      runs.map((r) => [r.runId, r.parts, r.status]),
+      [[runId, 2, 'completed']],
+    )
+    await phone.close()
+    if (withRoute) await routes.clearHistory()
+    console.log(withRoute ? 'with a route' : 'without a route', 'handed over as one run')
+  }
+
+  // The network fails right as someone starts a route. `hold` decides what happens to each step of the start.
+  routes.saveRoute({
+    name: 'Long walk',
+    map: PRACTICE_MAP,
+    points: Array.from({ length: 12 }, (_, i) => ({ x: i % 2 ? 3 : -3, y: 1 })),
+  })
+  const phone = await device(390, 844)
+  await phone.signIn()
+  let hold = () => null
+  let held = null
+  await phone.page.route('**/routes', async (request) => {
+    const body = request.request().postDataJSON()
+    const done = hold(body?.op, request)
+    if (done === null) return request.continue()
+    held = body
+    await done
+  })
+  const never = new Promise(() => {})
+  const start = async () => {
+    held = null
+    await phone.tap('Routes')
+    await phone.page.locator('.item', { hasText: 'Long walk' }).tap()
+    await phone.tap('Start route')
+    await phone.tap('Start route now')
+    await phone.text('Starting on robot…')
+    while (!held) await delay(20)
+  }
+  const leave = () => phone.page.locator('#panel #dismiss').tap()
+
+  // Nothing was sent yet, so Cancel is the end of it
+  hold = (op) => (op === 'ready' ? never : null)
+  await start()
+  await phone.tap('Cancel')
+  await phone.text('Cancelled. The robot was not started.')
+  await leave()
+
+  // The start is stuck in the network. Cancel tells the robot to stop, and the start is refused when it arrives.
+  hold = (op) => (op === 'start' ? never : null)
+  await start()
+  await phone.tap('Cancel')
+  await phone.text('Stopped. “Long walk” is not running.')
+  const stuck = JSON.stringify(held)
+  hold = () => null
+  const late = await phone.page.evaluate(
+    (body) =>
+      fetch('/routes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Field': 'mapping' },
+        body,
+      }).then((r) => r.json()),
+    stuck,
+  )
+  assert.match(late.error, /too late/)
+  assert.equal(routes.active(), false)
+  await leave()
+
+  // No answer at all: Stop is on the screen, and it works once the robot can be reached
+  let cut = true
+  hold = (op, request) =>
+    !cut || op === 'ready' ? null : op === 'start' ? request.fetch().then(() => never) : never
+  await start()
+  await phone.offline(true)
+  await phone.text(/“Long walk” may have started/)
+  await phone.snap('start-lost')
+  assert.equal(routes.active(), true)
+  await phone.tap('Stop robot')
+  await phone.text(/Field keeps sending it\. To stop the robot now, use the controller/)
+  await phone.snap('start-stopping')
+  assert.equal(routes.active(), true)
+  cut = false
+  await phone.offline(false)
+  await phone.text('Stopped. “Long walk” is not running.')
+  assert.equal(routes.statusSnapshot().run.status, 'stopped')
+
+  // Stop tapped without a connection reaches the robot once the connection is back, also with the screen closed
+  await leave()
+  hold = () => null
+  for (const [button, back] of [
+    ['Stop route', false],
+    ['Soft E-stop', true],
+  ]) {
+    await phone.tap('Routes')
+    await phone.page.locator('.item', { hasText: 'Long walk' }).tap()
+    await phone.tap('Start route')
+    await phone.tap('Start route now')
+    await phone.page.locator('.route-card.running').waitFor()
+    await phone.offline(true)
+    await phone.tap(button)
+    const waiting = phone.page.locator('#panel .stop-waiting')
+    const stop = phone.page.getByRole('button', { name: button, exact: true })
+    const { y } = await stop.boundingBox()
+    await waiting.locator('p').waitFor()
+    assert.ok((await stop.boundingBox()).y <= y, 'The message must not push the stop buttons down')
+    await phone.page.getByRole('button', { name: button, exact: true, disabled: false }).waitFor()
+    await phone.snap(back ? 'estop-waiting' : 'stop-waiting')
+    if (back) {
+      await leave()
+      await phone.page.locator('main .stop-waiting p').waitFor()
+      await phone.snap('stop-waiting-home')
+      await delay(4000)
+    }
+    assert.equal(routes.active(), true)
+    await phone.offline(false)
+    for (const box of await phone.page.locator('.stop-waiting p').all())
+      await box.waitFor({ state: 'hidden' })
+    const { status, unconfirmed } = routes.statusSnapshot().run
+    assert.deepEqual([status, unconfirmed], ['stopped', ''])
+    assert.equal(
+      !!(await routes.runDetail(routes.statusSnapshot().run.runId)).run.parts[0].softStop,
+      false,
+    )
+    if (!back) await leave()
+  }
+  await phone.page.unrouteAll({ behavior: 'ignoreErrors' })
+  await phone.close()
+  console.log('a start that the network holds back does not move the robot later')
+  assert.deepEqual(errors, [])
+} finally {
+  await browser.close()
+  server.close()
+  rmSync(dir, { recursive: true, force: true })
+}
+process.exit(0)

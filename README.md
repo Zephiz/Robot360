@@ -145,7 +145,7 @@ npm ci --ignore-scripts
 npm run check
 ```
 
-The check runs a source build, lint, type checks, unit and recovery tests, compatibility suites, browser journeys and a benchmark. For minor fixes (labels, wording, small styling, one-file UI tweaks), run only the tests that cover the change and let GitHub CI run the full check on GitHub. See [AGENTS.md](AGENTS.md). Browser tests use installed Edge on Windows and Chrome on Linux. To include the robot file safety tests on Windows, make Git Bash and its GNU tools available on PATH. Run `node test/field-browser.mjs` separately for simulated Field workflows. Set `BROWSER_CHANNEL` to an installed Playwright channel if needed. The main app uses Node built-ins. The optional IFC importer uses web-ifc from the lockfile.
+The check runs a source build, lint, type checks, unit and recovery tests, compatibility suites, browser journeys and a benchmark. For minor fixes (labels, wording, small styling, one-file UI tweaks), run only the tests that cover the change and let GitHub CI run the full check on GitHub. See [AGENTS.md](AGENTS.md). Browser tests use installed Edge on Windows and Chrome on Linux. To include the robot file safety tests on Windows, make Git Bash and its GNU tools available on PATH. Run `node test/field-browser.mjs` and `node test/field-devices.mjs` separately for simulated Field workflows. Set `BROWSER_CHANNEL` to an installed Playwright channel if needed. The main app uses Node built-ins. The optional IFC importer uses web-ifc from the lockfile.
 
 To try Field with the real installer but without the robot, use the [robot simulator](tools/robot-sim/README.md). It needs Docker.
 

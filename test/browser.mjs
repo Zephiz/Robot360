@@ -1611,6 +1611,13 @@ try {
       await collection.goto(url + '/wizard.html')
       await collection.selectOption('#sessionList', 'Collection')
       await collection.locator('#nav button', { hasText: 'Collect the files' }).click()
+      // Field runs on the robot are listed on request, and one that is already in a session says so.
+      const fieldRun = { id: 'a', name: 'Substation <b>', site: 'yard', floor: '', startedAt: 1797904800000, seconds: 3000, parts: 2, x5: 3, finished: false, session: 'Earlier' }
+      await collection.route('**/api/capture/fieldRuns', (route) => route.fulfill({ json: { ok: true, runs: [fieldRun] } }))
+      await collection.getByRole('button', { name: 'Recorded with Field?' }).click()
+      await collection.getByText('Substation <b>', { exact: true }).waitFor()
+      assert.match(await collection.locator('#collectBox').innerText(), /yard · 50 min · 2 parts · 3 X5 clips · not finished\s+Already in session Earlier/)
+      await shot(collection, 'collection-field-runs')
       await collection.click('#collectBox button')
       const log = collection.locator('#collectBox > pre.out')
       await log.waitFor({ state: 'visible', timeout: 8000 })

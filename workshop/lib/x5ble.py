@@ -195,6 +195,7 @@ class X5:
                 self.pending.pop(self.seq, None)
                 raise RuntimeError(f"The X5 did not answer command 0x{code:02X} over Bluetooth within {timeout:.0f} s")
 
+    # None on the X5s tried so far (8 and 22 Dec): they give the battery only over their Wi-Fi
     async def battery(self):
         try: return int((await self.client.read_gatt_char(BATTERY))[0])
         except Exception: return None
@@ -255,8 +256,8 @@ async def once(op, name):
         await x.disconnect()
 
 
-async def serve(name):
-    x, loop, q = X5(name), asyncio.get_running_loop(), asyncio.Queue()
+async def serve(name, camera=X5):
+    x, loop, q = camera(name), asyncio.get_running_loop(), asyncio.Queue()
     last, hold_until = time.time(), 0.0
 
     def reader():
