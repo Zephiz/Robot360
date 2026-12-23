@@ -104,12 +104,13 @@ export function camAt(T, i) {
 }
 
 // ---------------------------------------------------------------- sessions of a site
-export function siteSessions(sessionsDir, siteId) {
+// assume: { session: { site, floor, route } } as they would be after a change that is not saved yet
+export function siteSessions(sessionsDir, siteId, assume = {}) {
   if (!existsSync(sessionsDir)) return [];
   const out = [];
   for (const d of readdirSync(sessionsDir, { withFileTypes: true })) {
     if (!d.isDirectory() || d.name.startsWith('_') || d.name.startsWith('.')) continue;
-    const dir = join(sessionsDir, d.name), sess = readJson(join(dir, 'session.json'), null);
+    const dir = join(sessionsDir, d.name), saved = readJson(join(dir, 'session.json'), null), sess = saved && { ...saved, ...assume[d.name] };
     if (!sess || (siteId && sess.site !== siteId)) continue;
     out.push({ id: d.name, dir, sess });
   }
@@ -188,12 +189,13 @@ export const floorName = id => /^L(-?\d+)$/i.test(id) ? `Level ${id.slice(1)}` :
 const lineUp = (site, floor, from, to) => `In Wizard, Map a floor, line the two maps up and accept the result (or run node workshop/maps.mjs align ${site} ${floor} --from ${from} --to ${to})`;
 
 // ---------------------------------------------------------------- build
-export function buildSite(siteId, { sessionsDir = undefined, sitesDir = undefined, mapsDir = join(dirname(sitesDir), 'maps'), log = console.log } = {}) {
+// check: only say whether the site can be built (it throws why not), for the filing in `assume` when that is given
+export function buildSite(siteId, { check = false, assume = {}, sessionsDir = undefined, sitesDir = undefined, mapsDir = join(dirname(sitesDir), 'maps'), log = console.log } = {}) {
   if(!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(siteId))throw new Error('Invalid site name.');
   const dir = join(sitesDir, siteId), old = readJson(join(dir, 'site.json'), {});
   const site = { version: 1, id: siteId, name: old.name || siteId, built: new Date().toISOString(), floors: [], runs: [], visits: [], skipped: [] };
   const oldFloor = id => (old.floors || []).find(f => f.id === id);
-  const sessions = siteSessions(sessionsDir, siteId);
+  const sessions = siteSessions(sessionsDir, siteId, assume);
   const runs = [];
   for (const { id, dir: sdir, sess } of sessions) {
     const viewer = join(sdir, (sess.processed && sess.processed.viewer) || 'viewer'), T = readTour(viewer);
@@ -209,12 +211,23 @@ export function buildSite(siteId, { sessionsDir = undefined, sitesDir = undefine
   }
   runs.sort((a, b) => a.start.localeCompare(b.start) || a.id.localeCompare(b.id));
   const mapWas = nameMaps(old, runs);
+  // Someone corrected a visit's floor (or site): what was found on a map that only such visits used goes with them.
+  // Their old floor is then free to take the map of the visits that stay.
+  const wasOn = id => (old.runs || []).find(q => q.id === id)?.floor, elsewhere = new Set(siteSessions(sessionsDir, null, assume).filter(q => q.sess.site && q.sess.site !== siteId).map(q => q.id));
+  const refiled = id => elsewhere.has(id) || runs.some(q => q.id === id && q.floor !== wasOn(id));
+  const leftWith = (floor, map) => {
+    const had = (old.runs || []).filter(q => q.floor === floor && q.map === map);
+    return had.length > 0 && had.every(q => refiled(q.id)) && !runs.some(q => q.floor === floor && q.map === map);
+  };
+  const strip = o => { const stays = q => !leftWith(o.id, q.map || o.map);
+    return { ...o, rooms: (o.rooms || []).filter(stays), routes: (o.routes || []).map(x => ({ ...x, stops: (x.stops || []).filter(stays) })) }; };
+  const cameFrom = r => { const F = wasOn(r.id) !== r.floor && oldFloor(wasOn(r.id)); return F && leftWith(F.id, r.map) ? F : null; };
   // floors: each floor has one map its plan is drawn on, the same one from build to build. Runs on another map of the
   // floor join it once the two maps are lined up and accepted.
   for (const r of runs) {
     let F = site.floors.find(f => f.id === r.floor);
     if (!F) {
-      const o = oldFloor(r.floor) || {}, here = runs.filter(q => q.floor === r.floor), base = here.find(q => o.map && q.map === o.map) || r;
+      const o = strip(oldFloor(r.floor) || {}), here = runs.filter(q => q.floor === r.floor), base = here.find(q => o.map && q.map === o.map) || r;
       F = { id: r.floor, name: o.name || floorName(r.floor), map: base.map, maps: {}, planRun: base.id, plan: { ...base.T.map, png: `run/${base.id}/${base.T.map.png}` }, routes: [],
         rooms: (o.rooms || []).map(q => ({ map: o.map, ...q })) };   // rooms: named areas drawn in the viewer
       F.maps = floorMaps(mapsDir, siteId, F, o, here);
@@ -223,6 +236,8 @@ export function buildSite(siteId, { sessionsDir = undefined, sitesDir = undefine
       F._old = o; site.floors.push(F);
     }
     if (!linkBetween(F, r.map, F.map)) { site.skipped.push({ id: r.id, map: r.map, reason: `ran on map ${r.map}, but the plan of floor ${F.id} is map ${F.map}. ${lineUp(siteId, F.id, r.map, F.map)}, then refresh` }); r.skip = true; continue; }
+    const past = cameFrom(r);
+    for (const q of past?.rooms || []) if ((q.map || past.map) === r.map && !F.rooms.some(x => x.id === q.id)) F.rooms.push({ ...q, map: r.map });
     let Rt = F.routes.find(x => x.id === r.route);
     if (!Rt) { const o = (F._old.routes || []).find(x => x.id === r.route) || {}; Rt = { id: r.route, name: o.name || r.route, stops: (o.stops || []).map(s => ({ map: F._old.map, ...s })) }; F.routes.push(Rt); }
     // match this run's stops to the route's stops: task point number first, else nearest within STOP_MATCH_M
@@ -233,7 +248,8 @@ export function buildSite(siteId, { sessionsDir = undefined, sitesDir = undefine
       // a hold right after one at the same place (within 5 s: it shuffled and stood still again) is the same stop, not a
       // new one (two holds 2 cm apart made stop 3 a copy of stop 2). A loop back to a stop later is a new visit.
       if (!rs && s.tp === null) { const m = matched.find(q => Math.hypot(q.x - s.x, q.y - s.y) <= STOP_MATCH_M && s.from - q.to <= 5); if (m) { m.to = Math.max(m.to, s.to); continue; } }
-      if (!rs) { rs = { n: Rt.stops.reduce((m, q) => Math.max(m, q.n), 0) + 1, name: '', x: s.x, y: s.y, map: r.map, tp: s.tp, firstRun: r.id }; Rt.stops.push(rs); at.set(rs, rs); }
+      if (!rs) { const named = past && past.routes.flatMap(x => x.stops || []).find(q => q.name && (q.map || past.map) === r.map && Math.hypot(q.x - s.x, q.y - s.y) <= STOP_MATCH_M);
+        rs = { n: Rt.stops.reduce((m, q) => Math.max(m, q.n), 0) + 1, name: named?.name || '', x: s.x, y: s.y, map: r.map, tp: s.tp, firstRun: r.id }; Rt.stops.push(rs); at.set(rs, rs); }
       if (rs.tp == null && s.tp != null) rs.tp = s.tp;
       used.add(rs.n);
       matched.push({ n: rs.n, frame: s.frame, t: s.t, from: s.from, to: s.to, x: s.x, y: s.y, heading: s.heading, d: +Math.hypot(at.get(rs).x - s.x, at.get(rs).y - s.y).toFixed(3) });
@@ -266,10 +282,11 @@ export function buildSite(siteId, { sessionsDir = undefined, sitesDir = undefine
     else site.visits.push({ start: R.start, end: R.end, runs: [R.id] });
   }
   if (old.name) site.name = old.name;
-  const removed = (old.runs || []).filter(before => !site.runs.some(run => run.id === before.id));
+  const removed = (old.runs || []).filter(before => !elsewhere.has(before.id) && !site.runs.some(run => run.id === before.id));
   const why = removed.map(run => ({ id: run.id, ...site.skipped.find(q => q.id === run.id) })), apart = why.find(q => q.map);
   if (apart) throw new Error(`The site was not refreshed and nothing was changed. ${why.filter(q => q.map).map(q => q.id).join(', ')}: recorded on another map than the plan of the floor. ${apart.id} ${apart.reason}.`);
   if (removed.length) throw new Error('Local runs are missing or incompatible. Restore them before refreshing: ' + why.map(q => q.id + (q.reason ? ` (${q.reason})` : '')).join(', '));
+  if (check) return site;
   writeJsonAtomic(join(dir, 'site.json'), site, { backup: true });
   const imp = whileLocked(join(dir, 'issues.json'), () => importNotes(dir, site, kept, mapWas));
   log(`Site ${siteId}: ${site.runs.length} run${site.runs.length === 1 ? '' : 's'} on ${site.floors.length} floor${site.floors.length === 1 ? '' : 's'}` +

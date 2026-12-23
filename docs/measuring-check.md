@@ -14,6 +14,13 @@ This takes one person about half an hour on site. Use a visit whose QA report pa
 
 If one length is metres off, a click probably went past an edge or through a gap in the point cloud. Measure it again before you count it.
 
+## Undo, saving and heights
+
+- **Ctrl+Z** takes back one thing at a time: a new measurement, a moved end, a name, a tape length or a correction. **Ctrl+Y** or **Ctrl+Shift+Z** puts it back. While you are still dragging, **Ctrl+Z** or **Esc** cancels the drag.
+- Everything is saved as you go. If a save fails, the list says **Not saved yet, trying again** and keeps trying. Your changes also stay in that browser, so they come back and are saved when you open the visit there again.
+- Two people can measure on the same visit. Each save keeps what the other added or changed.
+- In a top view, one click can land on the floor and the other on something high up. The line then slopes and reads too long. Robot360 tells you when the ends are at different heights and shows the distance across. **Make it level** measures across at the height of the first point.
+
 ## When a floor gets a new map
 
 Every map has its own origin and direction, so a position only means something together with its map. Robot360 stores the map's name with each position. It never rewrites a stored position because the map changed.
@@ -29,7 +36,7 @@ Every map has its own origin and direction, so a position only means something t
 
 An older measurement shows the length that was measured on its own map, with that map's tape correction. Lining maps up only turns and shifts it, so the length does not change. What can be slightly off is its place: the list says how closely the two maps match, often a few centimetres, and an end can sit that far from the wall. If something was moved or rebuilt since, the line shows how it was. Measure again to get today's length.
 
-Older measurements can be moved, renamed and deleted like the others, with **Undo**. Moving the whole line keeps its length. Moving an end measures it again, so it becomes a measurement of the new map. **Reset ends** puts either back. **Clear** deletes only what was measured on the new map. A measurement that is not drawn can be deleted from the list. The CSV gives their positions on the earlier map.
+Older measurements can be moved, renamed and deleted like the others, with **Undo**. On a touch screen, tap one on the plan first and then drag it, so that moving the plan never moves a line. Moving the whole line keeps its length. Moving an end measures it again, so it becomes a measurement of the new map. **Reset ends** puts either back. **Clear** deletes only what was measured on the new map. A measurement that is not drawn can be deleted from the list. The CSV gives their positions on the earlier map.
 
 The floor keeps the plan it started with while a visit still uses that map. Moving a pin on the new map stores the new position with the new map's name, and the note's history keeps the old one. Processing a visit on its first map again restores its original positions and measurements.
 

@@ -102,7 +102,7 @@ const read = (f) => (existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : null)
 export function settleMeasurements(doc, from, to, link = null) {
   const relink = ({ link: was, ...e }) => {
     const now = e.map === from ? link : was && link && chainFit(was, link)
-    return now ? { ...e, link: now } : e
+    return now ? { ...e, link: { ...now, to } } : e // a link says which map it leads to
   }
   const earlier = (doc.earlier || []).map((e) => ({ ...e, items: [...e.items] })),
     back = earlier.find((e) => e.map === to)

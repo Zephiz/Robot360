@@ -15,7 +15,7 @@
 //    Mouse: any measurement; finger: the selected one, so looking around stays easy on a tablet. Esc cancels a drag.
 //  - Clear (list header) deletes them all after a second click to confirm, with Undo in the message
 //  - Delete (or × in the list) removes the selected one at once, with Undo in the message; Ctrl+Z undoes the last
-//    change (new, moved, deleted). "Reset ends" in the list puts moved ends back where they were clicked.
+//    change (new, moved, named, taped, deleted) and nothing else; Ctrl+Y or Ctrl+Shift+Z does it again. "Reset ends" in the list puts moved ends back where they were clicked.
 //  - Switching 360 <-> Cloud with a selected measurement on screen keeps it in view: the cloud orbits it, the 360 view
 //    goes to the moment that sees it best (the view jumped back to the robot).
 // The precision is shown next to every number: the web cloud is on a 3 cm grid and comes from the mapping run, so it is
@@ -54,7 +54,7 @@ const opts = (() => { try { return { lock: 'free', snap: true, edges: true, ...J
 // edges, from the lidar map. A toggle in the measuring bar, on by default ().
 const EDG = window.__edges || null;
 const edgeSnap = (x, y, view, ev) => EDG && opts.edges && !(view === 'cloud' && !cloudOn()) ? EDG.snap(x, y, view, ev) : null;
-const undoStack = [];
+let undoStack = [], redoStack = [];
 const cloudOn = () => !!(C && C.on);
 const cloudFull = () => !!(C && C.on && !C.split);
 
@@ -169,7 +169,7 @@ const parts = (a, b) => scaled(rawParts(a, b), K());
 // Their ends are saved on their own map, in doc.earlier. placed() gives each its place on this map: m.was is the saved
 // one, m.k the tape correction it is read with. Lining maps up turns and shifts, so it leaves the length as it was.
 // The site knows the newest accepted alignments; a viewer on its own has the one Process stored (lib/mapframe.mjs).
-const linkOf = e => { const M = V.mapLinks; return (M && M.on === (T.cloudInfo && T.cloudInfo.map) && M.links[e.map]) || e.link || null; };
+const linkOf = e => { const M = V.mapLinks; return (M && M.on === (T.cloudInfo && T.cloudInfo.map) && M.links[e.map]) || (e.link && e.link.to === (T.cloudInfo && T.cloudInfo.map) ? e.link : null); };   // a stored link only counts on the map it leads to
 const placeOn = (L, p) => { const c = Math.cos(L.theta * D2R), s = Math.sin(L.theta * D2R); return [c * p[0] - s * p[1] + L.tx, s * p[0] + c * p[1] + L.ty, p[2] + (L.dz || 0)]; };
 const placeBack = (L, p) => { const c = Math.cos(L.theta * D2R), s = Math.sin(L.theta * D2R), x = p[0] - L.tx, y = p[1] - L.ty; return [c * x + s * y, c * y - s * x, p[2] - (L.dz || 0)]; };
 let oldOf = null, oldItems = [];
@@ -271,7 +271,7 @@ function paintBar() {
   barStep.textContent = mode.a ? '2' : '1';
   if (!mode.a) { barText.textContent = `${verb} the first point ${where}`; return; }
   const h = hoverPt, lock = h && h.lock ? ` · ${h.lock}` : opts.lock !== 'free' ? ` · ${opts.lock}` : '';
-  barText.textContent = h ? `${fmtLen(dist(mode.a.p, h.p) * K())} ±${Math.round(errAB(mode.a.err, h.err) * 100)} cm${lock}${h.snapped === 'end' ? ` · on #${h.ref}'s end` : h.snapped === 'edge' ? ` · on the ${EDG.label(h.kind)}` : ''} · ${verb.toLowerCase()} to finish`
+  barText.textContent = h ? `${fmtLen(dist(mode.a.p, h.p) * K())} ±${Math.round(errAB(mode.a.err, h.err) * 100)} cm${lock}${h.snapped === 'end' ? ` · on #${h.ref}'s end` : h.snapped === 'edge' ? ` · on the ${EDG.label(h.kind)}` : ''}${heightsApart({ a: mode.a.p, b: h.p, lock: h.lock }, cloudOn() && C.view === 'top') ? ` · ends ${fmtLen(Math.abs(h.p[2] - mode.a.p[2]))} apart in height` : ''} · ${verb.toLowerCase()} to finish`
     : `${verb} the second point${opts.lock !== 'free' ? ` (${opts.lock} with the first)` : ''}`;
 }
 function toast(text, ms = 2800, action = null) {
@@ -345,8 +345,26 @@ async function clickAt(x, y, view, ev) {
   mode.a = null; hoverPt = null; paintBar(); openPanel(); refreshList(); redraw();
   const p = parts(m.a, m.b);
   const door = EDG && a.open && h.open === a.open && /^jamb/.test(a.kind) && /^jamb/.test(h.kind) ? EDG.opening(a.open) : null;
+  if (heightsApart(m, view === 'cloud' && C.view === 'top')) {
+    toast(`#${m.num} is ${fmtLen(p.d)}, but one end is ${fmtLen(p.v)} higher than the other. Across it is ${fmtLen(p.h)}.`, 12000, { label: 'Make it level', fn: () => makeLevel(m.id) });
+    return;
+  }
   toast(`#${m.num}: ${fmtLen(p.d)} ${plusMinus(m)}  ·  across ${fmtLen(p.h)}, up/down ${fmtLen(p.v)}` + (door ? `  ·  door / opening: ${fmtLen(door.width)} wide, ${fmtLen(door.head)} high` : '') +
     (h.snapped === true ? '  ·  second end put on the same wall as the first (the click went past the wall\'s edge)' : ''), h.snapped === true ? 6000 : 4000);
+}
+// Seen from above, a floor and a ceiling point look the same, so a width measured there can quietly become a slope: a
+// 2.44 m corridor read 3.65 m. The same when one end is on the floor and the other on the ceiling, in any view.
+function heightsApart(m, fromAbove) {
+  const p = rawParts(m.a, m.b), on = (q, z) => Math.abs(q[2] - z) < 0.15, floor = CAM.floorZ, ceil = CAM.ceilZ;
+  if (m.lock || p.h < 0.3) return false;   // straight up or down: a height
+  return fromAbove ? p.v > 0.15 : (on(m.a, floor) && on(m.b, ceil)) || (on(m.a, ceil) && on(m.b, floor));
+}
+function makeLevel(id) {   // the second end at the height of the first
+  const m = byId(id); if (!m) return;
+  remember('level #' + m.num);
+  if (!m.picked) m.picked = snapOf(m);
+  m.b = [m.b[0], m.b[1], m.a[2]]; m.lock = 'level'; afterEdit(m);
+  toast(`#${m.num} is level now: ${fmtLen(parts(m.a, m.b).d)} ${plusMinus(m)}`, 4000, { label: 'Undo', fn: undo });
 }
 // the video frame whose camera is closest to 2.5 m from the measurement's middle (close enough to see it, not on top of it)
 function viewFrame(m) {
@@ -570,6 +588,13 @@ function resetEnds(m) {
     const { picked, ...q } = m.was; restore(q, picked); if (q.view === 'cloud') q.frame = viewFrame({ ...m, a: m.picked.a, b: m.picked.b });
     replaceOld(m, q); save(); refreshList(); redraw(); return;
   }
+  if (m.from) {   // measured on an earlier map until its end was moved: back there, with that map's tape correction
+    const { from, picked: _here, ...q } = m, { map, picked, calib, ...first } = from; restore(q, picked || first);
+    doc.items = doc.items.filter(o => o !== m); doc.earlier = [...(doc.earlier || [])];
+    const k = doc.earlier.findIndex(e => e.map === map);
+    if (k < 0) doc.earlier.push({ map, ...(calib ? { calib } : {}), items: [q] }); else doc.earlier[k] = { ...doc.earlier[k], items: [...doc.earlier[k].items, q].sort((x, y) => x.num - y.num) };
+    save(); refreshList(); redraw(); return;
+  }
   restore(m, m.picked); delete m.picked;
   afterEdit(m);
 }
@@ -602,12 +627,16 @@ function grabOn(ms, S, reach, ends, line, lineOk = () => true) {
   }
   return best;
 }
-function grabPlan(ev) {
+function grabPlan(ev, tap = false) {
   if (!showAll && !selected) return null;
   const r = V.mapCv.getBoundingClientRect();
   const S = V.screenToMapPx ? V.screenToMapPx(ev.clientX - r.left, ev.clientY - r.top) : [ev.clientX - r.left, ev.clientY - r.top];
   const P = p => [V.msx(p[0]), V.msy(p[1])];
-  const ms = [...doc.items, ...placed()].filter(m => showAll || m.id === selected), mouse = ev.pointerType === 'mouse';
+  const mouse = ev.pointerType === 'mouse';
+  // One from an earlier map is moved by a finger only once it is selected, so that a swipe or pinch over it still moves the
+  // plan, and a note's pin on top of it still opens (a tap selects it, see mapClick below).
+  const free = m => m.id === selected || (!m.was || tap || (mouse && !(NT.pinAt && NT.pinAt(ev))));
+  const ms = [...doc.items, ...placed()].filter(m => (showAll || m.id === selected) && free(m));
   // the line only near its middle (its middle third, or 14 px around the middle of a short one), and for a finger only
   // on the selected one: the rest of the line stays free for the path under it, panning and pinching
   const middle = (m, S, [A, B]) => (mouse || m.id === selected) && (Math.abs(toSeg(S, A, B).t - 0.5) <= 1 / 6 || Math.hypot(S[0] - (A[0] + B[0]) / 2, S[1] - (A[1] + B[1]) / 2) <= 14);
@@ -624,6 +653,12 @@ function grab3d(ev, view, any) {
 }
 const grab360 = (ev, any) => grab3d(ev, '360', any), grabCloud = (ev, any) => grab3d(ev, 'cloud', any);
 
+const prevMapClick = hooks.mapClick;
+hooks.mapClick = ev => {
+  if (prevMapClick && prevMapClick(ev)) return true;   // a note's pin first
+  const g = NT.drawing || (window.__rooms && window.__rooms.mode) ? null : grabPlan(ev, true); if (!g || !g.m.was) return false;
+  jump(g.m); return true;
+};
 const prevGrab = hooks.mapGrab;
 hooks.mapGrab = (ev, peek) => {
   // also while measuring (D): the plan takes no measuring clicks, so a measurement there can still be picked and moved
@@ -635,7 +670,7 @@ hooks.mapGrab = (ev, peek) => {
     : `${name}: drag this end to move it (flat, height kept; drag it in the 360 view or the cloud to put it on another surface)`;
   const r = V.mapCv.getBoundingClientRect(), P = part === 'mid' ? midOf(m) : m[part];
   const [sx, sy] = V.screenToMapPx ? V.screenToMapPx(ev.clientX - r.left, ev.clientY - r.top) : [ev.clientX - r.left, ev.clientY - r.top];
-  drag = { m, part, view: 'plan', snap: snapOf(m), from: P, moved: false, cancelled: false,
+  drag = { m, part, view: 'plan', snap: snapOf(m), hadPicked: m.picked, from: P, moved: false, cancelled: false,
     dx: V.msx(P[0]) - sx, dy: V.msy(P[1]) - sy };   // grab offset: nothing jumps to the pointer
   selected = m.id; refreshList(); redraw();
   return {
@@ -658,11 +693,12 @@ hooks.mapGrab = (ev, peek) => {
     end(e, done) { endDrag(done, () => jump(m)); },
   };
 };
+function cancelDrag() { if (drag.moved) restore(drag.m, drag.snap); drag.cancelled = true; refreshList(); redraw(); }
 function endDrag(done, onClick) {
   const d = drag; drag = null; if (!d) return;
   let m = d.m;
-  if (!done || d.cancelled) { if (d.moved) restore(m, d.snap); refreshList(); redraw(); return; }
-  if (!d.moved) { onClick(); return; }
+  if (!done || d.cancelled) { if (d.moved) restore(m, d.snap); if (dirty) save(); refreshList(); redraw(); return; }
+  if (!d.moved) { if (dirty) save(); onClick(); return; }
   if (m.was) m = endOldDrag(d);
   else {
     if (!m.picked) m.picked = { ...d.snap };
@@ -683,10 +719,15 @@ function endOldDrag(d) {
   remember('move #' + m.num);
   if (!d.snap.lock) delete m.lock;
   if (m.view === 'cloud') m.frame = viewFrame(m);
-  if (d.part === 'mid') replaceOld(d.m, { ...m, a: placeBack(link, m.a), b: placeBack(link, m.b), picked: was.picked || snapOf(was) });
-  else {
-    const { k: before, ...first } = d.snap;
-    replaceOld(d.m, null); doc.items.push({ ...m, a: m.a.map(r3), b: m.b.map(r3), picked: m.picked || first, from: { map, a: was.a, b: was.b } });
+  if (d.part === 'mid') {
+    // both ends by the same step, turned back to their own map, so the length stays exactly what it was
+    const by = [0, 1, 2].map(i => m.a[i] - d.snap.a[i]), c = Math.cos(link.theta * D2R), s = Math.sin(link.theta * D2R), step = [c * by[0] + s * by[1], c * by[1] - s * by[0], by[2]].map(r3);
+    const go = p => p.map((v, i) => r3(v + step[i]));
+    replaceOld(d.m, { ...m, a: go(was.a), b: go(was.b), picked: was.picked || snapOf(was) });
+  } else {
+    const { k: before, ...first } = d.snap, { calib } = (doc.earlier || []).find(e => e.map === map) || {};
+    replaceOld(d.m, null);
+    doc.items.push({ ...m, a: m.a.map(r3), b: m.b.map(r3), picked: m.picked || first, from: { map, ...snapOf(was), ...(was.picked ? { picked: was.picked } : {}), ...(calib ? { calib } : {}) } });
   }
   save(); refreshList(); redraw();
   return findAny(m.id);
@@ -778,14 +819,15 @@ const typing = ev => /^(INPUT|TEXTAREA|SELECT)$/.test((ev.target && ev.target.ta
 const prevKey = hooks.keydown;
 hooks.keydown = ev => {
   const k = ev.key;
-  if (drag && k === 'Escape') { if (drag.moved) restore(drag.m, drag.snap); drag.cancelled = true; refreshList(); redraw(); return true; }
-  if ((ev.ctrlKey || ev.metaKey) && (k === 'z' || k === 'Z') && !typing(ev) && !NT.drawing && !mode && undoStack.length) { ev.preventDefault(); undo(); return true; }
+  const back = (ev.ctrlKey || ev.metaKey) && (k === 'z' || k === 'Z'), again = back ? ev.shiftKey : (ev.ctrlKey || ev.metaKey) && (k === 'y' || k === 'Y');
+  if (drag && (k === 'Escape' || back)) { ev.preventDefault(); cancelDrag(); return true; }
+  if ((back || again) && !typing(ev) && !NT.drawing && !mode && (again ? redoStack : undoStack).length) { ev.preventDefault(); if (again) redo(); else undo(); return true; }
   if (mode) {
     if (k === 'Escape') { stop(); return true; }
     if (k === 'Backspace') { ev.preventDefault(); mode.a = null; hoverPt = null; paintBar(); redraw(); return true; }
     if (k === 'd' || k === 'D') { stop(); return true; }
   } else if ((k === 'd' || k === 'D') && !NT.drawing && !NT.card) { start(); return true; }
-  if ((k === 'Delete' || k === 'Backspace') && selected && !mode && !typing(ev) && !NT.card && !NT.drawing) { ev.preventDefault(); remove(findAny(selected)); return true; }
+  if ((k === 'Delete' || k === 'Backspace') && selected && !mode && !typing(ev) && !NT.card && !NT.drawing) { ev.preventDefault(); if (drag) cancelDrag(); remove(findAny(selected)); return true; }
   if (k === 'Escape' && selected) { select(null); return true; }
   return prevKey ? prevKey(ev) : false;
 };
@@ -839,7 +881,7 @@ function refreshList() {
 }
 function rowOf(m, here = true) {   // here: it has a place on this map
   const p = partsOf(m), sel = here && m.id === selected, row = mk('div', 'ms-item' + (m.was ? ' ms-earlier' : '') + (sel ? ' sel' : ''));
-  const go = () => { if (here) jump(m); else { pv.pause(); V.seekFrame(m.frame); } };   // no place on this map: still the moment it was measured at
+  const go = () => { if (here) jump(m); else { selected = null; pv.pause(); V.seekFrame(m.frame); refreshList(); redraw(); } };   // no place on this map: still the moment it was measured at
   const top = mk('div', 'ms-top');
   top.append(mk('span', 'ms-num', '#' + m.num), mk('b', 'ms-d', fmtLen(p.d)), mk('span', 'ms-pm', plusMinus(m)));
   if (!sel && m.label) top.append(mk('span', 'ms-name', m.label));
@@ -856,7 +898,13 @@ function rowOf(m, here = true) {   // here: it has a place on this map
   row.dataset.id = m.id; row.append(top);
   if (sel) {
     const lab = mk('input', 'ms-label'); lab.placeholder = 'Name it (e.g. door width, plant room)'; lab.value = m.label || '';
-    lab.oninput = () => { m.label = lab.value; if (m.was) m.was.label = lab.value; save(); draw360(); if (C) C.redraw(); };
+    let step = null;   // one name is one step to undo, however many letters it has
+    lab.oninput = () => {
+      const q = findAny(m.id); if (!q) return;
+      if (!step || undoStack.at(-1) !== step) { remember('name of #' + m.num); step = undoStack.at(-1); }
+      q.label = lab.value; if (q.was) q.was.label = lab.value;
+      step.to = null; save(); draw360(); if (C) C.redraw();
+    };
     lab.onkeydown = e => { if (e.key === 'Enter' || e.key === 'Escape') lab.blur(); e.stopPropagation(); };
     lab.onclick = e => e.stopPropagation();
     row.append(lab, mk('div', 'ms-det', detText(m)));
@@ -897,7 +945,38 @@ bCsv.onclick = () => {
 };
 
 // ---------------- delete and undo ----------------
-function remember(what, items = doc.items) { undoStack.push({ what, was: JSON.stringify({ items, earlier: doc.earlier }) }); if (undoStack.length > 30) undoStack.shift(); }
+// A step is what the measurements were before and after it. Undo puts back only what differs between the two, so
+// nothing that was typed or measured elsewhere goes with it. remember() is called before a change, save() after it.
+const stateNow = (items = doc.items) => JSON.stringify({ items, earlier: doc.earlier, calib: doc.calib });
+function settle() { const top = undoStack.at(-1); if (top && !top.to) { top.to = stateNow(); if (top.to === top.from) undoStack.pop(); } }
+function remember(what, items) { settle(); undoStack.push({ what, from: stateNow(items), to: null }); if (undoStack.length > 100) undoStack.shift(); redoStack = []; }
+const alike = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const placesIn = d => new Map([...(d.items || []).map((m, k) => [m.id, { map: null, k, m }]), ...(d.earlier || []).flatMap(e => e.items.map((m, k) => [m.id, { map: e.map, k, m, calib: e.calib }]))]);
+// Makes on the current measurements the change that led from one state to another: field by field, so it can be made
+// on measurements that have changed otherwise since (undo, redo, and a save that meets someone else's).
+function patch(from, to) {
+  const F = placesIn(from), G = placesIn(to), added = new Set();
+  const listOf = (map, calib) => {
+    if (map === null) return doc.items;
+    let e = (doc.earlier || []).find(q => q.map === map); if (!e) (doc.earlier = doc.earlier || []).push(e = { map, ...(calib ? { calib } : {}), items: [] });
+    return e.items;
+  };
+  for (const id of new Set([...F.keys(), ...G.keys()])) {
+    const f = F.get(id), g = G.get(id), now = placesIn(doc).get(id); if (f && g && f.map === g.map && alike(f.m, g.m)) continue;
+    if (!g) { if (now) listOf(now.map).splice(now.k, 1); continue; }
+    if (!f && now) continue;
+    const m = now ? { ...now.m } : { ...g.m };
+    if (now) for (const k of new Set([...Object.keys(f.m), ...Object.keys(g.m)])) if (!alike(f.m[k], g.m[k])) { if (k in g.m) m[k] = g.m[k]; else delete m[k]; }
+    if (now && (f.map === g.map || now.map === g.map)) { listOf(now.map)[now.k] = m; continue; }
+    if (now) listOf(now.map).splice(now.k, 1); else added.add(id);
+    listOf(g.map, g.calib).splice(g.k, 0, m);
+  }
+  if (!alike(from.calib, to.calib)) { if (to.calib) doc.calib = to.calib; else delete doc.calib; }
+  if (doc.earlier) doc.earlier = [...doc.earlier];   // placed() works them out again
+  // a number belongs to one measurement: a new one that met someone else's takes the next
+  const all = [...earlier().flatMap(e => e.items), ...doc.items];
+  for (const m of all) if (added.has(m.id) && all.some(q => q !== m && q.num === m.num)) m.num = Math.max(...all.map(q => q.num || 0)) + 1;
+}
 function remove(m) {
   if (!m) return;
   remember('delete #' + m.num);
@@ -923,74 +1002,100 @@ bClear.onclick = e => {
   if (clearArm) { clearAll(); return; }
   clearArm = setTimeout(() => { clearArm = 0; paintClear(); }, 4000); paintClear();
 };
-function undo() {
-  const u = undoStack.pop(); if (!u) { toast('Nothing to undo'); return; }
-  const { items, earlier: old } = JSON.parse(u.was); doc.items = items; if (old) doc.earlier = old; hoverGrab = null; if (selected && !findAny(selected)) selected = null;
-  save(); refreshList(); redraw(); toast('Undone: ' + u.what);
+function step(fromStack, toStack, said, button, other) {
+  settle(); const u = fromStack.pop(); if (!u) { toast('Nothing to ' + (fromStack === undoStack ? 'undo' : 'redo')); return; }
+  const back = fromStack === undoStack;
+  patch(JSON.parse(back ? u.to : u.from), JSON.parse(back ? u.from : u.to)); toStack.push(u);
+  hoverGrab = null; if (selected && !findAny(selected)) selected = null;
+  save(); refreshList(); redraw(); if (window.__measure.onStep) window.__measure.onStep();
+  toast(`${said}: ${u.what}`, 4000, { label: button, fn: other });
 }
+function undo() { if (drag) cancelDrag(); step(undoStack, redoStack, 'Undone', 'Redo', redo); }
+function redo() { if (drag) cancelDrag(); step(redoStack, undoStack, 'Done again', 'Undo', undo); }
 
 // ---------------- storage ----------------
-const draftKey=LS+'.pending';
-const statusLine=mk('div','ms-origin');
-statusLine.hidden=true; panel.insertBefore(statusLine,list);
-let revision=null, writing=false, dirty=false;
-function status(text) { statusLine.textContent=text; statusLine.hidden=!text; }
+const draftKey = LS + '.pending', RETRY_MS = 10000;
+const statusLine = mk('div', 'ms-origin');
+statusLine.hidden = true; panel.insertBefore(statusLine, list);
+let revision = null, writing = false, dirty = false, retryTimer = 0;
+let base = null;    // the measurements as the server last had them: what differs from it was changed on this page
+let draft = null;   // on a view-only link: changes from an earlier opening that could not be saved, not shown yet
+function status(text) { statusLine.textContent = text; statusLine.hidden = !text; }
 function save() {
-  dirty=true;
-  try { localStorage.setItem(LS,JSON.stringify(doc)); localStorage.setItem(draftKey,JSON.stringify({doc,revision})); } catch {}
-  status(storage==='file'?'Saving…':'Browser draft only · export CSV before leaving');
+  settle(); dirty = true; if (draft) openDraft();
+  try { localStorage.setItem(LS, JSON.stringify(doc)); localStorage.setItem(draftKey, JSON.stringify({ doc, base, revision })); } catch { }
+  status(storage === 'file' ? 'Saving…' : 'Kept in this browser only. Export CSV before leaving.');
   clearTimeout(saveTimer);
-  saveTimer=setTimeout(()=>flush(),300);
+  saveTimer = setTimeout(() => flush(), 300);
 }
-async function flush(keepalive=false) {
-  if(storage!=='file'||writing||!dirty)return;
-  dirty=false;writing=true;
-  const body=JSON.stringify(doc);
+async function flush(keepalive = false) {
+  clearTimeout(retryTimer);
+  if (storage !== 'file' || writing || !dirty || drag) return;   // a drag saves when it ends
+  dirty = false; writing = true;
+  const body = JSON.stringify(doc); let more = true;
   try {
-    const headers={'Content-Type':'application/json'};
-    if(revision)headers['If-Match']=revision;
-    const r=await fetch('api/measurements',{method:'PUT',headers,body,keepalive});
-    if(!r.ok)throw new Error(r.status===412?'Another tab saved this run':r.status===403?'This link is view only, so nothing was saved':'Save failed');
-    revision=r.headers.get('ETag');
-    if(!dirty){
-      status('');
-      try { if(JSON.stringify(JSON.parse(localStorage.getItem(draftKey))?.doc)===body)localStorage.removeItem(draftKey); } catch {}
+    const headers = { 'Content-Type': 'application/json' };
+    if (revision) headers['If-Match'] = revision;
+    const r = await fetch('api/measurements', { method: 'PUT', headers, body, keepalive });
+    if (r.status === 412) { dirty = true; if (drag) more = false; else await meet(); }   // someone else saved this visit meanwhile
+    else if (r.status === 403) { dirty = true; more = false; status('This link is view only, so nothing was saved. Export CSV before reloading.'); }
+    else if (!r.ok) throw new Error('HTTP ' + r.status);
+    else {
+      revision = r.headers.get('ETag'); base = JSON.parse(body);
+      if (!dirty) { status(''); try { localStorage.removeItem(draftKey); } catch { } }
     }
-  } catch(e) {
-    status(e.message+'. Export CSV before reloading.');
-    if(!dirty && revision) dirty=true;
-    return;
-  } finally {writing=false;}
-  if(dirty)await flush(keepalive);
+  } catch (e) {
+    console.warn('measurements not saved', e); dirty = true; more = false; if (!keepalive) retryTimer = setTimeout(() => flush(), RETRY_MS);
+    status('Not saved yet, trying again. Your measurements are kept in this browser.');
+  } finally { writing = false; }
+  if (dirty && more) await flush(keepalive);
+}
+const fetchSaved = async () => {
+  const r = await fetch('api/measurements', { cache: 'no-store' }); if (!r.ok) throw new Error('HTTP ' + r.status);
+  const j = await r.json(); if (!Array.isArray(j.items)) throw new Error('bad file');
+  revision = r.headers.get('ETag'); return { version: 1, ...j };
+};
+// Someone else saved this visit: their measurements come in, and what was changed here is put on top.
+async function meet() {
+  const theirs = await fetchSaved(), mine = JSON.parse(JSON.stringify(doc)), was = base || { items: [] };
+  base = JSON.parse(JSON.stringify(theirs)); doc = theirs; patch(was, mine);
+  if (selected && !findAny(selected)) selected = null; hoverGrab = null;
+  if (!typing({ target: document.activeElement })) refreshList(); redraw();
+}
+// Changes that an earlier opening of this page could not save, put on the measurements as they are now.
+function openDraft() {
+  const d = draft; draft = null;
+  // a draft from before this kept no `base`. On the same saved version that version is it.
+  patch(d.base || (d.revision === revision ? base : { items: [], earlier: d.doc.earlier }), d.doc);
 }
 async function load() {
   let local = null; try { local = JSON.parse(localStorage.getItem(LS) || 'null'); } catch { }
   try {
-    const r = await fetch('api/measurements', { cache: 'no-store' }); if (!r.ok) throw new Error('HTTP ' + r.status);
-    const j = await r.json(); if (!Array.isArray(j.items)) throw new Error('bad file');
-    revision=r.headers.get('ETag');
-    doc = { version: 1, ...j }; storage = 'file';
-    let draft;
-    try { draft=JSON.parse(localStorage.getItem(draftKey)); } catch {}
-    if(draft?.doc && JSON.stringify(draft.doc)!==JSON.stringify(doc)){
-      status('Unsaved browser draft available. ');
-      const restore=mk('button','ms-small','Open draft');
-      restore.onclick=()=>{
-        doc=draft.doc;
-        if(revision===draft.revision)save();
-        else { storage='browser'; status('Older draft · export CSV to keep it. The saved version is unchanged.'); }
-        refreshList(); redraw();
-      };
-      statusLine.append(restore);
+    doc = await fetchSaved(); base = JSON.parse(JSON.stringify(doc)); storage = 'file';
+    try { draft = JSON.parse(localStorage.getItem(draftKey)); } catch { }
+    if (!Array.isArray(draft?.doc?.items) || alike(draft.doc, doc)) draft = null;
+    if (draft) {
+      if (document.readyState === 'loading') await new Promise(r => document.addEventListener('DOMContentLoaded', r, { once: true }));   // feedback.js, last on the page, says if this link is view only
+      if (NT.viewOnly()) {
+        status('Changes made here before were not saved. ');
+        const show = mk('button', 'ms-small', 'Show them'); show.type = 'button';
+        show.onclick = () => { openDraft(); status('This link is view only, so these are not saved. Export CSV to keep them.'); refreshList(); redraw(); };
+        statusLine.append(show);
+      } else {
+        const had = stateNow(); remember('changes from before'); openDraft();
+        if (stateNow() !== had) { save(); toast('Measurements that could not be saved before are back', 6000, { label: 'Undo', fn: undo }); } else { undoStack.pop(); localStorage.removeItem(draftKey); }
+      }
     }
   } catch { storage = 'browser'; if (local && Array.isArray(local.items)) doc = local; }
   refreshList(); if (doc.items.length || earlier().length || !statusLine.hidden) openPanel(); redraw();
 }
+addEventListener('online', () => { if (dirty) flush(); });
 addEventListener('pagehide',()=>{ clearTimeout(saveTimer); flush(true); });
 
 window.__measure = { get doc() { return doc; }, get mode() { return mode; }, get storage() { return storage; }, get selected() { return selected; }, get dragging() { return !!drag; }, get drag() { return drag; },
   get opts() { return opts; }, setLock(v) { opts.lock = v; saveOpts(); paintBar(); }, setSnap(v) { opts.snap = !!v; saveOpts(); paintBar(); }, get hover() { return hoverPt; },
-  start, stop, clickAt, jump, select: id => select(findAny(id)), remove: id => remove(findAny(id)), clearAll, undo, get undoDepth() { return undoStack.length; },
+  onStep: null,   // called after an undo or redo (tapecheck.js draws its table again)
+  start, stop, clickAt, jump, redo, makeLevel, select: id => select(findAny(id)), remove: id => remove(findAny(id)), clearAll, undo, get undoDepth() { return undoStack.length; },
   hit360, hitCloud, pickPoint, parts, rawParts, partsOf, get placed() { return placed(); }, resetEnds, hitDir, heightDir, fmtLen, errOf, howMade, remember, toast, save, refreshList, redraw, byId, setDoc(d) { doc = d; }, endAt, grabPlan, grab360, grabCloud, heightAt, vertAt, wallAt, onSameWall, grazes, frameInCloud };
 load();
 })();

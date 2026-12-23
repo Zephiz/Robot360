@@ -16,7 +16,13 @@
 - **Process** no longer keeps large temporary picture files in the visit, so Google Drive has several gigabytes less to upload for a long visit. Processing an older visit again removes them there too.
 - **Notes, stops and rooms stay in place when a floor gets a new map.** Accept the alignment between the two maps and visits on both show on the same plan. The original positions are kept. Without an accepted alignment, a note shows on its picture only. Press **Refresh runs** once on each site. If its visits are on two maps that are not lined up, it stops and names them. See [the guide](docs/measuring-check.md#when-a-floor-gets-a-new-map).
 - **Measurements** made before a visit was processed on a new map stay. When the two maps are lined up they are drawn dashed at the same place, marked as from the earlier map, with the length measured then. If the maps are not lined up, they are listed with the reason. You can move, rename and delete older measurements like the others.
-- **Measure** saves new lengths on a visit that already has saved ones. They were refused with "Another tab saved this run". If that happened to you, open the visit again and use **Open draft**, then **CSV**.
+- **Measure** saves new lengths on a visit that already has saved ones. They were refused with "Another tab saved this run". If that happened to you, open the visit again in the same browser and they are saved.
+- **Ctrl+Z in Measure** takes back one thing at a time, including a name or a tape length, and **Ctrl+Y** puts it back. It used to remove the newest measurement and names typed since.
+- **Measurements that could not be saved** are kept and saved by themselves later. Two people can measure on the same visit without losing each other's work.
+- **Measure** tells you when the two ends are at different heights, such as the floor and the ceiling in a top view. **Make it level** gives the distance across.
+- **Notes** from two devices are saved side by side. A note or comment that could not be saved stays on the screen, says so and is tried again. Reload every open 360 and Site page once after this update.
+- **An issue from another visit** can't be deleted by mistake, and its picture stays. Delete it in the visit that raised it, or set it to **Closed**.
+- **Moving a visit to another floor** in the Wizard's Process step also works when its map differs from the other visits there. If the site can't be built that way, the move is refused with the reason and nothing changes.
 - **Snap to edges** finds the side of a door at the frame. It could stop part way under the wall above the door and read the width up to 25 cm short. Measure door widths made with it again.
 - **Measure** responds faster on large point clouds.
 - **Process** now keeps notes, issues and measurements on the picture they were made on when a visit is cut again. The QA report names any that fall outside the new cut or whose place on the map changed. Close the visit's viewer first.
