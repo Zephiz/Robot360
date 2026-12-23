@@ -3,13 +3,14 @@
 import os from 'node:os'
 import { Worker } from 'node:worker_threads'
 
+export const CORES = Math.max(1, Math.min(12, os.availableParallelism() - 2))
 const JOBS = new URL('./frame-jobs.mjs', import.meta.url)
 
 /** kind and shared pick and set up the job in frame-jobs.mjs. Typed arrays in shared are copied once for all workers. */
 export function framePool(
   kind,
   shared,
-  size = Math.max(1, Math.min(12, os.availableParallelism() - 2)),
+  size = CORES,
 ) {
   const workerData = {
       kind,
@@ -74,7 +75,7 @@ export async function inPool(kind, shared, tasks, onDone = (_share) => {}) {
   }
 }
 
-function share(v) {
+export function share(v) {
   if (!ArrayBuffer.isView(v) || v.buffer instanceof SharedArrayBuffer) return v
   const Type = /** @type {any} */ (v).constructor,
     out = new Type(new SharedArrayBuffer(v.byteLength))

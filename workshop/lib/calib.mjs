@@ -3,7 +3,8 @@
 // Camera model: camera position = robot (x, y) + R(heading) * (dfwd, dleft), height cz (map z);
 //               image longitude of a world azimuth az: lon = fwd + (heading - az) + dyaw   (right = +)
 export {readPcd} from './pcd.mjs'
-import { framePool } from './pool.mjs';
+import { EDGE, hyp, near2, turn360 } from './angles.mjs';
+import { CORES, framePool, share } from './pool.mjs';
 import { D2R, wrap180 } from './util.mjs';
 
 
@@ -15,82 +16,117 @@ export function floorCeil(xyz) {
   return { floorZ, ceilZ: c ? +c.z.toFixed(2) : floorZ + 2.7, found: { floor: !!f, ceil: !!c } };
 }
 
+// Which V-metre cells were seen before. One number for each cell in a flat table: text keys in a Set take ten times as long.
+function cells(xyz, V) {
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < xyz.length; i++) { const c = Math.floor(xyz[i] / V), k = i % 3; if (c < lo[k]) lo[k] = c; if (c > hi[k]) hi[k] = c; }
+  const [x0, y0, z0] = lo, ny = hi[1] - y0 + 1, nz = hi[2] - z0 + 1, size = 2 ** Math.ceil(Math.log2(Math.max(16, xyz.length / 3 * 1.5)));
+  if (!((hi[0] - x0 + 1) * ny * nz < 2 ** 53)) throw new Error('Lidar cloud is too large for its cell size.');
+  const table = new Float64Array(size), mask = size - 1;
+  return (x, y, z) => { // true the first time
+    const key = ((Math.floor(x / V) - x0) * ny + (Math.floor(y / V) - y0)) * nz + (Math.floor(z / V) - z0) + 1;
+    let at = (Math.imul(key % 4294967296 | 0, 0x9e3779b1) ^ Math.imul(key / 4294967296 | 0, 0x85ebca6b)); at = (at ^ (at >>> 15)) & mask;
+    for (; table[at] !== 0; at = (at + 1) & mask) if (table[at] === key) return false;
+    table[at] = key; return true;
+  };
+}
 export function voxel(xyz, V) {
-  const seen = new Set(), keep = [];
-  for (let i = 0; i < xyz.length; i += 3) { const k = `${Math.floor(xyz[i] / V)},${Math.floor(xyz[i + 1] / V)},${Math.floor(xyz[i + 2] / V)}`; if (seen.has(k)) continue; seen.add(k); keep.push(xyz[i], xyz[i + 1], xyz[i + 2]); }
-  return Float32Array.from(keep);
+  const fresh = cells(xyz, V), keep = new Float32Array(xyz.length); let n = 0;
+  for (let i = 0; i < xyz.length; i += 3) if (fresh(xyz[i], xyz[i + 1], xyz[i + 2])) { keep[n++] = xyz[i]; keep[n++] = xyz[i + 1]; keep[n++] = xyz[i + 2]; }
+  return keep.slice(0, n);
 }
 
 // Viewer cloud: points within `radius` m (horizontal) of the path, on a `vox` grid, Int16 centimetres x, y, z.
 export function packForViewer(xyz, path, radius = 45, vox = 0.03) {
-  const near = new Set(), rc = Math.ceil(radius);
-  for (const [px, py] of path) { const cx = Math.floor(px), cy = Math.floor(py); for (let i = -rc; i <= rc; i++) for (let j = -rc; j <= rc; j++) if (i * i + j * j <= rc * rc) near.add(`${cx + i},${cy + j}`); }
-  const seen = new Set(), keep = []; let clipped = 0, far = 0;
+  const near = new Set(), rc = Math.ceil(radius), on = new Map(path.map(([px, py]) => [`${Math.floor(px)},${Math.floor(py)}`, [Math.floor(px), Math.floor(py)]]));
+  for (const [cx, cy] of on.values()) for (let i = -rc; i <= rc; i++) for (let j = -rc; j <= rc; j++) if (i * i + j * j <= rc * rc) near.add((cx + i) * 2 ** 26 + cy + j);
+  const fresh = cells(xyz, vox), keep = new Int16Array(xyz.length); let n = 0, clipped = 0, far = 0;
   for (let i = 0; i < xyz.length; i += 3) {
     const x = xyz[i], y = xyz[i + 1], z = xyz[i + 2];
-    if (!near.has(`${Math.floor(x)},${Math.floor(y)}`)) { far++; continue; }
-    const k = `${Math.floor(x / vox)},${Math.floor(y / vox)},${Math.floor(z / vox)}`; if (seen.has(k)) continue; seen.add(k);
+    if (!near.has(Math.floor(x) * 2 ** 26 + Math.floor(y))) { far++; continue; }
+    if (!fresh(x, y, z)) continue;
     if (Math.abs(x) > 327 || Math.abs(y) > 327 || Math.abs(z) > 327) { clipped++; continue; }
-    keep.push(Math.round(x * 100), Math.round(y * 100), Math.round(z * 100));
+    keep[n++] = Math.round(x * 100); keep[n++] = Math.round(y * 100); keep[n++] = Math.round(z * 100);
   }
-  return { data: Int16Array.from(keep), clipped, far };
+  return { data: keep.slice(0, n), clipped, far };
 }
 
 const W = 1024, H = 512, R_MAX = 12;
-function blur(a, r) {
+// Mean of 5 x 5 around every pixel (going round sideways, cut off at the top and bottom).
+function blur(a) {
   const t = new Float32Array(W * H), o = new Float32Array(W * H);
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let s = 0; for (let k = -r; k <= r; k++) s += a[y * W + ((x + k + W) % W)]; t[y * W + x] = s / (2 * r + 1); }
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let s = 0, c = 0; for (let k = -r; k <= r; k++) { const yy = y + k; if (yy < 0 || yy >= H) continue; s += t[yy * W + x]; c++; } o[y * W + x] = s / c; }
+  for (let y = 0; y < H; y++) {
+    const r = y * W;
+    for (let x = 2; x < W - 2; x++) t[r + x] = (a[r + x - 2] + a[r + x - 1] + a[r + x] + a[r + x + 1] + a[r + x + 2]) / 5;
+    for (const x of [0, 1, W - 2, W - 1]) { let s = 0; for (let k = -2; k <= 2; k++) s += a[r + ((x + k + W) % W)]; t[r + x] = s / 5; }
+  }
+  for (let y = 0; y < H; y++) {
+    if (y >= 2 && y < H - 2) for (let i = y * W, end = i + W; i < end; i++) o[i] = (t[i - 2 * W] + t[i - W] + t[i] + t[i + W] + t[i + 2 * W]) / 5;
+    else for (let x = 0; x < W; x++) { let s = 0, c = 0; for (let k = -2; k <= 2; k++) { const yy = y + k; if (yy < 0 || yy >= H) continue; s += t[yy * W + x]; c++; } o[y * W + x] = s / c; }
+  }
   return o;
 }
 function edgeMap(g) {
-  const e = new Float32Array(W * H), G = (yy, xx) => g[yy * W + ((xx + W) % W)];
+  const e = new Float32Array(W * H);
   for (let y = 1; y < H - 1; y++) for (let x = 0; x < W; x++) {
-    const gx = G(y - 1, x + 1) + 2 * G(y, x + 1) + G(y + 1, x + 1) - G(y - 1, x - 1) - 2 * G(y, x - 1) - G(y + 1, x - 1);
-    const gy = G(y + 1, x - 1) + 2 * G(y + 1, x) + G(y + 1, x + 1) - G(y - 1, x - 1) - 2 * G(y - 1, x) - G(y - 1, x + 1);
-    e[y * W + x] = Math.hypot(gx, gy);
+    const l = x ? x - 1 : W - 1, r = x < W - 1 ? x + 1 : 0, u = (y - 1) * W, m = y * W, d = (y + 1) * W;
+    const gx = g[u + r] + 2 * g[m + r] + g[d + r] - g[u + l] - 2 * g[m + l] - g[d + l];
+    const gy = g[d + l] + 2 * g[d + x] + g[d + r] - g[u + l] - 2 * g[u + x] - g[u + r];
+    e[m + x] = Math.sqrt(gx * gx + gy * gy);
   }
-  const b = blur(e, 2); let m = 0; for (const v of b) m += v; m /= b.length; for (let i = 0; i < b.length; i++) b[i] /= m || 1;
+  const b = blur(e); let m = 0; for (let i = 0; i < b.length; i++) m += b[i]; m /= b.length; for (let i = 0; i < b.length; i++) b[i] /= m || 1;
   return b;
 }
+// Neighbours whose distance differs by more than 0.18 in the logarithm belong to different surfaces.
+const FARTHER = Math.exp(0.18), NEARER = Math.exp(-0.18);
 
+// Used again for every picture
+const depth = new Float32Array(W * H), cls = new Uint8Array(W * H), found = new Int32Array(W * H);
 // Rendering the cloud as a 360 depth picture from a frame's camera pose, and its depth/class edges.
 function renderer(P, floorZ, ceilZ) {
   const NP = P.length / 3, FLOOR = floorZ + 0.11, CEIL = ceilZ - 0.2;
   const V0 = Math.floor(H * (0.5 - 65 / 180)), V1 = Math.floor(H * (0.5 + 42 / 180)); // skip the poles and the robot body
   const prep = p => {
-    const near = []; for (let i = 0; i < NP; i++) { const dx = P[3 * i] - p.r.x, dy = P[3 * i + 1] - p.r.y; if (dx * dx + dy * dy < (R_MAX + 1) ** 2) near.push(i); }
-    return { ...p, edge: edgeMap(p.gray), near: Int32Array.from(near) };
+    const near = new Int32Array(NP); let n = 0; for (let i = 0; i < NP; i++) { const dx = P[3 * i] - p.r.x, dy = P[3 * i + 1] - p.r.y; if (dx * dx + dy * dy < (R_MAX + 1) ** 2) near[n++] = i; }
+    return { ...p, edge: edgeMap(p.gray), near: near.slice(0, n) };
   };
   function render(f, q) {
-    const { r } = f, ch = Math.cos(r.h * D2R), sh = Math.sin(r.h * D2R);
-    const cx = r.x + q.dfwd * ch - q.dleft * sh, cy = r.y + q.dfwd * sh + q.dleft * ch, cz = q.cz;
-    const depth = new Float32Array(W * H).fill(Infinity), cls = new Uint8Array(W * H);
-    for (const i of f.near) {
-      const vx = P[3 * i] - cx, vy = P[3 * i + 1] - cy, z = P[3 * i + 2], vz = z - cz, hd = Math.hypot(vx, vy);
+    const { r, near } = f, ch = Math.cos(r.h * D2R), sh = Math.sin(r.h * D2R);
+    const cx = r.x + q.dfwd * ch - q.dleft * sh, cy = r.y + q.dfwd * sh + q.dleft * ch, cz = q.cz, { h, fwd } = r, { dyaw } = q;
+    depth.fill(Infinity);
+    for (let j = 0; j < near.length; j++) {
+      const i = 3 * near[j], vx = P[i] - cx, vy = P[i + 1] - cy, z = P[i + 2], vz = z - cz, hd = hyp(vx, vy);
       if (hd > R_MAX || hd < 0.25) continue;
-      const d = Math.hypot(hd, vz), az = Math.atan2(vy, vx) / D2R, el = Math.atan2(vz, hd) / D2R;
-      let lon = r.fwd + (r.h - az) + q.dyaw; lon = ((lon + 180) % 360 + 360) % 360 - 180;
-      const u = Math.floor((lon / 360 + 0.5) * W), v = Math.floor((0.5 - el / 180) * H);
-      const c = z < FLOOR ? 1 : z > CEIL ? 3 : 2, rad = Math.min(3, Math.floor(4 / d));
+      const row = (0.5 - near2(vz, hd) / 180) * H; let v = Math.floor(row);
+      if (row - v < EDGE || row - v > 1 - EDGE) v = Math.floor((0.5 - Math.atan2(vz, hd) / D2R / 180) * H);
+      if (v < V0 - 3 || v > V1 + 3) continue; // no row that is looked at
+      const d = hyp(hd, vz), column = az => ((turn360(fwd + (h - az) + dyaw + 180) - 180) / 360 + 0.5) * W, col = column(near2(vy, vx)); let u = Math.floor(col);
+      if (col - u < EDGE || col - u > 1 - EDGE) u = Math.floor(column(Math.atan2(vy, vx) / D2R));
+      const c = z < FLOOR ? 1 : z > CEIL ? 3 : 2;
+      if (d > 4) { if (v >= 0 && v < H) { const k = v * W + (u < W ? u : 0); if (d < depth[k]) { depth[k] = d; cls[k] = c; } } continue; }
+      const rad = Math.min(3, Math.floor(4 / d));
       for (let dv = -rad; dv <= rad; dv++) { const vv = v + dv; if (vv < 0 || vv >= H) continue;
         for (let du = -rad; du <= rad; du++) { const k = vv * W + ((u + du + W) % W); if (d < depth[k]) { depth[k] = d; cls[k] = c; } } }
     }
-    return { depth, cls };
   }
-  function cloudEdges({ depth, cls }) {
-    const out = [];
-    for (let v = V0; v < V1; v++) for (let u = 0; u < W; u++) {
-      const k = v * W + u, a = depth[k]; if (!isFinite(a)) continue;
-      for (const k2 of [v * W + ((u + 1) % W), (v + 1) * W + u]) { const b = depth[k2]; if (!isFinite(b)) continue;
-        if (cls[k] !== cls[k2] || Math.abs(Math.log(a / b)) > 0.18) { out.push(a < b ? k : k2); break; } }
+  function cloudEdges() {
+    let n = 0;
+    for (let v = V0; v < V1; v++) for (let u = 0, k = v * W; u < W; u++, k++) {
+      const a = depth[k]; if (a === Infinity) continue;
+      let k2 = u < W - 1 ? k + 1 : k + 1 - W, b = depth[k2];
+      if (b === Infinity || (cls[k] === cls[k2] && a / b <= FARTHER && a / b >= NEARER)) {
+        k2 = k + W; b = depth[k2];
+        if (b === Infinity || (cls[k] === cls[k2] && a / b <= FARTHER && a / b >= NEARER)) continue;
+      }
+      found[n++] = a < b ? k : k2;
     }
-    return out;
+    return found.subarray(0, n);
   }
   // mean image-edge strength under the rendered edges, for every sideways shift s (pixels, image = render + s)
   function slide(f, e, shifts) {
     const us = Int32Array.from(e, k => k % W), vs = Int32Array.from(e, k => Math.floor(k / W) * W);
-    return shifts.map(s => { let t = 0; for (let j = 0; j < us.length; j++) { let u = us[j] + s; u = ((u % W) + W) % W; t += f.edge[vs[j] + u]; } return us.length ? t / us.length : 0; });
+    const { edge } = f, n = us.length;
+    return shifts.map(s => { let t = 0; for (let j = 0; j < n; j++) { const u = us[j] + s; t += edge[vs[j] + (u < 0 ? u + W : u >= W ? u - W : u)]; } return n ? t / n : 0; });
   }
   return { prep, render, cloudEdges, slide };
 }
@@ -102,11 +138,11 @@ export function fitJob({ cloud, floorZ, ceilZ, grays, poses }) {
   const { prep, render, cloudEdges } = renderer(cloud, floorZ, ceilZ), ready = new Map();
   return ({ i, q, round }) => {
     let f = ready.get(i); if (!f) ready.set(i, f = prep({ gray: grays.subarray(i * W * H, (i + 1) * W * H), r: poses[i] }));
-    const e = cloudEdges(render(f, q));
-    if (!round) { let t = 0; for (const k of e) t += f.edge[k]; return e.length ? t / e.length : 0; }
-    const cs = new Float64Array(W); if (!e.length) return cs;
+    const e = (render(f, q), cloudEdges());
+    if (!round) { let t = 0; for (let j = 0; j < e.length; j++) t += f.edge[e[j]]; return e.length ? t / e.length : 0; }
+    const cs = new Float64Array(W), { edge } = f, n = e.length; if (!n) return cs;
     const us = Int32Array.from(e, k => k % W), vs = Int32Array.from(e, k => Math.floor(k / W) * W);
-    for (let s = 0; s < W; s++) { let t = 0; for (let j = 0; j < us.length; j++) { let u = us[j] + s; if (u >= W) u -= W; t += f.edge[vs[j] + u]; } cs[s] = t / us.length; }
+    for (let s = 0; s < W; s++) { let t = 0; for (let j = 0; j < n; j++) { let u = us[j] + s; if (u >= W) u -= W; t += edge[vs[j] + u]; } cs[s] = t / n; }
     return cs;
   };
 }
@@ -114,11 +150,17 @@ export function fitJob({ cloud, floorZ, ceilZ, grays, poses }) {
 // frames: [{ f, gray (1024x512 Buffer), r: { x, y, h, fwd } }]  (fwd without the mount yaw: that is what this finds)
 export async function calibrate({ cloud, frames, floorZ, ceilZ, prior, log = () => { } }) {
   const n = frames.length, grays = new Uint8Array(n * W * H); frames.forEach((p, i) => grays.set(p.gray, i * W * H));
-  const pool = framePool('fit', { cloud, floorZ, ceilZ, grays, poses: frames.map(p => p.r) });
-  try { return await fitWith(async (q, round = false) => {
-    const answers = []; for (let i = 0; i < n; i++) answers.push((await pool.give({ i, q, round })).answer);
-    return Promise.all(answers);
-  }, { cloud, frames, floorZ, ceilZ, prior, log }); } finally { await pool.close(); }
+  // every worker keeps its own frames, so each frame is prepared once
+  const shared = { cloud: share(cloud), floorZ, ceilZ, grays: share(grays), poses: frames.map(p => p.r) };
+  const pools = Array.from({ length: Math.min(n, CORES) }, () => framePool('fit', shared, 1));
+  // the search comes back to places it has been: about a third of them
+  const known = new Map(), everyFrame = async (q, round) => {
+    const out = new Array(n);
+    await Promise.all(pools.map(async (pool, k) => { for (let i = k; i < n; i += pools.length) out[i] = await (await pool.give({ i, q, round })).answer; }));
+    return out;
+  };
+  const once = (q, round = false) => { const key = JSON.stringify([q, round]); if (!known.has(key)) known.set(key, everyFrame(q, round)); return known.get(key); };
+  try { return await fitWith(once, { cloud, frames, floorZ, ceilZ, prior, log }); } finally { await Promise.all(pools.map(p => p.close())); }
 }
 async function fitWith(everyFrame, { cloud, frames, floorZ, ceilZ, prior, log }) {
   const n = frames.length, mean = per => per.reduce((s, v) => s + v, 0) / n;
@@ -147,7 +189,7 @@ async function fitWith(everyFrame, { cloud, frames, floorZ, ceilZ, prior, log })
   const perFrame = await everyFrame(q), czm = await scoreOf({ ...q, cz: q.cz - 0.1 }), czp = await scoreOf({ ...q, cz: q.cz + 0.1 });
   const { prep, render, cloudEdges } = renderer(cloud, floorZ, ceilZ);
   const overlay = f => {
-    const e = cloudEdges(render(prep(frames[f]), q)), img = Buffer.alloc(W * H * 3), g = frames[f].gray;
+    const e = (render(prep(frames[f]), q), cloudEdges()), img = Buffer.alloc(W * H * 3), g = frames[f].gray;
     for (let i = 0; i < W * H; i++) img[3 * i] = img[3 * i + 1] = img[3 * i + 2] = g[i];
     for (const k of e) { img[3 * k] = 255; img[3 * k + 1] = 40; img[3 * k + 2] = 40; }
     return img;
@@ -165,7 +207,7 @@ export function yawOffsets({ cloud, frames, floorZ, ceilZ, q, maxDeg = 6 }) {
   const { prep, render, cloudEdges, slide } = renderer(cloud, floorZ, ceilZ);
   const n = Math.ceil(maxDeg * W / 360), shifts = []; for (let s = -n; s <= n; s++) shifts.push(s);
   return frames.map(p => {
-    const f = prep(p), e = cloudEdges(render(f, q));
+    const f = prep(p), e = (render(f, q), cloudEdges());
     if (e.length < 200) return { f: p.f, deg: 0, gain: 1, sharp: 1, edges: e.length };
     const c = slide(f, e, shifts); let b = 0; for (let i = 1; i < c.length; i++) if (c[i] > c[b]) b = i;
     let sub = 0; if (b > 0 && b < c.length - 1) { const den = c[b - 1] - 2 * c[b] + c[b + 1]; if (den < 0) sub = 0.5 * (c[b - 1] - c[b + 1]) / den; }

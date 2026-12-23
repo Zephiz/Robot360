@@ -178,7 +178,7 @@ export async function grayFrames(input, w, h, onFrame, { pre = [], vf = '', tota
 // The key frames of a video as small gray pictures. The decoder waits while the reader is busy.
 export async function* keyFrames(input, w, h) {
   const F = w * h;
-  const p = spawn(FFMPEG, ['-hide_banner', '-v', 'error', '-skip_frame', 'nokey', '-i', input, '-map', '0:v:0', '-vf', `scale=${w}:${h}:flags=area,format=gray`, '-fps_mode', 'passthrough', '-f', 'rawvideo', '-'], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const p = spawn(FFMPEG, ['-hide_banner', '-v', 'error', '-discard', 'nokey', '-skip_frame', 'nokey', '-i', input, '-map', '0:v:0', '-vf', `scale=${w}:${h}:flags=area,format=gray`, '-fps_mode', 'passthrough', '-f', 'rawvideo', '-'], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   let err = ''; p.stderr.on('data', d => { err += d; });
   const closed = new Promise((resolve, reject) => { p.on('error', reject); p.on('close', resolve); });
   closed.catch(() => { });
