@@ -84,7 +84,8 @@ const movementFilter = (held, from, width, clip = '') =>
 // and readMovement takes the ones it needs. One part for each stitched file, in order.
 export function movementWhileChecking(run) {
   const parts = []
-  let whole = true // every part is there
+  let whole = true, // every part is there
+    writing = 0
   const size = (f) => statSync(f, { throwIfNoEntry: false })?.size || 0
   const drop = () => {
     whole = false
@@ -94,52 +95,62 @@ export function movementWhileChecking(run) {
           rmSync(f, { force: true, maxRetries: 5, retryDelay: 100 })
         } catch {} // still open: the next run clears the temp folder (clearOldParts)
   }
+  // Without all parts none is of use. They go at once, because the stitcher may need the room.
+  const dropUseless = () => {
+    if (!whole && !writing) drop()
+  }
   return {
     drop,
-    // As decodeCheck. frames: how many of the file count. turn: how far its picture is turned. toCome: bytes that others
-    // still have to write in the temp folder.
-    async check(file, { width, frames, turn = 0, back = false, toCome = 0 }) {
+    // As decodeCheck. frames: how many of the file count. start: s, its first picture. turn: how far its picture is
+    // turned. toCome: bytes that others still have to write in the temp folder.
+    async check(file, { width, frames, start = 0, turn = 0, back = false, toCome = 0 }) {
       const free = freeBytes(PART_DIR),
-        writing = parts.reduce(
+        need = parts.reduce(
           (n, p) => n + Math.max(0, p.frames * FRAME_BYTES - size(p.mot) - size(p.band)),
-          frames * FRAME_BYTES,
+          frames * FRAME_BYTES + toCome + 1e9,
         )
-      if (whole && free !== null && free < writing + toCome + 1e9) {
+      if (whole && free !== null && free < need) {
         whole = false
         log('  little free space, so the movement is read later')
+        dropUseless()
       }
       if (!whole) return decodeCheck(file, { back })
       const n = parts.length,
         p = {
           frames,
+          start,
           mot: part(join(run.work, `motion_${n}.gray`)),
           band: part(join(run.work, `band_${n}.gray`)),
         }
       parts.push(p)
       mkdirSync(PART_DIR, { recursive: true })
+      writing++
       const c = await decodeCheck(file, {
         back,
         before: ['-filter_complex', movementFilter(turn ? [{ frame: 0, turn }] : [], 0, width)],
         outputs: [...rawOut('[m]', p.mot), ...rawOut('[band]', p.band)],
       })
-      if (c.ok || c.stopped) return c
+      writing--
+      if (!c.ok) whole = false
+      dropUseless()
       // a full disk fails here too, so the video alone has the last word
-      whole = false
-      return decodeCheck(file, { back })
+      return c.ok || c.stopped ? c : decodeCheck(file, { back })
     },
     // Export frames span.c0 to span.c1 (null: all) as { mot, band, at: { first, count } }, or null when they are not there.
     take(span) {
       const all = parts.reduce((n, p) => n + p.frames, 0),
         first = span?.c0 || 0,
         end = span ? span.c1 : all
-      if (!whole || !all || end > all || !parts.every(isWhole)) {
+      // The 4K copy is cut by time. The frames of a video that starts late count differently then.
+      const late = span && parts.length === 1 && parts[0].start
+      if (!whole || !all || end > all || late || !parts.every(isWhole)) {
         drop()
         return null
       }
       if (parts.length > 1)
         try {
           for (const k of ['mot', 'band']) joinRaw(parts, k)
-          parts.splice(0, parts.length, { ...parts[0], frames: all })
+          parts.splice(0, parts.length, { ...parts[0], frames: all, start: 0 })
         } catch (e) {
           drop()
           log(`  the movement is read again (${e.message})`)

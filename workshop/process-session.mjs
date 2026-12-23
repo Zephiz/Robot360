@@ -13,7 +13,7 @@ import { lock } from '../core/store.mjs'
 import { sqliteSupport } from './lib/bag.mjs'
 import { SESSIONS } from './lib/paths.mjs'
 import { findInputs, listFiles, matchingPreview } from './lib/session-inputs.mjs'
-import { FFMPEG, FFPROBE, endBackground, log, probe, warn } from './lib/util.mjs'
+import { FFMPEG, FFPROBE, endRunning, log, probe, warn } from './lib/util.mjs'
 import { readX5Info, recordingOf } from './lib/x5-recording.mjs'
 import { alignToEdges, fitCamera } from './process/camera-fit.mjs'
 import { syncCameras } from './process/cameras.mjs'
@@ -289,7 +289,7 @@ async function main() {
 main()
   .then(() => run?.finish('complete'))
   .catch((e) => {
-    endBackground()
+    endRunning()
     run?.movement?.drop()
     run?.finish('failed')
     log(`\nERROR: ${e.message}`)

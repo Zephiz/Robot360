@@ -17,6 +17,7 @@ import {
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { decodeCheck, encodeAndDecode, holdsPackets, probe } from '../workshop/lib/util.mjs'
+import { PART_DIR } from '../workshop/process/run.mjs'
 import { movementWhileChecking, readMovement } from '../workshop/process/video.mjs'
 import { x5Settings, x5Trailer } from './x5-trailer.mjs'
 
@@ -41,6 +42,14 @@ function spoil(file) {
   const b = readFileSync(file),
     at = b.indexOf('mdat') + 4
   for (let i = at + 20000; i < at + 60000; i++) b[i] = (i * 7919) & 255
+  writeFileSync(file, b)
+}
+
+// A reserved bit in the headers: decoders ignore it, the comparison of a joined file does not.
+function odd(file) {
+  const b = readFileSync(file),
+    at = b.indexOf('avcC') + 4
+  for (const i of [at + 2, at + 10]) b[i] |= 1
   writeFileSync(file, b)
 }
 
@@ -117,7 +126,15 @@ test('the movement read during the check is the movement read afterwards', async
   const m = movementWhileChecking({ work: dir })
   assert.ok((await m.check(a, { width: 1920, frames: 40 })).ok)
   assert.ok(!(await m.check(b, { width: 1920, frames: 30 })).ok)
+  assert.deepEqual(readdirSync(PART_DIR), [], 'the streams are useless now and go at once')
   assert.equal(m.take(null), null)
+  // A route is cut by time, so the frames of a video that starts late cannot be counted.
+  for (const span of [null, { c0: 24, c1: 40 }]) {
+    const late = movementWhileChecking({ work: dir })
+    assert.ok((await late.check(a, { width: 1920, frames: 40, start: 0.041 })).ok)
+    assert.equal(!!late.take(span), !span)
+    late.drop()
+  }
 })
 
 // The script stands in for MediaSDKTest.exe, so it needs a system that starts scripts.
@@ -218,5 +235,11 @@ cp "${sdk}/$name.mp4" "$4" && echo "process = 100%"
     const [made] = readdirSync(join(sess, 'export'))
     assert.equal(probe(join(sess, 'export', made)).video.frames, 96)
     assert.ok(existsSync(join(sess, 'work', 'stitch_parts.json')))
+
+    rmSync(join(sess, 'export', made))
+    for (const name of names) odd(join(sdk, name + '.mp4'))
+    const strict = run({})
+    assert.equal(strict.status, 0, strict.text)
+    assert.match(strict.text, /cannot be compared with its parts, so all of it is decoded/)
   },
 )
