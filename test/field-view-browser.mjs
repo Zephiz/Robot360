@@ -90,7 +90,7 @@ const { id } = routes.saveRoute({
   ],
 })
 const record = { path: false, cameras: ['front', 'rear'] }
-await routes.startRoute(id, { confirmed: true, record })
+await routes.startRoute(id, { confirmed: true, acceptOffRoute: true, record })
 await routes.settled()
 assert.equal(routes.statusSnapshot().run.status, 'completed')
 
