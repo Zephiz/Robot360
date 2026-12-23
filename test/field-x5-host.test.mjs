@@ -167,6 +167,7 @@ test('the X5 is read over its Wi-Fi and the office connection always comes back'
   for (const [name, vendor, product] of [
     ['eth0', '1234', 'abcd'],
     ['wlan0', '0bda', 'c820'],
+    ['other', '0bda', 'c820'],
   ]) {
     mkdirSync(join(dir, 'usb', name, 'interface'), { recursive: true })
     mkdirSync(join(dir, 'net', name), { recursive: true })
@@ -180,6 +181,16 @@ loader.exec_module(m)
 base = Path(${JSON.stringify(dir)})
 for name in ('eth0', 'wlan0'):
     os.symlink(base / 'usb' / name / 'interface', base / 'net' / name / 'device')
+# The real adapter shows up twice
+(base / 'net' / 'wlan1').mkdir()
+os.symlink(base / 'usb' / 'wlan0' / 'interface', base / 'net' / 'wlan1' / 'device')
+def adapters(*usb):
+    root = base / ('net' + str(len(usb)))
+    for i, name in enumerate(usb):
+        (root / ('wlan%d' % i)).mkdir(parents=True)
+        os.symlink(base / 'usb' / name / 'interface', root / ('wlan%d' % i) / 'device')
+    try: return m.adapter(root)
+    except m.Problem as e: return str(e)
 m.PROFILE = base / 'run' / 'x5.nmconnection'
 m.time.sleep = lambda s: None
 OFFICE, SSID = '11111111-2222-3333-4444-555555555555', 'X5 ABC123.OSC'
@@ -226,7 +237,7 @@ def refused(text):
     except m.Problem: return True
 real_in_range = m.in_range
 m.in_range = lambda ssid, device: real_in_range(ssid, device, 0, lambda s: None)
-print(json.dumps(dict(device=m.adapter(base / 'net'), good=scene(), field=scene(before=''), far=scene(near=False),
+print(json.dumps(dict(device=m.adapter(base / 'net'), none=adapters('eth0'), two=adapters('wlan0', 'other'), good=scene(), field=scene(before=''), far=scene(near=False),
     slow=m.clips(ask, 0), bytes=m.details(big)['total'], nojoin=scene(joins=False), silent=scene(ask=silent), busy=scene(busy=True), stuck=scene(returns=False),
     bad=[refused('{}'), refused(json.dumps(dict(ssid=SSID + chr(10), password='12345678'))),
          refused(json.dumps(dict(ssid=SSID, password='1234567' + chr(10) + 'x')))])))`
@@ -236,6 +247,8 @@ print(json.dumps(dict(device=m.adapter(base / 'net'), good=scene(), field=scene(
   const office = '11111111-2222-3333-4444-555555555555'
   const read = { battery: 64, card: 'pass', free: 1024000, total: 2048000 }
   assert.equal(out.device, 'wlan0')
+  assert.match(out.none, /was not found/)
+  assert.match(out.two, /was not found/)
   const { good, field, far, nojoin, silent, busy, stuck } = out
   const { clips, ...rest } = good.out
   assert.deepEqual(rest, { ...read, back: true })
