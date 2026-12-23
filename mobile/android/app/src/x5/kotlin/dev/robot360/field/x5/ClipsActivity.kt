@@ -170,20 +170,18 @@ class ClipsActivity : AppCompatActivity() {
 
     private fun playerListener(owner: InstaVideoPlayerView, start: Long, keepPaused: Boolean) = object : PlayerViewListener {
         override fun onLoadingStatusChanged(isLoading: Boolean) = Report.line("Player loading: $isLoading")
-        override fun onLoadingFinish() = Report.line("Player ready after ${seconds(start)}")
+        override fun onLoadingFinish() {
+            Report.line("Player ready after ${seconds(start)}")
+            runOnUiThread { startTimeline(owner, keepPaused) }
+        }
+
         override fun onReleaseCameraPipeline() = Unit
         override fun onFirstFrameRendered() = runOnUiThread {
             if (player !== owner) return@runOnUiThread
             record("Tap to first 360 picture", "${seconds(start)}, seam fix ${seamFixState(owner)}, steady ${onOff(steady)}" +
                 if (usePreview.isVisible) ", small preview ${onOff(usePreview)}" else "")
             show("Drag to look around, pinch to zoom." + otherClip())
-            if (ready) return@runOnUiThread
-            ready = true
-            // Changing a setting opens the clip again. Go back to the same moment, so the two can be compared.
-            if (timeline.progress > 0) jump(owner)
-            if (keepPaused) owner.pause()
-            showPlaying(!keepPaused)
-            refresh()
+            startTimeline(owner, keepPaused)
         }
 
         override fun onFail(exception: InstaException) = runOnUiThread { if (player === owner) fail("The player failed", exception) }
@@ -232,11 +230,24 @@ class ClipsActivity : AppCompatActivity() {
     /** The bar counts milliseconds of the clip. */
     private fun showClip(clip: WorkWrapper) {
         val name = clips.opened.firstOrNull { it.endsWith(".insv", ignoreCase = true) } ?: clips.opened.first()
-        val date = recordedAt(name)?.let { "\nCamera date: $it. The camera's clock can be wrong." }.orEmpty()
+        val date = recordedAt(name)?.let { "\nCamera date: $it (its clock can be wrong)" }.orEmpty()
         findViewById<TextView>(R.id.clip_name).text = name + date
         timeline.max = clip.getDurationInMs().toInt().coerceAtLeast(1)
         timeline.progress = 0
         showTime()
+    }
+
+    /** The first picture can come before the player accepts a jump or pause, so this runs again once it has loaded. */
+    private fun startTimeline(view: InstaVideoPlayerView, keepPaused: Boolean) {
+        if (player !== view || ready || !view.isPrepared()) return
+        ready = true
+        if (timeline.max <= 1) timeline.max = view.getDuration().toInt().coerceAtLeast(1)
+        // Changing a setting opens the clip again. Go back to the same moment, so the two can be compared.
+        if (timeline.progress > 0) jump(view)
+        if (keepPaused) view.pause()
+        showPlaying(!keepPaused)
+        showTime()
+        refresh()
     }
 
     private fun showTime() {
