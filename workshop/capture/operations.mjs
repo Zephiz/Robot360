@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import { SESSIONS, DATA_ROOT, SITES, MAPS as MAPLIB, DATA_SOURCE, DATA_CANDIDATES, dataPlace, workDir, partDir, saveLocalSettings, driveOf, onDriveStream } from '../lib/paths.mjs';
 import { siteProblem } from '../../core/inspections.mjs';
+import { sessionExtras } from '../lib/freshguard.mjs';
 import { run } from '../lib/util.mjs';
 import { previewName, sessionSources } from '../lib/session-inputs.mjs';
 import { findMapDir } from '../lib/map.mjs';
@@ -14,7 +15,7 @@ import { findStitcher } from '../lib/stitch.mjs';
 import { toolsOf, x5Conf, robotConf, robotConfMissing } from '../lib/setup.mjs';
 import { sqliteSupport } from '../lib/bag.mjs';
 import { startNavLog, navText, summarise as navSummary } from '../lib/navlog.mjs';
-import { robotPrintScript, parseRobotPrints, x5Copy, robotCopy, sessionCopy, sessionExtras, sessionNeeds } from '../lib/freshguard.mjs';
+import { robotPrintScript, parseRobotPrints, x5Copy, robotCopy, sessionCopy, sessionNeeds } from '../lib/freshguard.mjs';
 import { readJson, safeList, gb, freeSync, spaceRows, checkFiles, lastResult, folderStatus as inspectFolders } from './session-files.mjs';
 import {
   device, unavailable, wlanSsid, ble, cams, ssh, hostOf, protocolHostOf,

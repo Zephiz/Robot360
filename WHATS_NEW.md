@@ -24,6 +24,12 @@
 - **Snap to edges** finds the side of a door at the frame. It could stop part way under the wall above the door and read the width up to 25 cm short. Measure door widths made with it again.
 - **Measure** responds faster on large point clouds.
 - **Process** now keeps notes, issues and measurements on the picture they were made on when a visit is cut again. The QA report names any that fall outside the new cut or whose place on the map changed. Close the visit's viewer first.
+- **Wizard** keeps ticks, results and notes with the session they belong to. Opening another session or starting a new run no longer shows the previous run's.
+- **Which run?** no longer loses the click or Tab after you type, and Enter starts the run. If what you typed doesn't match the open session, the page says so. Recording and every later step use the open session.
+- **Notes for this run** are saved when you leave the step, and saved notes are listed under the box.
+- **Collect** pauses when you open another session. The top of the page names the paused run and how much is missing. Choose **Resume** there to go on.
+- **Start today fresh** ticks a session only after checking its recordings on the X5 card and the robot. It keeps a session whose notes, measurements, map or other files exist nowhere else.
+- **Site names** with spaces or special characters are saved in a form Robot360 can open, such as Warehouse_A for "Warehouse A". An older session with such a name no longer stops Robot360 from opening. Step 1 of the Wizard offers to correct it.
 - **Site** counts the first and last stop as reached when a visit's video is cut exactly to the route. They were shown as missed. Choose **Refresh runs** to update the index.
 - **Process** no longer loses track of the robot's direction when a visit is cut a second time. Such a visit could fail the QA report.
 - **Add a section** no longer says **Good** when only a small part of a long walk matches the map. It also shows how far off the least certain part of the walk could be. Matches that contradict the others no longer count.

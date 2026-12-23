@@ -1,3 +1,4 @@
+/* global document */
 // The Wizard's first steps in a real browser, on a made-up workspace without a robot or an X5: typing a run, changing
 // session, notes, collecting, Start today fresh and a site name with a space. Every check runs, then the failures are listed.
 import { mkdtemp, mkdir, rm, readFile, readdir, writeFile } from 'node:fs/promises'

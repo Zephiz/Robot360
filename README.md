@@ -44,7 +44,7 @@ Choose **Route capture** or **Map a floor** first. **Continue** lists all sessio
 
 Robot and X5 connection code is in this repository (`workshop/capture`, `workshop/lib`). Wizard reads the private robot and X5 settings (`Tools/Robot360/robot.local.json`, `Tools/Robot360/x5.local.json`) and the licensed Insta360 SDK (`Tools/Insta360_SDK`) from the workspace. **Check** names any missing file or field. See [Capture equipment](docs/desktop.md#capture-equipment).
 
-During collection, the timestamped log in Wizard and the terminal shows what is present and what is still missing. **Save notes** is available separately.
+During collection, the timestamped log in Wizard and the terminal shows what is present and what is still missing. Opening another session pauses collecting. Choose **Resume** at the top of the page to go on. Notes for the run are saved when you leave the step.
 
 **Check the timing before relying on a location.** A playable viewer can still have failed timing checks. Read the [QA guide](docs/desktop.md#review-the-qa-report) before using a visit for comparison, measurements or reports.
 
