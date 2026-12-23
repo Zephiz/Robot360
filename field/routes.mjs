@@ -35,6 +35,8 @@ const MAX_POINTS = 64
 const MAX_ROUTES = 100
 const MAX_MARKS = 500
 const RECORDER = { path: 'Path', front: 'Front camera', rear: 'Rear camera', x5: 'X5' }
+// A start is good for this long after the screen asked for its pass.
+const PASS_MS = 5000
 // A mark keeps the position only while it is this fresh.
 const POSE_FRESH_S = 2
 
@@ -202,6 +204,7 @@ export function createRouteRunner({
   watchMs = 2000,
   stopAgainMs = 2000,
   keepAskingMs = 180000,
+  passMs = PASS_MS,
 } = {}) {
   const routesDir = configDir ? join(configDir, 'routes') : null
   if (routesDir) mkdirSync(routesDir, { mode: 0o700, recursive: true })
@@ -259,6 +262,9 @@ export function createRouteRunner({
   let walking = false
   // Set while Field keeps asking for a stop that the robot has not confirmed
   let asking = null
+  // The screen's permission to start one route, see ready()
+  let pass = null
+  let closing = false
   let saving = null
   let x5Rate = { at: 0, value: 0 }
   let unsaved = false
@@ -274,9 +280,11 @@ export function createRouteRunner({
     run.endedAt = Date.now()
     run.lastError = isManual(run)
       ? 'Field restarted during this recording. Check the recordings, then continue or finish.'
-      : 'Field restarted while a route was active. Check the robot before starting again.'
+      : 'Field restarted during this route.'
     const part = run.parts.at(-1)
     if (part) Object.assign(part, { status: 'interrupted', endedAt: run.endedAt })
+    // The robot goes on to its point without Field, so the first thing to do is to stop it
+    if (!isManual(run) && nav) warn(STILL_WALKING, 0)
     persistRun()
     if (part && capture)
       saving = capture
@@ -287,7 +295,8 @@ export function createRouteRunner({
         })
         .catch(() => {})
         .finally(() => (saving = null))
-  }
+  } else if (run.unconfirmed === STILL_WALKING && Date.now() - run.endedAt < keepAskingMs && nav)
+    void keepAsking(0)
 
   function persistRun(record = run) {
     if (!record.runId) return
@@ -479,13 +488,14 @@ export function createRouteRunner({
   }
 
   // The run ended without the robot confirming that it stopped
-  function warn(text) {
+  function warn(text, askAfterMs = stopAgainMs) {
     run.unconfirmed = text
     run.lastError = [text, run.lastError].filter(Boolean).join(' ')
-    run.parts.at(-1).reason = run.lastError
+    const part = run.parts.at(-1)
+    if (part) part.reason = run.lastError
     pushLog(text)
     persistRun()
-    if (text === STILL_WALKING) void keepAsking()
+    if (text === STILL_WALKING) void keepAsking(askAfterMs)
   }
 
   function confirmed() {
@@ -494,18 +504,19 @@ export function createRouteRunner({
     asking = null
     if (!record.unconfirmed) return
     record.lastError = record.lastError.replace(record.unconfirmed, '').trim()
-    record.parts.at(-1).reason = [CONFIRMED, record.lastError].filter(Boolean).join(' ')
+    const part = record.parts.at(-1)
+    if (part) part.reason = [CONFIRMED, record.lastError].filter(Boolean).join(' ')
     record.unconfirmed = ''
     record.log = [...record.log.slice(-199), { t: Date.now(), text: CONFIRMED }]
     persistRun(record)
   }
 
   // Only cancels the task. A late Soft E-stop could drop the robot while someone drives it with the controller.
-  async function keepAsking() {
+  async function keepAsking(waitMs = stopAgainMs) {
     const own = (asking = { record: run })
     const until = Date.now() + keepAskingMs
-    while (asking === own && Date.now() < until) {
-      await delay(stopAgainMs, null, { ref: false })
+    for (let wait = waitMs; asking === own && Date.now() < until; wait = stopAgainMs) {
+      await delay(wait, null, { ref: false })
       if (asking !== own) return
       if (!launching && (await halt()) && asking === own) return confirmed()
     }
@@ -769,8 +780,29 @@ export function createRouteRunner({
     return state ? [1, 2, 3, 5].includes(state.status) : null
   }
 
+  // A network can deliver a start long after the tap, when nobody expects the robot to move any more. So the screen
+  // asks for a pass right after the tap. It works once and for a few seconds, and any stop takes it back.
+  function ready() {
+    pass = { id: randomUUID(), until: performance.now() + passMs }
+    return { pass: pass.id }
+  }
+  function usePass(id, runId) {
+    if (runId && isManual(findRun(runId))) return
+    const good = pass && pass.id === id && performance.now() < pass.until
+    pass = null
+    if (!id)
+      throw new FieldError(
+        'This screen is from an earlier version of Field. Reload the page, then start again.',
+      )
+    if (!good)
+      throw new FieldError(
+        'This start reached the robot too late, so the robot did not move. Check the way is clear and start again.',
+      )
+  }
+
   // Checks shared by every new part, with or without a route. Returns what to record.
   function readyFor(record) {
+    if (closing) throw new FieldError('Field is closing. Try again in a minute.')
     if (active())
       throw new FieldError(
         isManual(run)
@@ -1123,6 +1155,7 @@ export function createRouteRunner({
   }
 
   async function stopRoute() {
+    pass = null
     if (launching) stopRequested = true
     if (launching || !active()) {
       // Still send cancel to robot just in case operator wants to clear a stray controller task
@@ -1145,6 +1178,7 @@ export function createRouteRunner({
   }
 
   async function emergencyStop() {
+    pass = null
     stopRequested = true
     if (launching || !active()) {
       if (nav) settle((await nav.softStop(2000).catch(() => null))?.ok, NO_SOFT_STOP)
@@ -1226,6 +1260,17 @@ export function createRouteRunner({
     await saving
   }
 
+  // Before Field closes: without Field the robot would walk on to its point. A recording without a route is left alone.
+  async function shutDown() {
+    closing = true
+    pass = null
+    if (launching || (active() && !isManual(run))) {
+      if (!launching) pushLog('Field is closing.')
+      await stopRoute().catch(() => {})
+      await settled()
+    }
+  }
+
   return {
     listRoutes,
     getRoute,
@@ -1233,6 +1278,8 @@ export function createRouteRunner({
     deleteRoute,
     importSources,
     localize,
+    ready,
+    usePass,
     startRoute,
     startManual: (options) => recordRun(null, options),
     continueRun,
@@ -1263,5 +1310,6 @@ export function createRouteRunner({
     overview,
     active,
     settled,
+    shutDown,
   }
 }

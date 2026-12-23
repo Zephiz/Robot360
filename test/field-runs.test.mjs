@@ -296,6 +296,53 @@ test('Continue waits for the right map, a known position and a robot at rest', a
   assert.equal(e.runner.listRuns()[0].parts, 2)
 })
 
+test('a robot that walks on without Field is stopped when Field comes back', async (t) => {
+  const e = env(t, { points: line, speed: 0.5 })
+  const { run } = await e.runner.startRoute(e.route.id, yes)
+  await passed(e.nav, 'x', 0.1)
+  const file = join(e.config, 'runs', run.runId + '.json')
+  const crash = readFileSync(file, 'utf8')
+  await e.runner.stopRoute()
+  await e.runner.settled()
+  writeFileSync(file, crash)
+  // The robot still has its point and does not answer at first
+  let asked = 0
+  const real = { cancelTask: e.nav.cancelTask, queryNavState: e.nav.queryNavState }
+  e.nav.cancelTask = async () => ({ ok: !++asked, timedOut: true })
+  e.nav.queryNavState = async () => ({ status: 3 })
+  e.sent.length = 0
+  const next = e.open({ stopAgainMs: 10 })
+  const now = () => next.statusSnapshot().run
+  assert.equal(now().status, 'interrupted')
+  assert.match(now().unconfirmed, /may still be walking/)
+  await until(() => asked > 2, 'Field to ask again')
+  assert.match(now().lastError, /may still be walking.* Field restarted during this route/)
+  // Another restart goes on asking
+  const third = e.open({ stopAgainMs: 10 })
+  Object.assign(e.nav, real)
+  await until(() => !third.statusSnapshot().run.unconfirmed, 'the robot to confirm')
+  assert.equal(third.statusSnapshot().run.lastError, 'Field restarted during this route.')
+  assert.match((await third.runDetail(run.runId)).run.parts[0].reason, /confirmed the stop/)
+  assert.deepEqual(e.sent, [])
+})
+
+test('Field stops the robot before it closes, and leaves a recording without a route alone', async (t) => {
+  const e = env(t, { points: line, speed: 0.5 })
+  await e.runner.startRoute(e.route.id, yes)
+  await passed(e.nav, 'x', 0.1)
+  await e.runner.shutDown()
+  assert.equal(e.runner.statusSnapshot().run.status, 'stopped')
+  assert.equal((await e.nav.queryNavState()).status, 0)
+  await assert.rejects(e.runner.startRoute(e.route.id, yes), /closing/)
+
+  const manual = e.open()
+  await manual.clearHistory()
+  await manual.startManual({ record: {} })
+  await manual.shutDown()
+  assert.equal(manual.active(), true)
+  await manual.stopRoute()
+})
+
 test('a run survives a Field restart, and starting again makes a new run', async (t) => {
   const sessions = {
     list: () => [{ id: 's1', site: 'Yard', floor: '', sections: [{ map: MAP }] }],

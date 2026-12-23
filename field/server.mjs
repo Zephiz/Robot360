@@ -1,6 +1,6 @@
 import { runRecord } from './run-record.mjs'
 import { readFileSync } from 'node:fs'
-import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { examplePlan, readGrid, readPlan } from './plan.mjs'
 import { library, gridReply } from './api.mjs'
 import { activeMap, FieldError, location, mapTrace, roots } from './storage.mjs'
@@ -36,6 +36,7 @@ function same(a, b) {
   const bytes = Buffer.from(a)
   return bytes.length === Buffer.byteLength(b) && timingSafeEqual(bytes, Buffer.from(b))
 }
+const digest = (token) => createHash('sha256').update(token).digest('hex')
 
 export function serveField({
   sessions,
@@ -49,6 +50,7 @@ export function serveField({
   recording,
   routes,
   login,
+  signIns,
   dirs,
   command,
 }) {
@@ -74,9 +76,16 @@ export function serveField({
   if (!practice && (!tls?.cert || !tls?.key || (!code && !login)))
     throw new Error('Live mode requires TLS and pairing.')
   if (practice && host !== '127.0.0.1') throw new Error('Practice is local only.')
-  let token,
-    replaced = null,
-    expires = 0,
+  // Kept on disk without the token itself, so Stop needs no password after Field restarts
+  let { hash = null, expires = 0 } = signIns?.read() || {}
+  function keepSignIn() {
+    try {
+      signIns?.write({ hash, expires })
+    } catch {
+      // Signing in still works. It only does not outlive a restart.
+    }
+  }
+  let replaced = null,
     failures = 0,
     retry = 0
   const currentMap = (s) =>
@@ -102,6 +111,7 @@ export function serveField({
             endedAt: r.run.endedAt,
             elapsedSec: r.run.elapsedSec,
             canContinue: r.run.canContinue,
+            unconfirmed: r.run.unconfirmed || '',
             currentIndex: r.run.currentIndex,
             total: r.run.total,
             pointStatus: r.run.pointStatus,
@@ -148,9 +158,10 @@ export function serveField({
         return send(200, asset[1], asset[0])
       }
       const cookie = /(?:^|; *)__Host-field=([a-f0-9]+)(?:;|$)/.exec(req.headers.cookie || '')?.[1]
-      const paired = () => practice || (Date.now() < expires && same(cookie, token))
+      const mine = cookie && digest(cookie)
+      const paired = () => practice || (Date.now() < expires && same(mine, hash))
       const signIn = () =>
-        replaced && same(cookie, replaced.token)
+        replaced && same(mine, replaced.hash)
           ? send(401, { error: 'Another device signed in.', takenOver: replaced.at })
           : fail(401, 'Pair this device to continue.')
       if (api && req.method === 'GET' && req.url.startsWith('/library?')) {
@@ -294,9 +305,11 @@ export function serveField({
           return fail(401, login ? 'Check the robot account password.' : 'Check the pairing code.')
         }
         failures = 0
-        if (token && Date.now() < expires) replaced = { token, at: Date.now() }
-        token = randomBytes(32).toString('hex')
+        if (hash && Date.now() < expires) replaced = { hash, at: Date.now() }
+        const token = randomBytes(32).toString('hex')
+        hash = digest(token)
         expires = Date.now() + 12 * 3600000
+        keepSignIn()
         res.setHeader(
           'Set-Cookie',
           '__Host-field=' + token + '; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=43200',
@@ -305,7 +318,8 @@ export function serveField({
       }
       if (!paired()) return signIn()
       if (req.url === '/unpair') {
-        token = null
+        hash = null
+        keepSignIn()
         res.setHeader(
           'Set-Cookie',
           '__Host-field=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0',
@@ -335,7 +349,9 @@ export function serveField({
           if (op === 'save') return send(200, { route: routeService.saveRoute(body.route) })
           if (op === 'delete') return send(200, routeService.deleteRoute(body.id))
           if (op === 'localize') return send(200, await routeService.localize(body))
+          if (op === 'ready') return send(200, routeService.ready())
           if (op === 'start' || op === 'continue') {
+            routeService.usePass(body.pass, op === 'continue' && body.id)
             if (body.version && body.version !== field.state().version)
               return fail(409, 'Status changed. Refresh and review before starting.')
             const { confirmed, acceptWarning, acceptOffRoute, record } = body

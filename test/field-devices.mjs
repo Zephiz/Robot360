@@ -4,6 +4,7 @@ import { chromium } from 'playwright'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
+import { setTimeout as delay } from 'node:timers/promises'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -64,7 +65,7 @@ async function device(width, height) {
     hasTouch: true,
   })
   const page = await context.newPage()
-  page.setDefaultTimeout(12000)
+  page.setDefaultTimeout(20000)
   page.on('pageerror', (e) => errors.push(e.message))
   await page.goto(url)
   return {
@@ -117,6 +118,15 @@ try {
     assert.ok(await controller.page.locator('.route-card.running').isVisible())
     await controller.offline(true)
 
+    // A stop that gets no answer says so, and the button comes back
+    const stop = withRoute ? 'Stop route' : 'Stop recording'
+    await controller.tap(stop)
+    await controller.text(/The robot may not have received the stop\. Tap again\./)
+    await controller.page
+      .getByRole('button', { name: stop, exact: true, disabled: false })
+      .waitFor()
+    await controller.snap(withRoute ? 'route-stop-lost' : 'stop-lost')
+
     await controller.page.locator('#panel #dismiss').tap()
     await controller.text(/Last answer at .*: (recording|running route) “/)
 
@@ -164,6 +174,77 @@ try {
     if (withRoute) await routes.clearHistory()
     console.log(withRoute ? 'with a route' : 'without a route', 'handed over as one run')
   }
+
+  // The network fails right as someone starts a route. `hold` decides what happens to each step of the start.
+  const phone = await device(390, 844)
+  await phone.signIn()
+  let hold = () => null
+  let held = null
+  await phone.page.route('**/routes', async (request) => {
+    const body = request.request().postDataJSON()
+    const done = hold(body?.op, request)
+    if (done === null) return request.continue()
+    held = body
+    await done
+  })
+  const never = new Promise(() => {})
+  const start = async () => {
+    held = null
+    await phone.tap('Routes')
+    await phone.page.locator('.item', { hasText: 'Example Patrol Loop' }).tap()
+    await phone.tap('Start route')
+    await phone.tap('Start route now')
+    await phone.text('Starting on robot…')
+    while (!held) await delay(20)
+  }
+  const leave = () => phone.page.locator('#panel #dismiss').tap()
+
+  // Nothing was sent yet, so Cancel is the end of it
+  hold = (op) => (op === 'ready' ? never : null)
+  await start()
+  await phone.tap('Cancel')
+  await phone.text('Cancelled. The robot was not started.')
+  await leave()
+
+  // The start is stuck in the network. Cancel tells the robot to stop, and the start is refused when it arrives.
+  hold = (op) => (op === 'start' ? never : null)
+  await start()
+  await phone.tap('Cancel')
+  await phone.text('Stopped. “Example Patrol Loop” is not running.')
+  const stuck = JSON.stringify(held)
+  hold = () => null
+  const late = await phone.page.evaluate(
+    (body) =>
+      fetch('/routes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Field': 'mapping' },
+        body,
+      }).then((r) => r.json()),
+    stuck,
+  )
+  assert.match(late.error, /too late/)
+  assert.equal(routes.active(), false)
+  await leave()
+
+  // No answer at all: Stop is on the screen, and it works once the robot can be reached
+  let cut = true
+  hold = (op, request) => (cut && op !== 'ready' ? request.fetch().then(() => never) : null)
+  await start()
+  await phone.offline(true)
+  await phone.text(/“Example Patrol Loop” may have started/)
+  await phone.snap('start-lost')
+  assert.equal(routes.active(), true)
+  await phone.tap('Stop robot')
+  await phone.text(/The robot has not answered yet, so it may be walking/)
+  await phone.snap('start-stopping')
+  assert.equal(routes.active(), true)
+  cut = false
+  await phone.offline(false)
+  await phone.text('Stopped. “Example Patrol Loop” is not running.')
+  assert.equal(routes.statusSnapshot().run.status, 'stopped')
+  await phone.page.unrouteAll({ behavior: 'ignoreErrors' })
+  await phone.close()
+  console.log('a start that the network holds back does not move the robot later')
   assert.deepEqual(errors, [])
 } finally {
   await browser.close()
