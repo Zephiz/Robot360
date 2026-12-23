@@ -12,6 +12,7 @@ import {
   state,
 } from './lab.mjs'
 import { phone, until } from './phone.mjs'
+import { DEFAULT_ROBOT_HOST } from '../../field/nav.mjs'
 
 const POINTS = [
   { x: 4, y: 0, kind: 0 },
@@ -371,7 +372,7 @@ const checks = [
     needs: 'anyStop',
     async run() {
       const cut = (how) =>
-        on('nos', `iptables ${how} OUTPUT -d 10.21.31.103 -p tcp --dport 30001 -j DROP`)
+        on('nos', `iptables ${how} OUTPUT -d ${DEFAULT_ROBOT_HOST} -p tcp --dport 30001 -j DROP`)
       await setRobot({ speed: 0.2 })
       await route()
       await walks()
