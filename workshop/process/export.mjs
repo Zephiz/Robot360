@@ -104,9 +104,7 @@ const lastPicture = (file, frame, fps, crop = '') =>
     ...['-vf', `${crop}scale=3840:-1:flags=area,format=gray`, '-f', 'rawvideo'],
   ])
 
-// Several files of one recording: each is stitched on its own, cut to the frames its original holds (the stitcher can
-// add one) and joined without encoding again. turns: how far each part has to be turned to go on facing the same way.
-async function stitchParts(run, { exe, clips, size, output, turnsFile, dir }) {
+async function stitchEach(run, { exe, clips, size, dir }) {
   const made = []
   let seconds = 0
   for (const [i, clip] of clips.entries()) {
@@ -129,6 +127,13 @@ async function stitchParts(run, { exe, clips, size, output, turnsFile, dir }) {
     )
     made.push(file)
   }
+  return { made, seconds }
+}
+
+// Several files of one recording: each is stitched on its own, cut to the frames its original holds (the stitcher can
+// add one) and joined without encoding again. turns: how far each part has to be turned to go on facing the same way.
+async function stitchParts(run, { exe, clips, size, output, turnsFile, dir }) {
+  const { made, seconds } = await stitchEach(run, { exe, clips, size, dir })
   const starts = startsOf(clips),
     frame0 = starts.map((s) => Math.round(s * clips[0].fps)),
     parts = [{ frame: 0, turn: 0, clear: null }]
@@ -261,6 +266,16 @@ async function sdkStitch(run, inp) {
     }
   }
   return { stitchedBy, stitchSecs }
+}
+
+// --only stitch-ahead: the files of a long recording that are here already, while Collect is still copying the next one.
+// They wait outside the session; the stitch step finds them there by name, size and time and goes on from them.
+export async function stitchAhead(run, inp) {
+  const exe = findStitcher({ log }),
+    size = String(run.opt('--stitch') || run.cfg.stitch || DEFAULT_STITCH).toLowerCase()
+  if (!exe || !STITCH_SIZES[size] || !inp.clips?.length || inp.clips[0].index > 0) return
+  await stitchEach(run, { exe, clips: inp.clips, size, dir: waitingRoom(run.id) })
+  run.finish('complete')
 }
 
 // --only stitch: just the stitched export, every frame decode-checked; no map or path needed. Ends with a STITCHED:

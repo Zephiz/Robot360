@@ -18,7 +18,7 @@ import { readX5Info, recordingOf } from './lib/x5-recording.mjs'
 import { alignToEdges, fitCamera } from './process/camera-fit.mjs'
 import { syncCameras } from './process/cameras.mjs'
 import { writeCloud } from './process/cloud.mjs'
-import { getExport, stitchOnly } from './process/export.mjs'
+import { getExport, stitchAhead, stitchOnly } from './process/export.mjs'
 import { keepFindings } from './process/findings.mjs'
 import {
   describeCloud,
@@ -236,6 +236,7 @@ async function main() {
   run.head('Finding the recordings')
   const inp = findInputs(sess, run.cfg)
   readRecording(run, inp)
+  if (opt('--only') === 'stitch-ahead') return stitchAhead(run, inp)
   if (opt('--only') === 'stitch') {
     run.audit.stage('Stitch and verify')
     return stitchOnly(run, inp)

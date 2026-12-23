@@ -314,7 +314,7 @@ function x5WifiDownload(dir, name, opts = {}) {
         if (!Number(e.size) || statSync(to).size !== Number(e.size)) throw new Error(`Check ${e.name}: existing file size differs or could not be verified. Kept the local file.`);
         j.out += `${e.name}: already here\n`; before += e.size; j.done = before; continue; }
       setStage(`Downloading ${e.name}…`);
-      const r = await osc.download(e.fileUrl, to, { onProgress: (n) => { j.done = before + n; } });   // checks bytes against Content-Length
+      const r = await osc.download(e.fileUrl, to, { size: Number(e.size) || 0, onProgress: (n) => { j.done = before + n; } });   // checks bytes against Content-Length
       before += r.bytes; j.done = before; j.out += `${e.name}: ${gb(r.bytes)} in ${Math.round(r.secs)} s, size matches\n`;
     }
   }, { waitMs: 5000, ...opts, onStage: setStage }).then(r => { j.state = 'done'; j.stage = 'Download complete'; j.out += `MATCH - download complete.\n${r.log.join('\n')}`; })
@@ -343,6 +343,18 @@ async function collect(dir, robot, progress, skipMissing = false) {
     if (status.rows.some((row, i) => row.need && row.ok !== fs.rows[i]?.ok)) describe(status);
     return { ok: true, window: { from: w.from, to: w.to, known: w.known }, log, status, job: jobView() };
   }
+  // true when a copy from the card has started, else what to tell the operator
+  async function fromCard() {
+    report('Searching the X5 card for this run…');
+    const x = await actions.findX5(), inRun = x.found.filter(f => { const t = nameTime(f.name); return t && t >= w.from - 180000 && t <= w.to + 60000; });
+    const pick = inRun.sort((a, b) => b.size - a.size)[0];
+    if (!pick) return x.found.length ? `X5: card in, but no recording started between ${fmtTime(w.from - 180000)} and ${fmtTime(w.to)} (newest on the card: ${x.found[0].name})` : 'No X5 recording found. Insert the card or connect the X5 by USB.';
+    report('Found on X5 card: ' + pick.name);
+    await actions.copyIn({ session: sess, what: 'x5', path: pick.path });
+    job.card = true;
+    report(`X5: copying ${pick.name}${pick.lrv ? ' + ' + pick.lrv : ''} (recorded ${fmtTime(nameTime(pick.name))})`);
+    return true;
+  }
   report('Checking the session folder…');
   const fs = folderStatus(dir), w = runWindow(dir);
   describe(fs);
@@ -356,7 +368,10 @@ async function collect(dir, robot, progress, skipMissing = false) {
   const now = Date.now(), run = (readJson(join(dir, 'session.json')) || {}).run || {};
   const mapping = isMapping(dir);
   const retryMs = 60000 - (now - (lastRobotTry.get(sess) || 0));
-  const copying = job && job.state === 'copying';
+  // The X5 card has its own link (card reader or USB), so its copy starts first and the robot files come at the same time.
+  let cardNote = false;
+  if (!fs.has.insv && !left.has('insv') && !(job && job.state === 'copying')) cardNote = await fromCard();
+  const copying = job && job.state === 'copying' && !(job.card && job.session === sess);
   if (copying) report(job.session === sess ? job.stage || 'Copy in progress…' : 'Waiting for another session to finish copying.');
   const fromRobot = robotLeft(fs), needsRobot = fromRobot.length > 0;
   const camsMissing = fromRobot.includes('frontcam') || fromRobot.includes('rearcam');
@@ -399,13 +414,11 @@ async function collect(dir, robot, progress, skipMissing = false) {
   //    on-board recording; 3 min slack before for clock differences). Several in the window: the longest one.
   //    Started over Wi-Fi and no card in: download it over the X5 Wi-Fi once everything from the robot is in.
   if (!fs.has.insv && !left.has('insv') && !busy) {
-    report('Searching the X5 card for this run…');
-    const x = await actions.findX5(), inRun = x.found.filter(f => { const t = nameTime(f.name); return t && t >= w.from - 180000 && t <= w.to + 60000; });
-    const pick = inRun.sort((a, b) => b.size - a.size)[0];
-    if (pick) { report('Found on X5 card: ' + pick.name); await actions.copyIn({ session: sess, what: 'x5', path: pick.path }); report(`X5: copying ${pick.name}${pick.lrv ? ' + ' + pick.lrv : ''} (recorded ${fmtTime(nameTime(pick.name))})`); }
-    else if (run.x5File && robot && robotDone) { x5WifiDownload(dir, run.x5File); report(`X5: downloading ${run.x5File} over the X5 Wi-Fi`); }
-    else if (run.x5File) report(`X5: ${run.x5File} downloads over the X5 Wi-Fi once the robot files are in (or put the X5 card in a card reader)`);
-    else report(x.found.length ? `X5: card in, but no recording started between ${fmtTime(w.from - 180000)} and ${fmtTime(w.to)} (newest on the card: ${x.found[0].name})` : 'No X5 recording found. Insert the card or connect the X5 by USB.');
+    if (cardNote !== true) {
+      if (run.x5File && robot && robotDone) { x5WifiDownload(dir, run.x5File); report(`X5: downloading ${run.x5File} over the X5 Wi-Fi`); }
+      else if (run.x5File) report(`X5: ${run.x5File} downloads over the X5 Wi-Fi once the robot files are in (or put the X5 card in a card reader)`);
+      else report(cardNote);
+    }
   }
   // 3. front camera: ShareMe drops the robot app's recording into Downloads; its name is when it started
   //    (not when the robot recorded its own cameras: those come with the robot files above)
