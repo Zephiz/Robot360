@@ -196,6 +196,7 @@ try {
     const pin = await face(next, note.world.c, 5)
     assert.ok((await redAt(next, pin)) > 20, 'the pin is on the crack in the next visit')
     await next.evaluate(() => window.__notes.jumpTo(window.__notes.doc.items[0], true))
+    await next.getByRole('button', { name: 'More details' }).click()
     await next.getByText('Placed from the earlier map').waitFor()
     await shot(next, '2-next-visit-new-map')
     await next.close()

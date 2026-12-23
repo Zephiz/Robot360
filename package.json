@@ -13,7 +13,7 @@
     "build": "node tools/build.mjs",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test:browser": "node test/browser.mjs && node test/recovery-browser.mjs && node test/map-browser.mjs",
+    "test:browser": "node test/browser.mjs && node test/recovery-browser.mjs && node test/note-browser.mjs && node test/map-browser.mjs",
     "test:process": "node test/process.mjs",
     "bench": "node tools/bench.mjs",
     "bench:cloud": "node tools/bench-cloud.mjs",

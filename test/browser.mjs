@@ -940,6 +940,9 @@ try {
       .getByRole('button', { name: /^Notes/ })
       .click()
     await page.click('#lyNote')
+    await page.mouse.click(520, 360)
+    await visible('#noteCard')
+    await click('Draw around it')
     for (const [x, y] of [
       [460, 300],
       [610, 330],
@@ -1738,8 +1741,8 @@ try {
         await refused('your changes to the notes are not saved')
       }
       await guest.evaluate(() => window.__notes.openCard(window.__notes.doc.items[0]))
-      await guest.locator('.nc-cby').fill('Guest')
       await guest.locator('.nc-ctxt').fill('Made-up comment')
+      await guest.locator('.nc-cby').fill('Guest')
       await guest.locator('.nc-ctxt').press('Enter')
       await refused('your comment is not saved')
       await guest.evaluate(() => window.__notes.toggleList(true, 'notes'))
