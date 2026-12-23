@@ -293,8 +293,8 @@ function exportTurns(run, inp) {
 }
 
 // The MediaSDK stitches an export into export\\ when there is none. Returns who stitched it and how long it took,
-// and sets inp.export.
-async function sdkStitch(run, inp) {
+// and sets inp.export. onStitch is called when a stitch starts.
+async function sdkStitch(run, inp, onStitch) {
   const { id, sess, cfg, opt, done, videoStep } = run
   let stitchSecs = null
   const stitchWant = String(opt('--stitch') || cfg.stitch || DEFAULT_STITCH).toLowerCase()
@@ -334,6 +334,7 @@ async function sdkStitch(run, inp) {
             `Not enough free space to stitch: ${gb(free)} free on ${driveOf(PART_DIR)} (the temp folder ${PART_DIR}), it needs about ${gb(need)} (${many ? 'three times the X5 files' : 'twice the X5 file'} plus 1 GB). Nothing was written. Free space there, or in the wizard's Process step set the temp folder to a drive with more room (Change, beside Free space).`,
           )
         const dir = waitingRoom(id)
+        if (!done('stitch', key, outs)) onStitch?.()
         let joined
         await videoStep(
           'stitch',
@@ -421,11 +422,11 @@ export async function stitchOnly(run, inp) {
 // With no export yet, the Insta360 MediaSDK stitches one into export\ (lib/stitch.mjs): 4K by default, --stitch 8k
 // (or session.json "stitch": "8k") for full size, --stitch studio to wait for a Studio export instead. A Studio
 // export in export\ is always used as it is.
-// Returns null when the export is still to be made in Studio.
-export async function getExport(run, inp, original) {
+// Returns null when the export is still to be made in Studio. onStitch is called when the MediaSDK starts.
+export async function getExport(run, inp, original, onStitch) {
   const { sess, cfg, flag, audit, check, head } = run
   head('Getting the stitched 360 export')
-  let { stitchedBy } = await sdkStitch(run, inp)
+  let { stitchedBy } = await sdkStitch(run, inp, onStitch)
   if (!inp.export) {
     log(studioInstructions(sess, inp.insv, inp.lrv))
     if (flag('--no-wait') || !process.stdin.isTTY) {

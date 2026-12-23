@@ -4,7 +4,7 @@
 
 Run **Process** as usual. The terminal identifies the longest stage. Open **QA report → Processing time before report creation** for the elapsed time of each completed stage and the list of reused steps. Compare the same visit and cache state. A rerun that reused the 4K video is a different workload from a new encode.
 
-The session's `work/performance.json` also covers report creation and any Site rebuild. It lists the frame and point counts, raw file sizes, verification results and timed operations. Each encode, decode and publish operation is part of its parent stage. Adding it to the stage time would count it twice. Elapsed time includes waiting for external tools. CPU time and peak resident memory cover the Node process only. These figures do not measure the GPU, FFmpeg memory or SDK CPU usage.
+The session's `work/performance.json` also covers report creation and any Site rebuild. It lists the frame and point counts, raw file sizes, verification results and timed operations. Each encode, decode and publish operation is listed under the stage it started in. Adding it to the stage time would count it twice. The robot camera copies of a new visit start with the stitch and can run on into later stages. Elapsed time includes waiting for external tools. CPU time and peak resident memory cover the Node process only. These figures do not measure the GPU, FFmpeg memory or SDK CPU usage.
 
 Stitch alone writes `work/performance-stitch.json`. A caught error writes a separate file with the suffix `-failed.json`. Waiting for a Studio export uses `-waiting.json`. These files describe the latest attempt of each kind. A forced termination may leave no new report. Check the start time and QA verdict. Completing processing does not guarantee passing QA.
 
@@ -101,7 +101,7 @@ The gyro match, body tracking, camera fit, heading check and edge alignment do t
 | Camera fit | 75 s | 23 s |
 | Heading check and edge alignment | 15 s | 7 s |
 
-Two made-up visits, one with one X5 file and one with two, gave the same videos and data files byte for byte, apart from times and folder names. `test/sums.test.mjs` compares the new sums with the plain ones. The body sums run in WebAssembly. Its source is `workshop/lib/bodysums.wat`. The gaming PC has not been timed yet.
+Two made-up visits, one with one X5 file and one with two, gave the same videos and data files byte for byte, apart from times and folder names. `test/sums.test.mjs` compares the new sums with the plain ones. The body sums run in WebAssembly. Its source is `workshop/lib/bodysums.wat`.
 
 ### Reading the stitched video once
 
@@ -112,6 +112,52 @@ A new export used to be decoded in full to check it and again to read the moveme
 - FFmpeg decodes the 4K copy while it is encoded. The file on the disk then only has to hold the same packets. If that fails, it is decoded as before.
 
 A damaged stitched file stops the stitch of the next one and is named in the error. Stitched files that are good stay for the next try. `test/read-once.test.mjs` covers these cases with a script in the place of the Insta360 stitcher.
+
+### Copying the robot cameras during the stitch
+
+The copies of the robot's front and rear cameras need the frame rate of the 360 video, not its pictures. So Process makes them on the processor, at a low priority, while the graphics card stitches. The movement in the X5's previews is read then too. If the export is already there, the copies start right after it is found.
+
+- A copy that the viewer already shows is only replaced in its own stage, after the stitch, the clocks and the 4K copy. A run that fails before that leaves the old viewer as it was.
+- If something cannot be made ahead, the log names it and its own stage tries again.
+- When a run fails, everything that is still running ends with it.
+
+`test/cameras-ahead.test.mjs` covers these rules.
+
+The whole of Process on two made-up visits, on a cloud computer with 4 cores and no graphics card, 23 December 2026. A script that waits 40 s for each file took the place of the stitcher. One run each:
+
+| Visit | Before | Faster sums and one read | With the camera copies ahead |
+|---|---:|---:|---:|
+| One X5 file | 196 s | 167 s | 158 s |
+| Two X5 files | 256 s | 205 s | 204 s |
+
+The cloud computer makes the 4K copy on the processor, so little is left over for work beside it.
+
+### All three on the gaming PC
+
+The same real walk as at the top of this section, on copies, 24 December 2026, with the real Insta360 stitcher and the graphics card. Two runs of each version, in the order before, now, now, before. The figures are averages, and the two runs of a version were within 1.5 s of each other.
+
+| Stage | Before | Now |
+|---|---:|---:|
+| Stitch at 4K and decode it | 53.6 s | 65.8 s |
+| 4K playback copy | 18.2 s | 15.1 s |
+| Movement and body tracking | 10.9 s | 1.4 s |
+| Front and rear camera copies | 20.0 s | 0.1 s, made during the stitch |
+| Camera position | 13.1 s | 6.6 s |
+| Heading check and edge alignment | 5.2 s | 3.9 s |
+| Whole run | 125.2 s | 96.9 s |
+
+All videos, pictures and the robot track were identical in the four runs. Only times, folder paths and viewer program files that had changed between the two versions differed. Process itself needed 0.9 GB of memory at most instead of 2.1 GB. The PC was in use during these runs. Three runs the evening before, with nobody at the PC, gave 126.4 s before, and 96.6 s and 96.1 s now.
+
+The stitcher does slow down when other work runs beside it:
+
+| Stitcher, 150.8 s of video | Time |
+|---|---:|
+| Alone, average of two | 45.3 s |
+| Robot camera copies running beside it all the time | 74.1 s |
+| The same, and the check of a finished file | 77.3 s |
+| Two stitchers at once, until both were done | 68.2 s |
+
+So the camera copies made ahead save 20 s and cost the stitch about 12 s. Stitching two X5 files at once would take a quarter less time than one after the other. Process does not do that yet.
 
 ### A walk of an hour
 
