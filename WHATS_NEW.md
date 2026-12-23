@@ -1,5 +1,12 @@
 # What's new in Robot360
 
+## 24 Dec 2026
+
+- **Site → Issues** shows late issues first, then the ones nobody has, then the rest by due date. Choose **By number** for the old order. It is remembered on that device.
+- **Assigned to** is a new column. It shows who fixes an issue and by when, and in red how many days late it is. Press the name or **Assign…** to change either. The change is in the issue's history and in the 360 view.
+- **Press the small picture** of an issue to see its place on the visit before it was found, when it was found and on the newest visit. Press one of them to open that visit there. If the newest visit did not pass within 1.5 m, it says so.
+- **Comments** on a phone have a full-size box again. The one for the comment was squashed to a line.
+
 ## 23 Dec 2026
 
 - **Share → Phone or tablet** is now view only. Choose **Can edit notes** to allow changes. That makes a new QR code and ends the previous link.

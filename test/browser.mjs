@@ -567,7 +567,8 @@ try {
         items: [
           { ...issue, id: 'pica', num: 1, snapshot: 'data/snapshots/pica.jpg' },
           { ...issue, id: 'picb', num: 2, snapshot: 'data/snapshots/picb.jpg' },
-          { ...issue, id: 'picc', num: 3 },
+          { ...issue, id: 'picc', num: 3, frame: 20, dirs: [[0, 0]], robot: { x: 3, y: 1.5, heading: 0 } },
+          { ...issue, id: 'picd', num: 4, assignee: 'Tom', due: '2020-01-02' },
         ],
       }),
     )
@@ -575,8 +576,36 @@ try {
     await page.waitForFunction(
       () =>
         document.querySelector('#issues td.pic img')?.naturalWidth > 0 &&
-        document.querySelectorAll('#issues td.pic .noimg').length === 2,
+        document.querySelectorAll('#issues td.pic .noimg').length === 3,
     )
+    // The issue list: late first, who fixes it and by when, and the same place on the other visits.
+    const issueRow = (n) => page.locator('#issues tr', { has: page.locator('a.num', { hasText: '#' + n }) })
+    const issueOrder = () => page.locator('#issues a.num').allInnerTexts()
+    assert.deepEqual(await issueOrder(), ['#4', '#1', '#2', '#3'])
+    assert.match(await issueRow(4).locator('.late').innerText(), /^\d+ days late$/)
+    await page.selectOption('#orderBy', 'num')
+    assert.deepEqual(await issueOrder(), ['#1', '#2', '#3', '#4'])
+    await issueRow(3).getByRole('button', { name: 'Assign…' }).click()
+    await page.getByLabel('Who fixes issue 3').fill('Aida')
+    await page.getByLabel('Due date').fill('2999-12-31')
+    await page.getByLabel('Due date').press('Enter')
+    await issueRow(3).getByRole('button', { name: 'Aida' }).waitFor()
+    assert.match(await issueRow(3).locator('.fix').innerText(), /due 31 Dec 2999/)
+    await issueRow(3).getByRole('button', { name: 'See the place of issue 3 before and now' }).click()
+    await page.waitForFunction(() => {
+      const seen = [...document.querySelectorAll('.iss-places img')]
+      return seen.length === 2 && seen.every((i) => i.complete && i.naturalWidth === 640)
+    })
+    assert.match(await page.locator('.iss-places').innerText(), /first seen[\s\S]*latest visit/)
+    await page.getByRole('button', { name: /^History/ }).click()
+    assert.match(await page.locator('.iss-detbox').innerText(), /Assigned to: none → Aida/)
+    await page.getByRole('button', { name: /^Comments \(0\)/ }).click()
+    const wide = page.viewportSize()
+    await page.setViewportSize({ width: 390, height: 844 })
+    assert.ok((await page.locator('.iss-ctxt').boundingBox()).height >= 28, 'the comment box is not squashed on a phone')
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll')
+    await page.setViewportSize(wide)
+    await page.evaluate(() => localStorage.removeItem('robot360.site.issueOrder'))
     if (before) await writeFile(issuesFile, before)
     else await rm(issuesFile)
     await page.goto(url)

@@ -26,7 +26,8 @@ export function viewerRoute(path, method, edit, feedback = edit) {
       /^\/(?:_tpl\/[\w.-]+\.(?:js|css|svg|png)|report\/[\w.-]+|thumb\/[\w.-]+\/\d+\.jpg|api\/(?:site|track|spot|share))$/.test(path))
   )
     return true
-  if (/^\/api\/issues(?:\/[\w-]+\/(?:observe|close|reopen|comment))?$/.test(path)) return true
+  if (/^\/api\/issues(?:\/[\w-]+\/(?:observe|close|reopen|comment|assign))?$/.test(path)) return true
+  if (read && /^\/api\/issues\/[\w-]+\/places$/.test(path)) return true
   if (edit && /^\/api\/(?:stop-name|floor-name)$/.test(path)) return true
   const run = /^\/run\/[\w.-]+(?:\/(.*))?$/.exec(path)
   if (!run) return false
