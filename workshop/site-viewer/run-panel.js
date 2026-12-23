@@ -433,6 +433,7 @@ async function act(it, what, extra) {
       for (const k of ['status', 'updated', 'history', 'observations', 'closed', 'comments']) {
         if (k in j.item) n[k] = j.item[k];
       }
+      window.__notes.synced(n);
       window.__notes.render(); V.drawMap();
       if (window.__notes.refreshCard) window.__notes.refreshCard(n.id);
     }

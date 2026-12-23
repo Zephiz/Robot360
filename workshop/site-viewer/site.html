@@ -352,7 +352,7 @@ $('plan').addEventListener('click', ev => {
   }
   const fr = S.runs.filter(r => r.floor === floor && (!p.route || r.route === p.route));
   if (p.stop) { const R = fr.includes(selected) ? selected : fr.filter(r => r.stops.some(q => q.n === p.stop.n)).at(-1); if (R) location.href = `compare.html?run=${encodeURIComponent(R.id)}&stop=${p.stop.n}`; }
-  else location.href = `run/${p.it.latestRun}/#note=${p.it.num}`;
+  else location.href = `run/${p.it.latestRun}/#note=${p.it.num}&id=${encodeURIComponent(p.it.id)}`;
 });
 addEventListener('resize', () => { if (S && floor) drawPlan(); });   // (a phone turning before the site has loaded)
 
@@ -392,6 +392,7 @@ function renderStops() {   // a card per stop: the latest run's picture (number 
   if (!box.children.length) box.append(mk('div', 'empty', 'No stops found yet (the robot never held still for 2 s).'));
 }
 
+const drafts = {};   // comments being written, per issue
 function renderIssueDrawer(it) {
   const row = mk('tr', 'iss-det'), td = mk('td'); td.colSpan = 5;
   const box = mk('div', 'iss-detbox'), cmts = Array.isArray(it.comments) ? it.comments : [], hist = historyRows(it);
@@ -415,7 +416,11 @@ function renderIssueDrawer(it) {
     const name = mk('input', 'iss-cby'); name.type = 'text'; name.placeholder = 'Your name'; name.autocomplete = 'off';
     const text = mk('input', 'iss-ctxt'); text.type = 'text'; text.placeholder = 'Add a comment…';
     const postBtn = mk('button', 'small pri', 'Post');
-    name.oninput = () => name.classList.remove('need');
+    // The list is drawn again on every filter, tab and save, so a half-written comment is kept apart from it.
+    const draft = drafts[it.id] = drafts[it.id] || { by: '', text: '' };
+    name.value = draft.by; text.value = draft.text;
+    name.oninput = () => { draft.by = name.value; name.classList.remove('need'); };
+    text.oninput = () => { draft.text = text.value; };
     const submit = async () => {
       const by = name.value.trim(), msg = text.value.trim();
       if (!by) { name.classList.add('need'); name.focus(); toast('Type your name first'); return; }
@@ -423,6 +428,7 @@ function renderIssueDrawer(it) {
       postBtn.disabled = true;
       try {
         await post(`/api/issues/${encodeURIComponent(it.id)}/comment`, { run: it.latestRun, by, text: msg });
+        delete drafts[it.id];
         issues = await fetch('/api/issues?floor=' + encodeURIComponent(floor)).then(r => r.json());
         renderIssues();
         toast('Comment added');
@@ -466,7 +472,7 @@ function renderIssues() {
     const noImg = why => { const n = mk('span', 'noimg', 'no picture'); n.title = why; return n; };
     if (it.snapshot) { const img = mk('img'); img.src = `run/${it.firstRun}/${it.snapshot}?v=${it.snapVer || 0}`; img.loading = 'lazy'; img.alt = ''; img.onerror = () => img.replaceWith(noImg(`The picture file is missing: sites\\${S.id}\\snapshots\\${it.id}.jpg`)); th.append(img); } else th.append(noImg('This issue was saved without a picture'));
     const d = mk('td', 'what'), top = mk('div', 'h');
-    const a = mk('a', 'num', '#' + it.num); a.href = `run/${it.latestRun}/#note=${it.num}`; a.title = 'Open at this issue in the latest run';
+    const a = mk('a', 'num', '#' + it.num); a.href = `run/${it.latestRun}/#note=${it.num}&id=${encodeURIComponent(it.id)}`; a.title = 'Open at this issue in the latest run';
     const c = mk('span', 'dot'); c.style.background = catCol(it.category);
     top.append(a, c, mk('b', '', it.category), mk('span', 'dim', ` · ${SEV[(it.severity || 1) - 1] || ''} · ${it.status}`)); d.append(top);
     if (it.notes) d.append(mk('div', 'txt', it.notes)); if (it.author) d.append(mk('div', 'dim', 'noted by ' + it.author));

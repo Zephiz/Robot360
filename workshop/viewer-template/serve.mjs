@@ -28,6 +28,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { sendFile as streamFile, json, readBody } from './http.mjs';
 
+import { mergeNotes } from './notes-merge.mjs';
 import { previewFile, turnPart } from './preview.mjs';
 import { feedbackApi, feedbackDir, codeVersion, APP, appHome } from './feedback-store.mjs';
 
@@ -206,7 +207,11 @@ const FEEDBACK = await (async () => {
 const CODE = codeVersion(VIEW.pipeline && existsSync(VIEW.pipeline) ? VIEW.pipeline : ROOT);
 const feedbackServer = () => ({ app: '360 viewer', session: (() => { try { return basename(dirname(DATA)); } catch { return ''; } })(), viewer: DATA, code: CODE, template: ROOT });
 
-const notesOnDisk = () => { const d = existsSync(NOTES) ? JSON.parse(readFileSync(NOTES, 'utf8')) : null; return Array.isArray(d?.items) ? d.items : []; };
+const notesOnDisk = () => existsSync(NOTES) ? JSON.parse(readFileSync(NOTES, 'utf8')) : null;
+function writeNotes(doc) {   // the previous version is kept as .bak.json
+  if (existsSync(NOTES)) writeFileSync(NOTES.replace(/\.json$/, '.bak.json'), readFileSync(NOTES));
+  const tmp = NOTES + '.tmp'; writeFileSync(tmp, JSON.stringify(doc, null, 1)); renameSync(tmp, NOTES);
+}
 const dropPicture = id => { if (/^[A-Za-z0-9_-]{1,64}$/.test(id)) rmSync(join(SNAPS, id + '.jpg'), { force: true }); };
 async function notesApi(req, res, url) {
   try {
@@ -219,16 +224,9 @@ async function notesApi(req, res, url) {
     if (url.pathname === '/api/notes' && req.method === 'PUT') {
       const body = await readBody(req, 20e6); const data = JSON.parse(body.toString('utf8'));
       if (!data || !Array.isArray(data.items)) return json(res, 400, { error: 'expected {items: [...]}' });
-      let gone = [];
-      if (Array.isArray(data.removed)) {   // a note this page neither has nor removed was added in another tab: keep it
-        const settled = new Set([...data.removed, ...data.items.map(n => n && n.id)]);
-        data.items.push(...notesOnDisk().filter(n => n && n.id && !settled.has(n.id)));
-        gone = data.removed.filter(id => !data.items.some(n => n && n.id === id)); delete data.removed;
-      }
-      if (existsSync(NOTES)) writeFileSync(NOTES.replace(/\.json$/, '.bak.json'), readFileSync(NOTES));   // keep the previous version
-      const tmp = NOTES + '.tmp'; writeFileSync(tmp, JSON.stringify(data, null, 1)); renameSync(tmp, NOTES);
-      gone.forEach(dropPicture);
-      return json(res, 200, { ok: true, count: data.items.length });
+      const merged = mergeNotes(notesOnDisk(), data);
+      writeNotes(merged.doc); merged.removed.forEach(dropPicture);
+      return json(res, 200, { ok: true, count: data.items.length, removed: merged.removed, lost: merged.lost, ...(data.edited ? { notes: merged.doc } : {}) });
     }
     const nc = /^\/api\/notes\/([A-Za-z0-9_-]{1,64})\/comment$/.exec(url.pathname);
     if (nc && req.method === 'POST') {
@@ -240,12 +238,13 @@ async function notesApi(req, res, url) {
       const doc = JSON.parse(readFileSync(NOTES, 'utf8'));
       const it = Array.isArray(doc.items) ? doc.items.find(x => x.id === nc[1]) : null;
       if (!it) return json(res, 404, { error: 'no such note' });
+      const own = /^c[a-z0-9]{8,40}$/.test(data.id || '') ? data.id : null, had = own && (it.comments || []).find(c => c.id === own);
+      if (had) return json(res, 200, { ok: true, comment: had, item: it });   // sent again after a lost answer
       const at = new Date().toISOString();
-      const comment = { id: 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), at, by: by.slice(0, 80), text: text.slice(0, 2000) };
+      const comment = { id: own || 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), at, by: by.slice(0, 80), text: text.slice(0, 2000) };
       (it.comments = Array.isArray(it.comments) ? it.comments : []).push(comment);
       it.updated = at; doc.updated = at;
-      writeFileSync(NOTES.replace(/\.json$/, '.bak.json'), readFileSync(NOTES));
-      const tmp = NOTES + '.tmp'; writeFileSync(tmp, JSON.stringify(doc, null, 1)); renameSync(tmp, NOTES);
+      writeNotes(doc);
       return json(res, 200, { ok: true, comment, item: it });
     }
     if (url.pathname === '/api/measurements' || url.pathname === '/api/rooms') {   // same file handling as the notes: previous version kept as .bak.json
@@ -291,7 +290,7 @@ async function notesApi(req, res, url) {
     const m = /^\/api\/snapshot\/([A-Za-z0-9_-]{1,64})\.jpg$/.exec(url.pathname);
     if (m && req.method === 'PUT') { const body = await readBody(req, 8e6); writeFileSync(join(SNAPS, m[1] + '.jpg'), body); return json(res, 200, { ok: true }); }
     if (m && req.method === 'DELETE') {   // the picture stays as long as its note does
-      const kept = notesOnDisk().some(n => n && n.id === m[1]);
+      const kept = (notesOnDisk()?.items || []).some(n => n && n.id === m[1]);
       if (!kept) dropPicture(m[1]);
       return json(res, 200, { ok: true, kept });
     }

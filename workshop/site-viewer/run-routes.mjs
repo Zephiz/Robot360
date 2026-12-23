@@ -137,7 +137,9 @@ export function runRoutes({ state, extract }) {
       // The picture goes with its issue, and only once the issue is gone for every visit.
       for (const id of out.removed)
         if (/^[\w-]{1,64}$/.test(id)) rmSync(join(state.snapshots, id + '.jpg'), { force: true })
-      return json(res, 200, { ok: true, count: body.items.length, ...out })
+      // A page that says what it changed gets the notes back as they are now, with everyone's changes.
+      const now = body.edited && notesForRun(state.site, loadIssues(state.dir), r.R, r.T)
+      return json(res, 200, { ok: true, count: body.items.length, ...out, notes: now || undefined })
     }
     const cm = /^api\/notes\/([A-Za-z0-9_-]{1,64})\/comment$/.exec(rest)
     if (cm && req.method === 'POST') {
@@ -145,7 +147,7 @@ export function runRoutes({ state, extract }) {
       const out = await state.withIssues((doc) => {
         const it = doc.items.find((x) => x.id === cm[1])
         if (!it) throw Object.assign(new Error('no such note'), { code: 404 })
-        const comment = addComment(it, { run: r.R.id, by: b.by, text: b.text })
+        const comment = addComment(it, { run: r.R.id, by: b.by, text: b.text, id: b.id })
         return { comment, item: it }
       })
       return json(res, 200, { ok: true, ...out })
