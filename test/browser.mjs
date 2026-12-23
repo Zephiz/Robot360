@@ -1,7 +1,4 @@
-import { chromium } from 'playwright'
-import { once } from 'node:events'
-import { spawn, execFileSync } from 'node:child_process'
-import { createServer } from 'node:net'
+import { execFileSync } from 'node:child_process'
 import { mkdtemp, rm, readFile, writeFile, mkdir, copyFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,6 +7,7 @@ import { serve } from '../server.mjs'
 import { lock, library, ingest } from '../core/store.mjs'
 import { mobilePath } from '../workshop/lib/mobile-video.mjs'
 import { fixture } from './fixtures.mjs'
+import { launchBrowser, withServer } from './launch.mjs'
 import { writeReport, LAYOUT_CSS } from '../workshop/lib/qa.mjs'
 
 const root = await mkdtemp(join(tmpdir(), 'robot360-browser-')),
@@ -17,16 +15,7 @@ const root = await mkdtemp(join(tmpdir(), 'robot360-browser-')),
   inbox = join(root, 'sessions')
 const release = await lock(home)
 const { server, origin } = await serve(home, inbox)
-// BROWSER_PATH: a Chromium binary to use instead of an installed Chrome or Edge (a cloud container)
-const browser = await chromium.launch({
-  ...(process.env.BROWSER_PATH
-    ? { executablePath: process.env.BROWSER_PATH }
-    : {
-        channel:
-          process.env.BROWSER_CHANNEL || (process.platform === 'win32' ? 'msedge' : 'chrome'),
-      }),
-  args: ['--enable-unsafe-swiftshader'],
-})
+const browser = await launchBrowser()
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
 const errors = []
 page.on('pageerror', (e) => {
@@ -204,45 +193,7 @@ async function qaReport(url) {
   }
 }
 
-async function advanced(file, args, run, env = {}) {
-  const socket = createServer().listen(0, '127.0.0.1')
-  await once(socket, 'listening')
-  const { port } = socket.address()
-  socket.close()
-  await once(socket, 'close')
-  const child = spawn(
-    process.execPath,
-    [file, ...(file === 'app.mjs' ? ['serve'] : []), '--port', String(port), ...args],
-    {
-      env: {
-        ...process.env,
-        R360_PROJECT: root,
-        R360_HOME: home,
-        R360_FEEDBACK: join(root, 'feedback'),
-        R360_OFFLINE: '1',
-        R360_SHARE_TEST: '1',
-        ...env,
-      },
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'inherit'],
-    },
-  )
-  const exited = once(child, 'exit')
-  try {
-    let log = ''
-    // Keep draining terminal output after startup. Closing the pipe breaks the next collection log.
-    for await (const b of child.stdout.iterator({ destroyOnReturn: false })) {
-      log += b.toString()
-      if (log.includes('http://127.0.0.1:' + port)) break
-    }
-    assert.ok(log.includes('http://127.0.0.1:' + port), log)
-    child.stdout.on('data', (chunk) => { log = (log + chunk).slice(-32768) })
-    await run('http://127.0.0.1:' + port, () => log)
-  } finally {
-    child.kill()
-    await exited
-  }
-}
+const advanced = (file, args, run, env) => withServer({ root, home }, file, args, run, env)
 try {
   const { dir, media, t } = await fixture(inbox, 'First', true)
   await page.goto(origin)
@@ -728,6 +679,7 @@ try {
     await page.waitForFunction(() => window.__viewer.frameReady() && window.__viewer.drawnFrame === 0 && /opened at the start/i.test(document.getElementById('rpMsg')?.textContent || ''))
     assert.equal(await page.evaluate(() => Math.floor(window.__viewer.pv.currentTime * window.__viewer.FPS)), 0)
     assert.equal(await page.evaluate(() => window.__viewer.st.frame), 0, 'full location mismatch keeps view at start of run')
+    await page.waitForFunction(() => { const t = document.getElementById('timeline'); return t.width === Math.round(t.clientWidth * devicePixelRatio) })
     // Local HTTP caching: shared /_tpl/ viewer assets and per-run data/track.js emit strong ETags and honor 304 Not Modified
     const cacheCheck = await page.evaluate(async (runId) => {
       const check = async (url) => {
@@ -872,7 +824,7 @@ try {
       const pts = window.__tools.pathPoints(), z = (window.__viewer.T.camera?.floorZ ?? 0) + 0.015
       for (let k = pts.length - 1; k >= 0; k--) {
         const p = pts[k]; if (!p || !p.seen || p.i < 8) continue
-        const s = window.__notes.project([p.x, p.y, z])
+        const s = window.__scene.project([p.x, p.y, z])
         if (s && s[0] > 200 && s[0] < innerWidth - 200 && s[1] > 100 && s[1] < innerHeight - 120) return { x: s[0], y: s[1], i: p.i, wx: p.x, wy: p.y }
       }
       return null
@@ -881,7 +833,7 @@ try {
       const offPt = await page.evaluate(({ wx, wy }) => {
         const z = (window.__viewer.T.camera?.floorZ ?? 0) + 0.015
         for (const dy of [0.58, -0.58]) {
-          const s = window.__notes.project([wx, wy + dy, z])
+          const s = window.__scene.project([wx, wy + dy, z])
           if (s && s[0] > 120 && s[0] < innerWidth - 120 && s[1] > 80 && s[1] < innerHeight - 120) return { x: s[0], y: s[1], wx, wy }
         }
         return null
@@ -899,7 +851,7 @@ try {
       const farPt = await page.evaluate(({ wx, wy }) => {
         const z = (window.__viewer.T.camera?.floorZ ?? 0) + 0.015
         for (const dy of [1.3, -1.3]) {
-          const s = window.__notes.project([wx, wy + dy, z])
+          const s = window.__scene.project([wx, wy + dy, z])
           if (s && s[0] > 80 && s[0] < innerWidth - 80 && s[1] > 60 && s[1] < innerHeight - 100) return { x: s[0], y: s[1] }
         }
         return null
@@ -1025,6 +977,19 @@ try {
     for (const name of ['First', 'Second']) {
       const source = join(inbox, name, 'viewer', 'media', 'pano_4k.mp4')
       await copyFile(source, mobilePath(home, source))
+    }
+    // The phone copy can fail before the viewer's scripts run. The full video must still open.
+    const early = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    try {
+      await early.route('**/media/pano_mobile.mp4', route => route.abort())
+      await early.route('**/data/track.js', async route => {
+        await new Promise(done => setTimeout(done, 700))
+        await route.continue()
+      })
+      await early.goto(page.url())
+      await early.waitForFunction(() => window.__viewer?.frameReady() && window.__viewer.pv.currentSrc.includes('pano_4k.mp4'))
+    } finally {
+      await early.close()
     }
     const touch = await browser.newPage({ hasTouch: true, viewport: { width: 390, height: 844 } })
     try {
@@ -1211,6 +1176,31 @@ try {
     await page.click('#playAll')
     await page.waitForFunction(() => window.__compare.panes.every((p) => p.frame < 15))
     await page.click('#playAll')
+    // After a jump each side draws the picture of the moment it names, not the one from before the jump.
+    for (const frame of [60, 22, 71, 35, 48, 12, 66, 29]) {
+      const off = await page.evaluate(async (frame) => {
+        const c = window.__compare, gl = document.getElementById('cv').getContext('webgl2')
+        const settled = (p) => !p.video.seeking && p.pendingSeek === null && p.vFrame === p.frame
+        c.seekPane(c.panes[0], frame)
+        while (!c.panes.every(settled)) await new Promise(requestAnimationFrame)
+        return c.panes.map((p) => {
+          const { videoWidth: w, videoHeight: h } = p.video
+          const drawn = new Uint8Array(w * h * 4), fb = gl.createFramebuffer()
+          gl.bindFramebuffer(gl.FRAMEBUFFER, fb)
+          gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, p.vtex, 0)
+          gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, drawn)
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+          gl.deleteFramebuffer(fb)
+          const x = new OffscreenCanvas(w, h).getContext('2d')
+          x.drawImage(p.video, 0, 0)
+          const want = x.getImageData(0, 0, w, h).data
+          let differ = 0
+          for (let i = 0; i < want.length; i += 4) if (Math.abs(want[i] - drawn[i]) > 24) differ++
+          return differ / (w * h)
+        })
+      }, frame)
+      assert.ok(off.every((d) => d < 0.002), `the picture belongs to frame ${frame}, ${off} of its pixels differ`)
+    }
     // Half-runs on a multi-floor site: Site Inspections filters by floor & route, groups strictly by calendar day,
     // puts route names in bold, hides Stops 0/0, and Compare never pairs two different half-routes.
     const halfPage = await browser.newPage({ viewport: { width: 1280, height: 800 } })
@@ -1705,8 +1695,9 @@ try {
       await guest.waitForSelector('#focus .on')
       await guest.waitForSelector('#fbBtn')
       assert.ok((await guest.request.get(new URL('/run/First/thumb?s=4', phone).href)).ok())
-      assert.equal((await guest.request.get(new URL('/api/feedback', phone).href)).status(), 200)
+      assert.equal((await (await guest.request.get(new URL('/api/share', phone).href)).json()).edit, false)
       for (const path of [
+        '/api/feedback',
         '/wizard.html',
         '/api/station',
         '/api/capture/status',
@@ -1720,9 +1711,84 @@ try {
       assert.equal((await guest.request.post(new URL('/api/capture/mapping', phone).href, {
         headers: { Origin: new URL(phone).origin, 'X-Robot360-Action': 'capture' }, data: { op: 'connect' },
       })).status(), 403)
+      // In 360 on a view-only link, every note, comment and room says it was not saved, and a reload claims nothing.
+      const onPc = async () => (await (await page.request.get(url + '/run/First/api/notes')).json()).items.length
+      const before = await onPc()
+      const loaded = () => guest.waitForFunction(() => window.__notes?.storage !== 'loading' && window.__viewer.frameReady())
+      const said = guest.locator('#noteToast.on')
+      const refused = async (what) => {
+        await said.filter({ hasText: 'This link is view only, so ' + what }).waitFor()
+        const box = await said.boundingBox()
+        assert.ok(box.x >= 0 && box.x + box.width <= 390, 'the message fits the phone')
+        await guest.evaluate(() => {
+          document.getElementById('noteToast').classList.remove('on')
+          document.getElementById('noteToast').textContent = ''
+        })
+      }
+      await guest.goto(new URL('/run/First/', phone).href)
+      await loaded()
+      for (const text of ['First try', 'Second try']) {
+        await guest.evaluate(async () => {
+          window.__notes.startDrawing()
+          window.__notes.addVertex(190, 300)
+          await window.__notes.finishDrawing()
+        })
+        await guest.locator('#noteCard textarea').first().fill(text)
+        await guest.locator('#noteCard').getByRole('button', { name: 'Save note' }).click()
+        await refused('your changes to the notes are not saved')
+      }
+      await guest.evaluate(() => window.__notes.openCard(window.__notes.doc.items[0]))
+      await guest.locator('.nc-cby').fill('Guest')
+      await guest.locator('.nc-ctxt').fill('Made-up comment')
+      await guest.locator('.nc-ctxt').press('Enter')
+      await refused('your comment is not saved')
+      await guest.evaluate(() => window.__notes.toggleList(true, 'notes'))
+      assert.match(await guest.locator('#npStore').textContent(), /^This link is view only/)
+      await guest.reload()
+      await loaded()
+      await refused('your changes to the notes are not saved')
+      for (let i = 0; i < 2; i++) {
+        await guest.evaluate(() => {
+          window.__rooms.setMode(true)
+          const map = document.getElementById('map').getBoundingClientRect()
+          for (const [x, y] of [[0.3, 0.3], [0.6, 0.3], [0.6, 0.6]])
+            window.__viewer.hooks.mapClick({ clientX: map.x + map.width * x, clientY: map.y + map.height * y })
+          window.__rooms.finish()
+          document.querySelector('.rm-bar .primary').click()
+        })
+        await refused('your change to the rooms is not saved')
+      }
+      assert.equal(await onPc(), before)
     } finally {
       await guest.close()
     }
+    // Allowing editing makes another link. The view-only one stops.
+    await page.getByRole('radio', { name: 'Can edit notes' }).check()
+    await visible('text=The previous link has stopped')
+    const editLink = await phoneLink.inputValue()
+    assert.notEqual(editLink, phone)
+    const editor = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    try {
+      await assert.rejects(editor.request.get(phone))
+      await editor.goto(editLink)
+      assert.equal((await (await editor.request.get(new URL('/api/share', editLink).href)).json()).edit, true)
+      // A guest writes and sends feedback. The team's list is not offered.
+      const sent = editor.waitForResponse((r) => r.url().endsWith('/api/feedback') && r.request().method() === 'POST')
+      await editor.waitForSelector('#fbBtn')
+      await editor.evaluate(() => window.R360Feedback.start())
+      await editor.waitForSelector('.fb-ov')
+      assert.equal(await editor.locator('.fb-ov').getByRole('button', { name: /Team feedback/ }).count(), 0)
+      await editor.locator('.fb-ov').locator('.fb-plain').click()
+      await editor.locator('.fb-card textarea').fill('Made-up guest remark')
+      await editor.locator('.fb-send').click()
+      assert.deepEqual(Object.keys(await (await sent).json()).sort(), ['id', 'number', 'ok'])
+      await editor.getByText('Sent to the team.').waitFor()
+      assert.equal(await editor.locator('.fb-card').getByText('Team feedback').filter({ visible: true }).count(), 0)
+      await shot(editor, 'guest-feedback')
+    } finally {
+      await editor.close()
+    }
+    await shot(page, 'site-share-edit')
     await page.getByText('Stop phone sharing', { exact: true }).click()
     await visible('text=Show QR code')
     await page.click('#shareDialog [data-outside]')
@@ -1732,8 +1798,11 @@ try {
     await page.getByRole('radio', { name: 'Can edit notes' }).check()
     const required = page.getByLabel('Password (required)')
     assert.equal(await required.inputValue(), 'example')
-    await required.fill('')
-    assert.equal(await required.evaluate((input) => input.checkValidity()), false)
+    for (const short of ['', '1234567']) {
+      await required.fill('')
+      await required.pressSequentially(short)
+      assert.equal(await required.evaluate((input) => input.checkValidity()), false)
+    }
     assert.equal(await required.evaluate((input) => input.offsetWidth === input.parentElement.clientWidth), true)
     await shot(page, 'outside-access')
     await page.click('#shareDialog [data-phone]')

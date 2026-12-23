@@ -13,12 +13,12 @@
 // moment of the run and looks at it, and the cloud comes back as it was if the 360 view was not moved meanwhile.
 (() => {
 'use strict';
-const V = window.__viewer;
-if (!V || !V.hooks) return;
+const V = window.__viewer, SC = window.__scene;
+if (!V || !V.hooks || !SC) return;
 const { T, N, FPS, D2R, fx, fy, fh, hooks, st, pv } = V;
 const $ = id => document.getElementById(id);
 const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-const CAM = T.camera || { cz: 0.615, dfwd: 0.1, dleft: -0.04, floorZ: -0.58, ceilZ: 2.15 };
+const { CAM } = SC;
 const INFO = T.cloudInfo || { grid: 0.03 };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const fmtInt = n => Number(n).toLocaleString('en-GB');
@@ -88,12 +88,15 @@ const eyeRow = mk('div', 'row cloud-row cloud-free-row'); eyeRow.id = 'hEyeRow';
 // ---------------- cloud data ----------------
 function load() {
   if (loading) return loading;
-  loading = window.__notes.cloudReady.then(points => {
+  loading = SC.loadCloud().then(points => {
     if (!points) throw new Error('no map data');
     P = points;
     if (!INFO.points) sub.textContent = `${fmtInt(P.length / 3)} points · ` + sub.textContent;
     infoTxt(); upload(); dirty = true;
-  }).catch(e => { sub.textContent = 'The point cloud could not be loaded (' + e.message + ')'; });
+  }).catch(() => {
+    loading = null;
+    if (window.__measure) window.__measure.toast('The point cloud could not be loaded. Close it and open it again to retry.', 6000);
+  });
   return loading;
 }
 
@@ -144,7 +147,7 @@ const ORBIT_FOV = cam.fov;
 let cut = 'ceiling', dirty = true, on = false, split = false, mvp = null, eye = [0, 0, 0], follow = true;
 let view = 'robot';   // 'robot' (the eye at the 360 camera), 'free' (walking on your own), 'orbit' (around a point: top view, measurements)
 const FREE_FOV = 75, eyeZ = () => CAM.cz + (V.camDz || 0);   // free: eye at the 360 camera's height above the floor
-const camPos = i => { const h = fh(i) * D2R, c = Math.cos(h), s = Math.sin(h); return [fx(i) + CAM.dfwd * c - CAM.dleft * s, fy(i) + CAM.dfwd * s + CAM.dleft * c, (T.camZ ? T.camZ[i] / 100 : CAM.cz) + (V.camDz || 0)]; };   // V.camDz: camera height set by hand (tools.js)
+const camPos = i => { const c = SC.camAt(i); return [c.x, c.y, c.z]; };
 // robot view: the orbit camera put at the 360 camera, looking along the 360 view (heading, pitch, same field of view),
 // its target 1 m ahead. Written into cam so everything that reads cam (bim.js) sees the same view.
 function syncRobot() {
@@ -243,8 +246,8 @@ const zmin = () => cut === 'slice' ? CAM.floorZ + 1.0 : cut === 'nofloor' ? CAM.
 function pick(cx, cy, R = 7) {
   if (!P || !mvp) return null;
   const r = cv.getBoundingClientRect(), sx = cx - r.left, sy = cy - r.top, W = cv.clientWidth, H = cv.clientHeight, M = mvp, zm = zmax(), zn = zmin(), R2 = R * R;
-  let wmin = Infinity; const cand = [];
-  for (let i = 0; i < P.length; i += 3) {
+  let wmin = Infinity; const cand = [], eyeRay = ray(cx, cy), near = SC.index.alongRay(eyeRay.o, eyeRay.d, R * 2 * Math.tan(basis.fov * D2R / 2) / H, 0);
+  for (let k = 0; k < near.length; k += 2) for (let i = near[k]; i < near[k + 1]; i += 3) {
     const X = P[i], Y = P[i + 1], Z = P[i + 2]; if (Z > zm || Z < zn) continue;
     const w = M[3] * X + M[7] * Y + M[11] * Z + M[15]; if (w < 0.05) continue;
     const px = ((M[0] * X + M[4] * Y + M[8] * Z + M[12]) / w + 1) / 2 * W - sx; if (px > R || px < -R) continue;
@@ -301,7 +304,7 @@ function draw() {
   const focal = cv.height / 2 / Math.tan(cam.fov * D2R / 2);
   const near = view !== 'orbit';   // robot and free views: the eye is among the points
   gl.uniform1f(u.pmax, near ? 16 * dpr : 3 * dpr);
-  if (P) { gl.bindBuffer(gl.ARRAY_BUFFER, cloudBuf); gl.vertexAttribPointer(aLoc, 3, gl.FLOAT, false, 0, 0); gl.uniform1f(u.mode, 0); gl.uniform1f(u.size, near ? 1.25 * (INFO.grid || 0.03) * focal : 16 * dpr); gl.drawArrays(gl.POINTS, 0, P.length / 3); }
+  if (P) { gl.bindBuffer(gl.ARRAY_BUFFER, cloudBuf); gl.vertexAttribPointer(aLoc, 3, gl.FLOAT, false, 0, 0); gl.uniform1f(u.mode, 0); gl.uniform1f(u.size, near ? 1.25 * (INFO.grid || 0.03) * focal : 16 * dpr); const seen = SC.index.inView(mvp); for (let k = 0; k < seen.length; k += 2) gl.drawArrays(gl.POINTS, seen[k] / 3, (seen[k + 1] - seen[k]) / 3); }
   gl.disable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
   drawDyn(pathArr, 1, gl.LINE_STRIP, 1, [1, 0.70, 0.28, 0.85]);
   // where the 360 camera is and which way the 360 view looks (not in robot view: the eye is there)

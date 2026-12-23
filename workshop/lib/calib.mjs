@@ -3,6 +3,7 @@
 // Camera model: camera position = robot (x, y) + R(heading) * (dfwd, dleft), height cz (map z);
 //               image longitude of a world azimuth az: lon = fwd + (heading - az) + dyaw   (right = +)
 export {readPcd} from './pcd.mjs'
+import { framePool } from './pool.mjs';
 import { D2R, wrap180 } from './util.mjs';
 
 
@@ -24,15 +25,15 @@ export function voxel(xyz, V) {
 export function packForViewer(xyz, path, radius = 45, vox = 0.03) {
   const near = new Set(), rc = Math.ceil(radius);
   for (const [px, py] of path) { const cx = Math.floor(px), cy = Math.floor(py); for (let i = -rc; i <= rc; i++) for (let j = -rc; j <= rc; j++) if (i * i + j * j <= rc * rc) near.add(`${cx + i},${cy + j}`); }
-  const seen = new Set(), keep = []; let clipped = 0;
+  const seen = new Set(), keep = []; let clipped = 0, far = 0;
   for (let i = 0; i < xyz.length; i += 3) {
     const x = xyz[i], y = xyz[i + 1], z = xyz[i + 2];
-    if (!near.has(`${Math.floor(x)},${Math.floor(y)}`)) continue;
+    if (!near.has(`${Math.floor(x)},${Math.floor(y)}`)) { far++; continue; }
     const k = `${Math.floor(x / vox)},${Math.floor(y / vox)},${Math.floor(z / vox)}`; if (seen.has(k)) continue; seen.add(k);
     if (Math.abs(x) > 327 || Math.abs(y) > 327 || Math.abs(z) > 327) { clipped++; continue; }
     keep.push(Math.round(x * 100), Math.round(y * 100), Math.round(z * 100));
   }
-  return { data: Int16Array.from(keep), clipped };
+  return { data: Int16Array.from(keep), clipped, far };
 }
 
 const W = 1024, H = 512, R_MAX = 12;
@@ -94,23 +95,38 @@ function renderer(P, floorZ, ceilZ) {
   return { prep, render, cloudEdges, slide };
 }
 
-// frames: [{ f, gray (1024x512 Buffer), r: { x, y, h, fwd } }]  (fwd without the mount yaw: that is what this finds)
-export function calibrate({ cloud, frames, floorZ, ceilZ, prior, log = () => { } }) {
-  const { prep, render, cloudEdges } = renderer(cloud, floorZ, ceilZ);
-  const fr = frames.map(prep);
-  const scoreOf = (q, detail = false) => {
-    let s = 0; const per = [];
-    for (const f of fr) { const e = cloudEdges(render(f, q)); let t = 0; for (const k of e) t += f.edge[k]; const m = e.length ? t / e.length : 0; per.push(m); s += m; }
-    return detail ? { s: s / fr.length, per } : s / fr.length;
-  };
-
-  // 1) yaw over the full circle: a yaw change only slides the rendered edges sideways, so render once and slide
-  const q0 = { cz: prior.cz, dfwd: prior.dfwd, dleft: prior.dleft, dyaw: 0 }, cs = new Float64Array(W);
-  for (const f of fr) {
-    const e = cloudEdges(render(f, q0)); if (!e.length) continue;
+// How well the cloud drawn from camera position q sits on one frame's edges: { score }, or with `round` the score of
+// every sideways shift (a yaw change only slides the drawn edges, so it is drawn once). A pool worker keeps the frames
+// it has prepared.
+export function fitJob({ cloud, floorZ, ceilZ, grays, poses }) {
+  const { prep, render, cloudEdges } = renderer(cloud, floorZ, ceilZ), ready = new Map();
+  return ({ i, q, round }) => {
+    let f = ready.get(i); if (!f) ready.set(i, f = prep({ gray: grays.subarray(i * W * H, (i + 1) * W * H), r: poses[i] }));
+    const e = cloudEdges(render(f, q));
+    if (!round) { let t = 0; for (const k of e) t += f.edge[k]; return e.length ? t / e.length : 0; }
+    const cs = new Float64Array(W); if (!e.length) return cs;
     const us = Int32Array.from(e, k => k % W), vs = Int32Array.from(e, k => Math.floor(k / W) * W);
-    for (let s = 0; s < W; s++) { let t = 0; for (let j = 0; j < us.length; j++) { let u = us[j] + s; if (u >= W) u -= W; t += f.edge[vs[j] + u]; } cs[s] += t / us.length / fr.length; }
-  }
+    for (let s = 0; s < W; s++) { let t = 0; for (let j = 0; j < us.length; j++) { let u = us[j] + s; if (u >= W) u -= W; t += f.edge[vs[j] + u]; } cs[s] = t / us.length; }
+    return cs;
+  };
+}
+
+// frames: [{ f, gray (1024x512 Buffer), r: { x, y, h, fwd } }]  (fwd without the mount yaw: that is what this finds)
+export async function calibrate({ cloud, frames, floorZ, ceilZ, prior, log = () => { } }) {
+  const n = frames.length, grays = new Uint8Array(n * W * H); frames.forEach((p, i) => grays.set(p.gray, i * W * H));
+  const pool = framePool('fit', { cloud, floorZ, ceilZ, grays, poses: frames.map(p => p.r) });
+  try { return await fitWith(async (q, round = false) => {
+    const answers = []; for (let i = 0; i < n; i++) answers.push((await pool.give({ i, q, round })).answer);
+    return Promise.all(answers);
+  }, { cloud, frames, floorZ, ceilZ, prior, log }); } finally { await pool.close(); }
+}
+async function fitWith(everyFrame, { cloud, frames, floorZ, ceilZ, prior, log }) {
+  const n = frames.length, mean = per => per.reduce((s, v) => s + v, 0) / n;
+  const scoreOf = async q => mean(await everyFrame(q));
+
+  // 1) yaw over the full circle
+  const q0 = { cz: prior.cz, dfwd: prior.dfwd, dleft: prior.dleft, dyaw: 0 }, cs = new Float64Array(W);
+  for (const one of await everyFrame(q0, true)) for (let s = 0; s < W; s++) cs[s] += one[s] / n;
   let bs = 0; for (let s = 1; s < W; s++) if (cs[s] > cs[bs]) bs = s;
   let second = -1, ss = -1; for (let s = 0; s < W; s++) { const d = Math.min(Math.abs(s - bs), W - Math.abs(s - bs)); if (d * 360 / W > 20 && cs[s] > second) { second = cs[s]; ss = s; } }
   const yaw0 = wrap180(bs * 360 / W), base = cs.reduce((a, b) => a + b, 0) / W;
@@ -118,24 +134,25 @@ export function calibrate({ cloud, frames, floorZ, ceilZ, prior, log = () => { }
 
   // 2) fine fit of height, offsets and yaw
   let q = { ...q0, dyaw: yaw0 }; const step = { cz: 0.16, dfwd: 0.16, dleft: 0.16, dyaw: 3.2 };
-  let best = scoreOf(q);
+  let best = await scoreOf(q);
   for (let it = 0; it < 6; it++) {
     let improved = true;
     while (improved) {
       improved = false;
-      for (const key of Object.keys(step)) for (const sgn of [1, -1]) { const c = { ...q, [key]: q[key] + sgn * step[key] }; const s = scoreOf(c); if (s > best + 1e-5) { best = s; q = c; improved = true; } }
+      for (const key of Object.keys(step)) for (const sgn of [1, -1]) { const c = { ...q, [key]: q[key] + sgn * step[key] }; const s = await scoreOf(c); if (s > best + 1e-5) { best = s; q = c; improved = true; } }
     }
     log(`  fit ${it + 1}/6: height ${q.cz.toFixed(3)} m, forward ${q.dfwd.toFixed(3)} m, left ${q.dleft.toFixed(3)} m, yaw ${q.dyaw.toFixed(2)} deg, score ${best.toFixed(4)}`);
     for (const k of Object.keys(step)) step[k] /= 2;
   }
-  const det = scoreOf(q, true), czm = scoreOf({ ...q, cz: q.cz - 0.1 }), czp = scoreOf({ ...q, cz: q.cz + 0.1 });
+  const perFrame = await everyFrame(q), czm = await scoreOf({ ...q, cz: q.cz - 0.1 }), czp = await scoreOf({ ...q, cz: q.cz + 0.1 });
+  const { prep, render, cloudEdges } = renderer(cloud, floorZ, ceilZ);
   const overlay = f => {
-    const e = cloudEdges(render(fr[f], q)), img = Buffer.alloc(W * H * 3), g = fr[f].gray;
+    const e = cloudEdges(render(prep(frames[f]), q)), img = Buffer.alloc(W * H * 3), g = frames[f].gray;
     for (let i = 0; i < W * H; i++) img[3 * i] = img[3 * i + 1] = img[3 * i + 2] = g[i];
     for (const k of e) { img[3 * k] = 255; img[3 * k + 1] = 40; img[3 * k + 2] = 40; }
     return img;
   };
-  return { q: { cz: +q.cz.toFixed(3), dfwd: +q.dfwd.toFixed(3), dleft: +q.dleft.toFixed(3), dyaw: +q.dyaw.toFixed(2) }, score: best, perFrame: det.per,
+  return { q: { cz: +q.cz.toFixed(3), dfwd: +q.dfwd.toFixed(3), dleft: +q.dleft.toFixed(3), dyaw: +q.dyaw.toFixed(2) }, score: best, perFrame,
     yawSearch: { yaw: yaw0, peak: cs[bs], second, secondYaw: wrap180(ss * 360 / W), average: base, ratio: (cs[bs] - base) / Math.max(1e-9, second - base) },
     heightCheck: { minus10: czm, plus10: czp }, overlay, W, H };
 }
@@ -177,4 +194,17 @@ export function smoothYaw(samples, N, fps, { minSharp = 1.08, win = 2 } = {}) {
     out[f] = f <= knots[0][0] ? knots[0][1] : f >= knots.at(-1)[0] ? knots.at(-1)[1] : a[1] + (b[1] - a[1]) * (f - a[0]) / Math.max(1, b[0] - a[0]);
   }
   return { corr: out, used: ok.length };
+}
+
+// The n views that differ most in place (m) and heading (deg; 90 deg counts as 1 m), in order of time. On a long walk
+// frames at even times can all fall in one spot, where the camera could be in several places. views: [{ f, x, y, h }].
+export function spreadOut(views, n) {
+  const apart = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) + Math.abs(((((a.h - b.h + 180) % 360) + 360) % 360) - 180) / 90;
+  const picks = [views[0]], away = views.map(v => apart(v, views[0]));
+  while (picks.length < Math.min(n, views.length)) {
+    const next = views[away.indexOf(Math.max(...away))];
+    picks.push(next);
+    views.forEach((v, i) => { away[i] = v === next ? -1 : Math.min(away[i], apart(v, next)); });
+  }
+  return picks.sort((a, b) => a.f - b.f);
 }

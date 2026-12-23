@@ -5,14 +5,11 @@
 // serve.mjs saves notes to data/annotations.json and the thumbnails to data/snapshots/<id>.jpg.
 (() => {
 'use strict';
-const V = window.__viewer;
-if (!V || !V.hooks) return;
+const V = window.__viewer, SC = window.__scene;
+if (!V || !V.hooks || !SC) return;
 const { T, FPS, D2R, fx, fy, fh, ffwd, fmt, clampF, hooks, st, pv, cv, mapCv, tl } = V;
+const { CAM, ZN, camAt, raycast, anchor, w2c, c2w, dirToC, cToDir, c2v, v2s, s2c, viewParams, clipPoly } = SC;
 const MP = T.map;
-const CAM = T.camera || { cz: 0.615, dfwd: 0.1, dleft: -0.04, dyaw: -0.4, floorZ: -0.58, ceilZ: 2.15 };
-// camera height: fixed on the robot (camera.cz); a run carried by hand can give it per frame (T.camZ, cm);
-// V.camDz is the change set by hand in the Display menu (tools.js, "Camera height"), 0 = the pipeline's fit
-const camZ = i => (T.camZ ? T.camZ[clampF(i)] / 100 : CAM.cz) + (V.camDz || 0);
 const $ = id => document.getElementById(id);
 const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -34,7 +31,6 @@ const LS_NOTES = 'hallway360.notes.v1' + (T.id ? ':' + T.id : ''),   // browser-
       LS_SHOW = 'hallway360.showNotes', LS_CAT = 'hallway360.lastCategory';
 const MOMENT_FRAMES = 3;   // a note always shows within this many frames of the moment it was made
 const MAX_DIST = 40;       // m: notes farther than this from the camera are not drawn
-const ZN = 0.05;           // near clipping plane (view space)
 
 let doc = { version: 1, title: T.title, video: T.video, categories: DEFAULT_CATS.map(c => ({ ...c })), items: [] };
 let storage = 'loading';                     // 'file' (data/annotations.json via serve.mjs) or 'browser' (localStorage only)
@@ -51,217 +47,11 @@ const overdue = n => n.due && n.status !== 'Closed' && n.due < today();
 const fmtDue = iso => { const d = new Date(iso + 'T00:00:00'); return isNaN(d) ? iso : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }); };
 const catOf = name => doc.categories.find(c => c.name === name) || { name, color: '#cfd6e2' };
 
-// ---------------- lidar cloud (Int16 centimetres x, y, z in the map frame) ----------------
-let cloud = null;
-// Decode once for notes, measurements and the Cloud tab. Let the first panorama
-// paint first unless the operator explicitly requests the geometry sooner.
-let cloudTask;
-function loadCloud() {
-  if (!T.cloud) return Promise.resolve(null);
-  if (!cloudTask) cloudTask = (async () => {
-    const response = await fetch(T.cloud);
-    if (!response.ok) throw new Error('HTTP ' + response.status);
-    const data = new Int16Array(await response.arrayBuffer()), points = new Float32Array(data.length);
-    for (let i = 0; i < data.length; i++) {
-      points[i] = data[i] / 100;
-      if ((i & 524287) === 524287 && i + 1 < data.length) await new Promise(done => setTimeout(done, 0));
-    }
-    cloud = points;
-    st.dirty = true;
-    return points;
-  })().catch(e => { console.warn('Could not load the point cloud', e); return null; });
-  return cloudTask;
-}
-// On a slow link, leave the connection free for video until a tool needs geometry.
-if (!V.savingData()) V.firstPicture.then(() => requestAnimationFrame(() => loadCloud()));
-
-// ---------------- geometry ----------------
-// 360 camera at frame i: position in the map frame and K, where image longitude = K - world azimuth
-function camAt(i) {
-  const h = fh(i) * D2R, c = Math.cos(h), s = Math.sin(h);
-  return { x: fx(i) + CAM.dfwd * c - CAM.dleft * s, y: fy(i) + CAM.dfwd * s + CAM.dleft * c, z: camZ(i), K: (ffwd(i) + fh(i) + CAM.dyaw) * D2R };
-}
-const w2c = (cam, vx, vy, vz) => { const s = Math.sin(cam.K), c = Math.cos(cam.K); return [s * vx - c * vy, vz, c * vx + s * vy]; };   // world vector -> camera (equirect) space
-const c2w = (cam, d) => { const s = Math.sin(cam.K), c = Math.cos(cam.K); return [s * d[0] + c * d[2], -c * d[0] + s * d[2], d[1]]; };
-const dirToC = ([lon, lat]) => { const a = lon * D2R, b = lat * D2R; return [Math.cos(b) * Math.sin(a), Math.sin(b), Math.cos(b) * Math.cos(a)]; };
-const cToDir = d => { const L = Math.hypot(d[0], d[1], d[2]); return [r3(Math.atan2(d[0], d[2]) / D2R), r3(Math.asin(clamp(d[1] / L, -1, 1)) / D2R)]; };
-function viewParams() {   // must match the shader in index.html
-  const W = ov.clientWidth, H = ov.clientHeight, y = V.viewLon() * D2R, p = st.pitch * D2R, t = Math.tan(st.fov * D2R / 2);
-  return { W, H, cy: Math.cos(y), sy: Math.sin(y), cp: Math.cos(p), sp: Math.sin(p), tx: t, ty: t * H / W };
-}
-const c2v = (P, d) => { const x1 = d[0] * P.cy - d[2] * P.sy, z1 = d[0] * P.sy + d[2] * P.cy, y1 = d[1]; return [x1, y1 * P.cp - z1 * P.sp, y1 * P.sp + z1 * P.cp]; };
-const v2s = (P, v) => [(v[0] / v[2] / P.tx + 1) / 2 * P.W, (1 - v[1] / v[2] / P.ty) / 2 * P.H];
-function s2c(P, x, y) {   // screen point -> camera-space direction
-  let d = [(x / P.W * 2 - 1) * P.tx, (1 - y / P.H * 2) * P.ty, 1];
-  d = [d[0], d[1] * P.cp + d[2] * P.sp, -d[1] * P.sp + d[2] * P.cp];
-  return [d[0] * P.cy + d[2] * P.sy, d[1], -d[0] * P.sy + d[2] * P.cy];
-}
-function clipPoly(vs) {   // Sutherland-Hodgman against z >= ZN
-  const out = [];
-  for (let k = 0; k < vs.length; k++) {
-    const a = vs[k], b = vs[(k + 1) % vs.length], ia = a[2] >= ZN, ib = b[2] >= ZN;
-    if (ia) out.push(a);
-    if (ia !== ib) { const t = (ZN - a[2]) / (b[2] - a[2]); out.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), ZN]); }
-  }
-  return out;
-}
-
-// open floor space on the map, away from walls, above the floor and below the ceiling: the map's lidar saw nothing here
-function freeAir(x, y, z) {
-  const occ = V.occRaw; if (!occ || z < CAM.floorZ + 0.2 || z > CAM.ceilZ - 0.2) return false;
-  const gx = Math.floor((x - MP.origin[0]) / MP.res), gy = Math.floor(MP.h - (y - MP.origin[1]) / MP.res);
-  for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
-    const X = gx + dx, Y = gy + dy;
-    if (X < 0 || Y < 0 || X >= MP.w || Y >= MP.h || occ[Y * MP.w + X] < 250) return false;
-  }
-  return true;
-}
-// lidar surfaces along a ray (o + t u): runs of >= 3 returns inside a thin cone (a lone stray point is not a surface)
-// Each surface also says whether it is a wall the ray only grazes: all its points on one side of the ray and spread
-// along it (a side wall running beside the line of sight, or the corridor wall next to a corner). On a click on
-// the far corner of a wall 6 m away took its point from the side wall 1.2 m from the camera that way, and the
-// measurement ran diagonally across the floor plan. An edge seen face-on (a box edge) is one-sided too, but compact in
-// depth, so it is not called grazing.
-function rayClusters(o, u, wide) {
-  if (!cloud) return [];   // a run without a lidar cloud (synthetic, or not processed yet): only the floor / ceiling planes
-  const P = cloud, ox = o.x, oy = o.y, oz = o.z, ux = u[0], uy = u[1], uz = u[2], hits = [], ang = 0.0065 * wide, r0 = 0.035 * wide;
-  for (let i = 0; i < P.length; i += 3) {
-    const vx = P[i] - ox, vy = P[i + 1] - oy, vz = P[i + 2] - oz, t = vx * ux + vy * uy + vz * uz;
-    if (t < 0.3 || t > 45) continue;
-    const r = r0 > t * ang ? r0 : t * ang, d2 = vx * vx + vy * vy + vz * vz - t * t;
-    if (d2 < r * r) hits.push({ t, px: vx - t * ux, py: vy - t * uy, pz: vz - t * uz, r });
-  }
-  hits.sort((a, b) => a.t - b.t);
-  const out = [];
-  for (let i = 0, j = 0; i < hits.length;) {
-    const win = 0.25 + 0.02 * hits[i].t; if (j < i) j = i;
-    while (j + 1 < hits.length && hits[j + 1].t - hits[i].t <= win) j++;
-    if (j - i + 1 >= 3) {
-      let mx = 0, my = 0, mz = 0, mr = 0; const n = j - i + 1;
-      for (let k = i; k <= j; k++) { mx += hits[k].px; my += hits[k].py; mz += hits[k].pz; mr += hits[k].r; }
-      const side = Math.hypot(mx, my, mz) / mr, spread = (hits[j].t - hits[i].t) / win;
-      out.push({ t: hits[(i + j) >> 1].t, n, graze: side > 0.45 && spread > 0.5 }); i = j + 1;
-    } else i++;
-  }
-  // keep strong surfaces, and weak ones the floor plan backs up (people walking past during mapping leave thin
-  // trails of points in open corridor space)
-  const best = out.reduce((m, c) => Math.max(m, c.n), 0);
-  return out.filter(c => c.n >= 0.35 * best || !freeAir(ox + ux * c.t, oy + uy * c.t, oz + uz * c.t));
-}
-// nearest surface along a ray, plus the other surfaces behind it; falls back to the floor / ceiling plane
-function raycast(o, u) {
-  const c1 = rayClusters(o, u, 1), c3 = c1.length ? [] : rayClusters(o, u, 3), alts = [...c1, ...c3];
-  const lazyWide = () => { if (!c3.length && c1.length) c3.push(...rayClusters(o, u, 3)); return [...c1, ...c3]; };
-  // a wall the ray only grazes doesn't block the line of sight: take the first surface the ray really meets behind it
-  const hit = alts.find(c => !c.graze) || alts[0];
-  if (alts.length) return { t: hit.t, n: hit.n, graze: !!hit.graze, src: 'lidar', alts: lazyWide };
-  const uz = u[2];
-  if (uz < -0.03) { const t = (CAM.floorZ - o.z) / uz; if (t > 0.3 && t < 20) return { t, n: 1, src: 'plane', alts: () => [] }; }
-  if (uz > 0.03) { const t = (CAM.ceilZ - o.z) / uz; if (t > 0.3 && t < 20) return { t, n: 1, src: 'plane', alts: () => [] }; }
-  return null;
-}
-function eigSym3(A) {   // Jacobi: eigenvalues and eigenvectors (columns) of a symmetric 3x3
-  const a = A.map(r => r.slice()), v = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
-  for (let sweep = 0; sweep < 24; sweep++) for (const [p, q] of [[0, 1], [0, 2], [1, 2]]) {
-    if (Math.abs(a[p][q]) < 1e-14) continue;
-    const th = (a[q][q] - a[p][p]) / (2 * a[p][q]), t = (th >= 0 ? 1 : -1) / (Math.abs(th) + Math.sqrt(th * th + 1)), c = 1 / Math.sqrt(t * t + 1), s = t * c;
-    for (let k = 0; k < 3; k++) { const x = a[k][p], y = a[k][q]; a[k][p] = c * x - s * y; a[k][q] = s * x + c * y; }
-    for (let k = 0; k < 3; k++) { const x = a[p][k], y = a[q][k]; a[p][k] = c * x - s * y; a[q][k] = s * x + c * y; }
-    for (let k = 0; k < 3; k++) { const x = v[k][p], y = v[k][q]; v[k][p] = c * x - s * y; v[k][q] = s * x + c * y; }
-  }
-  return { vals: [a[0][0], a[1][1], a[2][2]], vecs: v };
-}
-function surfaceNormal(pts, cam) {   // plane fit of the lidar points around the note; null if they are not flat
-  const R = 0.15, R2 = R * R, P = cloud, sel = [];
-  let x0 = 1e9, y0 = 1e9, z0 = 1e9, x1 = -1e9, y1 = -1e9, z1 = -1e9;
-  for (const p of pts) { x0 = Math.min(x0, p[0] - R); x1 = Math.max(x1, p[0] + R); y0 = Math.min(y0, p[1] - R); y1 = Math.max(y1, p[1] + R); z0 = Math.min(z0, p[2] - R); z1 = Math.max(z1, p[2] + R); }
-  for (let i = 0; i < P.length && sel.length < 18000; i += 3) {
-    const x = P[i], y = P[i + 1], z = P[i + 2];
-    if (x < x0 || x > x1 || y < y0 || y > y1 || z < z0 || z > z1) continue;
-    for (const p of pts) if ((x - p[0]) ** 2 + (y - p[1]) ** 2 + (z - p[2]) ** 2 < R2) { sel.push(x, y, z); break; }
-  }
-  const m = sel.length / 3; if (m < 12) return null;
-  let mx = 0, my = 0, mz = 0; for (let i = 0; i < sel.length; i += 3) { mx += sel[i]; my += sel[i + 1]; mz += sel[i + 2]; } mx /= m; my /= m; mz /= m;
-  const C = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
-  for (let i = 0; i < sel.length; i += 3) { const d = [sel[i] - mx, sel[i + 1] - my, sel[i + 2] - mz]; for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) C[r][c] += d[r] * d[c] / m; }
-  const { vals, vecs } = eigSym3(C), ord = [0, 1, 2].sort((p, q) => vals[p] - vals[q]);
-  if (vals[ord[0]] > 0.15 * vals[ord[1]]) return null;
-  let n = [vecs[0][ord[0]], vecs[1][ord[0]], vecs[2][ord[0]]];
-  if ((cam.x - mx) * n[0] + (cam.y - my) * n[1] + (cam.z - mz) * n[2] < 0) n = n.map(v => -v);   // face the camera that made the note
-  return n.map(r3);
-}
-// pin the clicked directions to the building: lidar hit for each point of the outline
-async function anchor(frame, dirs) {
-  await loadCloud();
-  if (!cloud) return { anchor: 'moment' };
-  const cam = camAt(frame), us = dirs.map(d => c2w(cam, dirToC(d))), hits = us.map(u => raycast(cam, u)), good = hits.filter(Boolean);
-  if (!good.length) return { anchor: 'moment' };
-  // the outline's points should sit on one thing: take the depth backed by the most lidar returns, then move any
-  // point that disagrees onto a surface near that depth along its own ray, if there is one (e.g. a corner that
-  // slipped onto glass or a passer-by's trail in front of the thing)
-  const tol = D => 0.15 * D + 0.3;
-  let D = good[0].t, bestS = -1;
-  for (const p of good) {
-    let s = 0; for (const q of good) if (Math.abs(q.t - p.t) <= tol(p.t)) s += q.n;
-    if (s > bestS || (s === bestS && p.t < D)) { bestS = s; D = p.t; }
-  }
-  const pts = us.map((u, k) => {
-    const h = hits[k]; let t = D;
-    if (h) {
-      t = h.t;
-      if (Math.abs(h.t - D) > 0.35 * D + 0.5) {
-        const alt = h.alts().filter(c => Math.abs(c.t - D) <= tol(D)).sort((a, b) => Math.abs(a.t - D) - Math.abs(b.t - D))[0];
-        if (alt) t = alt.t;
-      }
-    }
-    return [cam.x + u[0] * t, cam.y + u[1] * t, cam.z + u[2] * t];
-  });
-  const c = [0, 1, 2].map(k => pts.reduce((s, p) => s + p[k], 0) / pts.length);
-  const src = good.every(x => x.src === 'lidar') ? 'lidar' : good.some(x => x.src === 'lidar') ? 'mixed' : 'plane';
-  return { anchor: 'world', world: { pts: pts.map(p => p.map(r3)), c: c.map(r3), normal: surfaceNormal(pts, cam), cam: [r3(cam.x), r3(cam.y), r3(cam.z)], dist: r3(Math.hypot(c[0] - cam.x, c[1] - cam.y, c[2] - cam.z)), src } };
-}
-// cells (on the floor-plan grid) holding a solid upright surface: dense lidar points at most heights from 0.5 m to
-// 2 m above the floor, i.e. walls, closed doors, tall cabinets. Desks (one height only), open doorways (only the
-// lintel), glass and the thin trails people leave walking past during mapping (sparse) do not block the view.
-let wallGrid = null;
-function buildWalls() {
-  const W = MP.w, H = MP.h, NB = 6, cnt = new Uint16Array(W * H * NB), P = cloud, z0 = CAM.floorZ + 0.5;
-  for (let i = 0; i < P.length; i += 3) {
-    const b = Math.floor((P[i + 2] - z0) / 0.25); if (b < 0 || b >= NB) continue;
-    const gx = Math.floor((P[i] - MP.origin[0]) / MP.res), gy = Math.floor(MP.h - (P[i + 1] - MP.origin[1]) / MP.res);
-    if (gx >= 0 && gy >= 0 && gx < W && gy < H) cnt[(gy * W + gx) * NB + b]++;
-  }
-  const g = new Uint8Array(W * H);
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    let full = 0;
-    for (let b = 0; b < NB; b++) {
-      let s = 0;
-      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const X = x + dx, Y = y + dy; if (X >= 0 && Y >= 0 && X < W && Y < H) s += cnt[(Y * W + X) * NB + b]; }
-      if (s >= 6) full++;
-    }
-    g[y * W + x] = full >= 4 ? 1 : 0;
-  }
-  // drop small isolated blobs (thin poles, a person who stood still); real walls and pillars are bigger
-  const seen = new Uint8Array(W * H), stack = [];
-  for (let s = 0; s < W * H; s++) {
-    if (!g[s] || seen[s]) continue;
-    const blob = []; stack.push(s); seen[s] = 1;
-    while (stack.length) {
-      const k = stack.pop(), x = k % W, y = (k - x) / W; blob.push(k);
-      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-        const X = x + dx, Y = y + dy, q = Y * W + X;
-        if (X >= 0 && Y >= 0 && X < W && Y < H && g[q] && !seen[q]) { seen[q] = 1; stack.push(q); }
-      }
-    }
-    if (blob.length < 25) for (const k of blob) g[k] = 0;
-  }
-  wallGrid = g;
-}
 // is there a wall between the camera and note n on the floor plan? Wall cells right next to the note's own outline
 // are its own surface, not something in front of it (the allowance grows when the surface is seen at a slant)
 function occluded(n, cam, facing) {
-  if (!wallGrid && cloud && V.occRaw) buildWalls();
-  const occ = V.occRaw; if (!wallGrid && !occ) return false;
+  if (!SC.wallGrid && SC.cloud && V.occRaw) SC.buildWalls();
+  const wallGrid = SC.wallGrid, occ = V.occRaw; if (!wallGrid && !occ) return false;
   const c = n.world.c, pts = n.world.pts, ax = cam.x, ay = cam.y, dx = c[0] - ax, dy = c[1] - ay, L = Math.hypot(dx, dy);
   const R = 0.3 + (n.world.normal ? 0.2 / Math.max(0.25, facing) : 0.3);
   const own = (x, y) => {
@@ -460,7 +250,7 @@ async function finishDrawing() {
   if (!drawing) return;
   const { frame, dirs } = drawing; endDrawing();
   if (!dirs.length) return;
-  if (!cloud) toast('Loading the lidar map…', 1500);
+  if (!SC.cloud) toast('Loading the lidar map…', 1500);
   const a = await anchor(frame, dirs);
   const mean = [0, 1, 2].map(k => dirs.reduce((s, d) => s + dirToC(d)[k], 0));
   const [vlon, vlat] = cToDir(mean);
@@ -588,7 +378,7 @@ function deleteNote(n) {
   doc.items = doc.items.filter(x => x.id !== n.id);
   if (storage === 'file' && n.snapshot && !n.snapshot.startsWith('data:')) fetch(`api/snapshot/${n.id}.jpg`, { method: 'DELETE' }).catch(() => { });
   if (selectedId === n.id) selectedId = null;
-  closeCard(); save(); refreshAll(); toast(`Note #${n.num} deleted`);
+  closeCard(); save(); refreshAll(); if (!viewOnly()) toast(`Note #${n.num} deleted`);
 }
 function seg(values, labels, get, set, colors) {
   const w = mk('div', 'seg nc-seg');
@@ -667,7 +457,8 @@ function buildCard() {
   c1.append(mk('div', 'nc-lab', 'Assigned to'), as); c2.append(mk('div', 'nc-lab', 'Due date'), du); row2.append(c1, c2); cardEl.append(row2);
   const meta = mk('div', 'nc-meta');
   const where = n.anchor === 'world' && n.world
-    ? `📍 Pinned to the building: ${surfaceText(n)}, ${n.world.dist.toFixed(1)} m away. Stays on it as the robot moves; hidden behind walls.`
+    ? `📍 Pinned to the building: ${surfaceText(n)}, ${n.world.dist.toFixed(1)} m away. Stays on it as the robot moves; hidden behind walls.${n.placedFrom ? ` Placed from the earlier map ${n.placedFrom.map}, using the alignment you accepted.` : ''}`
+    : n.placedFrom ? `🕑 Shown on its picture around ${fmt(n.t)}. It was pinned on the earlier map ${n.placedFrom.map}, which is not lined up with this one.`
     : `🕑 Pinned to this moment only (no lidar surface in that direction), so it shows around ${fmt(n.t)}.`;
   meta.append(mk('div', '', where));
   const ptsRow = mk('div', 'nc-pts'), ptsBtn = mk('button', 'nc-ptsbtn'), ptsHint = mk('span', 'nc-ptshint');
@@ -715,6 +506,7 @@ function buildCard() {
           const by = cby.value.trim(), text = ctxt.value.trim();
           if (!by) { cby.classList.add('nc-need'); cby.focus(); toast('Type your name first: it is never filled in for you'); return; }
           if (!text) { ctxt.focus(); toast('Write a comment first'); return; }
+          if (viewOnly()) { toast(refusal('your comment is'), 8000); return; }
           cpost.disabled = true;
           try {
             if (storage === 'file') {
@@ -846,7 +638,7 @@ function moveVertex(n, k, x, y, final) {
   let t = null;
   if (w.normal) t = onPlane(w.normal, w.c);                         // the surface the note was pinned to
   else if (w.src === 'plane') t = onPlane([0, 0, 1], p0);           // estimated floor / ceiling
-  if (t === null && final && cloud) {                               // uneven surface: the lidar surface nearest the old range
+  if (t === null && final && SC.cloud) {                               // uneven surface: the lidar surface nearest the old range
     const h = raycast(cam, u), tol = 0.35 * D0 + 0.5;
     if (h) { const c = [h, ...h.alts()].filter(a => Math.abs(a.t - D0) <= tol).sort((a, b) => Math.abs(a.t - D0) - Math.abs(b.t - D0))[0]; if (c) t = c.t; }
   }
@@ -1066,7 +858,7 @@ function refreshList() {
   const stEl = $('npStore');
   const inSite = /^\/run\//.test(location.pathname) || !!(window.__runPanel && window.__runPanel.site);
   stEl.className = 'np-store' + (storage === 'browser' ? ' warn' : '');
-  stEl.textContent = storage === 'file' ? (inSite ? 'Saved to site issues (shared across runs on this floor)' : 'Saved on this computer: viewer\\data\\annotations.json')
+  stEl.textContent = viewOnly() && storage !== 'loading' ? 'This link is view only. Notes you add or change are not saved for the team.' : storage === 'file' ? (inSite ? 'Saved to site issues (shared across runs on this floor)' : 'Saved on this computer: viewer\\data\\annotations.json')
     : storage === 'browser' ? '⚠ Saved in this browser only. Close the viewer\'s black window and open "Open 360 Viewer.cmd" again to save notes to the notes file.' : 'Loading…';
 }
 
@@ -1272,19 +1064,28 @@ function normalize(j) {
   return d;
 }
 let saveTimer = 0, pending = false;
-function save() { pending = true; clearTimeout(saveTimer); saveTimer = setTimeout(flush, 250); }
+const viewOnly = () => !!window.__robot360ViewOnly;   // a shared link that cannot change anything
+const refusal = what => `This link is view only, so ${what} not saved. Ask for a link that can edit notes.`;
+let unsaved = '';                             // after a refused or failed save: what every later change says too
+// Every note this page has held. A save names the ones it no longer has as removed, so a note someone else added
+// meanwhile, which this page has never seen, is not taken for a deleted one.
+const known = new Set();
+const remember = () => { for (const n of doc.items) known.add(n.id); };
+function save() { remember(); pending = true; clearTimeout(saveTimer); saveTimer = setTimeout(flush, 250); }
 async function flush(keepalive = false) {
   clearTimeout(saveTimer); if (!pending) return; pending = false;
-  doc.updated = nowIso();
+  doc.updated = nowIso(); remember();
+  const have = new Set(doc.items.map(n => n.id)), removed = [...known].filter(id => !have.has(id));
   try { localStorage.setItem(LS_NOTES, JSON.stringify({ ...doc, storage })); } catch (e) { console.warn('local copy failed', e); }
-  if (storage !== 'file') { refreshList(); return; }
+  if (storage !== 'file') { if (unsaved) toast(unsaved, 8000); refreshList(); return; }
   try {
-    const r = await fetch('api/notes', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(doc), keepalive });
+    const r = await fetch('api/notes', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...doc, removed }), keepalive });
     if (!r.ok) throw new Error('HTTP ' + r.status);
   } catch (e) {
     console.warn('save failed', e); storage = 'browser';
     try { localStorage.setItem(LS_NOTES, JSON.stringify({ ...doc, storage })); } catch { }
-    toast('Could not write the notes file - notes are kept in this browser for now', 4000); refreshList();
+    unsaved = viewOnly() ? refusal('your changes to the notes are') : 'Could not save. New notes are only in this browser: copy their text before you close this page.';
+    toast(unsaved, 8000); refreshList();
   }
 }
 addEventListener('pagehide', () => { if (pending) flush(true); });
@@ -1294,9 +1095,14 @@ async function load() {
     const r = await fetch('api/notes', { cache: 'no-store' });
     if (!r.ok || !(r.headers.get('content-type') || '').includes('json')) throw new Error('no notes api');
     const j = await r.json(); if (!j || !Array.isArray(j.items)) throw new Error('bad notes file');
-    doc = normalize(j); storage = 'file';
-    if (local && local.storage === 'browser' && Array.isArray(local.items)) {   // notes made while the old server was running
-      const extra = normalize(local).items.filter(n => !doc.items.some(x => x.id === n.id));
+    doc = normalize(j); storage = 'file'; remember();
+    if (local && local.storage === 'browser' && Array.isArray(local.items)) {   // notes made or edited while they could not be saved
+      if (document.readyState === 'loading') await new Promise(r => document.addEventListener('DOMContentLoaded', r, { once: true }));   // feedback.js, last on the page, says if this link is view only
+      const mine = normalize(local).items, extra = mine.filter(n => !doc.items.some(x => x.id === n.id));
+      for (const n of mine) {
+        const i = doc.items.findIndex(x => x.id === n.id), x = doc.items[i];
+        if (x && String(n.updated || '') > String(x.updated || '')) doc.items[i] = { ...n, num: x.num, comments: x.comments, history: x.history };
+      }
       for (const c of local.categories || []) if (c && c.name && !doc.categories.some(x => x.name === c.name)) doc.categories.push(c);
       for (const n of extra) {
         if (doc.items.some(x => x.num === n.num)) n.num = doc.items.reduce((m, x) => Math.max(m, x.num), 0) + 1;
@@ -1306,7 +1112,7 @@ async function load() {
         doc.items.push(n);
       }
       pending = true; await flush();
-      if (extra.length) toast(`Moved ${extra.length} note${extra.length > 1 ? 's' : ''} from this browser into the notes file`, 4000);
+      if (extra.length && storage === 'file') toast(`Moved ${extra.length} note${extra.length > 1 ? 's' : ''} from this browser into the notes file`, 4000);
     }
   } catch (e) {
     storage = 'browser';
@@ -1320,20 +1126,8 @@ function openFromHash() {   // ...index.html#note=3 opens note 3
 }
 addEventListener('hashchange', openFromHash);
 
-window.__notes = { get doc() { return doc; }, get wallGrid() { return wallGrid; }, occluded, get storage() { return storage; }, get shown() { return shown; }, get card() { return card; }, get drawing() { return drawing; },
+window.__notes = { get doc() { return doc; }, occluded, get storage() { return storage; }, get shown() { return shown; }, get card() { return card; }, get drawing() { return drawing; },
   refresh: refreshAll, refreshCard, listedItems, printReport, get filter() { return filter; }, roomName,
-  get cloudReady() { return loadCloud(); }, camAt, raycast, anchor,
-  // the lidar cloud (Float32Array x, y, z in metres, map frame) once loaded, for measure.js
-  get cloud() { return cloud; },
-  // lidar points within r of p (measure.js: is there really a surface there?)
-  pointsNear(p, r) { if (!cloud) return 0; let n = 0; const r2 = r * r; for (let k = 0; k < cloud.length; k += 3) { const dx = cloud[k] - p[0], dy = cloud[k + 1] - p[1], dz = cloud[k + 2] - p[2]; if (dx * dx + dy * dy + dz * dz < r2) n++; } return n; }, startDrawing, finishDrawing, addVertex, jumpTo, openCard, commitCard, toggleList, attachInspect, setDrawerTab, setInspectBadge, get activeTab() { return activeTab; }, get drawerOpen() { return !panel.classList.contains('hidden'); }, exportCsv, render, flush,
-  project(p, i = st.frame) { const P = viewParams(), cam = camAt(i), v = c2v(P, w2c(cam, p[0] - cam.x, p[1] - cam.y, p[2] - cam.z)); return v[2] > ZN ? v2s(P, v) : null; },
-  projectPoly(pts, i = st.frame) {
-    const P = viewParams(), cam = camAt(i);
-    const vs = pts.map(p => c2v(P, w2c(cam, p[0] - cam.x, p[1] - cam.y, p[2] - cam.z)));
-    const c = clipPoly(vs);
-    return c.length >= 3 ? c.map(v => v2s(P, v)) : null;
-  },
-  screenToDir(x, y) { return cToDir(s2c(viewParams(), x, y)); } };
+  startDrawing, finishDrawing, addVertex, jumpTo, openCard, commitCard, toggleList, attachInspect, setDrawerTab, setInspectBadge, get activeTab() { return activeTab; }, get drawerOpen() { return !panel.classList.contains('hidden'); }, exportCsv, render, save, flush, toast, refusal, viewOnly };
 load();
 })();

@@ -55,13 +55,15 @@ const loginPage = (title, next, wrong) => `<!doctype html><html lang="en"><meta 
 <input type="hidden" name="next" value="${esc(next)}">
 <input name="password" type="password" autofocus autocomplete="current-password" placeholder="Password" style="width:100%;box-sizing:border-box;font:inherit;padding:10px;border-radius:8px;border:1px solid #33414d;background:#0f1418;color:inherit">
 ${wrong ? '<div style="color:#ff9b8a;font-size:14px;margin-top:8px">That password is not right.</div>' : ''}
-<button style="margin-top:14px;width:100%;font:inherit;font-weight:600;padding:10px;border:0;border-radius:8px;background:#2f9e6e;color:#fff">Open</button></form>`;
+<button style="margin-top:14px;width:100%;font:inherit;font-weight:600;padding:10px;border:0;border-radius:8px;background:#2f9e6e;color:#fff">Open</button></form>
+<script>document.querySelector('[name=next]').value += location.hash</script>`;   // the exact moment is after the #, which a browser never sends
 const readSmall = req => new Promise((res, rej) => { let b = ''; req.on('data', d => { b += d; if (b.length > 4096) { rej(new Error('too big')); req.destroy(); } }); req.on('end', () => res(b)); req.on('error', rej); });
 const same = (a, b) => { const x = createHash('sha256').update(String(a)).digest(), y = createHash('sha256').update(String(b)).digest(); return timingSafeEqual(x, y); };
 const NEVER_RE = /^\/(api\/outside|api\/build|site)\/?$/i;   // not through the link, in either mode (also spelled with %2F)
 const NEVER = { test: p => { let d = p; try { d = decodeURIComponent(p); } catch { } return NEVER_RE.test(p) || NEVER_RE.test(d); } };
 export function makeGate({ target, password = '', title = 'Robot360', edit = false }) {
   const token = randomBytes(24).toString('hex'), cookie = `r360o=${token}`;
+  let turn = Promise.resolve(false), waiting = 0;   // passwords are checked one at a time
   const hasCookie = req => String(req.headers.cookie || '').split(/;\s*/).includes(cookie);
   return http.createServer(async (req, res) => {
     const base = { 'X-Robots-Tag': 'noindex', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store' };
@@ -69,10 +71,17 @@ export function makeGate({ target, password = '', title = 'Robot360', edit = fal
     if (password && url.pathname === '/__robot360/login' && req.method === 'POST') {
       let f; try { f = new URLSearchParams(await readSmall(req)); } catch { res.writeHead(413); return res.end(); }
       const next = /^\/(?![\/\\])[^\x00-\x1f\x7f-\uffff]*$/.test(f.get('next') || '') ? f.get('next') : '/';
-      if (same(f.get('password') || '', password)) {
+      if (waiting >= 20) { res.writeHead(429, { ...base, 'Content-Type': 'text/plain; charset=utf-8', 'Retry-After': '30' }); return res.end('Too many people are signing in. Wait half a minute and try again.'); }
+      waiting++;
+      const right = turn = turn.then(async () => {
+        const ok = same(f.get('password') || '', password);
+        if (!ok) await new Promise(r => setTimeout(r, 1000));
+        return ok;
+      });
+      const ok = await right; waiting--;
+      if (ok) {
         res.writeHead(303, { ...base, Location: next, 'Set-Cookie': `${cookie}; Path=/; HttpOnly; Secure; SameSite=Lax` }); return res.end();
       }
-      await new Promise(r => setTimeout(r, 1000));   // slows down guessing
       res.writeHead(401, { ...base, 'Content-Type': 'text/html; charset=utf-8' }); return res.end(loginPage(title, next, true));
     }
     if (password && !hasCookie(req)) {
@@ -105,6 +114,8 @@ function stopAll(phase = 'off', error = null) {
   S = { phase, ...(error ? { error } : {}) };
 }
 export function stopOutside() { stopAll(); return outsideStatus(); }
+let fetching = null;   // one download at a time, also when a start is cancelled and tried again
+const getCloudflared = () => fetching ??= download((n, t) => { if (S.phase === 'download') S.progress = t ? Math.round(n / t * 100) : null; }).finally(() => { fetching = null; });
 let hooked = false;   // cloudflared ends with this server (closing its window, Ctrl+C)
 function hookExit() {
   if (hooked) return; hooked = true;
@@ -115,14 +126,15 @@ function hookExit() {
 export async function startOutside({ target, password = '', edit = false, title = 'Robot360', log = (_message) => { } }) {
   if (['download', 'starting', 'on'].includes(S.phase)) return outsideStatus();
   password = String(password || '').slice(0, 200); edit = !!edit;
-  if (edit && password.length < 4) { S = { phase: 'error', error: 'Sharing with edit needs a password (4 characters or more), so only the people you give it to can change notes.' }; return outsideStatus(); }
+  if (edit && password.length < 8) { S = { phase: 'error', error: 'Sharing with edit needs a password (8 characters or more), so only the people you give it to can change notes.' }; return outsideStatus(); }
   hookExit();
-  S = { phase: 'download', password, edit, since: new Date().toISOString() };
+  // The sharing this call started. Once it is stopped, S is another object and this start must not carry on.
+  const mine = S = { phase: 'download', password, edit, since: new Date().toISOString() };
   (async () => {
     try {
       let exe = findCloudflared();
-      if (!exe) { log('Downloading cloudflared (once, about 55 MB)...'); exe = await download((n, t) => { S.progress = t ? Math.round(n / t * 100) : null; }); }
-      if (S.phase !== 'download') return;   // stopped while downloading
+      if (!exe) { log('Downloading cloudflared (once, about 55 MB)...'); exe = await getCloudflared(); }
+      if (S !== mine) return;   // stopped while downloading
       S.phase = 'starting'; S.progress = null;
       gate = makeGate({ target, password, title, edit });
       const current = gate;
@@ -149,7 +161,7 @@ export async function startOutside({ target, password = '', edit = false, title 
         stopAll('error', `${why}${cfg ? ` Rename ${cfg} for now: quick tunnels do not start while it is there.` : ''}${last ? ' ' + last : ''}`);
       });
       startT = setTimeout(() => { if (S.phase === 'starting') { if (S.url) { S.phase = 'on'; return; } stopAll('error', 'The tunnel did not start within a minute: check this PC is on the internet, then try again.'); } }, START_TIMEOUT);
-    } catch (e) { stopAll('error', e.message); }
+    } catch (e) { if (S === mine) stopAll('error', e.message); }
   })();
   return outsideStatus();
 }

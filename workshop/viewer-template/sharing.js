@@ -1,12 +1,12 @@
 ;(() => {
-  const api = async (action) => {
+  const api = async (action, edit) => {
     const response = await fetch(
       '/api/share',
       action
         ? {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ action }),
+            body: JSON.stringify({ action, edit }),
           }
         : { cache: 'no-store' },
     )
@@ -22,12 +22,12 @@
       return false
     }
   }
-  async function show(box, outside, path, layout = () => {}, action) {
+  async function show(box, outside, path, layout = () => {}, action, edit) {
     const pending = document.createTextNode('Checking sharing…')
     box.replaceChildren(pending)
     let state
     try {
-      state = await api(action)
+      state = await api(action, edit)
       // A tab switch can replace the panel before the Wi-Fi request finishes.
       if (!box.contains(pending)) return
       box.replaceChildren()
@@ -45,10 +45,24 @@
       add(
         'div',
         state.lan
-          ? 'Scan on the same Wi-Fi. Anyone with the link can view, edit notes and send feedback until you stop sharing or quit Robot360.'
-          : 'Share this site on the same Wi-Fi (view, edit notes and send feedback). The link stays active until stopped or Robot360 closes.',
+          ? 'Scan on the same Wi-Fi. It opens what you see now, and the same link gives access to every visit, floor and report of this site. ' +
+              (state.lanEdit
+                ? 'Anyone with it can edit notes and send feedback'
+                : 'Anyone with it can look and send feedback, but not change anything') +
+              '. The link works until you stop sharing or quit Robot360.'
+          : 'Share this whole site on the same Wi-Fi, view only unless you allow editing. The link stays active until stopped or Robot360 closes.',
       )
+      if (state.outside?.phase === 'on')
+        add('div', 'The outside link is still on. Stop it under Outside this network.').className = 'share-also'
       if (state.lan) {
+        const access = R360Outside.modes(state.lanEdit, 'share-mode', (value) =>
+          show(box, false, path, layout, 'start', value),
+        )
+        box.append(access)
+        if (typeof edit === 'boolean') {
+          add('div', 'This is a new QR code. The previous link has stopped.').setAttribute('role', 'status')
+          access.querySelector(':checked').focus()
+        }
         const select = state.urls.length > 1 ? add('select') : null
         select?.setAttribute('aria-label', 'Network address')
         for (const base of state.urls) select?.add(new Option(new URL(base).hostname, base))

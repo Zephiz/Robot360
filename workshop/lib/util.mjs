@@ -1,8 +1,9 @@
 // Shared helpers for the Robot360 pipeline: ffmpeg/ffprobe, logging, step cache, small maths.
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync, statSync, appendFileSync, mkdirSync, unlinkSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, statSync, appendFileSync, mkdirSync, unlinkSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { join, dirname, basename } from 'node:path';
 import os from 'node:os';
+import { retry } from './safemove.mjs';
 
 // A zero timeout leaves the lifetime to the caller. Only streamed logs are capped.
 /** @param {{cwd?: string, env?: NodeJS.ProcessEnv, timeoutMs?: number, input?: string, verbatim?: boolean, onOutput?: (text: string) => void}} [options] */
@@ -63,7 +64,15 @@ export function progress(label, frac) { process.stdout.write(`\r  ${label} ${Mat
 
 // ---------- json / files ----------
 export const readJson = f => JSON.parse(readFileSync(f, 'utf8'));
-export const writeJson = (f, o) => { mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, JSON.stringify(o, null, 1)); };
+// Written beside the old file and then swapped in, so a run stopped halfway never leaves session.json cut short. If
+// Drive keeps refusing the swap, it is written in place.
+export function writeJson(f, o) {
+  mkdirSync(dirname(f), { recursive: true });
+  const text = JSON.stringify(o, null, 1), next = f + '.tmp';
+  writeFileSync(next, text, { flush: true });
+  try { retry(() => renameSync(next, f), { tries: 4, waitMs: 250 }); }
+  catch { writeFileSync(f, text); rmSync(next, { force: true }); }
+}
 // A file's identity for the step cache: name, size and time, not its folder, so moving a session or opening it
 // on another PC (Google Drive keeps the times) doesn't redo the slow steps.
 export function fileSig(f) { const s = statSync(f); return `${basename(f)}|${s.size}|${Math.round(s.mtimeMs)}`; }
@@ -81,7 +90,10 @@ export function sameStepKey(a, b) {
 
 // Remembers which heavy steps are done, keyed by their inputs, so a re-run skips them.
 export class Steps {
-  constructor(file) { this.file = file; this.s = existsSync(file) ? readJson(file) : {}; }
+  constructor(file) {
+    this.file = file; this.s = {};
+    if (existsSync(file)) try { this.s = readJson(file) || {}; } catch { warn(`${basename(file)} is damaged: every step is done again`); }
+  }
   ok(name, key, outputs = []) { const e = this.s[name]; return !!e && sameStepKey(e.key, key) && outputs.every(o => existsSync(o) && statSync(o).size > 0); }
   mark(name, key, info = {}) { this.s[name] = { key, at: new Date().toISOString(), ...info }; writeJson(this.file, this.s); }
   info(name) { return this.s[name] || {}; }
@@ -103,7 +115,7 @@ export function probe(file) {
   const rate = v ? (v.avg_frame_rate && v.avg_frame_rate !== '0/0' ? v.avg_frame_rate : v.r_frame_rate) : '0/1';
   const [rn, rd] = rate.split('/').map(Number);
   return { file, duration: Number(j.format.duration), size: Number(j.format.size),
-    video: v ? { codec: v.codec_name, width: v.width, height: v.height, fps: rd ? rn / rd : 0, rate, frames: Number(v.nb_frames) || 0, range: v.color_range || 'unknown' } : null, audio: !!a };
+    video: v ? { codec: v.codec_name, width: v.width, height: v.height, fps: rd ? rn / rd : 0, rate, frames: Number(v.nb_frames) || 0, start: Number(v.start_time) || 0, range: v.color_range || 'unknown' } : null, audio: !!a };
 }
 
 // Runs ffmpeg; shows a percentage when `total` (seconds of output) and `label` are given.
@@ -161,6 +173,24 @@ export async function grayFrames(input, w, h, onFrame, { pre = [], vf = '', tota
     pending = Buffer.from(pending.subarray(off));
   }) });
   return n;
+}
+
+// The key frames of a video as small gray pictures. The decoder waits while the reader is busy.
+export async function* keyFrames(input, w, h) {
+  const F = w * h;
+  const p = spawn(FFMPEG, ['-hide_banner', '-v', 'error', '-skip_frame', 'nokey', '-i', input, '-map', '0:v:0', '-vf', `scale=${w}:${h}:flags=area,format=gray`, '-fps_mode', 'passthrough', '-f', 'rawvideo', '-'], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  let err = ''; p.stderr.on('data', d => { err += d; });
+  const closed = new Promise((resolve, reject) => { p.on('error', reject); p.on('close', resolve); });
+  closed.catch(() => { });
+  try {
+    let frame = Buffer.allocUnsafeSlow(F), at = 0;
+    for await (const c of p.stdout) for (let o = 0; o < c.length;) {
+      const n = c.copy(frame, at, o, Math.min(c.length, o + F - at)); at += n; o += n;
+      if (at === F) { yield frame; frame = Buffer.allocUnsafeSlow(F); at = 0; }
+    }
+    const code = await closed;
+    if (code !== 0 || at) throw new Error(`Could not read ${basename(input)}: ${err.trim().slice(-500) || 'it ends in the middle of a frame'}`);
+  } finally { p.kill(); }
 }
 
 // Mean absolute difference between consecutive frames (a motion signal for lining videos up).

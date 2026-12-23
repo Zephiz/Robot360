@@ -2,16 +2,20 @@
 
 import contextlib
 import io
+import json
+import os
 import shutil
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 from scipy.spatial.transform import Rotation
 
 from . import __main__ as cli
+from . import add
 from .solve import exp
 from .store import CombinedMap
 from .walk import FREE, UNKNOWN, WALL, StitchError, apply, read_pcd, read_walk, thin, write_grid, write_pcd
@@ -111,6 +115,7 @@ class AddSection(unittest.TestCase):
         cls.created = run('new', cls.map, cls.first)
         cls.before = (cls.map / 'revisions' / '0001' / 'stitched.pcd').read_bytes()
         cls.added = run('add', cls.map, cls.second)
+        cls.links = json.loads((cls.map / 'revisions' / '0002' / 'recipe.json').read_text())['checks']['links']
 
     @classmethod
     def tearDownClass(cls):
@@ -170,15 +175,111 @@ class AddSection(unittest.TestCase):
         self.assertTrue((copy / 'revisions' / '0003').exists())
         self.assertEqual(run('use', copy, 9)[0], 1)
 
-    def test_changed_originals_are_noticed(self):
-        copy = self.root / 'changed'
+    def damaged(self, name, change):
+        """A copy of the map with one file changed. The next command must refuse it and leave map.json alone."""
+        copy = Path(tempfile.mkdtemp(dir=self.root)) / 'map'
         shutil.copytree(self.map, copy)
-        path = copy / 'walks' / 'first' / 'full_cloud.pcd'
-        data = bytearray(path.read_bytes())
-        data[-20] ^= 1
-        path.write_bytes(data)
-        with self.assertRaises(StitchError):
-            CombinedMap(copy).load()
+        change(copy / name)
+        return copy, (copy / 'map.json').read_bytes()
+
+    def test_a_missing_or_changed_original_is_noticed(self):
+        def flip(path):
+            data = bytearray(path.read_bytes())
+            data[-20] ^= 1
+            path.write_bytes(data)
+
+        def move(path):
+            lines = path.read_text().splitlines()
+            values = lines[3].split()
+            lines[3] = ' '.join([values[0], str(float(values[1]) + 5), *values[2:]])
+            path.write_text('\n'.join(lines) + '\n')
+
+        session = 'walks/second/.sessions/session_0/'
+        for name, change in (
+            ('walks/first/full_cloud.pcd', flip), ('walks/first/occ_grid.pgm', flip), ('walks/first/.sessions/session_0/poses.txt', move),
+            (session + 'lidar_cloud/3.pcd', flip), ('walks/second/full_cloud.pcd', Path.unlink), (session + 'poses.txt', Path.unlink),
+            (session + 'lidar_cloud/3.pcd', Path.unlink), ('removals/R0001.npy', flip), ('revisions/0002/recipe.json', flip),
+        ):
+            with self.subTest(name=name, change=change.__name__):
+                copy, info = self.damaged(name, change)
+                code, text = run('restore', copy, 'R0001')
+                self.assertEqual(code, 1, text)
+                self.assertIn(name.rsplit('/', 1)[1], text)
+                self.assertEqual((copy / 'map.json').read_bytes(), info)
+
+    def test_a_damaged_older_revision_is_not_used(self):
+        for name in ('stitched.pcd', 'occ_grid.pgm', 'recipe.json'):
+            for change in (lambda path: path.write_bytes(b''), Path.unlink):
+                copy, info = self.damaged(f'revisions/0001/{name}', change)
+                code, text = run('use', copy, 1)
+                self.assertEqual(code, 1, text)
+                self.assertIn(name, text)
+                self.assertEqual((copy / 'map.json').read_bytes(), info)
+
+    def test_a_map_from_the_first_version_still_opens(self):
+        copy, _ = self.damaged('map.json', lambda path: None)
+        info = json.loads((copy / 'map.json').read_text())
+        for item in info['revisions']:
+            del item['recipe_sha256']
+            path = copy / 'revisions' / f'{item["number"]:04d}' / 'recipe.json'
+            recipe = json.loads(path.read_text())
+            del recipe['files']
+            for record in (*recipe['sections'], *recipe['removed']):
+                record.pop('files', None)
+                record.pop('sha256', None)
+            path.write_text(json.dumps(recipe))
+        (copy / 'map.json').write_text(json.dumps(info))
+        self.assertEqual(run('use', copy, 1)[0], 0)
+        self.assertEqual(run('use', copy, 2)[0], 0)
+        self.assertEqual(run('restore', copy, 'R0001')[0], 0)
+
+    def test_an_interrupted_save_does_not_block_the_next_one(self):
+        # Stop at every step that puts a file or folder in place, then try the same command again.
+        replace, stopped = os.replace, 0
+        for step in range(1, 9):
+            copy, _ = self.damaged('map.json', lambda path: None)
+            count = 0
+
+            def stop(source, target):
+                nonlocal count
+                count += 1
+                if count == step:
+                    raise KeyboardInterrupt
+                replace(source, target)
+
+            with mock.patch('os.replace', stop):
+                try:
+                    run('restore', copy, 'R0001')
+                    break
+                except KeyboardInterrupt:
+                    stopped += 1
+            store = CombinedMap(copy)
+            self.assertEqual(store.info['current'], 2)
+            self.assertEqual(len(store.load()[0]), 2)
+            self.assertEqual(run('restore', copy, 'R0001')[0], 0)
+            self.assertTrue(CombinedMap(copy).load()[0][0].kept.all())
+        self.assertEqual(stopped, 4)
+
+    def test_a_few_matches_on_a_long_walk_are_not_good(self):
+        report = json.loads((self.map / 'revisions' / '0002' / 'recipe.json').read_text())['checks']
+        self.assertEqual(add.verdict(report), ('good', []))
+        self.assertEqual(add.verdict(dict(report, matched_pieces=4, matched_share=4 / 114))[0], 'not joined')
+        self.assertEqual(add.verdict(dict(report, matched_pieces=20, matched_share=20 / 114))[0], 'weak')
+        self.assertEqual(add.verdict(dict(report, expected_error_cm=150))[0], 'weak')
+
+    def test_a_wrong_match_does_not_count(self):
+        sections, _ = CombinedMap(self.map).load(1)
+        real = add.map_links
+
+        def with_mistake(*args):
+            links = real(*args)
+            links[-1] = dict(links[-1], measured=exp(np.array([0, 0, 0, 0.5, 0, 0])) @ links[-1]['measured'])
+            return links
+
+        with mock.patch('mapstitch.add.map_links', with_mistake):
+            pieces, report = add.fit(sections, read_walk(self.second), say=lambda text: None)
+        self.assertEqual(report['dropped_matches'], 1)
+        self.assertEqual(report['links'] + 1, self.links)
 
     def test_refuses_a_combined_map_as_a_walk(self):
         copy = self.root / 'export'

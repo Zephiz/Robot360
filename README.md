@@ -69,7 +69,7 @@ If Wizard says the selected session has no viewer, the top links open the other 
 
    The viewer checks both `thumbs` and `thumbs (1)` in the visit’s data folder. Leave synced folders in place. If the opening preview is missing, playback loads directly. Pausing the pointer on a missing hover preview lets the viewer request it from video.
 
-   With two camera recordings, choose **Both** and click the small picture to swap the main view. Saving a new note turns **Show on view** back on. You can hide outlines again in **Notes**. On phones and tablets, tap the speech bubble above the right end of the timeline for **Feedback**. **P** switches between the panorama and point cloud. **D** starts a measurement. Check the mapping date before relying on the surface.
+   With two camera recordings, choose **Both** and click the small picture to swap the main view. Saving a new note turns **Show on view** back on. You can hide outlines again in **Notes**. On phones and tablets, tap the speech bubble above the right end of the timeline for **Feedback**. **P** switches between the panorama and point cloud. **D** starts a measurement. Check the mapping date before relying on the surface. The [measuring guide](docs/measuring-check.md) has the tape check and explains what happens to notes and measurements when a floor gets a new map.
 3. **Review unchecked** opens the **Inspect** tab of the unified drawer. Select **Next unchecked** to visit the highest severity outstanding items first. Mark what you can see. Closing an issue is a separate named action.
 4. **Compare** opens two visits of the same floor, route and map alignment (including routes with 0 stops), with a **Route** selector in the header when a floor has multiple comparable routes. If one missed the stop, its first frame is labeled as a preview. **Linked → Play** starts the visit that reached the stop and syncs the other by position. A warning appears when the nearest match is over 0.5 m away. A shorter clip holds its last frame. Drag either timeline to move both, unlink to play independently, or use **Reveal**.
 
@@ -81,7 +81,7 @@ If Wizard says the selected session has no viewer, the top links open the other 
 
 5. **Report** can print to PDF or download a self-contained HTML report. It includes private photographs and comments. Review it before sharing.
 6. **Wizard → Visits & file checks** includes route endpoints, frame timing and QA. **Refresh runs** on Site rebuilds the index after sync.
-7. On trusted Wi-Fi, **Site → Share** or **360 → Share → Share on Wi-Fi or outside** shows a QR code and **Copy link**. The link views the whole site, including reports, until you choose **Stop phone sharing** or quit Robot360. Outside sharing starts separately. See [Work together](docs/desktop.md#work-together).
+7. On trusted Wi-Fi, **Site → Share** or **360 → Share → Share on Wi-Fi or outside** shows a QR code and **Copy link**. The link opens the view you shared and gives access to the whole site: every visit, floor, note and report. It is view only unless you choose **Can edit notes**, which also allows changes to measurements. Anyone with the link can send feedback, but only the team can read it. The link works until you choose **Stop phone sharing** or quit Robot360. Outside sharing starts separately. See [Work together](docs/desktop.md#work-together).
 
 ## Training and standalone recordings
 
@@ -146,6 +146,8 @@ npm run check
 ```
 
 The check runs a source build, lint, type checks, unit and recovery tests, compatibility suites, browser journeys and a benchmark. For minor fixes (labels, wording, small styling, one-file UI tweaks), run only the tests that cover the change and let GitHub CI run the full check on GitHub. See [AGENTS.md](AGENTS.md). Browser tests use installed Edge on Windows and Chrome on Linux. To include the robot file safety tests on Windows, make Git Bash and its GNU tools available on PATH. Run `node test/field-browser.mjs` separately for simulated Field workflows. Set `BROWSER_CHANNEL` to an installed Playwright channel if needed. The main app uses Node built-ins. The optional IFC importer uses web-ifc from the lockfile.
+
+To try Field with the real installer but without the robot, use the [robot simulator](tools/robot-sim/README.md). It needs Docker.
 
 Use the [task guide](STARTING_PROMPT.md) to find the code for Field, the Wizard and processing. See [engineering notes and measurements](docs/engineering.md), [acceptance status](PROGRESS.md) and [source origins](NOTICE.md). To contribute, use synthetic data and a short branch. Include the command that proves the change and what an operator should see. Keep recordings, addresses, device configuration, vendor software, logs and credentials out of Git. Check both ordinary playback and recovery for changes to import or storage.
 

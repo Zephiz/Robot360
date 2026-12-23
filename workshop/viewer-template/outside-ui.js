@@ -23,9 +23,22 @@
   const api = body => fetch('/api/outside', body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { cache: 'no-store' })
     .then(r => r.json()).catch(e => ({ phase: 'error', error: 'The viewer server did not answer: ' + e.message }));
 
+  const style = () => { if (!document.getElementById('r360o-css')) { const s = el('style'); s.id = 'r360o-css'; s.textContent = CSS; document.head.append(s); } };
+  // View only / Can edit notes, the same choice for the Wi-Fi link (sharing.js) and the outside link
+  function modes(edit, name, onpick) {
+    style();
+    const mode = el('div', 'r360o-modes');
+    mode.setAttribute('role', 'radiogroup'); mode.setAttribute('aria-label', 'Link access');
+    for (const [v, t] of [[false, 'View only'], [true, 'Can edit notes']]) {
+      const lab = el('label'), rb = el('input'); rb.type = 'radio'; rb.name = name; rb.checked = edit === v;
+      rb.onchange = () => onpick(v); lab.append(rb, t); mode.append(lab);
+    }
+    return mode;
+  }
+
   function mount(box, net, opts = {}) {
     if (!net || net.visitor === 'outside' || !net.outside) return;   // opened through the link, or a server from before
-    if (!document.getElementById('r360o-css')) { const s = el('style'); s.id = 'r360o-css'; s.textContent = CSS; document.head.append(s); }
+    style();
     const here = onThisPc(), sec = el('div', 'r360o'); box.append(sec);
     let st = net.outside, pw = '', edit = false, timer = 0;
     const link = u => (opts.link ? opts.link(u.replace(/\/$/, '')) : u);
@@ -48,7 +61,7 @@
           ? `Anyone with the link can view, edit notes and send feedback${st.password ? ' (password required)' : ''}`
           : `View only${st.password ? ' (password required)' : ', no password'}`;
         sec.append(
-          el('div', '', `Scan on any network. ${accessNote}. Keep this PC on and awake until you stop sharing or quit Robot360.`),
+          el('div', '', `Scan on any network. It opens what you see now, and the same link gives access to every visit, floor and report of this site. ${accessNote}. Keep this PC on and awake until you stop sharing or quit Robot360.`),
           code,
           row,
         );
@@ -69,23 +82,18 @@
         poll();
       } else {
         if (!here) { sec.remove(); return; }
-        sec.append(el('div', '', 'Share this site through Cloudflare. Keep this PC on and awake while people use the link.'));
-        const mode = el('div', 'r360o-modes');
-        mode.setAttribute('role', 'radiogroup'); mode.setAttribute('aria-label', 'Link access');
+        sec.append(el('div', '', 'Share this whole site, with every visit, floor and report, through Cloudflare. Keep this PC on and awake while people use the link.'));
         const field = el('label', 'r360o-pass'), label = el('span'), pin = el('input');
         pin.type = 'password'; pin.autocomplete = 'new-password'; pin.maxLength = 200; pin.value = pw;
         pin.oninput = () => { pw = pin.value; };
         field.append(label, pin);
         function access() {
           label.textContent = edit ? 'Password (required)' : 'Password (optional)';
-          pin.required = edit; pin.minLength = edit ? 4 : 0;
-          pin.placeholder = edit ? 'At least 4 characters' : 'Add a password';
+          pin.required = edit; pin.minLength = edit ? 8 : 0;
+          pin.placeholder = edit ? 'At least 8 characters' : 'Add a password';
         }
         access();
-        for (const [v, t] of [[false, 'View only'], [true, 'Can edit notes']]) {
-          const lab = el('label'), rb = el('input'); rb.type = 'radio'; rb.name = 'r360o-mode'; rb.checked = edit === v;
-          rb.onchange = () => { edit = v; access(); }; lab.append(rb, t); mode.append(lab);
-        }
+        const mode = modes(edit, 'r360o-mode', v => { edit = v; access(); });
         const go = el('button', 'go wide', 'Share outside this network'); go.type = 'button';
         go.onclick = async ev => {
           ev.stopPropagation();
@@ -95,9 +103,13 @@
         sec.append(mode, field, go);
         if (st.phase === 'error' && st.error) sec.append(el('div', 'r360o-e', st.error));
       }
+      if (net.lan && here) {
+        const also = el('div', 'share-also', `The Wi-Fi link is also on${net.lanEdit ? ', and people using it can edit notes' : ', view only'}. Stop it under Phone or tablet.`);
+        sec.append(also);
+      }
       opts.onLayout && opts.onLayout();
     }
     draw();
   }
-  root.R360Outside = { mount };
+  root.R360Outside = { mount, modes };
 })(typeof window !== 'undefined' ? window : globalThis);

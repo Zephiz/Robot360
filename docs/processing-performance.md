@@ -6,7 +6,7 @@ Run **Process** as usual. The terminal identifies the longest stage. Open **QA r
 
 The session's `work/performance.json` also covers report creation and any Site rebuild. It lists the frame and point counts, raw file sizes, verification results and timed operations. Each encode, decode and publish operation is part of its parent stage. Adding it to the stage time would count it twice. Elapsed time includes waiting for external tools. CPU time and peak resident memory cover the Node process only. These figures do not measure the GPU, FFmpeg memory or SDK CPU usage.
 
-Stitch alone writes `work/performance-stitch.json`. A caught error writes a separate file with the suffix `-failed.json`. Waiting for a Studio export and recutting after clock correction use `-waiting.json` and `-recut.json`. These files describe the latest attempt of each kind. A forced termination may leave no new report. Check the start time and QA verdict. Completing processing does not guarantee passing QA.
+Stitch alone writes `work/performance-stitch.json`. A caught error writes a separate file with the suffix `-failed.json`. Waiting for a Studio export uses `-waiting.json`. These files describe the latest attempt of each kind. A forced termination may leave no new report. Check the start time and QA verdict. Completing processing does not guarantee passing QA.
 
 For raw imports, `node app.mjs stage FOLDER` prints source hashing, copy, destination verification, total time, bytes reused and bytes written. Copy throughput includes time spent comparing existing blocks. The standalone `import` command prints total time on stderr. Neither changes the transfer checks.
 
@@ -32,6 +32,34 @@ Compare the same copied visit before and after each change. Record browser, hard
 | Make 30 timeline, map and floor jumps, including rapid reversals | Final request wins every time. Aim for p95 under 300 ms from release to correct picture on local media. Count stale frames independently. |
 | Switch dates and check inspection evidence | Keep the same map rules, 3 m navigation allowance and 0.5 m Compare warning. Verify note anchors, measurements, stop IDs, camera offsets and exported pictures at the start, a turn and the end. |
 
+## Linked playback and jumps, 22 December 2026
+
+Two made-up 10-minute visits of the same route at different speeds, 3840 × 1920 at 30 fps and 42 Mbit/s. Every picture carried its own frame number, read back from the drawn texture. The machine had four CPU cores and no graphics card, so 4K shows how a PC that can't keep up behaves. A 960 × 480 copy of the same visits shows a PC that can. Each figure is from one or two 10-second runs, so read small differences as noise. "Before" is the refactored viewer without these changes.
+
+| Measurement | Before | After |
+|---|---|---|
+| Compare, 4K: jumps that left the old picture on the screen | 8 of 8 | 0 of 8 |
+| Compare on `main`, 960 × 480: the same | 5 of 12 | 0 of 12 |
+| Another date, 4K, 10 s of linked play: time the second visit spent jumping instead of playing | 10.2 s | 0 to 0.9 s |
+| Another date, 960 × 480: distance between the two places shown, median | 0.3 m | under 0.05 m |
+| Another date, 960 × 480: catch-up jumps in 10 s | 6 | 0 |
+| Compare, 4K, 10 s of linked play: catch-up jumps | 7 to 11 | 4 to 7 |
+| Compare, 4K: distance between the two places shown, median | 0.5 to 0.7 m | 0.5 m, not improved |
+
+- **Floor-plan jumps** in the 360 view: 30 of 30 drew the requested frame. Median 0.5 s and p95 0.74 s here, nearly all of it video decoding. The click handling took about 12 ms. Not changed.
+- **Panning**: floor plan, timeline and run info took about 1 ms per picture, also at the end of a 10-minute route. While a 4K video played, copying each picture took about 85 ms without a graphics card. Not changed.
+- Two 4K videos at once were too much for this machine at any setting. **Lower resolution** is the way out on such a PC.
+
+### Checks that need a person
+
+Use a copied visit on each operator PC, then a phone. Note the browser, and whether hardware acceleration is on.
+
+1. **Jumps.** In 360, open **ⓘ → Playback timing** and click 30 places on the floor plan. Write down **Last jump p95**. The aim is under 300 ms.
+2. **Compare pictures.** Open Compare with Linked on. Click ten places on a timeline, with something recognisable such as a door in view. Both pictures must change every time and show the same place.
+3. **Linked play.** Press Play in Compare for one minute, across a stop where one robot waited longer. Do the same in **360 → Split → Another date**. Note any freeze over a second, and any place where the two pictures don't match.
+4. **8K stills (PR 39).** Open a visit that has an 8K export. Pause at five places, one after a jump. The badge must change from **4K** to **8K still** each time and the picture must not shift.
+5. **Phone.** Repeat 2 and 3 with **Lower resolution** on, then off.
+
 ## Verify a reprocess
 
 Process checks the panorama, raw motion and body frame counts for full and cut runs. It verifies new videos and preview JPEGs before publishing them. A missing numbered preview causes regeneration on a normal rerun. Cached previews are checked by name and count, without rereading every image from Drive.
@@ -45,6 +73,40 @@ node tools/compare-sessions.mjs "OLD_SESSION" "NEW_SESSION"
 ```
 
 The command reads track data without executing it, checks master frame offset, size and rate, and compares the remaining files under `viewer/data` and `viewer/media` with streaming SHA-256. These include the map, point cloud, videos, previews, saved per-run annotations, snapshots and measurements. Any missing, added or changed file produces a nonzero exit. A different encoding can change a file hash even when the video looks identical. Site-wide issues and snapshots, browser-only notes, raw recordings, report formatting and absolute installation paths are outside this comparison.
+
+## Where the time goes
+
+One real walk on the gaming PC (Ryzen 7 7800X3D and RTX 4070 SUPER, 150.8 s recorded, 87.3 s route, 23 Dec 2026). Each figure is one run, so read small differences as noise.
+
+| Stage | Before | Now |
+|---|---:|---:|
+| Stitch at 4K and decode it | 57.9 s | 53.5 s |
+| 4K playback copy | 99.1 s, made twice | 18.0 s |
+| Movement and body tracking | 59.6 s, done twice | 16.1 s |
+| Front and rear camera copies | 21.6 s | 19.3 s |
+| Camera position | 61.7 s | 8.7 s |
+| Heading check and edge alignment | 51.7 s | 5.1 s |
+| Whole run | 361 s | 125 s |
+
+The clocks are measured on small streams first, so the route is cut once. The graphics card encodes the 4K copy. On 20 seconds of a real walk it took 3.5 s where the processor took 10.7 s, at 47.0 and 45.6 MB and a VMAF score of 97.3 and 96.5. Without an NVIDIA card, or if it fails, the processor makes the copy. Heading checks, body tracking and the camera fit run on all cores, a few frames at a time, so their memory does not grow with the length of the walk.
+
+### A walk of an hour
+
+The same walk was repeated 24 times in two X5 files of 30 minutes (12 GB each, 86,832 frames), with a robot clock that drifts by 0.14 s. Other tests ran at the same time, so the times are upper bounds.
+
+| Stage | Time |
+|---|---:|
+| Stitch both files, join and decode them | 27.5 min |
+| 4K playback copy | 11.9 min |
+| Movement and body tracking | 6.3 min |
+| Front and rear camera copies | 7.3 min |
+| Heading check and edge alignment | 3.2 min |
+| Everything else | 2 to 4 min |
+| Whole run | about 60 min |
+
+Insta360's stitcher takes the longest, about 10 minutes for each file, and its speed is outside this code. Memory did not grow with time: the stitcher stayed near 1.05 GB, ffmpeg under 1.03 GB and Node under 2.2 GB. The temporary folder needs up to three times the size of the X5 files. The finished visit holds about 24 GB more than its recordings, which Google Drive then uploads: a 13.7 GB export, an 8.3 GB 4K copy and 1.7 GB of camera copies. Every repeat matched the short walk: position 0 cm apart in the middle case and 18 cm at most, heading within 1.4°, and the same camera height.
+
+The first run of this walk found two faults that a short walk hides. The body tracker lost the robot when the light changed and never found it again. The camera position was measured on frames that all showed the same place. Both are fixed, and `test/performance.test.mjs` and `test/x5-recording.test.mjs` cover them.
 
 ## Repeat the synthetic checks
 
@@ -60,7 +122,7 @@ To compare tracking against the prior implementation, pass the path to a trusted
 | Decode and verify previews from a 3-second 3840 × 1920, 30 fps clip | 579 ms | 330 ms |
 | Track 180 generated 960 × 120 gray frames, including file reads | 4,445 ms | 2,961 ms |
 
-Both preview paths decoded all video frames and checked all JPEGs. The bytes matched. Both tracking paths produced identical results. The matcher uses the same shifts and upper median as before. Byte histograms replace per-pixel sorting. The raw reader uses blocks of at most 8 MiB at production sizes. The histogram and result arrays use additional memory. A 20-minute, 30 fps body band still needs about 4.15 GB of disk space. Multiple sequential passes trade disk reads for lower peak memory. Long visits and the licensed stitcher still need measurements on the operator PCs.
+Both preview paths decoded all video frames and checked all JPEGs. The bytes matched. Both tracking paths produced identical results. The matcher uses the same shifts and upper median as before. Byte histograms replace per-pixel sorting. The raw reader uses blocks of at most 8 MiB at production sizes. The histogram and result arrays use additional memory. A 20-minute, 30 fps body band still needs about 4.15 GB of disk space. It is in the temp folder and is deleted after use. Multiple sequential passes trade disk reads for lower peak memory. Long visits and the licensed stitcher still need measurements on the operator PCs.
 
 ## Synthetic viewer results
 

@@ -6,13 +6,14 @@
 // opening side, floor to head) and head (the underside of the wall over an opening), floor / ceiling (where a wall
 // meets them), top (the top edge of something that stops short of the ceiling: a crate, a counter).
 // How: the map points between floor + 0.3 m and ceiling - 0.3 m are counted in 3 cm floor cells; cells with a column of
-// points are wall. Straight walls are found with a Hough transform on those cells, refitted by least squares, cut at
+// points are wall. Cells with points only above door height (the wall over a door, a beam) are looked at after the rest,
+// so a wall stops at the door's side and not somewhere over the door. Straight walls are found with a Hough transform on those cells, refitted by least squares, cut at
 // gaps over 25 cm and merged when they continue each other (gap under 30 cm). Each wall's height comes from its own
 // points. Two walls whose ends meet make a corner; two pieces of one wall line with a 0.55-2.6 m gap of open floor
 // make an opening. Exploration and numbers: project notes.
 (function (root) {
 'use strict';
-const D2R = Math.PI / 180, RES = 0.03, BAND = 0.3;
+const D2R = Math.PI / 180, RES = 0.03, BAND = 0.3, DOOR = 1.8;   // m above the floor: lower than any door head
 function build(P, { floorZ, ceilZ }) {
   if (!P || !P.length) return null;
   const t0 = Date.now(), FZ = floorZ, CZ = ceilZ, zLo = FZ + BAND, zHi = CZ - BAND;
@@ -21,21 +22,23 @@ function build(P, { floorZ, ceilZ }) {
   for (let k = 0; k < P.length; k += 3) { const z = P[k + 2]; if (z <= zLo || z >= zHi) continue; const x = P[k], y = P[k + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
   if (!isFinite(x0)) return null;
   x0 -= 0.005; y0 -= 0.005;   // the web cloud is on a 1 cm grid: cell borders half-way between its values, so each 3 cm cell holds 3 of them
-  const W = Math.ceil((x1 - x0) / RES) + 1, H = Math.ceil((y1 - y0) / RES) + 1, cnt = new Uint16Array(W * H), sx = new Float64Array(W * H), sy = new Float64Array(W * H);
-  for (let k = 0; k < P.length; k += 3) { const z = P[k + 2]; if (z <= zLo || z >= zHi) continue; const i = Math.floor((P[k + 1] - y0) / RES) * W + Math.floor((P[k] - x0) / RES); if (cnt[i] < 65535) { cnt[i]++; sx[i] += P[k]; sy[i] += P[k + 1]; } }
+  const W = Math.ceil((x1 - x0) / RES) + 1, H = Math.ceil((y1 - y0) / RES) + 1, cnt = new Uint16Array(W * H), low = new Uint8Array(W * H), sx = new Float64Array(W * H), sy = new Float64Array(W * H);
+  for (let k = 0; k < P.length; k += 3) { const z = P[k + 2]; if (z <= zLo || z >= zHi) continue; const i = Math.floor((P[k + 1] - y0) / RES) * W + Math.floor((P[k] - x0) / RES); if (cnt[i] < 65535) { cnt[i]++; sx[i] += P[k]; sy[i] += P[k + 1]; } if (z < FZ + DOOR && low[i] < 255) low[i]++; }
   const minCol = Math.max(6, Math.round(0.15 * (zHi - zLo) / RES));   // 15 % of the band height has points
-  const cx = [], cy = [], cw = [];
-  for (let i = 0; i < cnt.length; i++) if (cnt[i] >= minCol) { cx.push(sx[i] / cnt[i]); cy.push(sy[i] / cnt[i]); /* the points' own mean: no half-cell bias */ cw.push(Math.min(cnt[i], 40)); }
-  const n = cx.length, alive = new Uint8Array(n).fill(1);
+  const standing = i => i >= 0 && i < cnt.length && cnt[i] >= minCol && low[i] >= 3;   // wall down here, not only over a door
+  const cx = [], cy = [], cw = [], high = [];
+  for (let i = 0; i < cnt.length; i++) if (cnt[i] >= minCol) { cx.push(sx[i] / cnt[i]); cy.push(sy[i] / cnt[i]); /* the points' own mean: no half-cell bias */ cw.push(Math.min(cnt[i], 40)); high.push(!standing(i)); }
+  const n = cx.length, alive = Uint8Array.from(high, h => !h);
   // 2. Hough: 1 deg x 3 cm
   const NA = 180, cs = new Float32Array(NA), sn = new Float32Array(NA);
   for (let a = 0; a < NA; a++) { cs[a] = Math.cos(a * D2R); sn[a] = Math.sin(a * D2R); }
   const RMAX = Math.hypot(Math.max(Math.abs(x0), Math.abs(x1)), Math.max(Math.abs(y0), Math.abs(y1))) + 1, NR = Math.ceil(2 * RMAX / RES) + 1;
   const acc = new Float32Array(NA * NR);
   const vote = (j, s) => { for (let a = 0; a < NA; a++) acc[a * NR + Math.floor((cx[j] * cs[a] + cy[j] * sn[a] + RMAX) / RES)] += s * cw[j]; };
-  for (let j = 0; j < n; j++) vote(j, 1);
   const minVote = 0.5 / RES * minCol;   // about 50 cm of wall at least a quarter of the band high
   const walls = [];
+  for (const above of [false, true]) {
+  for (let j = 0; j < n; j++) if (high[j] === above) { alive[j] = 1; vote(j, 1); } else if (alive[j]) { alive[j] = 0; vote(j, -1); }
   for (let iter = 0; iter < 400; iter++) {
     let bi = 0; for (let i = 1; i < acc.length; i++) if (acc[i] > acc[bi]) bi = i;
     if (acc[bi] < minVote) break;
@@ -52,9 +55,10 @@ function build(P, { floorZ, ceilZ }) {
     let used = 0;
     for (const run of runs) {
       const f = fit(run); if (!f || f.len < 0.4 || f.sd > 0.04) continue;
-      walls.push(f); for (const j of run) { alive[j] = 0; vote(j, -1); } used++;
+      walls.push({ ...f, high: above }); for (const j of run) { alive[j] = 0; vote(j, -1); } used++;
     }
     if (!used) for (let da = -1; da <= 1; da++) for (let dr = -2; dr <= 2; dr++) { const aa = (a + da + NA) % NA, rr = bi % NR + dr; if (rr >= 0 && rr < NR) acc[aa * NR + rr] = 0; }   // no wall on this line (clutter, or crossings of other walls): don't pick it again
+  }
   }
   function fit(run) {
     if (run.length < 12) return null;
@@ -69,7 +73,7 @@ function build(P, { floorZ, ceilZ }) {
   for (let again = true; again;) {
     again = false;
     outer: for (let i = 0; i < walls.length; i++) for (let j = i + 1; j < walls.length; j++) {
-      const A = walls[i], B = walls[j]; if (Math.abs(A.u[0] * B.u[0] + A.u[1] * B.u[1]) < Math.cos(2 * D2R)) continue;
+      const A = walls[i], B = walls[j]; if (A.high !== B.high || Math.abs(A.u[0] * B.u[0] + A.u[1] * B.u[1]) < Math.cos(2 * D2R)) continue;
       const off = p => Math.abs((p[0] - A.m[0]) * A.n[0] + (p[1] - A.m[1]) * A.n[1]), along = p => (p[0] - A.m[0]) * A.u[0] + (p[1] - A.m[1]) * A.u[1];
       if (off(B.a) > 0.07 || off(B.b) > 0.07) continue;
       const sa0 = along(A.a), sa1 = along(A.b), sb = [along(B.a), along(B.b)].sort((p, q) => p - q);
@@ -129,7 +133,7 @@ function build(P, { floorZ, ceilZ }) {
     const { F } = best, a = E.e, b = F.e, gx = b[0] - a[0], gy = b[1] - a[1], L = Math.hypot(gx, gy), ux = gx / L, uy = gy / L, nx = -uy, ny = ux;
     // open floor in the gap: few wall columns on the line between the ends (an open door leaf or a person is allowed)
     let blocked = 0, cells = 0;
-    for (let t = 0.08; t <= L - 0.08; t += RES) { const x = a[0] + ux * t, y = a[1] + uy * t, i = Math.floor((y - y0) / RES) * W + Math.floor((x - x0) / RES); cells++; if (i >= 0 && i < cnt.length && cnt[i] >= minCol) blocked++; }
+    for (let t = 0.08; t <= L - 0.08; t += RES) { const x = a[0] + ux * t, y = a[1] + uy * t, i = Math.floor((y - y0) / RES) * W + Math.floor((x - x0) / RES); cells++; if (standing(i)) blocked++; }
     if (blocked > 0.25 * cells) continue;
     const zs = [];
     for (let k = 0; k < P.length; k += 3) {
@@ -157,5 +161,5 @@ function build(P, { floorZ, ceilZ }) {
   }
   return { walls: walls.map(w => ({ a: w.a, b: w.b, sd: w.sd, z0: w.z0, z1: w.z1 })), lines, openings, corners: corners.length, ms: Date.now() - t0 };
 }
-root.R360Edges = { build, version: 2 };
+root.R360Edges = { build, version: 3 };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -23,10 +23,10 @@
 // serve.mjs saves measurements to data/measurements.json (browser storage if there is no server).
 (() => {
 'use strict';
-const V = window.__viewer, NT = window.__notes, C = window.__cloud;
+const V = window.__viewer, NT = window.__notes, SC = window.__scene, C = window.__cloud;
 if (!V || !V.hooks || !NT) return;
 const { T, FPS, D2R, fx, fy, fmt, hooks, st, pv, cv } = V;
-const CAM = T.camera || { floorZ: -0.58, ceilZ: 2.15 };
+const { CAM, dirToC, c2w, w2c } = SC;
 const INFO = T.cloudInfo || { grid: 0.03 };
 const GRID = INFO.grid || 0.03;
 const $ = id => document.getElementById(id);
@@ -56,15 +56,12 @@ const cloudOn = () => !!(C && C.on);
 const cloudFull = () => !!(C && C.on && !C.split);
 
 // ---------------- geometry ----------------
-const dirToC = ([lon, lat]) => { const a = lon * D2R, b = lat * D2R; return [Math.cos(b) * Math.sin(a), Math.sin(b), Math.cos(b) * Math.cos(a)]; };
-const c2w = (cam, d) => { const s = Math.sin(cam.K), c = Math.cos(cam.K); return [s * d[0] + c * d[2], -c * d[0] + s * d[2], d[1]]; };
-const w2c = (cam, v) => { const s = Math.sin(cam.K), c = Math.cos(cam.K); return [s * v[0] - c * v[1], v[2], c * v[0] + s * v[1]]; };
 // a click on the 360 view -> a point on the lidar surface: { p, src, err } or null if the ray hits nothing
-function hit360(x, y, first = null) { const dir = NT.screenToDir(x, y), h = hitDir(st.frame, dir, first); return h ? { ...h, dir } : null; }
+function hit360(x, y, first = null) { const dir = SC.screenToDir(x, y), h = hitDir(st.frame, dir, first); return h ? { ...h, dir } : null; }
 // the same for a direction seen from the camera at frame f ([lon, lat] on the 360 picture). The tape check (tapecheck.js)
 // casts the clicks of a measurement again with another camera height.
 function hitDir(f, dir, first = null) {
-  const cam = NT.camAt(f), u = c2w(cam, dirToC(dir)), h = NT.raycast(cam, u);
+  const cam = SC.camAt(f), u = c2w(cam, dirToC(dir)), h = SC.raycast(cam, u);
   const snap = first && first.src === 'lidar' ? onSameWall(cam, u, h, first) : null;
   if (snap) return snap;
   if (!h) return null;
@@ -90,10 +87,11 @@ function lineFit(xy) {
   return { n: [-dir[1] / L, dir[0] / L, 0], m: [mx, my], flat: l2 <= 0.06 * l1, count: n };
 }
 function wallAt(p) {
-  const P = NT.cloud; if (!P) return null;
+  const P = SC.cloud; if (!P) return null;
   const near = [];
   const zLo = Math.max(p[2] - 0.5, CAM.floorZ + 0.1), zHi = Math.min(p[2] + 0.5, CAM.ceilZ - 0.1);   // floor, ceiling, boxes on the floor are not the wall
-  for (let k = 0; k < P.length; k += 3) {
+  const cells = SC.index.around(p[0], p[1], 0.6);
+  for (let j = 0; j < cells.length; j += 2) for (let k = cells[j]; k < cells[j + 1]; k += 3) {
     const dx = P[k] - p[0], dy = P[k + 1] - p[1], z = P[k + 2];
     if (z > zLo && z < zHi && dx * dx + dy * dy < 0.36) near.push(P[k], P[k + 1]);
   }
@@ -123,7 +121,7 @@ function onSameWall(cam, u, h, first) {
   const onIt = w => w && Math.abs(w.n[0] * (first.p[0] - w.o[0]) + w.n[1] * (first.p[1] - w.o[1])) <= 0.2;
   const d = Math.hypot(first.p[0] - cam.x, first.p[1] - cam.y, first.p[2] - cam.z), q0 = [cam.x + u[0] * d, cam.y + u[1] * d, cam.z + u[2] * d];
   let v = [(2 * first.p[0] + q0[0]) / 3 - cam.x, (2 * first.p[1] + q0[1]) / 3 - cam.y, (2 * first.p[2] + q0[2]) / 3 - cam.z]; const L = Math.hypot(...v); v = v.map(c => c / L);
-  const hm = NT.raycast(cam, v), w1 = hm && hm.src === 'lidar' ? wallAt([cam.x + v[0] * hm.t, cam.y + v[1] * hm.t, cam.z + v[2] * hm.t]) : null;
+  const hm = SC.raycast(cam, v), w1 = hm && hm.src === 'lidar' ? wallAt([cam.x + v[0] * hm.t, cam.y + v[1] * hm.t, cam.z + v[2] * hm.t]) : null;
   const raw = h && h.src === 'lidar' ? h.t : Infinity;
   const graze = raw < Infinity && ((h && h.graze) || grazes(cam, u, raw));
   for (const w of [onIt(w1) ? w1 : null, wallAt(first.p)]) {
@@ -133,7 +131,7 @@ function onSameWall(cam, u, h, first) {
     const t = (n[0] * (o[0] - cam.x) + n[1] * (o[1] - cam.y) + n[2] * (o[2] - cam.z)) / nu;
     if (!(t > 0.3 && t < 30)) continue;
     const q = [cam.x + u[0] * t, cam.y + u[1] * t, cam.z + u[2] * t];
-    if (NT.pointsNear(q, 0.15) < 4 && wallColumn(q, 0.12) < 8) continue;   // no wall there in the map: don't invent one
+    if (SC.pointsNear(q, 0.15) < 4 && wallColumn(q, 0.12) < 8) continue;   // no wall there in the map: don't invent one
     if (Math.abs(raw - t) <= Math.max(0.08, 0.02 * t)) return null;    // the plain hit is already on that wall
     if (raw < t && !graze) return null;                                // a real surface in front of the wall: keep it
     const err = Math.hypot(GRID / 2, Math.max(0.035, 0.0065 * t) / 2);
@@ -144,8 +142,8 @@ function onSameWall(cam, u, h, first) {
 // Map points straight below q (within r on the floor plan, above the floor): high up near a corner the map is thin, but
 // the wall is there lower down. Only below: a doorway has wall above it (the lintel) but nothing below.
 function wallColumn(q, r) {
-  const P = NT.cloud; if (!P) return 0; let n = 0;
-  for (let k = 0; k < P.length; k += 3) { const dx = P[k] - q[0], dy = P[k + 1] - q[1], z = P[k + 2]; if (dx * dx + dy * dy < r * r && z > CAM.floorZ + 0.1 && z < q[2]) n++; }
+  const P = SC.cloud; if (!P) return 0; let n = 0; const near = SC.index.around(q[0], q[1], r);
+  for (let j = 0; j < near.length; j += 2) for (let k = near[j]; k < near[j + 1]; k += 3) { const dx = P[k] - q[0], dy = P[k + 1] - q[1], z = P[k + 2]; if (dx * dx + dy * dy < r * r && z > CAM.floorZ + 0.1 && z < q[2]) n++; }
   return n;
 }
 // The ray meets the surface it hit at a shallow angle (under about 20 deg): a side wall seen from far down a corridor.
@@ -159,7 +157,8 @@ function hitCloud(x, y) { const h = C && C.pick(x, y); return h ? { p: h.p.map(r
 const dist = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
 // Tape-check scale (tapecheck.js): when it is switched on, every length the ruler shows is multiplied by it. The ends
 // stay where they are on the map; rawParts is what the map itself says.
-const K = () => doc.calib && doc.calib.on && Number.isFinite(doc.calib.scale) ? doc.calib.scale : 1;
+const scaleOf = c => c && c.on && Number.isFinite(c.scale) ? c.scale : 1, K = () => scaleOf(doc.calib);
+const earlier = () => (doc.earlier || []).filter(e => e.items.length);
 const rawParts = (a, b) => ({ d: dist(a, b), h: Math.hypot(b[0] - a[0], b[1] - a[1]), v: Math.abs(b[2] - a[2]) });
 const parts = (a, b) => { const p = rawParts(a, b), k = K(); return k === 1 ? p : { d: p.d * k, h: p.h * k, v: p.v * k }; };
 const cm = m => `${Math.round(m * 100)} cm`;
@@ -171,12 +170,12 @@ const above = p => p[2] - CAM.floorZ;
 
 // ---------------- snapping and Level / Vertical ----------------
 const SNAP_PX = ev => ev && ev.pointerType && ev.pointerType !== 'mouse' ? 24 : 12;
-const projIn = view => view === 'cloud' ? p => C.project(p) : p => NT.project(p);
+const projIn = view => view === 'cloud' ? p => C.project(p) : p => SC.project(p);
 // the end of another measurement near the pointer (not the one being dragged): that exact point
 function snapToEnd(x, y, view, ev, skip) {
   if (!opts.snap) return null;
   const P = projIn(view); let best = null, bd = SNAP_PX(ev);
-  const cam = view === '360' ? NT.camAt(st.frame) : null;
+  const cam = view === '360' ? SC.camAt(st.frame) : null;
   for (const m of doc.items) {
     if (!shownIn(m, view, cam)) continue;
     for (const end of ['a', 'b']) {
@@ -215,7 +214,7 @@ function pickPoint(x, y, view, ev, other, skip) {
   const v = vertAt(x, y, other.p, view); if (!v) return raw;
   const z = Math.max(CAM.floorZ - 0.5, Math.min(CAM.ceilZ + 1, v.z));
   const eye = r3(Math.hypot(GRID / 2, Math.max(0.02, v.range * 0.0015)));
-  return { p: [other.p[0], other.p[1], r3(z)], err: Math.max(other.err || GRID / 2, eye), src: other.src, lock: 'vertical', range: r3(v.range), ...(view === '360' ? { dir: NT.screenToDir(x, y) } : {}) };
+  return { p: [other.p[0], other.p[1], r3(z)], err: Math.max(other.err || GRID / 2, eye), src: other.src, lock: 'vertical', range: r3(v.range), ...(view === '360' ? { dir: SC.screenToDir(x, y) } : {}) };
 }
 
 // ---------------- page elements ----------------
@@ -289,7 +288,7 @@ function start() {
   if (NT.drawing) { toast('Finish the note first'); return; }
   if (!cloudOn()) pv.pause();
   mode = { a: null }; hoverPt = null; hoverGrab = null; paintBar(); redraw();
-  if (V.savingData()) void NT.cloudReady;
+  if (V.savingData()) void SC.loadCloud();
   if (EDG && opts.edges) EDG.load();
 }
 function stop() { mode = null; hoverPt = null; paintBar(); redraw(); }
@@ -298,7 +297,7 @@ async function clickAt(x, y, view, ev) {
   if (view === '360') {
     if (!V.frameReady()) { toast('Wait for the selected frame to load'); return; }
     const request = V.seekId, active = mode, frame = st.frame;
-    await NT.cloudReady;
+    await SC.loadCloud();
     if (active !== mode || request !== V.seekId || frame !== st.frame || !V.frameReady()) return;
   }
   const h = pickPoint(x, y, view, ev, mode.a);
@@ -308,7 +307,7 @@ async function clickAt(x, y, view, ev) {
   const a = mode.a, ray = (q, f) => q.view === '360' && q.dir && q.snapped !== 'end' && q.snapped !== 'edge' ? { f, dir: q.dir.map(v => Math.round(v * 1e4) / 1e4), p: q.p } : null;
   remember('new measurement');
   const m = {
-    id: Math.random().toString(36).slice(2, 10), num: (doc.items.reduce((s, q) => Math.max(s, q.num || 0), 0) + 1),
+    id: Math.random().toString(36).slice(2, 10), num: ([...doc.items, ...earlier().flatMap(e => e.items)].reduce((s, q) => Math.max(s, q.num || 0), 0) + 1),
     a: a.p, b: h.p, ea: a.err, eb: h.err, srcA: a.src, srcB: h.src, view: a.view === view ? view : 'both', frame: a.view === '360' ? a.frame : st.frame,
     label: '', created: new Date().toISOString(), ...(h.snapped === true ? { snapB: 'wall' } : {}), ...(h.lock ? { lock: h.lock } : {}),
     ...(a.snapped === 'edge' ? { edgeA: a.kind } : {}), ...(h.snapped === 'edge' ? { edgeB: h.kind } : {}),
@@ -387,7 +386,7 @@ function legsOf(m) {
 }
 // one view's drawing of all measurements: P(world) -> screen or null, line(a, b) -> screen polyline or null
 function drawAll(ctx, view, P, line) {
-  const cam = view === '360' ? NT.camAt(st.frame) : null;
+  const cam = view === '360' ? SC.camAt(st.frame) : null;
   const order = doc.items.filter(m => shownIn(m, view, cam)).sort((p, q) => (p.id === selected) - (q.id === selected));   // the selected one on top
   const g = drag && drag.view === view ? drag : !drag && hoverGrab && hoverGrab.view === view && !(mode && mode.a) ? hoverGrab : null;
   const labels = [];
@@ -438,7 +437,7 @@ function shownIn(m, view, cam) {
   if (m.id === selected) return true;
   if (!showAll) return false;
   if (view !== '360') return true;
-  const mid = midOf(m); cam = cam || NT.camAt(st.frame);
+  const mid = midOf(m); cam = cam || SC.camAt(st.frame);
   return Math.hypot(mid[0] - cam.x, mid[1] - cam.y) <= SHOW_NEAR;
 }
 
@@ -448,13 +447,13 @@ function sizeOv() { const dpr = window.devicePixelRatio || 1, w = Math.round(ovc
 // a segment clipped to what is in front of the 360 camera, projected; null if all of it is behind
 function segOn360(a, b) {
   const n = 24, pts = [];
-  for (let k = 0; k <= n; k++) { const t = k / n, s = NT.project([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]); if (s) pts.push(s); }
+  for (let k = 0; k <= n; k++) { const t = k / n, s = SC.project([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]); if (s) pts.push(s); }
   return pts.length >= 2 ? pts : null;
 }
 function draw360() {
   const dpr = sizeOv(), ctx = ovc.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, ovc.clientWidth, ovc.clientHeight);
   if (cloudFull()) return;
-  drawAll(ctx, '360', p => NT.project(p), segOn360);
+  drawAll(ctx, '360', p => SC.project(p), segOn360);
 }
 function redraw() { draw360(); V.drawMap(); if (C) C.redraw(); }
 
@@ -493,7 +492,7 @@ const byId = id => doc.items.find(m => m.id === id) || null;
 const sameGrab = (a, b) => (!a && !b) || (a && b && a.m === b.m && a.part === b.part);
 function onScreen(m, view) {
   if (!m) return false;
-  const S = view === 'cloud' ? C.project(midOf(m)) : NT.project(midOf(m)), W = innerWidth, H = innerHeight;
+  const S = view === 'cloud' ? C.project(midOf(m)) : SC.project(midOf(m)), W = innerWidth, H = innerHeight;
   return !!S && S[0] > W * 0.05 && S[0] < W * 0.95 && S[1] > H * 0.05 && S[1] < H * 0.95;
 }
 
@@ -587,7 +586,7 @@ function endAt(ev) { const g = grabPlan(ev); return g && g.part !== 'mid' ? { m:
 // in the 360 view or the cloud: mouse, any drawn one; finger, the selected one (any = true: a tap that selects)
 function grab3d(ev, view, any) {
   if (view === 'cloud' ? !cloudOn() : cloudFull()) return null;
-  const cam = view === '360' ? NT.camAt(st.frame) : null, P = projIn(view), line = view === 'cloud' ? m => segOnCloud(m.a, m.b) : m => segOn360(m.a, m.b);
+  const cam = view === '360' ? SC.camAt(st.frame) : null, P = projIn(view), line = view === 'cloud' ? m => segOnCloud(m.a, m.b) : m => segOn360(m.a, m.b);
   const r = view === 'cloud' ? C.canvas.getBoundingClientRect() : { left: 0, top: 0 };
   const ms = doc.items.filter(m => shownIn(m, view, cam) && (any || ev.pointerType === 'mouse' || m.id === selected));
   return grabOn(ms, [ev.clientX - r.left, ev.clientY - r.top], ev.pointerType === 'mouse' ? 9 : 20, m => ({ a: P(m.a), b: P(m.b) }), line);
@@ -645,9 +644,9 @@ function endDrag(done, onClick) {
 }
 
 // in the 360 view: the height where the pointer's ray passes the vertical line through xy (a spot on the plan)
-function heightAt(x, y, xy) { return heightDir(st.frame, NT.screenToDir(x, y), xy); }
+function heightAt(x, y, xy) { return heightDir(st.frame, SC.screenToDir(x, y), xy); }
 function heightDir(f, dir, xy) {
-  const cam = NT.camAt(f), u = c2w(cam, dirToC(dir));
+  const cam = SC.camAt(f), u = c2w(cam, dirToC(dir));
   const dx = xy[0] - cam.x, dy = xy[1] - cam.y, L = Math.hypot(dx, dy); if (L < 0.15) return null;   // straight above or below the camera
   const nu = (dx * u[0] + dy * u[1]) / L; if (nu < 0.03) return null;                              // pointing away from it
   const t = L / nu; return { z: cam.z + u[2] * t, range: Math.hypot(L, u[2] * t) };
@@ -754,13 +753,13 @@ function jump(m) {
   selected = m.id; const mid = midOf(m);
   if (cloudOn()) { frameInCloud(m); refreshList(); redraw(); return; }
   pv.pause(); V.seekFrame(m.frame);
-  const cam = NT.camAt(m.frame), d = w2c(cam, [mid[0] - cam.x, mid[1] - cam.y, mid[2] - cam.z]), L = Math.hypot(...d);
+  const cam = SC.camAt(m.frame), d = w2c(cam, mid[0] - cam.x, mid[1] - cam.y, mid[2] - cam.z), L = Math.hypot(...d);
   V.setView(Math.atan2(d[0], d[2]) / D2R, Math.asin(d[1] / L) / D2R);
   refreshList(); redraw();
 }
 // the cloud orbits the measurement: seen square-on from the side the robot passed, a little from above, all of it in view
 function frameInCloud(m) {
-  const mid = midOf(m), p = parts(m.a, m.b), cam = NT.camAt(m.frame);
+  const mid = midOf(m), p = parts(m.a, m.b), cam = SC.camAt(m.frame);
   let side = [cam.x - mid[0], cam.y - mid[1]];
   if (p.h > 0.3) {   // square-on to the line, on the camera's side
     const n = [-(m.b[1] - m.a[1]) / p.h, (m.b[0] - m.a[0]) / p.h]; side = n[0] * side[0] + n[1] * side[1] >= 0 ? n : [-n[0], -n[1]];
@@ -778,7 +777,7 @@ function refreshList() {
   bShow.textContent = showAll ? 'Show: all' : 'Show: selected'; paintClear();
   bNew.classList.toggle('on', !!mode);
   list.innerHTML = '';
-  if (!doc.items.length) list.append(mk('div', 'ms-empty', 'No measurements yet. Press D (or + Measure), then click two points on the 360 view or the cloud.'));
+  if (!doc.items.length && !earlier().length) list.append(mk('div', 'ms-empty', 'No measurements yet. Press D (or + Measure), then click two points on the 360 view or the cloud.'));
   for (const m of [...doc.items].reverse()) {
     const p = parts(m.a, m.b), sel = m.id === selected, row = mk('div', 'ms-item' + (sel ? ' sel' : ''));
     const top = mk('div', 'ms-top');
@@ -806,6 +805,12 @@ function refreshList() {
     row.onclick = () => jump(m);
     list.append(row);
   }
+  // measured before this visit was processed on another map (lib/mapframe.mjs): the lengths hold, the ends would land in
+  // the wrong place here, so they are listed and never drawn
+  for (const e of earlier()) {
+    list.append(mk('div', 'ms-origin', `Measured on the earlier map ${e.map}. Not drawn on this one.`));
+    for (const m of e.items) { const top = mk('div', 'ms-top'), row = mk('div', 'ms-item ms-earlier'); top.append(mk('span', 'ms-num', '#' + m.num), mk('b', 'ms-d', fmtLen(dist(m.a, m.b) * scaleOf(e.calib))), mk('span', 'ms-pm', plusMinus(m)), mk('span', 'ms-name', m.label || '')); row.append(top); list.append(row); }
+  }
 }
 // the tape length typed in the tape check (tapecheck.js) and how far the viewer is off from it
 const offCm = m => Math.round((parts(m.a, m.b).d - m.tape_m) * 1000) / 10;
@@ -832,6 +837,8 @@ bCsv.onclick = () => {
     'ax', 'ay', 'az', 'bx', 'by', 'bz', 'a_on', 'b_on', 'created', 'cloud_source', 'tape_m', 'viewer_minus_tape_m', 'map_distance_m', 'scale_applied']];
   for (const m of doc.items) { const p = parts(m.a, m.b), t = Number.isFinite(m.tape_m); rows.push([m.num, q(m.label || ''), p.d.toFixed(3), errOf(m).toFixed(3), p.h.toFixed(3), p.v.toFixed(3), fmt(m.frame / FPS), m.frame, m.view, ...m.a, ...m.b, m.srcA, m.srcB, m.created, q(SOURCE),
     t ? m.tape_m.toFixed(3) : '', t ? (p.d - m.tape_m).toFixed(3) : '', dist(m.a, m.b).toFixed(3), K()]); }
+  for (const e of earlier()) for (const m of e.items) { const k = scaleOf(e.calib), d = dist(m.a, m.b), p = rawParts(m.a, m.b), t = Number.isFinite(m.tape_m); rows.push([m.num, q(m.label || ''), (d * k).toFixed(3), errOf(m).toFixed(3), (p.h * k).toFixed(3), (p.v * k).toFixed(3), fmt(m.frame / FPS), m.frame, m.view, ...m.a, ...m.b, m.srcA, m.srcB, m.created, q('Earlier map ' + e.map),
+    t ? m.tape_m.toFixed(3) : '', t ? (d * k - m.tape_m).toFixed(3) : '', d.toFixed(3), k]); }
   const a = mk('a'); a.href = URL.createObjectURL(new Blob([rows.map(r => r.join(',')).join('\r\n')], { type: 'text/csv' }));
   a.download = `${T.id || 'session'}_measurements.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 };
@@ -889,7 +896,7 @@ async function flush(keepalive=false) {
     const headers={'Content-Type':'application/json'};
     if(revision)headers['If-Match']=revision;
     const r=await fetch('api/measurements',{method:'PUT',headers,body,keepalive});
-    if(!r.ok)throw new Error(r.status===412?'Another tab saved this run':'Save failed');
+    if(!r.ok)throw new Error(r.status===412?'Another tab saved this run':r.status===403?'This link is view only, so nothing was saved':'Save failed');
     revision=r.headers.get('ETag');
     if(!dirty){
       status('');
@@ -923,7 +930,7 @@ async function load() {
       statusLine.append(restore);
     }
   } catch { storage = 'browser'; if (local && Array.isArray(local.items)) doc = local; }
-  refreshList(); if (doc.items.length || !statusLine.hidden) openPanel(); redraw();
+  refreshList(); if (doc.items.length || earlier().length || !statusLine.hidden) openPanel(); redraw();
 }
 addEventListener('pagehide',()=>{ clearTimeout(saveTimer); flush(true); });
 
