@@ -7,7 +7,9 @@ const esc = (s) =>
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
   )
 const MARGIN_M = 2.5 // shown around the route and the issues
-const WIDEST = 3 // a long corridor still gets some height for its pins
+// a long corridor still gets room beside it for its pins, whichever way it runs
+const WIDEST = 3,
+  NARROWEST = 0.6
 const SIZES = { wide: { w: 800, h: 420 }, phone: { w: 340, h: 380 } }
 const PIN = 11
 const GAP = 2 * PIN + 2
@@ -103,6 +105,11 @@ export function reportPlan({ plan, src, path = [], stops = [], pins = [] }) {
   if (short > 0) {
     y0 -= short / 2
     y1 += short / 2
+  }
+  const thin = (y1 - y0) * NARROWEST - (x1 - x0)
+  if (thin > 0) {
+    x0 -= thin / 2
+    x1 += thin / 2
   }
   const W = x1 - x0,
     H = y1 - y0

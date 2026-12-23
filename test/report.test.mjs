@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { renderReport } from '../workshop/lib/site.mjs'
-import { spread } from '../workshop/lib/report-plan.mjs'
+import { reportPlan, spread } from '../workshop/lib/report-plan.mjs'
 
 const visit = (id, start, more = {}) => ({
   ...{ id, start, label: start.slice(8, 10) + ' Dec', kind: 'Route', floor: 'L1', route: 'loop' },
@@ -134,6 +134,25 @@ test('a crowded plan numbers the most severe issues and draws the rest as dots',
   assert.ok(numbered.length > 20 && numbered.length <= 80, numbered.length + ' numbers')
   assert.equal(numbered.filter((severity) => severity === 5).length, 60, 'every critical one')
   assert.ok(Math.min(...numbered) >= 4)
+})
+
+test('a long corridor keeps room for its pins, whichever way it runs', () => {
+  const plan = { res: 0.05, origin: [0, 0], w: 100, h: 100 }
+  const along = (turn) =>
+    reportPlan({
+      plan,
+      path: [
+        [0, 0],
+        [60, 0],
+      ].map(turn),
+      pins: [{ num: 1, x: 0, y: 0, severity: 1 }],
+    })
+  const size = (html) =>
+    /class="wide" viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(html).slice(1).map(Number)
+  const [w, h] = size(along((p) => p)),
+    [tallW, tallH] = size(along(([x, y]) => [y, x]))
+  assert.ok(w <= 800 && h > 250, `${w} by ${h}`)
+  assert.ok(tallW > 250 && tallH <= 420, `${tallW} by ${tallH}`)
 })
 
 test('pins on one spot are pushed apart and stay inside the drawing', () => {
