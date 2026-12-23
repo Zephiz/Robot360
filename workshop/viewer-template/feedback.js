@@ -964,7 +964,7 @@ function form(b, opt = {}) {
       done(j);
     } catch (e) {
       send.disabled = false; send.textContent = 'Send';
-      msg.className = 'fb-msg err'; msg.textContent = `Not sent: ${e.message}. `;
+      msg.className = 'fb-msg err'; msg.textContent = `Not sent: ${e.message.replace(/\.$/, '')}. `;
       const dl = mk('button', 'fb-b fb-link', 'Save it to this device instead'); dl.type = 'button';
       dl.onclick = () => { const a = mk('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(item, null, 1)], { type: 'application/json' })); a.download = `feedback_${Date.now()}.json`; document.body.append(a); a.click(); a.remove(); };
       msg.append(dl);

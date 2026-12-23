@@ -7,7 +7,7 @@
 - **Feedback** on a shared link can be sent, but the team's feedback can no longer be read, changed or deleted there.
 - **BIM** on a shared link now shows the model where you placed it, with the saved design measurements. Guests can see both but not change them.
 - The **QA report** links no longer show on a shared link. Guests could not open the report, because it names folders on your PC.
-- **Feedback** from a shared link now has a limit of 20 notes an hour for each guest and 200 MB for all guests until Robot360 is restarted. The limits do not apply on the PC.
+- **Feedback** from a shared link now has a limit of 20 notes an hour from one network. Until Robot360 is restarted, one network can send 40 MB and all guests together 200 MB. People in the same office share a network. The limits do not apply on the PC.
 - **Outside this network** keeps answering sign-ins when someone on another network enters many wrong passwords.
 - **Shared links** open only the files the viewer needs. When something fails, guests see a short message and the PC's window shows the cause.
 - **Share → Outside this network → Can edit notes** now needs a password of at least 8 characters.

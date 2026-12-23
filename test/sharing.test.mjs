@@ -267,12 +267,14 @@ test('a guest opens the files the viewer loads, and errors keep to plain words',
   await mkdir(join(viewer, 'data/bim'), { recursive: true })
   const own = ['viewer', 'annotations', 'measurements', 'camera']
   for (const name of [...own, 'edges', 'bim/model'])
-    await writeFile(join(viewer, 'data', name + '.json'), '{"version":1,"items":[]}')
+    await writeFile(join(viewer, 'data', name + '.json'), JSON.stringify({ items: [], source: { file: 'a.ifc', path: root } }))
   const { link, cookie } = await joinPhone(true)
   const as = (path) => ask(link.origin, path, { headers: { cookie } })
   for (const name of own) assert.equal((await as(`/run/First/data/${name}.json`)).status, 403, name)
   for (const file of ['edges.json', 'bim/model.json', 'track.js', 'occ_grid.png'])
     assert.notEqual((await as('/run/First/data/' + file)).status, 403, file)
+  // Models imported earlier name the folder they came from.
+  assert.deepEqual(JSON.parse((await as('/run/First/data/bim/model.json')).text).source, { file: 'a.ifc' })
 
   await rename(join(viewer, 'media/pano_4k.mp4'), join(viewer, 'media/gone.mp4'))
   const failing = ['/run/First/still?f=33', '/run/First/thumb?s=3', '/thumb/First/42.jpg', '/report/First?offline=1']
@@ -287,7 +289,7 @@ test('a guest opens the files the viewer loads, and errors keep to plain words',
   assert.match(await (await fetch(url + '/run/First/still?f=33')).text(), /ENOENT/, 'this computer shows the cause')
 })
 
-test('one guest can send 20 notes in an hour, and all guests share one total', async (t) => {
+test('feedback from shared links has a limit for each network and one for all', async (t) => {
   const { url, send, joinPhone } = await site(t)
   const { link, cookie } = await joinPhone(false)
   const post = (path, body) =>
@@ -305,19 +307,31 @@ test('one guest can send 20 notes in an hour, and all guests share one total', a
   ).listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(() => server.close())
-  const most = GUEST_LIMITS.bytes
-  t.after(() => (GUEST_LIMITS.bytes = most))
-  assert.equal(most, 200e6)
-  GUEST_LIMITS.bytes = 1000
-  const from = (who, size) =>
-    ask('http://127.0.0.1:' + server.address().port, '/api/feedback', {
-      method: 'POST',
+  process.env.R360_FEEDBACK_KEPT = join(dir, 'kept')
+  t.after(() => delete process.env.R360_FEEDBACK_KEPT)
+  const usual = { ...GUEST_LIMITS }
+  assert.deepEqual(usual, { items: 20, each: 40e6, bytes: 200e6 })
+  t.after(() => Object.assign(GUEST_LIMITS, usual))
+  const limited = (who, path, body, method = 'POST') =>
+    ask('http://127.0.0.1:' + server.address().port, '/api/feedback' + path, {
+      method,
       headers: { 'x-from': who },
-      body: JSON.stringify({ note: 'x'.repeat(size) }),
+      body: JSON.stringify(body),
     })
-  assert.equal((await from('one', 600)).status, 200)
-  assert.equal((await from('two', 600)).status, 429)
-  assert.equal((await from('two', 100)).status, 200)
+  // Every note counts as at least 10 kB. One network cannot use up what all guests share.
+  Object.assign(GUEST_LIMITS, { each: 25e3, bytes: 45e3 })
+  const from = async (who, size) => (await limited(who, '', { note: 'made up', pad: 'x'.repeat(size) })).status
+  assert.deepEqual([await from('one', 1), await from('one', 1), await from('one', 1)], [200, 200, 429])
+  assert.deepEqual([await from('two', 20e3), await from('three', 1)], [200, 429])
+  // Pictures that wait count only while they wait.
+  Object.assign(GUEST_LIMITS, { each: 500, bytes: 200e6 })
+  const image = 'data:image/jpeg;base64,' + Buffer.concat([picture, Buffer.alloc(200)]).toString('base64')
+  for (let i = 0; i < 5; i++) {
+    assert.equal((await limited('four', '/kept', { image })).status, 200)
+    assert.equal((await limited('four', '/kept', {}, 'DELETE')).status, 200)
+  }
+  assert.equal((await limited('four', '/kept', { image })).status, 200)
+  assert.equal((await limited('four', '/kept', { image })).status, 429)
 })
 
 test('an offline report carries every comment and picture, with the visit each came from', async (t) => {
@@ -399,8 +413,8 @@ test('the outside sign-in keeps the shared moment and answers one password at a 
 })
 
 test('wrong passwords from one network do not hold up another', async (t) => {
-  assert.equal(network('2001:db8:1:ab01::7'), network('2001:0db8:0001:ab99:1:2:3:4'))
-  assert.notEqual(network('2001:db8:1:ab01::7'), network('2001:db8:1:ac01::7'))
+  assert.equal(network('2001:db8:1:ab01::7'), network('2001:0db8:0001:ff99:1:2:3:4'))
+  assert.notEqual(network('2001:db8:1:ab01::7'), network('2001:db8:2:ab01::7'))
   assert.equal(network('::ffff:192.168.1.5'), '192.168.1.5')
   assert.notEqual(network('203.0.113.9'), network('203.0.113.10'))
 
@@ -427,7 +441,7 @@ test('wrong passwords from one network do not hold up another', async (t) => {
   for (const from of ['198.51.100.7', '2001:db8:2::1'])
     assert.equal((await signIn('made-up', from)).status, 303, from)
   assert.ok(Date.now() - started < 900, 'nobody else waits')
-  assert.equal((await signIn('made-up', '2001:db8:1:ab77::1')).status, 429, 'a new address in the same network')
+  assert.equal((await signIn('made-up', '2001:db8:1:77::1')).status, 429, 'a new address in the same network')
 })
 
 // The stand-in tool is a script, which Windows would refuse as an unsigned download.

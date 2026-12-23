@@ -301,15 +301,27 @@ const brief = it => ({ id: it.id, number: it.number, numberSuffix: it.numberSuff
 //   PATCH /api/feedback/kept/<k>  its caption { caption }
 // guest: the device key of someone on a shared link. They can send and keep their own snips, nothing else.
 // dir: () => folder, or null when there is no data folder (the reply says so and nothing is written)
-// network: who a guest's limits are counted for (outside.mjs)
-export const GUEST_LIMITS = { items: 20, bytes: 200e6 };   // notes in an hour from one guest; everything from all guests since the program started
-const sent = new Map(); let guestBytes = 0;
+// network: who a guest's limits are counted for (outside.mjs). Counted since the program started, except items.
+export const GUEST_LIMITS = { items: 20, each: 40e6, bytes: 200e6 };   // notes in an hour and bytes from one network; bytes from all guests
+const sent = new Map(), sentBytes = new Map(), keptBytes = new Map(); let guestBytes = 0;   // by network, but keptBytes by device
 const refuse = m => Object.assign(new Error(m), { code: 429 });
+const weight = bytes => Math.max(bytes, 10e3);   // a small note still takes room and attention
 function guestRoom(network, bytes = 0) {
   for (const [k, times] of sent) { const recent = times.filter(t => t > Date.now() - 3600e3); if (recent.length) sent.set(k, recent); else sent.delete(k); }
-  if (guestBytes + bytes > GUEST_LIMITS.bytes) throw refuse('Guests have sent as much feedback as this link takes for now. Tell the person who shared it.');
-  if ((sent.get(network) || []).length >= GUEST_LIMITS.items) throw refuse(`That is ${GUEST_LIMITS.items} notes in an hour, the most a shared link takes. Try again later.`);
+  if ((sent.get(network) || []).length >= GUEST_LIMITS.items) throw refuse(`${GUEST_LIMITS.items} notes were sent from your network in the last hour, the most a shared link takes. Try again later.`);
+  if ((sentBytes.get(network) || 0) + weight(bytes) > GUEST_LIMITS.each || guestBytes + weight(bytes) > GUEST_LIMITS.bytes) throw refuse('This link takes no more feedback for now. Tell the person who shared it.');
 }
+function guestSent(network, bytes) {
+  sent.set(network, [...(sent.get(network) || []), Date.now()]);
+  sentBytes.set(network, (sentBytes.get(network) || 0) + weight(bytes)); guestBytes += weight(bytes);
+}
+// Kept snips count only while they wait, so keeping and removing them uses nothing up. What waits for one network has the same limit.
+function keptRoom(network, device, bytes) {
+  let waiting = bytes; for (const [k, v] of keptBytes) if (v.network === network && k !== device) waiting += v.bytes;
+  if (waiting + keptSize(device) > GUEST_LIMITS.each) throw refuse('Too many pictures are waiting to be sent from your network. Send or remove some first.');
+}
+const keptSize = device => listKept(device).reduce((n, s) => n + statSync(join(keptDir(device), s.id + '.jpg')).size, 0);
+function countKept(network, device) { const bytes = keptSize(device); if (bytes) keptBytes.set(device, { network, bytes }); else keptBytes.delete(device); }
 export async function feedbackApi(req, res, url, { dir, server = {}, noDir = '', guest = '', network = guest }) {
   const p = url.pathname;
   if (p !== '/api/feedback' && !p.startsWith('/api/feedback/')) return false;
@@ -321,9 +333,9 @@ export async function feedbackApi(req, res, url, { dir, server = {}, noDir = '',
     if (p === '/api/feedback/kept' || p.startsWith('/api/feedback/kept/')) {
       const key = guest || deviceKey(req), k = /^\/api\/feedback\/kept\/(k\d+)(\.jpg)?$/.exec(p);
       if (p === '/api/feedback/kept' && req.method === 'GET') return json(200, { kept: listKept(key), max: MAX_ATTACH }), true;   // with each snip's context: it goes with the note
-      if (p === '/api/feedback/kept' && req.method === 'POST') { const sv = typeof server === 'function' ? server() : server; if (guest) guestRoom(network); const raw = await readBody(req, 4e6); if (guest) guestRoom(network, raw.length); const kept = addKept(key, JSON.parse(raw.toString('utf8') || '{}'), sv && sv.code); if (guest) guestBytes += raw.length; return json(200, { ok: true, kept }), true; }
+      if (p === '/api/feedback/kept' && req.method === 'POST') { const sv = typeof server === 'function' ? server() : server; const raw = await readBody(req, 4e6); if (guest) keptRoom(network, key, raw.length); const kept = addKept(key, JSON.parse(raw.toString('utf8') || '{}'), sv && sv.code); if (guest) countKept(network, key); return json(200, { ok: true, kept }), true; }
       if (req.method === 'PATCH' && k && !k[2]) return json(200, { ok: true, kept: captionKept(key, k[1], (JSON.parse((await readBody(req, 1e4)).toString('utf8') || '{}')).caption) }), true;
-      if (req.method === 'DELETE' && (p === '/api/feedback/kept' || (k && !k[2]))) return json(200, { ok: true, kept: dropKept(key, k ? k[1] : null) }), true;
+      if (req.method === 'DELETE' && (p === '/api/feedback/kept' || (k && !k[2]))) { const kept = dropKept(key, k ? k[1] : null); if (guest) countKept(network, key); return json(200, { ok: true, kept }), true; }
       if (k && k[2] && req.method === 'GET') {
         const f = join(keptDir(key), k[1] + '.jpg'); if (!existsSync(f)) return json(404, { error: 'no snip' }), true;
         res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': statSync(f).size, 'Cache-Control': 'no-store' });
@@ -338,7 +350,7 @@ export async function feedbackApi(req, res, url, { dir, server = {}, noDir = '',
       const body = JSON.parse(raw.toString('utf8') || '{}');
       const s = typeof server === 'function' ? server() : server;
       const it = saveFeedback(D, body, { ...s, client: String(req.socket.remoteAddress || '').replace(/^::ffff:/, ''), userAgent: str(req.headers['user-agent'], 300) });
-      if (guest) { sent.set(network, [...(sent.get(network) || []), Date.now()]); guestBytes += raw.length; }
+      if (guest) guestSent(network, raw.length);
       console.log(`Feedback saved: ${it.id}${it.note ? ' - ' + it.note.split('\n')[0].slice(0, 70) : ''}`);
       return json(200, { ok: true, id: it.id, number: it.number, ...(guest ? {} : { folder: D }) }), true;
     }

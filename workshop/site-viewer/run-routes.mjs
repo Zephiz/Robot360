@@ -217,6 +217,12 @@ export function runRoutes({ state, extract }) {
       const dir = join(state.dir, 'bim', String(r.R.floor || '_')),
         own = join(r.viewer, 'data', 'bim'),
         D = existsSync(join(dir, 'model.json')) || !existsSync(join(own, 'model.json')) ? dir : own
+      if (bimF[1] === 'model.json' && visitor && existsSync(join(D, bimF[1]))) {
+        // models imported before 24 Dec 2026 name the folder on this computer they came from
+        const model = JSON.parse(await readFile(join(D, bimF[1]), 'utf8'))
+        if (model.source) delete model.source.path
+        return json(res, 200, model)
+      }
       if (bimF[1])
         return existsSync(join(D, bimF[1]))
           ? sendFile(req, res, join(D, bimF[1]))

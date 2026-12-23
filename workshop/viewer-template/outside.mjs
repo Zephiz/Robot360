@@ -62,13 +62,13 @@ const readSmall = req => new Promise((res, rej) => { let b = ''; req.on('data', 
 const same = (a, b) => { const x = createHash('sha256').update(String(a)).digest(), y = createHash('sha256').update(String(b)).digest(); return timingSafeEqual(x, y); };
 const NEVER_RE = /^\/(api\/outside|api\/build|site)\/?$/i;   // not through the link, in either mode (also spelled with %2F)
 const NEVER = { test: p => { let d = p; try { d = decodeURIComponent(p); } catch { } return NEVER_RE.test(p) || NEVER_RE.test(d); } };
-// Who limits are counted for. One IPv6 connection has a huge range of addresses, so its first 56 bits stand for it.
+// Who limits are counted for. One IPv6 connection has a huge range of addresses, and one customer can hold a block of them, so the first 48 bits stand for it.
 export function network(address) {
   const ip = String(address || 'unknown').replace(/^::ffff:(?=\d+\.)/i, '');
   if (!isIPv6(ip)) return ip.slice(0, 60);
   const [head, tail] = ip.toLowerCase().split('::').map(part => part ? part.split(':') : []);
   const all = tail ? [...head, ...Array(Math.max(0, 8 - head.length - tail.length)).fill('0'), ...tail] : head;
-  return all.slice(0, 4).map(part => part.padStart(4, '0')).join(':').slice(0, 17);
+  return all.slice(0, 3).map(part => part.padStart(4, '0')).join(':');
 }
 export function makeGate({ target, password = '', title = 'Robot360', edit = false }) {
   const token = randomBytes(24).toString('hex'), cookie = `r360o=${token}`;

@@ -31,7 +31,6 @@ if (cmd === 'import') {
   console.log(`Reading ${file} ...`);
   const t0 = Date.now();
   const { json, bin } = await importIfc(resolve(file), { log: console.log });
-  json.source.path = resolve(file);
   // written beside, then moved into place, so an interrupted import never leaves half a model
   const part = join(partDir(), 'bim_' + process.pid); rmSync(part, { recursive: true, force: true }); mkdirSync(part, { recursive: true });
   writeFileSync(join(part, 'model.bin'), bin); writeFileSync(join(part, 'model.json'), JSON.stringify(json));
