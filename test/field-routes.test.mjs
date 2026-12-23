@@ -460,6 +460,7 @@ test('HTTPS /routes API enforces pairing, origin, body limit and autonomous run 
   })
   const code = 'pair-code'
   let kept = null
+  let full = false
   const serve = () =>
     serveField({
       host,
@@ -470,7 +471,13 @@ test('HTTPS /routes API enforces pairing, origin, body limit and autonomous run 
       tls,
       code,
       mapRoot: env.dirs.maps,
-      signIns: { read: () => kept, write: (data) => (kept = data) },
+      signIns: {
+        read: () => kept,
+        write(data) {
+          if (full) throw Error('No space left')
+          kept = data
+        },
+      },
     })
   const server = serve()
   t.after(() => {
@@ -703,7 +710,38 @@ test('HTTPS /routes API enforces pairing, origin, body limit and autonomous run 
   for (let i = 0; i < 5; i++) assert.equal((await guess()).status, 401)
   assert.equal((await guess(undefined, code)).status, 429)
   assert.equal((await guess(watcher)).status, 401)
-  assert.equal((await guess(watcher, code)).status, 200)
+  assert.equal((await guess(watcher, code)).json.control.mine, true)
+  // The answer got lost, so the device signs in again. Until the new sign-in arrives, the earlier one stops the robot.
+  const back = (await guess(watcher, code)).cookie
+  assert.equal((await stop(watcher)).status, 200)
+  assert.equal((await at('/status', null, back)).json.control.mine, true)
+  assert.equal((await stop(watcher)).status, 401)
+
+  // While a route or a recording is being prepared, the last run says nothing about it
+  await routes.settled()
+  const { queryPose } = nav
+  const word = async (body, who) => {
+    let go
+    nav.queryPose = async () => (await new Promise((resolve) => (go = resolve)), queryPose())
+    const answer = at('/routes', body, back)
+    while (!go) await delay(5)
+    const { stop } = (await at('/status', null, who)).json
+    nav.queryPose = queryPose
+    go()
+    assert.equal((await answer).status, 200)
+    assert.equal((await stopIt()).status, 200)
+    await routes.settled()
+    return stop
+  }
+  const stopIt = () => at('/routes', { op: 'stop' }, back)
+  assert.equal(await word({ op: 'manual' }, cookie), '')
+  assert.equal(await word({ op: 'manual' }, back), 'recording')
+  await nav.initLocation({ x: 0, y: 0 })
+  const { pass: fresh } = (await at('/routes', { op: 'ready' }, back)).json
+  assert.equal(await word({ ...again, pass: fresh, acceptOffRoute: true }, cookie), 'route')
+
+  full = true
+  assert.match((await at('/unpair', {}, back)).json.error, /could not save that/)
   second.close()
 })
 
@@ -811,6 +849,73 @@ test('a connection on which the robot stays silent is replaced, without deliveri
   await new Promise((resolve) => sockets[1].once('close', resolve))
   await nav.queryPose(10).catch(() => {})
   assert.equal(sockets.length, 3)
+})
+
+test('a stop goes out again on a new connection when the robot does not react', async (t) => {
+  const seen = []
+  const server = net.createServer((s) => {
+    const connection = seen.push([]) - 1
+    const df = new Deframer()
+    s.on('error', () => {})
+    s.on('data', (chunk) => {
+      for (const m of df.push(chunk)) {
+        seen[connection].push(m.type + '/' + m.command)
+        // The first connection is stuck
+        if (connection) s.write(encode(m.type, m.command, m.id, { ErrorCode: 0 }))
+      }
+    })
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  const { port } = server.address()
+  const connect = () => {
+    const nav = createNavClient({ host: '127.0.0.1', port, stuckMs: 60, softMs: 500 })
+    t.after(() => nav.close())
+    return nav
+  }
+  const nav = connect()
+  const point = nav.issuePoint({ x: 1, y: 1 }, 1).catch((e) => e.dropped)
+  assert.equal((await nav.cancelTask()).ok, true)
+  assert.equal(await point, true)
+  assert.deepEqual(seen, [['1003/1', '1004/1'], ['1004/1']])
+  seen.length = 0
+  assert.deepEqual(await connect().softStop(), { ok: true, cancelled: true })
+  assert.deepEqual(
+    seen.map((sent) => sent.sort()),
+    [
+      ['1004/1', '2/22'],
+      ['1004/1', '2/22'],
+    ],
+  )
+})
+
+test('a walk that outlasts all request numbers still gets its answer', async (t) => {
+  let arrive
+  const server = net.createServer((s) => {
+    const df = new Deframer()
+    s.on('error', () => {})
+    s.on('data', (chunk) => {
+      for (const m of df.push(chunk))
+        if (m.type === 1003)
+          arrive = () => s.write(encode(1003, 1, m.id, { Value: 1, Status: 0, ErrorCode: 0x2300 }))
+        else s.write(encode(m.type, m.command, m.id, { PosX: 1, PosY: 0, PosZ: 0, Yaw: 0 }))
+    })
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  const nav = createNavClient({ host: '127.0.0.1', port: server.address().port })
+  t.after(() => nav.close())
+  const point = nav.issuePoint({ x: 1, y: 1 }, 1)
+  await nav.queryPose()
+  // Each of these takes a number
+  const signal = AbortSignal.abort()
+  for (let i = 0; i < 65534; i++)
+    await nav.issuePoint({ x: 1, y: 1 }, 2, { signal }).catch(() => {})
+  assert.equal((await nav.queryPose()).x, 1)
+  arrive()
+  assert.equal((await point).ok, true)
 })
 
 test('one device controls and the others watch', () => {
