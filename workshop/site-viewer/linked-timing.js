@@ -194,16 +194,5 @@ window.R360Link = (() => {
     return about < chosen ? about : null;
   }
 
-  // Which of two visits is the earlier one, in the words both compare screens use: [{ before, text }, { before, text }],
-  // or null when that can't be said. The time is added only for two visits of one day.
-  function datePair(a, b) {
-    if (!a?.start || !b?.start || a.start === b.start) return null;
-    const oneDay = a.start.slice(0, 10) === b.start.slice(0, 10);
-    return [[a, b], [b, a]].map(([r, other]) => {
-      const before = r.start < other.start;
-      return { before, text: `${before ? 'Before' : 'After'} · ${oneDay ? r.label : r.label.split(',')[0]}` };
-    });
-  }
-
-  return { SAME_SPOT_M, NEAR_SPOT_M, matchFrame, matchPass, nearestPass, newLink, linkTo, placeOf, keepUp, trailOf, JUMP_S, newPace, restPace, paceLeader, slowedTo, datePair };
+  return { SAME_SPOT_M, NEAR_SPOT_M, matchFrame, matchPass, nearestPass, newLink, linkTo, placeOf, keepUp, trailOf, JUMP_S, newPace, restPace, paceLeader, slowedTo };
 })();

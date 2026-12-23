@@ -126,11 +126,6 @@ table.iss tr.iss-det > td { padding: 4px 0 12px; border-top: 0; }
 .pane-lbl button { height: 26px; padding: 0 8px; } .pane-lbl .open { display: inline-flex; align-items: center; } .pane-lbl select { height: 26px; padding: 0 6px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .pane-msg { position: absolute; top: 45%; text-align: center; color: var(--dim); pointer-events: none; font-size: 14px; }
 .pane-msg.notice { transform: translateY(calc(-100% - 6px)); padding: 5px 9px; border-radius: 7px; background: rgba(13,16,22,.87); color: #ffda99; font-size: 14px; font-weight: 600; }
-.pane-msg.notice.top { transform: translateX(-50%); font-size: 14px; }
-/* Before orange, After blue, in Compare and Another date */
-.pane-date { position: absolute; transform: translateX(-50%); z-index: 2; pointer-events: none; padding: 5px 12px; border-radius: 8px; background: var(--acc); color: #001522; font-size: 14px; font-weight: 700; white-space: nowrap; box-shadow: 0 2px 8px #0007; }
-.pane-date.before { background: var(--warm); }
-.pane-date[hidden] { display: none; }
 .cp-slow { position: absolute; left: 50%; top: 52px; transform: translateX(-50%); z-index: 3; pointer-events: none; padding: 4px 12px; border-radius: 99px; background: rgba(16,18,24,.88); color: var(--warm); font-size: 12px; white-space: nowrap; }
 .cp-slow[hidden] { display: none; }
 #lockBtn { position: absolute; top: 12px; transform: translateX(-50%); z-index: 3; }

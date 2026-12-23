@@ -6,7 +6,7 @@
 (() => {
 'use strict';
 window.makeDateSplit = ({ V, say, goRun, runs }) => {
-  const { SAME_SPOT_M, NEAR_SPOT_M, matchPass, newLink, linkTo, keepUp, trailOf, newPace, restPace, paceLeader, slowedTo, datePair } = window.R360Link;
+  const { SAME_SPOT_M, NEAR_SPOT_M, matchPass, newLink, linkTo, keepUp, trailOf, newPace, restPace, paceLeader, slowedTo } = window.R360Link;
   const $ = id => document.getElementById(id);
   const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -25,8 +25,7 @@ window.makeDateSplit = ({ V, say, goRun, runs }) => {
   const bNext = mk('button', 'ds-step', '›'); bNext.type = 'button'; bNext.title = 'Later date';
   const bOpen = mk('button', 'ds-act', 'Open ↗'); bOpen.type = 'button'; bOpen.title = 'Open this date as the main view at this spot';
   const bClose = mk('button', 'panel split-close hidden', '×'); bClose.type = 'button'; bClose.id = 'dsClose'; bClose.title = 'Close date split'; bClose.setAttribute('aria-label', 'Close split view');
-  const tagR = mk('span', 'ds-when hidden');   // Before or After, beside this side's date
-  bar.append(tagR, bReveal, bPrev, sel, bNext, bOpen);
+  bar.append(bReveal, bPrev, sel, bNext, bOpen);
   const anchor = $('ov'); if (anchor) anchor.after(cv); else document.body.append(cv);
   document.body.append(vid, div, bClose, tagL, notice, bar);
 
@@ -274,13 +273,7 @@ void main(){
     lockBtn.textContent = locked ? '🔒 Linked' : '🔓 Unlinked';
     lockBtn.title = locked ? 'Locked: both dates turn and zoom together (click to look independently)' : 'Unlocked: look independently on the right date (click to re-link)';
     const { here } = runs();
-    if (here) {
-      const [left, right] = datePair(here, rightRun) || [{ text: here.label }];
-      tagL.textContent = left.text;
-      tagL.classList.toggle('before', !!right && left.before); tagL.classList.toggle('after', !!right && !left.before);
-      tagR.classList.toggle('hidden', !right);
-      if (right) { tagR.textContent = right.before ? 'Before' : 'After'; tagR.classList.toggle('before', right.before); }
-    }
+    if (here) tagL.textContent = here.label;
   }
   async function loadRight(r) {
     if (!r) return;
