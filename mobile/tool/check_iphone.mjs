@@ -2,40 +2,51 @@
 // It never connects to a robot. Run in the mobile folder: node tool/check_iphone.mjs [folder for the pictures]
 import { execFileSync, spawn } from 'node:child_process'
 import { mkdirSync, readFileSync } from 'node:fs'
-import { networkInterfaces } from 'node:os'
+import { cpus, loadavg, networkInterfaces } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
+import { setTimeout as delay } from 'node:timers/promises'
 import { PASSWORD, startTestRobot } from './test_robot.mjs'
 
 const pictures = resolve(process.argv[2] || 'build/iphone-pictures')
 mkdirSync(pictures, { recursive: true })
 const simctl = (...args) => execFileSync('xcrun', ['simctl', ...args], { encoding: 'utf8' })
 
-// The newest iOS that this Xcode can use. Another Xcode on the same Mac may have brought a newer one.
+// A plain iPhone with the newest iOS that this Xcode can use. Another Xcode on the same Mac may have
+// brought a newer one.
 const version = (text) => text.split(/[.-]/).reduce((sum, n, i) => sum + n / 1000 ** i, 0)
 const sdk = execFileSync('xcrun', ['--sdk', 'iphonesimulator', '--show-sdk-version'], {
   encoding: 'utf8',
-}).trim()
+})
 const { devices } = JSON.parse(simctl('list', 'devices', 'available', '-j'))
-const [found] = Object.entries(devices)
-  .map(([name, list]) => [
-    /iOS-([\d-]+)$/.exec(name)?.[1],
-    list.find((d) => /^iPhone \d+$/.test(d.name)) || list.find((d) => d.name.startsWith('iPhone ')),
-  ])
-  .filter(([ios, phone]) => ios && phone && version(ios) <= version(sdk))
-  .sort((a, b) => version(b[0]) - version(a[0]))
-if (!found) throw new Error('Xcode has no simulated iPhone.')
-const phone = found[1]
-console.log(`Simulated phone: ${phone.name} with iOS ${found[0].replaceAll('-', '.')}`)
-simctl('bootstatus', phone.udid, '-b')
+const [phone] = Object.entries(devices)
+  .flatMap(([name, list]) => list.map((d) => ({ ...d, ios: /iOS-([\d-]+)$/.exec(name)?.[1] })))
+  .filter((d) => d.ios && version(d.ios) <= version(sdk.trim()) && /^iPhone \d+$/.test(d.name))
+  .sort((a, b) => version(b.ios) - version(a.ios))
+if (!phone) throw new Error('Xcode has no simulated iPhone.')
+console.log(`Simulated phone: ${phone.name} with iOS ${phone.ios.replaceAll('-', '.')}`)
 
-// The parts written in Swift
+// Flutter gives Xcode one minute to answer. A phone that is starting keeps a small Mac too busy for that.
 const run = (...args) => execFileSync(args[0], args.slice(1), { stdio: 'inherit' })
 run('flutter', 'build', 'ios', '--simulator', '--debug', '--config-only')
+simctl('bootstatus', phone.udid, '-b')
+for (let i = 0; i < 30 && loadavg()[0] > cpus().length; i++) await delay(10_000)
+console.log(
+  `The phone has started. The Mac is ${loadavg()[0].toFixed(1)} busy with ${cpus().length} processors.`,
+)
+
+// The parts written in Swift
 run(
   ...['xcodebuild', 'test', '-quiet', '-workspace', 'ios/Runner.xcworkspace', '-scheme', 'Runner'],
-  ...['-only-testing:RunnerTests', '-destination', `id=${phone.udid}`],
+  ...[
+    '-only-testing:RunnerTests',
+    '-parallel-testing-enabled',
+    'NO',
+    '-destination',
+    `id=${phone.udid}`,
+  ],
 )
+console.log('The Swift tests passed.')
 
 // The app accepts only private addresses, so the pretend robot answers on this Mac's own one.
 const address = networkInterfaces().en0?.find((a) => a.family === 'IPv4')?.address
