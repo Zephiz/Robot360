@@ -25,7 +25,9 @@ Future<void> _see(WidgetTester tester, Finder what, {int seconds = 20}) async {
 
 /// Lets the program that started this test take a picture of the whole screen.
 Future<void> _shot(WidgetTester tester, String name) async {
-  await tester.pump(const Duration(seconds: 1));
+  for (var i = 0; i < 30; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
   // ignore: avoid_print
   print('SHOT $name');
   for (var i = 0; i < 30; i++) {
@@ -92,8 +94,9 @@ void main() {
     await tester.tap(find.text('Close'));
     await _see(tester, find.text('Connect to the robot'));
 
-    // The iPhone's own file picker. A test cannot tap in it, so the picture shows that it opens.
+    // The iPhone's own file picker. A test cannot see or tap it, so look at the picture to know that it opened.
     await tester.tap(find.text('Replace'));
+    await tester.pump(const Duration(seconds: 15));
     await _shot(tester, '8-choose-certificate');
     expect(find.text('The file picker could not open.'), findsNothing);
   }, timeout: const Timeout(Duration(minutes: 5)));

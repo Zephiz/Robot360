@@ -77,7 +77,7 @@ The tests start the real Field server with made-up data, through [tool/test_robo
 
 With the SDK login in place, `./gradlew :app:testX5DebugUnitTest` in `android` checks how clip names, dates and times are read.
 
-On a Mac, `node tool/check_iphone.mjs` starts a simulated iPhone, signs in to the pretend robot, opens every screen and takes pictures. GitHub runs it for each change here, together with the tests above. A Mac checks certificates the same way as an iPhone and differently from Android.
+On a Mac, `node tool/check_iphone.mjs` starts a simulated iPhone, signs in to the pretend robot, opens every screen and takes pictures. GitHub runs it for each change here, together with the tests above. When GitHub has no free Mac, that check fails after 15 minutes without starting. Run it again then. A Mac checks certificates the same way as an iPhone and differently from Android.
 
 `node tool/record_sample.mjs <field folder>` saves the sample data again from a Field version that keeps runs.
 
@@ -98,12 +98,13 @@ On a Mac, `node tool/check_iphone.mjs` starts a simulated iPhone, signs in to th
 
 | Checked | How |
 | --- | --- |
-| Reading from Field, sign-in, a wrong password, a wrong certificate, another device taking over, only watching, a robot out of reach | 11 tests against the real Field server with made-up data, for Field on `main` and pull requests 42, 49 and 64 |
-| All robot screens, a small phone, dark mode, the G20's landscape size, an old answer, a stop the robot did not confirm | 8 screen tests with sample data |
+| Reading from Field, sign-in, a wrong password, a wrong certificate, another device taking over, only watching, a robot out of reach | 12 tests against the real Field server with made-up data. The first 11 also ran for Field on `main` and pull requests 42, 49 and 64 |
+| All robot screens, a small phone, dark mode, the G20's landscape size, an old answer, a stop the robot did not confirm | 10 screen tests, most with sample data |
 | The installed app on a simulated Android 11 phone with Wi-Fi and mobile data on | Signed in to the real Field server with made-up data. It refused to sign in without Wi-Fi. When Wi-Fi dropped, it said so, hid the position and sent nothing over mobile data. It carried on when Wi-Fi came back |
 | The `plain` build | From a clean clone with no SDK login |
 | The `x5` build | The installed app opened on a simulated Android 12 phone. A certificate chosen from its files showed the right fingerprint. The X5 clip screen opened and the Insta360 SDK loaded |
 | The timeline, 23 December 2026, version 0.1.3 | On the simulated Android 12 phone with a made-up 20-second clip. Dragging jumped to the right time and picture, play and pause worked, and switching off the seam fix while paused came back to the same moment, still paused |
 | X5 clips on a real phone, 23 December 2026, version 0.1.0 | Two clips on a OnePlus with Android 17, each stitched and saved at 3840×1920 with no heat warning. A 1.8-second 7680×3840 clip took 2.0 s. A 60-second 3840×1920 clip (409 MB) took 16.8 s, and the SDK wrote all 1,430 frames. Playback was scored smooth, but was only watched for a few seconds |
+| The iPhone app, 23 December 2026, version 0.1.3 | The tests above also passed on a Mac. On a simulated iPhone 17 with iOS 26.5, the app signed in to the real Field server with made-up data, opened every screen and signed out. The server got nothing except reads, sign-in and sign-out. The app sent nothing to a robot with another certificate, or without Wi-Fi |
 
-**Not checked yet:** a real robot, on office Wi-Fi and on the hotspot. Versions before 0.1.3 refuse the real robot's certificate, so use 0.1.3 or newer. The timeline has not been used on a real phone. X5 clips over a minute have not been tried, and Hafiz decided that this is not needed.
+**Not checked yet:** a real iPhone, with its local network question, choosing the certificate, losing Wi-Fi and mobile data on. A real robot, on office Wi-Fi and on the hotspot. Versions before 0.1.3 refuse the real robot's certificate, so use 0.1.3 or newer. The timeline has not been used on a real phone. X5 clips over a minute have not been tried, and Hafiz decided that this is not needed.

@@ -42,7 +42,8 @@ if (!phone) throw new Error('Xcode has no simulated iPhone.')
 console.log(`Simulated phone: ${phone.name} with iOS ${phone.ios.replaceAll('-', '.')}`)
 
 // Flutter gives Xcode one minute to answer. A phone that is starting keeps a small Mac too busy for that.
-run(4, 'flutter', 'build', 'ios', '--simulator', '--debug', '--config-only')
+const prepare = () => run(4, 'flutter', 'build', 'ios', '--simulator', '--debug', '--config-only')
+prepare()
 simctl(8, 'bootstatus', phone.udid, '-b')
 for (let i = 0; i < 12 && loadavg()[0] > cpus().length; i++) await delay(10_000)
 console.log(`The phone has started. Load of the Mac: ${loadavg()[0].toFixed(1)}`)
@@ -94,8 +95,9 @@ if (failed) problems.push('The test on the simulated iPhone failed.')
 if (changes.join() !== 'POST /pair,POST /unpair')
   problems.push('The robot got other requests than reading, signing in and signing out.')
 
-// The parts written in Swift
+// The parts written in Swift. The test above left the project set up for itself.
 try {
+  prepare()
   run(
     8,
     ...['xcodebuild', 'test', '-workspace', 'ios/Runner.xcworkspace', '-scheme', 'Runner'],
