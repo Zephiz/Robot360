@@ -16,7 +16,7 @@ export const bodyJson = async (req) =>
 /** @param {any} error @param {any} visitor */
 export const problem = (error, visitor) => {
   const text = String(error?.message || error)
-  const ours = error?.constructor === Error && typeof error.code !== 'string' && !/[\\/]/.test(text)
+  const ours = error?.constructor === Error && !('syscall' in error) && !/[\\/]/.test(text)
   if (!visitor || ours) return text
   console.warn('Shared link:', text)
   return 'This is not available right now. Ask the person who shared the link.'

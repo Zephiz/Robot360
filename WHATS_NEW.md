@@ -7,6 +7,9 @@
 - **Feedback** on a shared link can be sent, but the team's feedback can no longer be read, changed or deleted there.
 - **BIM** on a shared link now shows the model where you placed it, with the saved design measurements. Guests can see both but not change them.
 - The **QA report** links no longer show on a shared link. Guests could not open the report, because it names folders on your PC.
+- **Feedback** from a shared link now has a limit of 20 notes an hour for each guest and 200 MB for all guests until Robot360 is restarted. The limits do not apply on the PC.
+- **Outside this network** keeps answering sign-ins when someone on another network enters many wrong passwords.
+- **Shared links** open only the files the viewer needs. When something fails, guests see a short message and the PC's window shows the cause.
 - **Share → Outside this network → Can edit notes** now needs a password of at least 8 characters.
 - **Process** joins a walk that the X5 saved in several files. The camera starts a new file about every 30 minutes. Copy all of them into the visit's `x5` folder. The view keeps facing the same way from one file to the next, and a stopped run continues with the files it had already stitched.
 - **Process** shows a route that was stopped and continued as one run. The timeline marks each stop and how long it was, such as "Stopped for 5 min 6 s, then part 2". It needs the list of parts that Collect writes for such a route. A part without its robot path or X5 video is left out, and the QA report says so.
