@@ -13,6 +13,7 @@ const panel = {
   here: null,
   back: null,
   notice: '',
+  broken: false,
 }
 function el(tag, text = '', cls = '') {
   const e = document.createElement(tag)
@@ -30,10 +31,13 @@ function line(...nodes) {
   box.append(...nodes)
   return box
 }
+const NO_ANSWER = 'No answer from the robot.'
 function error(e) {
   if (e.name === 'AbortError') return
-  problem.hidden = false
-  problem.textContent = e.message
+  // The browser's own words for a lost connection. The connection warning says it better.
+  const lost = e instanceof TypeError && /fetch|network|load failed/i.test(e.message)
+  problem.hidden = lost && !byId('panelOffline').hidden
+  problem.textContent = lost ? NO_ANSWER : e.message
 }
 function clean() {
   clearTimeout(panel.timer)
@@ -46,6 +50,7 @@ function clean() {
   })
   body.replaceChildren()
   problem.hidden = true
+  panel.broken = false
 }
 function view(title, parent, render) {
   if (panel.pending) return
@@ -67,7 +72,9 @@ function view(title, parent, render) {
   Promise.resolve()
     .then(() => render(run))
     .catch((e) => {
-      if (run === panel.generation) error(e)
+      if (run !== panel.generation) return
+      panel.broken = true
+      error(e)
     })
     .finally(() => loading.remove())
 }
@@ -124,6 +131,7 @@ export {
   gridImage,
   zoomable,
   problem,
+  NO_ANSWER,
   error,
   dialog,
   clean,

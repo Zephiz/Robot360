@@ -502,3 +502,40 @@ dialog::backdrop {
     margin-top: 8px;
   }
 }
+#lastKnown {
+  margin: 8px 0 0;
+}
+#lastKnown:empty {
+  display: none;
+}
+#current:not([hidden]) {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 12px;
+  align-items: center;
+  padding: 14px;
+  margin-bottom: 16px;
+  background: #eaf4fc;
+  border: 1px solid #1380bb;
+  border-radius: 14px;
+  overflow-wrap: anywhere;
+}
+#current span {
+  font-size: 14px;
+  color: #3b566b;
+}
+#current strong,
+#current span {
+  grid-column: 1;
+}
+#openCurrent {
+  grid-column: 2;
+  grid-row: 1 / 4;
+  width: auto;
+  margin: 0;
+  padding-inline: 20px;
+}
+/* The robot refuses to start mapping during a run */
+.during-run > :not(#mapName) {
+  display: none;
+}

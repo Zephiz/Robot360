@@ -1,15 +1,4 @@
-import {
-  panel,
-  view,
-  button,
-  byId,
-  body,
-  el,
-  line,
-  zoomable,
-  problem,
-  error,
-} from './panel-view.js'
+import { panel, view, button, body, el, line, zoomable, problem, error } from './panel-view.js'
 import { drawRouteOverlay, startPointPose, mapClickWorld } from './route-map.js'
 import {
   getRouteApi,
@@ -19,7 +8,7 @@ import {
   postRouteApi,
   routeLengthM,
 } from './route-api.js'
-import { recordChoice, runBanner, runsList } from './run-panel.js'
+import { recordChoice, runBanner, runsList, sendStart, unfinished } from './run-panel.js'
 import { liveRun } from './capture-panel.js'
 
 export function routesHome() {
@@ -125,39 +114,33 @@ export function routesHome() {
   })
 }
 
-function confirmRouteStart(route, { activeMap, mapWarning, pose, recorders }, parent) {
+function confirmRouteStart(route, { activeMap, mapWarning, pose, recorders, run }, parent) {
   view('Start route', parent, () => {
     const record = recordChoice(recorders)
     const go = button(
       mapWarning ? 'Start route anyway' : 'Start route now',
-      async () => {
-        if (panel.pending) return
-        panel.pending = true
-        go.disabled = byId('dismiss').disabled = byId('up').disabled = true
-        go.textContent = 'Starting on robot…'
-        const runToken = panel.generation
-        try {
-          await postRouteApi({
+      () =>
+        sendStart(
+          {
             op: 'start',
             id: route.id,
             confirmed: true,
             acceptWarning: !!mapWarning,
             record: record.value(),
             version: panel.state?.version,
-          })
-          if (runToken !== panel.generation) return
-          panel.notice = `Route "${route.name}" started onboard. The robot will continue even if this device disconnects.`
-        } catch (e) {
-          if (runToken !== panel.generation) return
-          panel.notice = e.message
-        } finally {
-          panel.pending = false
-          byId('dismiss').disabled = byId('up').disabled = false
-          if (runToken === panel.generation) routeDetail(route, routesHome)
-        }
-      },
+          },
+          {
+            go,
+            cancel,
+            name: route.name,
+            busyText: 'Starting on robot…',
+            notice: `Route "${route.name}" started onboard. The robot will continue even if this device disconnects.`,
+            next: () => routeDetail(route, routesHome),
+          },
+        ),
       '',
     )
+    const cancel = button('Cancel', parent)
     const ps = poseSummary(pose)
     body.append(
       el('div', ps.text, 'loc-bar ' + (ps.ok ? 'ok' : 'lost')),
@@ -180,9 +163,10 @@ function confirmRouteStart(route, { activeMap, mapWarning, pose, recorders }, pa
             ),
           ]
         : []),
+      ...unfinished(run, parent),
       record.box,
       go,
-      button('Cancel', parent),
+      cancel,
     )
     // The X5 takes a few seconds to answer
     const token = panel.generation

@@ -86,10 +86,18 @@
           </div>
         </div>
         <div class="content">
+          <div class="stop-waiting" role="alert" hidden></div>
           <div id="offline" role="alert" hidden>
-            Connection lost. Mapping or an active route may still be running on the robot. Check the
-            robot before continuing.
+            Connection lost. Mapping, a recording or an active route may still be running on the
+            robot. Check the robot before continuing.
+            <p id="lastKnown"></p>
           </div>
+          <section id="current" aria-label="Current run" hidden>
+            <span id="currentState"></span>
+            <strong id="currentName"></strong>
+            <span id="currentTime"></span>
+            <button id="openCurrent">Open</button>
+          </section>
           <form id="pair" hidden>
             <h2>Pair this device</h2>
             <p>Sign in on the robot’s private page. Pairing replaces the previous operator.</p>
@@ -150,6 +158,8 @@
         <h2 id="panelTitle">Files</h2>
         <button class="secondary" id="dismiss">Done</button>
       </div>
+      <div class="stop-waiting" role="alert" hidden></div>
+      <div id="panelOffline" role="alert" hidden></div>
       <div id="panelError" role="alert" hidden></div>
       <div id="body"></div>
     </dialog>

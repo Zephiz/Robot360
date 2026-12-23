@@ -369,7 +369,7 @@ function makeVideo(p) {
     upload(); p.ready = p.ready || p.vRun === p.run;
   };
   p.upload = upload; p.onFrame = onFrame; p.rvfc = 'requestVideoFrameCallback' in HTMLVideoElement.prototype;
-  if (p.rvfc) { const cb = (now, meta) => { p.lastVFC = performance.now(); onFrame(meta.mediaTime, true); v.requestVideoFrameCallback(cb); }; v.requestVideoFrameCallback(cb); }
+  if (p.rvfc) { const cb = (now, meta) => { if (v.readyState >= 2) p.lastVFC = performance.now(); onFrame(meta.mediaTime, true); v.requestVideoFrameCallback(cb); }; v.requestVideoFrameCallback(cb); }   // before the picture can be copied (during a seek) it does not count: seeked copies it
   v.addEventListener('loadedmetadata', () => { if (p.pendingSeek !== null) { const f = p.pendingSeek; p.pendingSeek = null; seekPane(p, f); } });
   v.addEventListener('loadeddata', () => onFrame(v.currentTime));
   v.addEventListener('seeked', () => {

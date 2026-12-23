@@ -9,6 +9,7 @@ import {
   gridImage,
   zoomable,
   problem,
+  NO_ANSWER,
   error,
   dialog,
   clean,
@@ -736,7 +737,24 @@ export function createPanel(beginSection) {
       .catch(() => {})
   }
   return {
+    openRun: () => captureHome(routeDetail),
+    offline(text) {
+      byId('panelOffline').hidden = false
+      if (problem.textContent === NO_ANSWER) problem.hidden = true
+      const route = panel.state?.routing && !panel.state.routeStatus?.manual
+      byId('panelOffline').textContent =
+        (route
+          ? 'No connection. The robot carries on with the route, and Stop on this screen may not reach it. To stop it now, use the controller. '
+          : 'No connection to the robot. What you see may be out of date, and the robot carries on by itself. ') +
+        text
+    },
     update(s) {
+      if (!byId('panelOffline').hidden) {
+        byId('panelOffline').hidden = true
+        problem.hidden = true
+        // A screen that never loaded has nothing to keep
+        if (dialog.open && panel.broken) panel.here()
+      }
       if (
         panel.state?.phase !== s.phase &&
         ['starting', 'building', 'checking'].includes(s.phase)
@@ -769,6 +787,7 @@ export function createPanel(beginSection) {
     reset() {
       clean()
       dialog.close()
+      byId('panelOffline').hidden = true
       panel.state = null
       healthKey = null
       byId('health').hidden = true
