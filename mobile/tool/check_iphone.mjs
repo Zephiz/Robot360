@@ -1,6 +1,6 @@
 // Runs the app on a simulated iPhone against the pretend robot. Needs a Mac with Xcode, Flutter and Node.js.
 // It never connects to a robot. Run in the mobile folder: node tool/check_iphone.mjs [folder for the pictures]
-import { execFileSync, spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { cpus, loadavg, networkInterfaces } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -10,43 +10,44 @@ import { PASSWORD, startTestRobot } from './test_robot.mjs'
 
 const pictures = resolve(process.argv[2] || 'build/iphone-pictures')
 mkdirSync(pictures, { recursive: true })
-const simctl = (...args) => execFileSync('xcrun', ['simctl', ...args], { encoding: 'utf8' })
+
+/** Runs a program for at most this many minutes. Shows its last lines when it fails. */
+function run(minutes, program, ...args) {
+  const started = Date.now()
+  const options = {
+    encoding: 'utf8',
+    timeout: minutes * 60_000,
+    maxBuffer: 2 ** 28,
+    killSignal: 'SIGKILL',
+  }
+  const done = spawnSync(program, args, options)
+  const took = Math.round((Date.now() - started) / 1000)
+  if (took > 5) console.log(`${[program, ...args.slice(0, 2)].join(' ')} took ${took} s`)
+  if (done.status === 0) return done.stdout
+  console.log(`${done.stdout}\n${done.stderr}`.trim().split('\n').slice(-80).join('\n'))
+  throw new Error(`${program} ${args[0]} ${done.error ? `stopped: ${done.error.code}` : 'failed'}`)
+}
+const simctl = (minutes, ...args) => run(minutes, 'xcrun', 'simctl', ...args)
 
 // A plain iPhone with the newest iOS that this Xcode can use. Another Xcode on the same Mac may have
 // brought a newer one.
 const version = (text) => text.split(/[.-]/).reduce((sum, n, i) => sum + n / 1000 ** i, 0)
-const sdk = execFileSync('xcrun', ['--sdk', 'iphonesimulator', '--show-sdk-version'], {
-  encoding: 'utf8',
-})
-const { devices } = JSON.parse(simctl('list', 'devices', 'available', '-j'))
+const sdk = run(2, 'xcrun', '--sdk', 'iphonesimulator', '--show-sdk-version').trim()
+const { devices } = JSON.parse(simctl(5, 'list', 'devices', 'available', '-j'))
 const [phone] = Object.entries(devices)
   .flatMap(([name, list]) => list.map((d) => ({ ...d, ios: /iOS-([\d-]+)$/.exec(name)?.[1] })))
-  .filter((d) => d.ios && version(d.ios) <= version(sdk.trim()) && /^iPhone \d+$/.test(d.name))
+  .filter((d) => d.ios && version(d.ios) <= version(sdk) && /^iPhone \d+$/.test(d.name))
   .sort((a, b) => version(b.ios) - version(a.ios))
 if (!phone) throw new Error('Xcode has no simulated iPhone.')
 console.log(`Simulated phone: ${phone.name} with iOS ${phone.ios.replaceAll('-', '.')}`)
 
 // Flutter gives Xcode one minute to answer. A phone that is starting keeps a small Mac too busy for that.
-const run = (...args) => execFileSync(args[0], args.slice(1), { stdio: 'inherit' })
-run('flutter', 'build', 'ios', '--simulator', '--debug', '--config-only')
-simctl('bootstatus', phone.udid, '-b')
-for (let i = 0; i < 30 && loadavg()[0] > cpus().length; i++) await delay(10_000)
-console.log(
-  `The phone has started. The Mac is ${loadavg()[0].toFixed(1)} busy with ${cpus().length} processors.`,
-)
+run(6, 'flutter', 'build', 'ios', '--simulator', '--debug', '--config-only')
+simctl(10, 'bootstatus', phone.udid, '-b')
+for (let i = 0; i < 18 && loadavg()[0] > cpus().length; i++) await delay(10_000)
+console.log(`The phone has started. Load of the Mac: ${loadavg()[0].toFixed(1)}`)
 
-// The parts written in Swift
-run(
-  ...['xcodebuild', 'test', '-quiet', '-workspace', 'ios/Runner.xcworkspace', '-scheme', 'Runner'],
-  ...[
-    '-only-testing:RunnerTests',
-    '-parallel-testing-enabled',
-    'NO',
-    '-destination',
-    `id=${phone.udid}`,
-  ],
-)
-console.log('The Swift tests passed.')
+const problems = []
 
 // The app accepts only private addresses, so the pretend robot answers on this Mac's own one.
 const address = networkInterfaces().en0?.find((a) => a.family === 'IPv4')?.address
@@ -73,15 +74,38 @@ const test = spawn(
   ],
   { stdio: ['ignore', 'pipe', 'inherit'] },
 )
+const late = setTimeout(() => {
+  problems.push('The test on the simulated iPhone took too long.')
+  test.kill('SIGKILL')
+}, 15 * 60_000)
 createInterface({ input: test.stdout }).on('line', (line) => {
   console.log(line)
   const name = /SHOT (\S+)/.exec(line)?.[1]
-  if (name) simctl('io', phone.udid, 'screenshot', join(pictures, `${name}.png`))
+  // Not waited for, because this program is also the robot that the app is talking to.
+  const file = join(pictures, `${name}.png`)
+  if (name) spawn('xcrun', ['simctl', 'io', phone.udid, 'screenshot', file], { stdio: 'inherit' })
 })
-const failed = await new Promise((done) => test.on('close', done))
+const failed = await new Promise((done) => test.on('exit', (code) => done(code !== 0)))
+clearTimeout(late)
 await Promise.all([robot.close(), other.close()])
-
 const changes = [...new Set(asked.filter((r) => !r.startsWith('GET ')))].sort()
 console.log(`The robot got ${asked.length} requests. Not only reading: ${changes.join(', ')}`)
-if (failed || changes.join() !== 'POST /pair,POST /unpair') process.exit(1)
-process.exit(0)
+if (failed) problems.push('The test on the simulated iPhone failed.')
+if (changes.join() !== 'POST /pair,POST /unpair')
+  problems.push('The robot got other requests than reading, signing in and signing out.')
+
+// The parts written in Swift
+try {
+  run(
+    15,
+    ...['xcodebuild', 'test', '-workspace', 'ios/Runner.xcworkspace', '-scheme', 'Runner'],
+    ...['-only-testing:RunnerTests', '-parallel-testing-enabled', 'NO'],
+    ...['-destination', `id=${phone.udid}`],
+  )
+  console.log('The Swift tests passed.')
+} catch (e) {
+  problems.push(`The Swift tests: ${e.message}`)
+}
+
+for (const problem of problems) console.error(problem)
+process.exit(problems.length ? 1 : 0)

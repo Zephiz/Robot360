@@ -47,7 +47,7 @@ void main() {
       );
       client.close();
     }
-  });
+  }, timeout: const Timeout(Duration(minutes: 2)));
 
   testWidgets('signs in, reads the robot and signs out', (tester) async {
     await Settings(await SharedPreferences.getInstance()).saveCertificate(robot);
@@ -96,5 +96,5 @@ void main() {
     await tester.tap(find.text('Replace'));
     await _shot(tester, '8-choose-certificate');
     expect(find.text('The file picker could not open.'), findsNothing);
-  });
+  }, timeout: const Timeout(Duration(minutes: 5)));
 }
