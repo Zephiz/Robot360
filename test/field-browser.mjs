@@ -360,7 +360,8 @@ try {
     await page.getByText('Stopped', { exact: true }).waitFor()
     await click('Run details')
     await page.getByText('1. Water on the floor').waitFor()
-    assert.equal(await page.locator('.run-file.oncamera').count(), 2)
+    // The screen follows until the recordings are saved
+    await page.locator('.run-file.oncamera').nth(1).waitFor()
     await page.getByText(/X5 360° camera: no contact/).waitFor()
     await snap('details')
     await click('View run')

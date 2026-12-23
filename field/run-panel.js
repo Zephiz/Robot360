@@ -406,6 +406,16 @@ export function runDetail(id, parent) {
       body.append(button('Continue', () => continueRun(id, () => runDetail(id, parent)), ''))
     if (run.parts.length)
       body.append(button('View run', () => viewRun(id, () => runDetail(id, parent))))
+    if (info.saving) {
+      body.append(el('p', 'Saving the recordings. The list below is not final yet.', 'caution'))
+      const follow = async () => {
+        const now = await getRouteApi('status').catch(() => null)
+        if (token !== panel.generation) return
+        if (now && !now.saving) return panel.here()
+        panel.timer = setTimeout(follow, 1500)
+      }
+      panel.timer = setTimeout(follow, 1500)
+    }
     const mapHost = el('div')
     body.append(mapHost)
     for (const part of run.parts) {
