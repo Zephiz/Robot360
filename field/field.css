@@ -535,6 +535,57 @@ dialog::backdrop {
   margin: 0;
   padding-inline: 20px;
 }
+#current.alarm:not([hidden]) {
+  background: #fdf3f1;
+  border-color: #b5382a;
+}
+#current.alarm #currentState {
+  color: #b5382a;
+  font-weight: 700;
+}
+/* The one Stop, at the same place on every screen */
+.stop-now {
+  flex: none;
+  width: auto;
+  min-width: 104px;
+  min-height: 48px;
+  margin: 0;
+  padding: 6px 14px;
+  white-space: nowrap;
+  background: #b5382a;
+  color: white;
+  font-weight: 700;
+}
+.can-stop > header {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+}
+.can-stop #health {
+  top: 82px;
+}
+#ask .stop-now {
+  float: right;
+  margin: 0 0 8px 12px;
+}
+@media (max-width: 680px) {
+  .can-stop > header {
+    padding-block: 10px;
+    padding-top: max(10px, env(safe-area-inset-top));
+  }
+  .can-stop > header .brand svg,
+  .can-stop > header .brand span {
+    display: none;
+  }
+}
+@media (max-width: 360px) {
+  .can-stop #up span {
+    display: none;
+  }
+}
+#stopNote {
+  margin-bottom: 16px;
+}
 /* The robot refuses to start mapping during a run */
 .during-run > :not(#mapName) {
   display: none;

@@ -29,7 +29,7 @@ import {
 import { createRouteRunner, simplifyPath, validateRoute } from '../field/routes.mjs'
 import { library } from '../field/api.mjs'
 import { serveField } from '../field/server.mjs'
-import { createAccess } from '../field/access.mjs'
+import { createAccess, createTries } from '../field/access.mjs'
 import { createField, journal } from '../field/session.mjs'
 import { practiceDriver } from '../field/driver.mjs'
 import { mapClickWorld, routeGrid } from '../field/route-map.js'
@@ -618,7 +618,7 @@ test('HTTPS /routes API enforces pairing, origin, body limit and autonomous run 
   const del = await send('/routes', { op: 'delete', id: routeId }, cookie)
   assert.equal(del.status, 200)
 
-  // A second device sees everything and can change nothing, not even with a stop.
+  // A second device sees everything and can only stop the robot. A recording without a route is not the robot.
   const phone = await send('/pair', { code })
   const watcher = phone.headers['set-cookie'][0].split(';')[0]
   assert.equal(phone.json.control.mine, false)
@@ -632,10 +632,16 @@ test('HTTPS /routes API enforces pairing, origin, body limit and autonomous run 
   assert.ok(ops.includes('stop') && ops.includes('estop') && ops.includes('localize'))
   for (const op of ops)
     for (const url of ['/routes', '/action', '/library']) {
+      if (op === 'stop' && url === '/routes') continue
       const refused = await send(url, { op, id: routeId, confirmed: true }, watcher)
       assert.equal(refused.status, 403, url + ' ' + op)
       assert.equal(refused.json.watching, true)
     }
+  assert.equal((await send('/status', null, cookie)).json.stop, 'recording')
+  assert.equal((await send('/status', null, watcher)).json.stop, '')
+  const notYours = await send('/routes', { op: 'stop' }, watcher)
+  assert.equal(notYours.status, 409)
+  assert.match(notYours.json.error, /Only the device in control can end a recording/)
   assert.equal((await send('/routes?op=status', null, cookie)).json.active, true)
 
   // Control changes only on purpose, and only from the device that the screen showed.
@@ -648,8 +654,10 @@ test('HTTPS /routes API enforces pairing, origin, body limit and autonomous run 
   const before = await send('/status', null, cookie)
   assert.equal(before.json.control.mine, false)
   assert.ok(before.json.control.now - before.json.control.lostAt < 5000)
-  assert.equal((await send('/routes', { op: 'stop' }, cookie)).status, 403)
-  assert.equal((await send('/routes', { op: 'stop' }, watcher)).json.active, false)
+  assert.equal((await send('/routes', { op: 'stop' }, cookie)).status, 409)
+  const ended = await send('/routes', { op: 'stop' }, watcher)
+  assert.equal(ended.json.active, false)
+  assert.ok(ended.json.run.log.some((l) => l.text === 'Another device took control.'))
   // After a restart both devices are still signed in, and the same one can still press Stop. The file does not hold
   // what the devices send.
   for (const sent of [cookie, watcher])
@@ -659,8 +667,105 @@ test('HTTPS /routes API enforces pairing, origin, body limit and autonomous run 
   const there = 'https://' + host + ':' + second.address().port
   const stop = (who) => send('/routes', { op: 'stop' }, who, there, there.slice(8))
   assert.equal((await stop(watcher)).status, 200)
-  assert.equal((await stop(cookie)).status, 403)
+  assert.equal((await stop(cookie)).status, 200)
+  assert.equal((await stop()).status, 401)
+
+  // A route can be stopped from every device that is or was signed in, without a password
+  const at = (path, body, who) => send(path, body, who, there, there.slice(8))
+  await routes.settled()
+  const restored = await at('/routes', { op: 'save', route: saved.json.route }, watcher)
+  assert.equal(restored.status, 200)
+  const drive = async () => {
+    await routes.settled()
+    await nav.initLocation({ x: 0, y: 0 })
+    const { pass } = (await at('/routes', { op: 'ready' }, watcher)).json
+    const begun = await at('/routes', { ...again, pass, acceptOffRoute: true }, watcher)
+    assert.equal(begun.json.active, true)
+  }
+  await drive()
+  assert.equal((await at('/routes', { op: 'estop' }, cookie)).status, 403)
+  assert.equal((await at('/status', null, cookie)).json.stop, 'route')
+  const halted = (await stop(cookie)).json
+  assert.equal(halted.run.status, 'stopped')
+  assert.ok(halted.run.log.some((l) => /not in control/.test(l.text)))
+  await drive()
+  assert.equal((await at('/unpair', {}, watcher)).json.stop, 'route')
+  const gone = await at('/status', null, watcher)
+  assert.deepEqual([gone.status, gone.json.stop], [401, 'route'])
+  assert.equal('stop' in (await at('/status', null)).json, false)
+  assert.equal((await at('/routes', { op: 'estop' }, watcher)).status, 401)
+  assert.deepEqual((await stop(watcher)).json, { stopped: true })
+  assert.equal(routes.active(), false)
+  assert.equal((await at('/status', null, watcher)).json.stop, '')
+
+  // Five wrong codes make this device wait. The one that was signed in before still has its own tries.
+  const guess = (who, given = 'wrong') => at('/pair', { code: given }, who)
+  for (let i = 0; i < 5; i++) assert.equal((await guess()).status, 401)
+  assert.equal((await guess(undefined, code)).status, 429)
+  assert.equal((await guess(watcher)).status, 401)
+  assert.equal((await guess(watcher, code)).status, 200)
   second.close()
+})
+
+test('tries are counted for each device, with a limit for all new ones together', () => {
+  let time = 0
+  const tries = createTries({ now: () => time, each: 2, all: 5 })
+  tries.failed('a')
+  assert.equal(tries.wait('a'), false)
+  tries.failed('a')
+  assert.deepEqual([tries.wait('a'), tries.wait('b')], [true, false])
+  for (const other of ['b', 'c', 'd']) tries.failed(other)
+  assert.deepEqual([tries.wait('e'), tries.wait('own', true)], [true, false])
+  tries.failed('own', true)
+  tries.passed('own')
+  tries.failed('own', true)
+  assert.equal(tries.wait('own', true), false)
+  time = 60000
+  assert.deepEqual([tries.wait('a'), tries.wait('e')], [false, false])
+})
+
+test('a device can still stop the robot for a day after its sign-in ends', () => {
+  let time = 1000
+  let kept = null
+  const keep = {
+    read: () => structuredClone(kept),
+    write: (data) => (kept = structuredClone(data)),
+  }
+  const access = createAccess({ now: () => time, keep })
+  const { token, device } = access.signIn()
+  assert.equal(access.known(token), device)
+  time += 12 * 3600000
+  assert.deepEqual([access.find(token), access.known(token)], [null, device])
+  assert.ok(createAccess({ now: () => time, keep }).known(token))
+  time += 24 * 3600000
+  assert.equal(access.known(token), null)
+  const next = access.signIn()
+  access.signOut(next.device)
+  assert.deepEqual([access.find(next.token), access.known(next.token)], [null, next.device])
+  access.replace(next.device)
+  assert.equal(access.known(next.token), null)
+})
+
+test('a connection on which the robot stays silent is replaced, without delivering old commands', async (t) => {
+  const sockets = []
+  const server = net.createServer((s) => sockets.push(s.on('error', () => {})))
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  const { port } = server.address()
+  const nav = createNavClient({ host: '127.0.0.1', port, quietMs: 60, softMs: 80 })
+  t.after(() => nav.close())
+  const point = nav.issuePoint({ x: 1, y: 1 }, 1).catch((e) => e.message)
+  await assert.rejects(nav.queryPose(30), /No response/)
+  await assert.rejects(nav.queryPose(40), /No response/)
+  assert.match(await point, /no answer from the robot for 0 seconds/)
+  // The next request opens a new connection, and a Soft E-stop is taken back after a while
+  const closed = nav.softStop(20)
+  assert.deepEqual(await closed, { ok: false, cancelled: false })
+  assert.equal(sockets.length, 2)
+  await new Promise((resolve) => sockets[1].once('close', resolve))
+  await nav.queryPose(10).catch(() => {})
+  assert.equal(sockets.length, 3)
 })
 
 test('one device controls and the others watch', () => {

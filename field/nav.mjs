@@ -88,19 +88,34 @@ export function buildNavTaskItems(point, value) {
   }
 }
 
-export function createNavClient({ host = DEFAULT_ROBOT_HOST, port = DEFAULT_TCP_PORT } = {}) {
+// A connection on which the robot has been silent for this long is dead, even if nothing closed it
+const QUIET_MS = 15000
+// Nobody expects a Soft E-stop any more after this time. It could drop the robot while someone drives it.
+const SOFT_MS = 5000
+
+export function createNavClient({
+  host = DEFAULT_ROBOT_HOST,
+  port = DEFAULT_TCP_PORT,
+  quietMs = QUIET_MS,
+  softMs = SOFT_MS,
+} = {}) {
   if (!net.isIPv4(host)) throw new Error('Robot navigation host must be an IPv4 address.')
   let sock = null
   let connecting = null
   let nextId = Math.floor(Math.random() * 1000)
   const pending = new Map()
 
-  function failAll(err) {
-    for (const p of pending.values()) {
-      clearTimeout(p.to)
-      p.reject(err)
-    }
-    pending.clear()
+  // Without a socket: every request
+  function failAll(err, s) {
+    for (const p of [...pending.values()]) if (!s || p.s === s) p.reject(err)
+  }
+
+  // Closes a connection on which the robot does not answer. A reset also throws away what was not delivered yet, so
+  // an old command cannot reach the robot later. The next request opens a new connection.
+  function drop(s, ms) {
+    if (sock === s) sock = null
+    s.resetAndDestroy()
+    failAll(new Error(`no answer from the robot for ${Math.round(ms / 1000)} seconds`), s)
   }
 
   function handleFrame(m) {
@@ -149,6 +164,8 @@ export function createNavClient({ host = DEFAULT_ROBOT_HOST, port = DEFAULT_TCP_
       const df = new Deframer()
       const s = net.createConnection({ host, port })
       s.setNoDelay(true)
+      // When the oldest request was sent to which the robot has not reacted in any way
+      s.asked = 0
       const to = setTimeout(() => {
         s.destroy()
         reject(new Error(`Could not connect to robot protocol ${host}:${port}.`))
@@ -160,19 +177,20 @@ export function createNavClient({ host = DEFAULT_ROBOT_HOST, port = DEFAULT_TCP_
         resolve(s)
       })
       s.on('data', (chunk) => {
+        s.asked = 0
         for (const frame of df.push(chunk)) handleFrame(frame)
       })
       s.on('error', (err) => {
         clearTimeout(to)
         if (sock === s) sock = null
         connecting = null
-        failAll(err)
+        failAll(err, s)
         reject(err)
       })
       s.on('close', () => {
         if (sock === s) sock = null
         connecting = null
-        failAll(new Error('Robot protocol connection closed.'))
+        failAll(new Error('Robot protocol connection closed.'), s)
       })
     })
     return connecting
@@ -188,6 +206,8 @@ export function createNavClient({ host = DEFAULT_ROBOT_HOST, port = DEFAULT_TCP_
       acceptCallStatus = false,
       allowTimeout = false,
       signal = null,
+      // Takes the command back when the robot has not reacted in any way for this long
+      lateMs = 0,
     } = {},
   ) {
     const s = await ensureOpen(Math.min(3000, timeoutMs))
@@ -204,12 +224,14 @@ export function createNavClient({ host = DEFAULT_ROBOT_HOST, port = DEFAULT_TCP_
       const to = setTimeout(() => {
         if (allowTimeout) done(resolve, { timedOut: true })
         else done(reject, new Error(`No response from robot for command ${type}/${command}.`))
+        if (s.asked && performance.now() - s.asked >= quietMs) drop(s, quietMs)
       }, timeoutMs)
       if (signal) {
         if (signal.aborted) return onAbort()
         signal.addEventListener('abort', onAbort, { once: true })
       }
       pending.set(id, {
+        s,
         type,
         command,
         value: num(items?.Value),
@@ -219,7 +241,13 @@ export function createNavClient({ host = DEFAULT_ROBOT_HOST, port = DEFAULT_TCP_
         resolve: (v) => done(resolve, v),
         reject: (e) => done(reject, e),
       })
+      const sentAt = performance.now()
+      s.asked ||= sentAt
       s.write(frame)
+      if (lateMs)
+        setTimeout(() => {
+          if (s.asked && s.asked <= sentAt && !s.destroyed) drop(s, lateMs)
+        }, lateMs).unref()
     })
   }
 
@@ -350,7 +378,7 @@ export function createNavClient({ host = DEFAULT_ROBOT_HOST, port = DEFAULT_TCP_
       2,
       22,
       { MotionParam: MOTION_PARAM.SOFT_ESTOP },
-      { timeoutMs, acceptCallStatus: true, allowTimeout: true },
+      { timeoutMs, acceptCallStatus: true, allowTimeout: true, lateMs: softMs },
     ).catch(() => ({ timedOut: true }))
     const cancel = cancelTask(timeoutMs).catch(() => ({ ok: false }))
     const [r, { ok: cancelled }] = await Promise.all([sent, cancel])

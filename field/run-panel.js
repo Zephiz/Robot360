@@ -216,11 +216,16 @@ const progressText = (run) =>
     ? `All ${run.total} points reached`
     : `${run.done} of ${run.total} points done`
 
+// A run with an open stop ends only after a look at the robot. Holds the run for which that question is open.
+let looked = ''
+const LOOKED = 'I checked: the robot stands still'
+
 export function runBanner(info, { parent, onOpenRoute, onRefresh, onLive }) {
   const { run, pose } = info
   if (!run || run.status === 'idle') return null
   const running = RUNNING.includes(run.status)
   const card = el('div', '', 'route-card ' + (running ? 'running' : run.status))
+  if (run.unconfirmed) card.classList.add('unconfirmed')
   card.append(el('span', runLabel(run), 'route-pill'))
   card.append(el('h3', run.routeName || 'Active route'))
   if (run.total > 0)
@@ -252,15 +257,15 @@ export function runBanner(info, { parent, onOpenRoute, onRefresh, onLive }) {
     }
     card.append(rows)
   }
-  if (pose)
+  if (pose) {
+    const { ok, silent, text } = poseSummary(pose)
+    const at = `x ${pose.x.toFixed(2)} m, y ${pose.y.toFixed(2)} m`
     card.append(
-      el(
-        'small',
-        pose.loc === 0
-          ? `Robot localized · x ${pose.x.toFixed(2)} m, y ${pose.y.toFixed(2)} m`
-          : 'Robot localization lost — check controller',
-      ),
+      silent
+        ? el('p', `${text}. It was last at ${at}.`, 'caution')
+        : el('small', ok ? 'Robot localized · ' + at : text + '. Check the controller.'),
     )
+  }
   if (run.canContinue && !isManual(run))
     card.append(
       el(
@@ -276,7 +281,6 @@ export function runBanner(info, { parent, onOpenRoute, onRefresh, onLive }) {
       el('p', 'This run could not be saved. Check the free space on the robot.', 'caution'),
     )
   if (info.saving) card.append(el('p', 'Saving the recordings…'))
-  const mayWalk = !isManual(run) || !!run.unconfirmed
   const act = (text, op, cls, busyText) => {
     const b = button(
       text,
@@ -288,7 +292,7 @@ export function runBanner(info, { parent, onOpenRoute, onRefresh, onLive }) {
         b.disabled = true
         if (busyText) b.textContent = busyText
         try {
-          if (op === 'stop' || op === 'estop') await sendStop(op, { mayWalk, onSilence: again })
+          if (op === 'estop') await sendStop(op, { onSilence: again })
           else await postRouteApi({ op })
         } catch (e) {
           error(e)
@@ -302,19 +306,12 @@ export function runBanner(info, { parent, onOpenRoute, onRefresh, onLive }) {
   }
   const actions = line()
   if (running) {
-    const stopText = !isManual(run)
-      ? 'Stop route'
-      : run.unconfirmed
-        ? 'Stop robot and recording'
-        : 'Stop recording'
-    actions.append(act(stopText, 'stop', 'danger', 'Stopping…'))
-    // In a manual run the operator already holds the controls
+    // The normal stop is at the top of every screen. In a manual run the operator already holds the controls
     if (!isManual(run)) actions.append(act('Soft E-stop', 'estop', 'remove'))
     if (onLive) actions.append(button('Live view', onLive))
     if (onOpenRoute && run.routeId)
       actions.append(button('Live map', () => onOpenRoute(run.routeId)))
   } else {
-    if (run.unconfirmed) card.append(line(act('Stop again', 'stop', 'danger', 'Stopping…')))
     if (run.canContinue)
       actions.append(control(button('Continue', () => continueRun(run.runId, parent), '')))
     if (onOpenRoute && run.routeId)
@@ -325,11 +322,21 @@ export function runBanner(info, { parent, onOpenRoute, onRefresh, onLive }) {
       )
     const label =
       isManual(run) && run.canContinue ? 'Finish' : run.canContinue ? 'End run' : 'Clear'
-    const clear = act(label, 'clear', undefined, 'Ending…')
+    const open = run.unconfirmed && looked !== run.runId
+    const clear = open
+      ? control(
+          button(label, () => {
+            looked = run.runId
+            const sure = act(LOOKED, 'clear', undefined, 'Ending…')
+            sure.disabled = clear.disabled
+            clear.replaceWith(sure)
+          }),
+        )
+      : act(run.unconfirmed ? LOOKED : label, 'clear', undefined, 'Ending…')
     clear.disabled = !!info.saving
     actions.append(clear)
   }
-  card.append(actions)
+  if (actions.childNodes.length) card.append(actions)
   if (!running) {
     const more = line(button('Run details', () => runDetail(run.runId, parent)))
     if (run.parts.length) more.prepend(button('View run', () => viewRun(run.runId, parent)))
@@ -348,6 +355,15 @@ export function runBanner(info, { parent, onOpenRoute, onRefresh, onLive }) {
 // The operator decides. The robot itself has not said that it dropped its last point.
 export const notStopped =
   'The robot has not confirmed the last stop. Look at the robot and start only if it stands still.'
+
+// The same for a robot that gives no clear answer about its own task
+export const notStill = (task) =>
+  ({
+    paused:
+      'The robot has a paused task and could go on with it. End it on the controller, or start only if the robot stands still.',
+    unknown:
+      'The robot does not say whether it is still moving. Look at the robot and start only if it stands still.',
+  })[task] || ''
 
 export function unfinished(run, parent) {
   if (!run?.canContinue) return []
@@ -532,7 +548,10 @@ export function markEditor(id, mark, parent) {
 }
 
 // Sends a start from its confirmation screen. Cancel works until the robot has answered.
-export async function sendStart(payload, { go, cancel, name, busyText, notice, next }) {
+export async function sendStart(
+  payload,
+  { go, cancel, name, busyText, notice, next, what = 'The route' },
+) {
   if (panel.pending) return
   const token = panel.generation
   const cancelled = new AbortController()
@@ -544,9 +563,11 @@ export async function sendStart(payload, { go, cancel, name, busyText, notice, n
   try {
     await startMotion(payload, cancelled.signal)
     panel.notice = notice
+    panel.noticeRun = true
   } catch (e) {
     lost = !!e.lost
-    if (!lost) panel.notice = e.message
+    if (cancelled.signal.aborted) panel.notice = lost ? '' : e.message
+    else if (!lost) panel.alarm = `${what} did not start. ${e.message}`
   } finally {
     panel.pending = false
     byId('dismiss').disabled = byId('up').disabled = false
@@ -562,9 +583,9 @@ function lostStart(name, next, stopNow) {
     const sentAt = Date.now()
     const state = el('p', `“${name}” may have started. ${USE_CONTROLLER}`, 'caution')
     const stop = button('Stop robot', stopIt, 'danger')
-    const leave = (notice) => {
+    const leave = (say) => {
       if (token !== panel.generation) return
-      panel.notice = notice
+      Object.assign(panel, say)
       next()
     }
     async function stopIt() {
@@ -574,7 +595,12 @@ function lostStart(name, next, stopNow) {
       state.textContent = `Stopping “${name}”. It may be walking. ${USE_CONTROLLER}`
       try {
         const info = await sendStop('stop')
-        if (info) leave(info.run.unconfirmed || `Stopped. “${name}” is not running.`)
+        if (info)
+          leave(
+            info.run.unconfirmed
+              ? { alarm: info.run.unconfirmed }
+              : { notice: `Stopped. “${name}” is not running.` },
+          )
       } catch (e) {
         if (token !== panel.generation) return
         error(e)
@@ -586,10 +612,11 @@ function lostStart(name, next, stopNow) {
       const ask = (signal) => getRouteApi('status', {}, signal)
       const info = await within(4000, ask).catch(() => null)
       if (token !== panel.generation || stop.disabled) return
-      if (info && RUNNING.includes(info.run.status)) return leave(`“${name}” has started.`)
+      if (info && RUNNING.includes(info.run.status))
+        return leave({ notice: `“${name}” has started.`, noticeRun: true })
       // By now the robot refuses the start, should it still arrive
       if (info && !info.active && Date.now() - sentAt > 6000)
-        return leave(`“${name}” did not start.`)
+        return leave({ alarm: `“${name}” did not start.` })
       panel.timer = setTimeout(look, 1000)
     }
     body.append(state, stop)
@@ -629,13 +656,14 @@ function continueRun(id, parent) {
         id,
         confirmed: true,
         acceptWarning: !!mapWarning,
-        acceptUnconfirmed: !!info.unconfirmed,
+        acceptUnconfirmed: !!info.unconfirmed || !!notStill(info.task),
         acceptOffRoute: !!plan?.offRoute,
         record: record.value(),
         version: panel.state?.version,
       }
       return sendStart(payload, {
         ...{ go, cancel, name: run.routeName, busyText: 'Continuing…', next: parent },
+        what: manual ? 'The recording' : 'The route',
         notice: manual
           ? `Continuing “${run.routeName}”.`
           : `Continuing “${run.routeName}”. The robot keeps going if this device disconnects.`,
@@ -657,8 +685,10 @@ function continueRun(id, parent) {
               : info.activeMap !== run.map
                 ? `Load map “${run.map}” in Files first (active: ${info.activeMap || 'none'}).`
                 : !ps.ok
-                  ? 'Set the robot’s position on the route’s screen first.'
-                  : info.moving
+                  ? ps.silent
+                    ? 'The robot does not answer.'
+                    : 'Set the robot’s position on the route’s screen first.'
+                  : info.task === 'moving'
                     ? 'The robot is still moving to a point. Wait for it to arrive or stop it.'
                     : ''
       const warnings = [
@@ -668,7 +698,7 @@ function continueRun(id, parent) {
           run.map &&
           info.activeMap !== run.map &&
           `This run started on map “${run.map}”. The active map is ${info.activeMap || 'none'}, so the new path will not line up.`,
-        !manual && info.unconfirmed && notStopped,
+        !manual && (info.unconfirmed ? notStopped : notStill(info.task)),
         !manual &&
           last.softStop &&
           'The Soft E-stop was used. Stand the robot up with the controller before continuing.',
@@ -703,7 +733,8 @@ function continueRun(id, parent) {
       status.replaceChildren(...nodes)
       go.disabled = !!blocked
       go.textContent = warnings.length ? 'Continue anyway' : label
-      stop.hidden = manual || !info.moving || info.active
+      // Stops a task from somewhere else. An open stop of Field has its button at the top.
+      stop.hidden = manual || info.task !== 'moving' || info.active || !!info.unconfirmed
       record.update(info.recorders)
       if (grid)
         drawRouteOverlay(grid, run.route?.points || [], {

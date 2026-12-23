@@ -13,6 +13,10 @@ const panel = {
   here: null,
   back: null,
   notice: '',
+  // The notice is about a run that goes on. It goes away with the run.
+  noticeRun: false,
+  // What went wrong, for the next screen
+  alarm: '',
   broken: false,
 }
 function el(tag, text = '', cls = '') {
@@ -42,6 +46,8 @@ function error(e) {
   if (e.name === 'AbortError') return
   // The browser's own words for a lost connection. The connection warning says it better.
   const lost = e instanceof TypeError && /fetch|network|load failed/i.test(e.message)
+  // What the operator has not read yet is worth more than a lost connection
+  if (lost && !problem.hidden && problem.textContent !== NO_ANSWER) return
   problem.hidden = lost && !byId('panelOffline').hidden
   problem.textContent = lost ? NO_ANSWER : e.message
 }
@@ -70,9 +76,15 @@ function view(title, parent, render) {
   if (!dialog.open) dialog.showModal()
   dialog.scrollTop = 0
   if (panel.notice) {
-    body.append(el('div', panel.notice, 'notice'))
-    panel.notice = ''
+    const note = el('div', panel.notice, 'notice')
+    if (panel.noticeRun) note.dataset.run = ''
+    body.append(note)
   }
+  panel.notice = ''
+  panel.noticeRun = false
+  problem.textContent = panel.alarm
+  problem.hidden = !panel.alarm
+  panel.alarm = ''
   const loading = el('p', 'Loading…')
   body.append(loading)
   Promise.resolve()
@@ -90,6 +102,15 @@ dialog.oncancel = (e) => {
   if (panel.pending) e.preventDefault()
 }
 dialog.onclose = clean
+// Some phones lay the keyboard over the page. The screen then shrinks to what is left, so its top stays in sight.
+const seen = window.visualViewport
+const fit = () => {
+  const cut = seen.scale === 1 && window.innerHeight - seen.height > 80
+  dialog.style.setProperty('--seen-height', cut ? seen.height + 'px' : '100%')
+  dialog.style.setProperty('--seen-top', cut ? seen.offsetTop + 'px' : '0px')
+}
+seen?.addEventListener('resize', fit)
+seen?.addEventListener('scroll', fit)
 function zoomable(canvas, host = body) {
   const frame = el('div', '', 'imagebox')
   frame.append(canvas)

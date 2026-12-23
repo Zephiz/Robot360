@@ -1,4 +1,7 @@
 import { createPanel } from './panel.js'
+import { STALE_S } from './route-api.js'
+import { error } from './panel-view.js'
+import { connectStop, showStop } from './stop-button.js'
 
 const fieldPanel = createPanel(beginSection)
 const $ = (id) => document.getElementById(id)
@@ -212,7 +215,9 @@ async function beginSection(group) {
   $('section').value = ''
   return true
 }
-function pairing() {
+// `stop` says what this device can still stop although its sign-in ended
+function pairing({ stop } = {}) {
+  offerStop(stop)
   selectGroup('')
   fieldPanel.reset()
   clearPlan()
@@ -236,19 +241,43 @@ function pairing() {
   $('foot').textContent = 'One device controls the robot at a time.'
   connection('Pair to use', true)
 }
+function offerStop(stop) {
+  if (stop !== undefined) showStop(stop)
+  $('stopNote').hidden = !stop
+}
+// The sign-in screen keeps asking, so Stop appears and goes with the run
+async function askStop() {
+  try {
+    const response = await fetch('/status', {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(7000),
+    })
+    const data = await response.json()
+    if ($('pair').hidden || sending) return
+    if (response.ok) return request()
+    offerStop(data.stop)
+  } catch {
+    // Without a connection, a tap on Stop is sent as soon as there is one
+  }
+  if (!$('pair').hidden) poll = setTimeout(askStop, 3000)
+}
 // The run this device should pick up, before anything new is started on it.
 function showCurrent({ routing, routeStatus: run }) {
   const shown = !!run && (routing || run.canContinue || !!run.unconfirmed)
   $('current').hidden = !shown
   $('controls').classList.toggle('during-run', routing)
   if (!shown) return
-  $('currentState').textContent = !routing
-    ? run.unconfirmed
-      ? 'Stop not confirmed'
-      : 'Not finished'
-    : run.manual
-      ? '● Recording now'
-      : '● Route running now'
+  const silent = routing && run.silent > STALE_S && !run.manual
+  $('current').classList.toggle('alarm', !!run.unconfirmed || silent)
+  $('currentState').textContent = run.unconfirmed
+    ? 'Stop not confirmed'
+    : silent
+      ? `No answer from the robot for ${ago(run.silent * 1000)}`
+      : !routing
+        ? 'Not finished'
+        : run.manual
+          ? '● Recording now'
+          : '● Route running now'
   $('currentName').textContent = run.routeName
   $('currentTime').textContent =
     `${elapsed(run.elapsedSec)} · ` +
@@ -270,7 +299,8 @@ function showWatching({ control }) {
   const lost = lostAt
     ? `Another device took control at ${clock(Date.now() - (now - lostAt))}. `
     : ''
-  const quiet = other && now - other.seen > 15000
+  const quiet = isQuiet(control)
+  $('panelWatchText').textContent = lost || 'Only watching'
   $('watchText').textContent =
     lost +
     (!other
@@ -281,10 +311,11 @@ function showWatching({ control }) {
           ? 'That did not stop anything on the robot.'
           : 'Another device controls the robot.')
 }
+const isQuiet = ({ other, now }) => !!other && now - other.seen > 15000
 // Two taps in different places, and the second one says what is going on.
 function takeControl() {
   if (!online || sending || !current || current.control.mine) return
-  const { id, other } = current.control
+  const { id, other, now } = current.control
   const { routing, routeStatus: run, phase } = current
   const doing = routing
     ? run.manual
@@ -297,7 +328,10 @@ function takeControl() {
     'Take control?',
     doing +
       (other
-        ? 'The other device can then only watch. Tell the person who holds it first.'
+        ? (isQuiet(current.control)
+            ? `The other device has not answered for ${ago(now - other.seen)}. `
+            : 'The other device is connected. ') +
+          'It can then only watch and stop the robot. Tell the person who holds it first.'
         : 'No other device controls the robot now.'),
     'Take control',
     () => request('control', { id, confirmed: true }),
@@ -310,6 +344,7 @@ function render(s) {
   if (current?.control.mine && !s.control.mine) navigator.vibrate?.([200, 100, 200])
   current = s
   seenAt = Date.now()
+  showStop(s.stop)
   showCurrent(s)
   showWatching(s)
   $('offline').hidden = $('retry').hidden = $('pair').hidden = true
@@ -404,7 +439,7 @@ async function request(path = 'status', body) {
     const data = await response.json()
     if (id !== flight) return
     if (response.status === 401 || (path === 'unpair' && response.ok)) {
-      pairing()
+      pairing(data)
       if (path === 'pair') showError(data.error)
     } else if (!response.ok) {
       if (path === 'status') throw new Error()
@@ -431,8 +466,9 @@ async function request(path = 'status', body) {
     if (id === flight) {
       sending = false
       $('controls').inert = $('pair').inert = false
-      if ($('pair').hidden)
-        poll = setTimeout(() => request(), current?.busy ? 600 : online ? 1500 : 3000)
+      poll = $('pair').hidden
+        ? setTimeout(() => request(), current?.busy ? 600 : online ? 1500 : 3000)
+        : setTimeout(askStop, 3000)
     }
   }
 }
@@ -450,7 +486,13 @@ function choose(op) {
       '? Confirm this is the session running on the robot.',
     release:
       'Only leave after independently confirming that mapping has stopped. This does not stop or verify the map.',
-    unpair: 'You will need to sign in again to return. This does not stop mapping.',
+    unpair:
+      'You will need to sign in again to return. This does not stop mapping, a recording or a route. ' +
+      (!current.routing
+        ? ''
+        : current.routeStatus.manual
+          ? 'After that, only a device that is signed in can end the recording.'
+          : 'Stop route stays on this screen until the robot stands still.'),
   }[op]
   if (!warning) return request('action', { op, version })
   ask(
@@ -493,6 +535,7 @@ $('pair').onsubmit = (event) => {
   request('pair', { code, watch: $('watch').checked })
 }
 $('cancel').onclick = () => $('ask').close()
+connectStop((e) => ($('panel').open ? error(e) : showError(e.message)))
 $('unpair').onclick = () => choose('unpair')
 $('retry').onclick = () => request()
 window.addEventListener('field-map-changed', () => request())

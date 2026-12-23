@@ -143,11 +143,17 @@ export function drawRouteOverlay(
     ctx.lineTo(lx, ly + r2 * 1.4)
     ctx.stroke()
     ctx.restore()
+    if (Number.isFinite(locPin.yaw)) drawRobot(g, locPin, '#f07c19')
   }
   if (pose && Number.isFinite(pose.x) && Number.isFinite(pose.y)) drawRobot(g, pose)
 }
 
-export function drawRobot({ ctx, width, worldToPx }, pose) {
+// Grey while the robot does not answer: it was here, and could be somewhere else by now
+export function drawRobot(
+  { ctx, width, worldToPx },
+  pose,
+  color = pose.age > 5 ? '#8a97a3' : pose.loc === 0 ? '#00c49a' : '#d93d32',
+) {
   const [rx, ry] = worldToPx(pose.x, pose.y)
   const yaw = Number(pose.yaw) || 0
   const sz = Math.max(8, width / 26)
@@ -155,7 +161,7 @@ export function drawRobot({ ctx, width, worldToPx }, pose) {
   ctx.translate(rx, ry)
   // Canvas Y increases downward while map Y increases upward
   ctx.rotate(-yaw)
-  ctx.fillStyle = pose.loc === 0 ? '#00c49a' : '#d93d32'
+  ctx.fillStyle = color
   ctx.strokeStyle = '#0a1c2b'
   ctx.lineWidth = Math.max(1.5, sz / 6)
   ctx.beginPath()

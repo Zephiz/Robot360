@@ -95,7 +95,7 @@ export async function startMotion(payload, cancelled) {
     throw Error(
       cancelled.aborted
         ? 'Cancelled. The robot was not started.'
-        : 'No answer from the robot, so it was not started. Check the connection and try again.',
+        : 'No answer from the robot. Check the connection and try again.',
       { cause: e },
     )
   }
@@ -139,8 +139,13 @@ export async function loadRouteGrid(mapName, run) {
   if (run !== panel.generation) return null
   return routeGrid(r.headers, gridImage(r, data))
 }
+// The robot says where it is twice a second. Without an answer for longer than this, the position is old.
+export const STALE_S = 5
+const span = (s) => (s < 120 ? `${s} s` : `${Math.round(s / 60)} min`)
 export function poseSummary(pose) {
   if (!pose) return { ok: false, text: 'Waiting for robot pose…' }
+  if (pose.age > STALE_S)
+    return { ok: false, silent: true, text: `No answer from the robot for ${span(pose.age)}` }
   if (pose.reloc === 0) return { ok: false, text: 'Relocalizing on map…' }
   if (pose.loc === 0) {
     const pct = Number.isFinite(pose.conf) ? ` · ${Math.round(pose.conf * 100)}%` : ''

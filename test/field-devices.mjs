@@ -30,9 +30,10 @@ const field = createField({
   connect: practiceDriver,
   store: { read: () => null, write: () => {} },
 })
+const nav = practiceNavClient({ speedMps: 1.2, tickMs: 60 })
 const routes = createRouteRunner({
   practice: true,
-  nav: practiceNavClient({ speedMps: 1.2, tickMs: 60 }),
+  nav,
   field,
   capture: practiceCapture({ x5: x5Camera(practiceX5(), { staleMs: 300, settleMs: 50 }) }),
   pollMs: 120,
@@ -85,6 +86,8 @@ async function device(width, height) {
     page,
     offline: (off) => context.setOffline(off),
     tap: (name) => page.getByRole('button', { name, exact: true }).tap(),
+    // The Stop at the top of the screen that is open
+    stop: (screen = '#panel') => page.locator(screen + ' .stop-now'),
     text: (text) => page.getByText(text).first().waitFor(),
     async signIn() {
       await page.locator('#code').fill(code)
@@ -111,6 +114,7 @@ try {
         .getByLabel('Route', { exact: true })
         .selectOption({ label: 'Route: Example Patrol Loop' })
       await controller.tap('Review route')
+      await nav.initLocation({ x: -1.8, y: -1.2 })
       await controller.tap('Start route')
       await controller.tap('Start route now')
       await controller.page.locator('.route-card.running').waitFor()
@@ -146,11 +150,12 @@ try {
     assert.equal(await phone.page.locator('#setup').isVisible(), false)
     await phone.snap(withRoute ? 'route-running' : 'running')
     const { page } = phone
-    const stop = page.getByRole('button', { name: withRoute ? 'Stop route' : 'Stop recording' })
+    const stop = phone.stop()
     await phone.tap('Open')
     await page.locator('.route-card.running').waitFor()
     await onlyWatches(page)
-    assert.equal(await stop.isVisible(), false)
+    // It can stop the robot without taking control, but not a recording that somebody makes while driving
+    assert.equal(await stop.isVisible(), withRoute)
     await phone.snap(withRoute ? 'route-watching' : 'watching')
 
     // Taking control needs a second tap, and Cancel changes nothing
@@ -163,6 +168,7 @@ try {
     await page.locator('#ask #confirm').tap()
     await page.locator('#panelWatching').waitFor({ state: 'hidden' })
     assert.equal(routes.active(), true)
+    assert.equal(await stop.innerText(), withRoute ? 'Stop route' : 'Stop recording')
     await stop.tap()
     await phone.page.locator('button:enabled').getByText('Continue', { exact: true }).waitFor()
 
@@ -198,7 +204,7 @@ try {
     await phone.page.locator('.route-card.running').waitFor()
     if (withRoute) await phone.text('Completed')
     else {
-      await phone.tap('Stop recording')
+      await phone.stop().tap()
       await phone.page.locator('button:enabled').getByText('Finish', { exact: true }).tap()
       await phone.page.locator('.route-card').waitFor({ state: 'detached' })
     }
@@ -235,12 +241,16 @@ try {
     await done
   })
   const never = new Promise(() => {})
+  const begin = async ({ page, tap } = phone) => {
+    await nav.initLocation({ x: -3, y: 1 })
+    await tap('Routes')
+    await page.locator('.item', { hasText: 'Long walk' }).tap()
+    await tap('Start route')
+    await tap('Start route now')
+  }
   const start = async () => {
     held = null
-    await phone.tap('Routes')
-    await phone.page.locator('.item', { hasText: 'Long walk' }).tap()
-    await phone.tap('Start route')
-    await phone.tap('Start route now')
+    await begin()
     await phone.text('Starting on robot…')
     while (!held) await delay(20)
   }
@@ -298,19 +308,19 @@ try {
     ['Stop route', false],
     ['Soft E-stop', true],
   ]) {
-    await phone.tap('Routes')
-    await phone.page.locator('.item', { hasText: 'Long walk' }).tap()
-    await phone.tap('Start route')
-    await phone.tap('Start route now')
+    await begin()
     await phone.page.locator('.route-card.running').waitFor()
     await phone.offline(true)
-    await phone.tap(button)
     const waiting = phone.page.locator('#panel .stop-waiting')
-    const stop = phone.page.getByRole('button', { name: button, exact: true })
+    const stop = phone.page.locator('#panel').getByRole('button', { name: button, exact: true })
+    await stop.tap()
     const { y } = await stop.boundingBox()
     await waiting.locator('p').waitFor()
     assert.ok((await stop.boundingBox()).y <= y, 'The message must not push the stop buttons down')
-    await phone.page.getByRole('button', { name: button, exact: true, disabled: false }).waitFor()
+    await phone.page
+      .locator('#panel')
+      .getByRole('button', { name: button, exact: true, disabled: false })
+      .waitFor()
     await phone.snap(back ? 'estop-waiting' : 'stop-waiting')
     if (back) {
       await leave()
@@ -331,8 +341,100 @@ try {
     if (!back) await leave()
   }
   await phone.page.unrouteAll({ behavior: 'ignoreErrors' })
-  await phone.close()
   console.log('a start that the network holds back does not move the robot later')
+
+  // Stop is on every screen of every device, whatever is open
+  const watcher = await device(320, 568)
+  await watcher.signIn()
+  const running = async () => {
+    await routes.settled()
+    await begin()
+    await phone.page.locator('.route-card.running').waitFor()
+  }
+  const stopped = async (from, screen) => {
+    const before = await from.stop(screen).boundingBox()
+    // A question lies in the middle of the screen, with Stop at its own top
+    if (screen !== '#ask') assert.ok(before.y >= 0 && before.y + before.height < 90, screen)
+    await from.stop(screen).tap()
+    await from.stop(screen).waitFor({ state: 'hidden' })
+    assert.equal(routes.statusSnapshot().run.status, 'stopped')
+    assert.equal(routes.statusSnapshot().run.unconfirmed, '')
+  }
+  await running()
+  await watcher.stop('header').waitFor()
+  await watcher.snap('watcher-home')
+  await stopped(watcher, 'header')
+  await phone.text('Stop requested on a device that was not in control.')
+  await phone.snap('stopped-elsewhere')
+  await leave()
+  for (const open of ['Runs', 'Capture', '+ New route', 'details', 'map', 'question']) {
+    await running()
+    await leave()
+    const { page } = phone
+    let screen = '#panel'
+    if (open === 'Capture') await phone.tap('Capture')
+    else if (open === 'map') {
+      // This robot has no map to expand, so the screen opens empty
+      await page.evaluate(() => document.getElementById('viewer').showModal())
+      screen = '#viewer'
+    } else if (open === 'question') {
+      await phone.tap('Unpair')
+      screen = '#ask'
+    } else {
+      await page.locator('#routesButton').tap()
+      await phone.tap(open === 'details' ? 'Runs' : open)
+      if (open === 'details') await page.locator('#body .item').first().tap()
+    }
+    await page.locator(screen).waitFor()
+    await phone.snap('stop-' + open.replace(/\W/g, ''))
+    await stopped(phone, screen)
+    if (open === 'question') await phone.tap('Cancel')
+    else if (screen === '#viewer') await phone.tap('Done')
+    else await leave()
+  }
+
+  // Unpairing during a route: Stop stays on the sign-in screen and needs no password
+  await running()
+  await leave()
+  await phone.tap('Unpair')
+  await phone.text(/Stop route stays on this screen/)
+  await phone.page.locator('#ask #confirm').tap()
+  await phone.page.locator('#pair').waitFor()
+  await phone.text('You can stop the robot here without signing in.')
+  await phone.snap('unpaired')
+  await stopped(phone, 'header')
+  await phone.page.locator('#stopNote').waitFor({ state: 'hidden' })
+
+  // The robot goes silent: the screen says so, and a stop that it does not confirm looks like an alarm
+  await watcher.page.locator('#takeControl').tap()
+  await watcher.page.locator('#ask #confirm').tap()
+  await watcher.page.locator('#watching').waitFor({ state: 'hidden' })
+  await routes.settled()
+  const { queryPose, cancelTask, issuePoint } = nav
+  // This point takes longer than the test
+  nav.issuePoint = (point, value, { signal }) =>
+    new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(Error())))
+  await begin(watcher)
+  await watcher.page.locator('.route-card.running').waitFor()
+  nav.queryPose = () => Promise.reject(Error('No answer'))
+  await watcher.text(/No answer from the robot for \d+ s\. It was last at/)
+  await watcher.snap('silent')
+  nav.cancelTask = async () => ({ ok: false, timedOut: true })
+  await watcher.stop().tap()
+  await watcher.page.locator('.route-card.unconfirmed').waitFor()
+  assert.equal(await watcher.stop().innerText(), 'Stop robot')
+  await watcher.snap('unconfirmed')
+  await watcher.tap('End run')
+  await watcher.page.getByRole('button', { name: 'I checked: the robot stands still' }).waitFor()
+  await watcher.snap('unconfirmed-end')
+  await watcher.page.locator('#panel #dismiss').tap()
+  await watcher.page.locator('#current.alarm').waitFor()
+  await watcher.snap('unconfirmed-home')
+  Object.assign(nav, { queryPose, cancelTask, issuePoint })
+  await watcher.stop('header').waitFor({ state: 'hidden' })
+  await watcher.close()
+  await phone.close()
+  console.log('Stop works from every screen, on a watching device and after unpairing')
   assert.deepEqual(errors, [])
 } finally {
   await browser.close()
