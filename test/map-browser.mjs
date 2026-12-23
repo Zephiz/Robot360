@@ -317,7 +317,10 @@ try {
     await drag(end, [0, 60])
     assert.deepEqual(await state(), [1, 1, 1])
     const moved = await page.evaluate(() => window.__measure.doc.items[0])
-    assert.deepEqual(moved.from, { map: A, a: original[0].a, b: original[0].b })
+    assert.deepEqual(
+      [moved.from.map, moved.from.a, moved.from.b],
+      [A, original[0].a, original[0].b],
+    )
     assert.equal(moved.num, original[0].num)
     await page.evaluate(() => window.__measure.undo())
     assert.deepEqual(await placed(), drawn, 'undone')
@@ -329,6 +332,8 @@ try {
     assert.deepEqual(await placed(), drawn, 'undone')
     await page.locator('.ms-earlier').nth(1).click()
     assert.equal(await page.evaluate(() => window.__measure.selected), original[1].id)
+    await olderFaults(page, { drawn, original, read, mfile, placed, state, drag })
+    await ownFaults(url)
     // a new length saved beside them leaves the old ones as they were stored
     await page.evaluate(() => window.__edges.load().then(() => null))
     assert.equal(
@@ -400,4 +405,248 @@ try {
 } finally {
   await browser.close()
   await rm(root, { recursive: true, force: true, maxRetries: 5 })
+}
+
+// What went wrong with older measurements while they were being changed (regression check of 23 December 2026).
+async function olderFaults(page, { drawn, original, read, mfile, placed, state, drag }) {
+  const M = (fn, arg) => page.evaluate(fn, arg)
+  const planAt = (p) =>
+    M(([x, y]) => {
+      const V = window.__viewer,
+        r = V.mapCv.getBoundingClientRect()
+      const at = V.mapPxToScreen ? V.mapPxToScreen(V.msx(x), V.msy(y)) : [V.msx(x), V.msy(y)]
+      return [r.left + at[0], r.top + at[1]]
+    }, p)
+  const mid = (m) => m.a.map((v, i) => (v + m.b[i]) / 2)
+
+  // the first drag on the plan after the page has opened moves the line, and its length stays exactly the same
+  await page.reload()
+  await page.waitForFunction(
+    () => window.__measure?.storage === 'file' && window.__viewer.frameReady(),
+  )
+  await page.locator('.ms-earlier').nth(1).click()
+  await page.waitForTimeout(400)
+  const start = await planAt(mid(drawn[1]))
+  await drag(start, [12, -9])
+  const after = (await placed())[1]
+  assert.ok(
+    Math.hypot(...after.a.map((v, i) => v - drawn[1].a[i])) > 0.1,
+    'the first drag on the plan',
+  )
+  assert.ok(Math.abs(after.length - drawn[1].length) < 1e-9)
+  await page.keyboard.press('Control+z')
+  assert.deepEqual(await placed(), drawn)
+  await page.waitForTimeout(500)
+  const untouched = read()
+
+  // Ctrl+Z or Delete while an end is still held
+  const first = () => face(page, mid(drawn[0]), 15)
+  const hold = async (key) => {
+    await page.mouse.click(...(await first()))
+    const end = await M((p) => window.__scene.project(p), drawn[0].a)
+    await page.mouse.move(...end)
+    await page.mouse.down()
+    await page.mouse.move(end[0], end[1] + 50, { steps: 3 })
+    await page.keyboard.press(key)
+    await page.mouse.up()
+  }
+  await hold('Control+z')
+  assert.deepEqual(await placed(), drawn)
+  assert.equal((await state())[1], 0)
+  await hold('Delete')
+  assert.deepEqual((await state()).slice(0, 2), [1, 0], 'deleted, and it stays deleted')
+  await M(() => window.__measure.undo())
+  assert.deepEqual(await placed(), drawn)
+
+  // An end is moved and reset. The earlier map's tape correction comes back with it.
+  const taped = structuredClone(untouched)
+  taped.earlier[0].calib = { on: true, scale: 1.02 }
+  // one that has no place on this map, and one with a link to some other map
+  const lone = (id, num, more) => ({ map: id, items: [{ ...original[0], id, num }], ...more })
+  taped.earlier.push(
+    lone('gone', 8),
+    lone('astray', 9, { link: { ...taped.earlier[0].link, to: 'third' } }),
+  )
+  writeFileSync(mfile, JSON.stringify(taped))
+  await page.reload()
+  await page.waitForFunction(
+    () => window.__measure?.storage === 'file' && window.__viewer.frameReady(),
+  )
+  const longer = await placed()
+  assert.deepEqual(
+    longer.map((m) => m.num),
+    [1, 2],
+    'a link to another map places nothing here',
+  )
+  assert.ok(Math.abs(longer[0].length - drawn[0].length * 1.02) < 1e-9)
+  await page.mouse.click(...(await first()))
+  await drag(await M((p) => window.__scene.project(p), drawn[0].a), [0, 60])
+  assert.deepEqual((await state()).slice(0, 2), [1, 1])
+  await page.locator('.ms-reset').click()
+  assert.deepEqual(await placed(), longer, 'back under the earlier map, with its length')
+
+  // The row of one that is not drawn: Delete must not take the one selected before.
+  await page.mouse.click(...(await first()))
+  await page.locator('.ms-item[data-id="gone"]').click()
+  assert.equal(await M(() => window.__measure.selected), null)
+  await page.keyboard.press('Delete')
+  assert.deepEqual(await placed(), longer)
+
+  // On the plan, a finger that passes over an unselected one moves nothing, and a tap selects it.
+  const touch = (points) =>
+    M((list) => {
+      const map = window.__viewer.mapCv
+      const send = (type, [x, y]) =>
+        map.dispatchEvent(
+          new PointerEvent(type, {
+            clientX: x,
+            clientY: y,
+            pointerId: 7,
+            pointerType: 'touch',
+            bubbles: true,
+          }),
+        )
+      send('pointerdown', list[0])
+      for (const p of list) send('pointermove', p)
+      send('pointerup', list.at(-1))
+    }, points)
+  await M(() => window.__measure.select(null))
+  const end = await planAt(longer[1].a)
+  await touch([end, [end[0] + 20, end[1]], [end[0] + 40, end[1]]])
+  assert.deepEqual(await placed(), longer)
+  await touch([end])
+  assert.equal(await M(() => window.__measure.selected), original[1].id)
+
+  // A note's pin on top of an older end still opens.
+  await M((world) => {
+    window.__measure.select(null)
+    const N = window.__notes
+    const n = structuredClone(N.doc.items[0])
+    Object.assign(n, { id: 'onend', num: 77, world: { ...n.world, c: world, pts: [world] } })
+    N.doc.items.push(n)
+    N.refresh()
+  }, longer[1].a)
+  await page.mouse.click(...(await planAt(longer[1].a)))
+  await page.locator('#noteCard').getByText('#77').waitFor()
+  await page.locator('#noteCard').getByRole('button', { name: 'Cancel' }).click()
+  await M(() => {
+    const { doc, refresh } = window.__notes
+    doc.items = doc.items.filter((n) => n.id !== 'onend')
+    refresh()
+  })
+  await page.waitForTimeout(500)
+  writeFileSync(mfile, JSON.stringify(untouched))
+  await page.reload()
+  await page.waitForFunction(
+    () => window.__measure?.storage === 'file' && window.__viewer.frameReady(),
+  )
+}
+
+// Undo, saving from two windows, and two points at different heights, on the second visit's own measurements.
+async function ownFaults(url) {
+  const page = await open(url, 'second')
+  const doc = (p = page) => p.evaluate(() => window.__measure.doc.items)
+  const on = (p) => onMap(B, p)
+  const stored = async () =>
+    (await (await fetch(`${url}/run/second/api/measurements`)).json()).items
+  const had = (await doc()).length
+  const idle = (p) =>
+    p.waitForFunction(() =>
+      [...document.querySelectorAll('#msPanel > .ms-origin')].every(
+        (e) => e.hidden || /Cloud/.test(e.textContent),
+      ),
+    )
+  await measure(page, on([4.5, 0, 1.2]), on([4.5, 6, 1.2]), 5)
+  await measure(page, on([5.5, 0, 1.2]), on([5.5, 6, 1.2]), 5)
+  const [one, two] = (await doc()).slice(had)
+
+  // Ctrl+Z takes back the last thing only, a name or a tape length as much as a measurement
+  const name = async (m, text) => {
+    await page.evaluate((id) => window.__measure.select(id), m.id)
+    await page.locator('.ms-label').pressSequentially(text)
+    await page.locator('.ms-label').press('Enter')
+  }
+  const labels = async () => (await doc()).slice(had).map((m) => m.label)
+  await name(one, 'Width A')
+  await name(two, 'Width B')
+  await page.keyboard.press('Control+z')
+  assert.deepEqual(await labels(), ['Width A', ''])
+  await page.keyboard.press('Control+z')
+  assert.deepEqual(await labels(), ['', ''])
+  await page.keyboard.press('Control+z')
+  assert.deepEqual(await labels(), [''], 'then the newest measurement')
+  await page.keyboard.press('Control+y')
+  await page.keyboard.press('Control+Shift+z')
+  await page.keyboard.press('Control+y')
+  assert.deepEqual(await labels(), ['Width A', 'Width B'], 'and all of it again')
+  await page.locator('#tcBtn').click()
+  await page.locator(`#tcPanel tr[data-id="${one.id}"] .tc-in`).fill('6.01')
+  await page.locator(`#tcPanel tr[data-id="${one.id}"] .tc-in`).press('Tab')
+  assert.equal((await doc())[had].tape_m, 6.01)
+  await page.evaluate(() => window.__measure.undo())
+  assert.equal((await doc())[had].tape_m, undefined)
+  assert.equal(await page.locator(`#tcPanel tr[data-id="${one.id}"] .tc-in`).inputValue(), '')
+  assert.deepEqual(await labels(), ['Width A', 'Width B'])
+  await page.locator('#tcBtn').click()
+  await idle(page)
+
+  // The same visit in two windows: both keep what they measured. A save that fails is tried again.
+  const other = await open(url, 'second')
+  await measure(other, on([3.5, 0, 1.2]), on([3.5, 6, 1.2]), 5)
+  await idle(other)
+  await name(one, 'Taped ') // typed in front of the name
+  await idle(page)
+  assert.deepEqual(
+    (await stored()).slice(had).map((m) => [m.num - had, m.label]),
+    [
+      [1, 'Taped Width A'],
+      [2, 'Width B'],
+      [3, ''],
+    ],
+  )
+  await other.route('**/api/measurements', (r) =>
+    r.request().method() === 'PUT' ? r.abort() : r.continue(),
+  )
+  await measure(other, on([6.5, 0, 1.2]), on([6.5, 6, 1.2]), 5)
+  await other.getByText(/Not saved yet, trying again/).waitFor()
+  await other.unroute('**/api/measurements')
+  await other.reload() // before it was tried again: it comes back, and it is saved now
+  await other.waitForFunction(() => window.__measure?.storage === 'file')
+  await idle(other)
+  assert.equal((await stored()).length, had + 4)
+  await other.close()
+
+  // Seen from above, a click on the floor and one on the ceiling: a slope that looks like a width
+  await page.reload()
+  await page.waitForFunction(
+    () => window.__measure?.storage === 'file' && window.__viewer.frameReady(),
+  )
+  await page.evaluate(async () => {
+    window.__cloud.show(true)
+    window.__cloud.setView('top')
+    window.__measure.start()
+  })
+  await page.waitForFunction(() => window.__cloud.on && window.__cloud.view === 'top')
+  await page.waitForTimeout(500) // its first picture
+  await page.evaluate(
+    async ([a, b]) => {
+      const C = window.__cloud,
+        pick = C.pick
+      for (const p of [a, b]) {
+        C.pick = () => ({ p })
+        await window.__measure.clickAt(400, 400, 'cloud', { pointerType: 'mouse' })
+      }
+      C.pick = pick
+      window.__measure.stop()
+    },
+    [on([10, 2, 0]), on([12.44, 2, 2.6])],
+  )
+  await page.getByText(/one end is 2\.60 m higher than the other\. Across it is 2\.44 m/).waitFor()
+  await shot(page, '8-heights-apart')
+  await page.locator('#msToast').getByRole('button', { name: 'Make it level' }).click()
+  const level = (await doc()).at(-1)
+  assert.ok(Math.abs(Math.hypot(...level.a.map((v, i) => v - level.b[i])) - 2.44) < 0.005)
+  assert.equal(level.lock, 'level')
+  await idle(page)
+  await page.close()
 }

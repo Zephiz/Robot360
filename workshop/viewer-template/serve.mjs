@@ -249,12 +249,15 @@ async function notesApi(req, res, url) {
     }
     if (url.pathname === '/api/measurements' || url.pathname === '/api/rooms') {   // same file handling as the notes: previous version kept as .bak.json
       const F = join(NOTES_DIR, url.pathname === '/api/rooms' ? 'rooms.json' : 'measurements.json');
-      if (req.method === 'GET') return existsSync(F) ? (res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }), createReadStream(F).pipe(res)) : json(res, 200, { version: 1, items: [] });
+      const etag = () => '"' + createHash('sha256').update(existsSync(F) ? readFileSync(F) : '').digest('hex') + '"';
+      if (req.method === 'GET') { res.setHeader('ETag', etag()); return existsSync(F) ? (res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }), createReadStream(F).pipe(res)) : json(res, 200, { version: 1, items: [] }); }
       if (req.method === 'PUT') {
         const data = JSON.parse((await readBody(req, 5e6)).toString('utf8'));
         if (!data || !Array.isArray(data.items)) return json(res, 400, { error: 'expected {items: [...]}' });
+        if (req.headers['if-match'] && req.headers['if-match'] !== etag()) return json(res, 412, { error: 'Changed in another tab.' });
         if (existsSync(F)) writeFileSync(F.replace(/\.json$/, '.bak.json'), readFileSync(F));
         const tmp = F + '.tmp'; writeFileSync(tmp, JSON.stringify(data, null, 1)); renameSync(tmp, F);
+        res.setHeader('ETag', etag());
         return json(res, 200, { ok: true, count: data.items.length });
       }
     }
