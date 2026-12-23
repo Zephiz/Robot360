@@ -1,7 +1,80 @@
 // Shipped with each standalone viewer. Callers decide access and resolve trusted files.
 import { createReadStream, statSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { extname } from 'node:path'
 import { pipeline } from 'node:stream'
+import { promisify } from 'node:util'
+import { gzip } from 'node:zlib'
+
+// Phones and people outside read scripts, tracks and lists over a slower link, so those go to them compressed. The
+// sharing servers mark their requests (overNetwork). This computer's own browser gets plain files: without a network
+// between them that is faster.
+const zip = promisify(gzip),
+  ROOM = 50e6, // bytes of compressed files kept
+  zipped = new Map() // key -> { bytes (a promise), size }
+let kept = 0
+const forget = (key) => {
+  kept -= zipped.get(key)?.size || 0
+  zipped.delete(key)
+}
+async function compressed(key, read) {
+  let entry = zipped.get(key)
+  if (!entry) {
+    entry = { bytes: Promise.resolve(read()).then((data) => zip(data)), size: 0 }
+    if (key) zipped.set(key, entry)
+    try {
+      const { length } = await entry.bytes
+      if (key && zipped.get(key) === entry) {
+        entry.size = length
+        kept += length
+        for (const old of zipped.keys()) if (kept > ROOM && old !== key) forget(old)
+      }
+    } catch (e) {
+      if (zipped.get(key) === entry) forget(key)
+      throw e
+    }
+  }
+  return entry.bytes
+}
+const canZip = (req, type, size) =>
+  !!req?.overNetwork &&
+  req.method === 'GET' &&
+  size > 1000 &&
+  size < 20e6 &&
+  /^(?:text\/|application\/json|image\/svg)/.test(type) &&
+  /\bgzip\b(?!\s*;\s*q=0(?:\.0*)?\s*(?:,|$))/.test(String(req.headers['accept-encoding'] || ''))
+// A compressed answer has a name of its own. A tunnel may mark the name as weak (W/).
+const packed = (etag) => etag.slice(0, -1) + '-gz"'
+async function sendZipped(res, code, { 'Accept-Ranges': _, ...headers }, key, read) {
+  try {
+    const body = await compressed(key, read)
+    if (headers.ETag) headers.ETag = packed(headers.ETag)
+    res.writeHead(code, {
+      ...headers,
+      'Content-Encoding': 'gzip',
+      Vary: 'Accept-Encoding',
+      'Content-Length': body.length,
+    })
+    res.end(body)
+  } catch {
+    res.destroy()
+  }
+}
+// key: names this exact text, so that it is compressed once
+export function sendText(res, code, headers, text, key = '') {
+  if (canZip(res.req, headers['Content-Type'], text.length))
+    return void sendZipped(res, code, headers, key, () => text)
+  res.writeHead(code, headers)
+  res.end(res.req?.method === 'HEAD' ? undefined : text)
+}
+// The name of the copy that the browser has, when it is still the right one. The answer is then 304 with that name.
+export function heldCopy(req, etag) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return ''
+  const has = String(req.headers['if-none-match'] || '')
+    .split(',')
+    .map((tag) => tag.trim().replace(/^W\//, ''))
+  return [etag, packed(etag)].find((tag) => has.includes(tag)) || ''
+}
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -51,22 +124,25 @@ export function sendFile(req, res, file, type, cacheControl, useEtag = true) {
     if (req.method === 'HEAD') return res.end()
     return pipeline(createReadStream(file, { start, end }), res, () => {})
   }
-  if (
-    useEtag &&
-    req.headers['if-none-match'] === etag &&
-    (req.method === 'GET' || req.method === 'HEAD')
-  ) {
-    res.writeHead(304, headers)
+  const held = useEtag && heldCopy(req, etag)
+  if (held) {
+    res.writeHead(304, { ...headers, ETag: held })
     return res.end()
   }
+  if (canZip(req, headers['Content-Type'], size))
+    return void sendZipped(res, 200, headers, file + etag, () => readFile(file))
   res.writeHead(200, { ...headers, 'Content-Length': size })
   if (req.method === 'HEAD') return res.end()
   pipeline(createReadStream(file), res, () => {})
 }
 
 export const json = (res, code, obj) => {
-  res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
-  res.end(JSON.stringify(obj))
+  sendText(
+    res,
+    code,
+    { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+    JSON.stringify(obj),
+  )
 }
 
 export function readBody(req, limit) {

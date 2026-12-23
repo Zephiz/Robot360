@@ -83,6 +83,7 @@ export function sharing(handle, title, findAddresses = addresses) {
     )
       return deny()
     res.setHeader('X-Robots-Tag', 'noindex')
+    req.overNetwork = true // answers go out compressed (viewer-template/http.mjs)
     return handle(req, res, { edit, feedback, device })
   }
   async function startLan(edit) {

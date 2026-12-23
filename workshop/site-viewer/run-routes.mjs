@@ -19,7 +19,7 @@ import {
   writeJsonAtomic,
 } from '../lib/site.mjs'
 import { APP, appHome } from '../viewer-template/feedback-store.mjs'
-import { json, readBody, sendFile } from '../viewer-template/http.mjs'
+import { heldCopy, json, readBody, sendFile, sendText } from '../viewer-template/http.mjs'
 import { previewFile } from '../viewer-template/preview.mjs'
 import { TEMPLATE, bodyJson, html, inside } from './respond.mjs'
 import { saveStops } from './stops.mjs'
@@ -328,15 +328,12 @@ export function runRoutes({ state, extract }) {
         'Cache-Control': 'no-cache',
         ETag: r.trackEtag,
       }
-      if (
-        req.headers['if-none-match'] === r.trackEtag &&
-        (req.method === 'GET' || req.method === 'HEAD')
-      ) {
-        res.writeHead(304, headers)
+      const held = heldCopy(req, r.trackEtag)
+      if (held) {
+        res.writeHead(304, { ...headers, ETag: held })
         return res.end()
       }
-      res.writeHead(200, headers)
-      return res.end(req.method === 'HEAD' ? undefined : r.trackBody)
+      return sendText(res, 200, headers, r.trackBody, r.trackEtag)
     }
     if (/^(data|media)\/.*\.(?:html?|m?js|svg)$/i.test(rest))
       return json(res, 403, { error: 'Unsupported data file.' })
