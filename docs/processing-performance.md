@@ -101,7 +101,7 @@ The gyro match, body tracking, camera fit, heading check and edge alignment do t
 | Camera fit | 75 s | 23 s |
 | Heading check and edge alignment | 15 s | 7 s |
 
-Two made-up visits, one with one X5 file and one with two, gave the same videos and data files byte for byte, apart from times and folder names. `test/sums.test.mjs` compares the new sums with the plain ones. The body sums run in WebAssembly. Its source is `workshop/lib/bodysums.wat`. The gaming PC has not been timed yet.
+Two made-up visits, one with one X5 file and one with two, gave the same videos and data files byte for byte, apart from times and folder names. `test/sums.test.mjs` compares the new sums with the plain ones. The body sums run in WebAssembly. Its source is `workshop/lib/bodysums.wat`.
 
 ### Reading the stitched video once
 
@@ -130,7 +130,34 @@ The whole of Process on two made-up visits, on a cloud computer with 4 cores and
 | One X5 file | 196 s | 167 s | 158 s |
 | Two X5 files | 256 s | 205 s | 204 s |
 
-The cloud computer makes the 4K copy on the processor, so little is left over for work beside it. The gaming PC has not been timed yet. There the question is how much the real stitcher slows down when the camera copies run beside it.
+The cloud computer makes the 4K copy on the processor, so little is left over for work beside it.
+
+### All three on the gaming PC
+
+The same real walk as at the top of this section, on copies, 24 December 2026, with the real Insta360 stitcher and the graphics card. Two runs of each version, in the order before, now, now, before. The figures are averages, and the two runs of a version were within 1.5 s of each other.
+
+| Stage | Before | Now |
+|---|---:|---:|
+| Stitch at 4K and decode it | 53.6 s | 65.8 s |
+| 4K playback copy | 18.2 s | 15.1 s |
+| Movement and body tracking | 10.9 s | 1.4 s |
+| Front and rear camera copies | 20.0 s | 0.1 s, made during the stitch |
+| Camera position | 13.1 s | 6.6 s |
+| Heading check and edge alignment | 5.2 s | 3.9 s |
+| Whole run | 125.2 s | 96.9 s |
+
+All videos, pictures and the robot track were identical in the four runs. Only times, folder paths and viewer program files that had changed between the two versions differed. Process itself needed 0.9 GB of memory at most instead of 2.1 GB. The PC was in use during these runs. Three runs the evening before, with nobody at the PC, gave 126.4 s before, and 96.6 s and 96.1 s now.
+
+The stitcher does slow down when other work runs beside it:
+
+| Stitcher, 150.8 s of video | Time |
+|---|---:|
+| Alone, average of two | 45.3 s |
+| Robot camera copies running beside it all the time | 74.1 s |
+| The same, and the check of a finished file | 77.3 s |
+| Two stitchers at once, until both were done | 68.2 s |
+
+So the camera copies made ahead save 20 s and cost the stitch about 12 s. Stitching two X5 files at once would take a quarter less time than one after the other. Process does not do that yet.
 
 ### A walk of an hour
 
