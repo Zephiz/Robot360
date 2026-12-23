@@ -13,7 +13,7 @@ import { lock } from '../core/store.mjs'
 import { sqliteSupport } from './lib/bag.mjs'
 import { SESSIONS } from './lib/paths.mjs'
 import { findInputs, listFiles, matchingPreview } from './lib/session-inputs.mjs'
-import { FFMPEG, FFPROBE, log, probe, warn } from './lib/util.mjs'
+import { FFMPEG, FFPROBE, endBackground, log, probe, warn } from './lib/util.mjs'
 import { readX5Info, recordingOf } from './lib/x5-recording.mjs'
 import { alignToEdges, fitCamera } from './process/camera-fit.mjs'
 import { syncCameras } from './process/cameras.mjs'
@@ -31,7 +31,7 @@ import {
 import { routeParts } from './process/parts.mjs'
 import { gb, startRun } from './process/run.mjs'
 import { measureClocks, readPath, robotTrack, syncGyro } from './process/timing.mjs'
-import { makePlaybackCopy } from './process/video.mjs'
+import { makePlaybackCopy, movementWhileChecking } from './process/video.mjs'
 
 const argv = process.argv.slice(2)
 const flag = (name) => argv.includes(name)
@@ -246,6 +246,7 @@ async function main() {
   const { map, plog, KIND } = path
   const gyro = syncGyro(run, { inp, map, plog })
 
+  run.movement = movementWhileChecking(run)
   const exported = await getExport(run, inp, pi)
   if (!exported) return
   const { pe, fps, fpsStr, stitchedBy, turns } = exported
@@ -254,6 +255,7 @@ async function main() {
     x5Start,
     ...(await measureClocks(run, { ...gyro, inp, pi, pe, turns, map, plog, fps, fpsStr })),
   }
+  run.movement.drop()
   const { cut, fit, N, body } = clocks
   const video = await makePlaybackCopy(run, { inp, pe, fps, cut, turns, N })
   const { pano } = video
@@ -287,6 +289,8 @@ async function main() {
 main()
   .then(() => run?.finish('complete'))
   .catch((e) => {
+    endBackground()
+    run?.movement?.drop()
     run?.finish('failed')
     log(`\nERROR: ${e.message}`)
     if (process.env.R360_DEBUG) console.error(e)

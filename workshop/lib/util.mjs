@@ -118,6 +118,16 @@ export function probe(file) {
     video: v ? { codec: v.codec_name, width: v.width, height: v.height, fps: rd ? rn / rd : 0, rate, frames: Number(v.nb_frames) || 0, start: Number(v.start_time) || 0, range: v.color_range || 'unknown' } : null, audio: !!a };
 }
 
+// Work done while something slower has the machine gives way to it (priority) and ends with the run.
+const background = new Set(), stopped = new WeakSet();
+let ended = false;
+function inBackground(p) {
+  background.add(p); p.on('close', () => background.delete(p));
+  if (ended) endBackground();
+  try { os.setPriority(p.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { } // it only runs a little less politely
+}
+export const endBackground = () => { ended = true; for (const p of background) { stopped.add(p); p.kill('SIGKILL'); } };
+
 // Runs ffmpeg; shows a percentage when `total` (seconds of output) and `label` are given.
 // `stdout(stream)` receives ffmpeg's stdout when the output is '-'.
 export function ffmpeg(args, { total = 0, label = '', stdout = null } = {}) {
@@ -143,22 +153,54 @@ export function ffmpeg(args, { total = 0, label = '', stdout = null } = {}) {
   });
 }
 
+// Makes a video and decodes it while it is being made: the encoder's packets go to the file and, at the same time, to a
+// second ffmpeg that decodes every frame (and makes the previews). holdsPackets then only has to show that the file on the
+// disk holds those packets, which is a read, not a second decode. args end before the output file. Returns
+// { ok, first, packets }; not ok only means that the file still has to be decoded.
+const PACKETS = ['-map', '0:v:0', '-c', 'copy', '-bsf:v', 'h264_metadata', '-f', 'hash', '-hash', 'murmur3', '-'];
+const listen = p => new Promise(resolve => {
+  let out = '', err = '';
+  p.stdout.on('data', d => { out += d; }); p.stderr.on('data', d => { err += d; });
+  p.on('error', e => resolve({ code: -1, out: '', err: e.message })); p.on('close', code => resolve({ code, out: out.trim(), err: err.trim() }));
+});
+// one output of ffmpeg's tee: every character that means something there is taken literally
+const teeName = file => file.replace(/[\\'| ]/g, '\\$&');
+export async function encodeAndDecode(args, file, { previews = null, ...options } = {}) {
+  const check = spawn(FFMPEG, ['-hide_banner', '-nostats', '-v', 'error', '-y', '-f', 'nut', '-i', 'pipe:0', '-map', '0:v:0', '-f', 'null', '-',
+    ...(previews ? thumbnailOutput(previews) : []), ...PACKETS], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  const checked = listen(check);
+  // If the second ffmpeg stops early, the encoder must not wait for it: the rest is read and thrown away.
+  const feed = s => { s.pipe(check.stdin); const drain = () => { s.unpipe(check.stdin); s.resume(); }; check.stdin.on('error', drain); check.on('close', drain); };
+  try {
+    await ffmpeg([...args, '-flags', '+global_header', '-f', 'tee', `[movflags=+faststart]${teeName(file)}|[select=v:f=nut]pipe\\:1`], { ...options, stdout: feed });
+  } catch (e) { check.kill(); await checked; throw e; }
+  const { code, out, err } = await checked;
+  return { ok: code === 0 && !err && /^murmur3=\w+$/m.test(out), first: err.split('\n')[0] || (code ? `ffmpeg exit code ${code}` : ''), packets: out };
+}
+export async function holdsPackets(file, packets) {
+  const [all, start] = await Promise.all([['-i', file, ...PACKETS], ['-t', '0.5', '-i', file, '-map', '0:v:0', '-f', 'null', '-']].map(a =>
+    listen(spawn(FFMPEG, ['-hide_banner', '-nostats', '-v', 'error', ...a], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }))));
+  return all.code === 0 && !all.err && all.out === packets && start.code === 0 && !start.err;
+}
+
 // Decodes every frame of a video and reports decoder errors. A damaged mp4 once passed silently (test capture's
 // controller.mp4 had two moov boxes after ffmpeg's +faststart rewrite inside the Google Drive folder), so every
 // encode is checked before it is used. The null muxer's "non monotonically increasing dts" lines come from some
-// cameras' timestamps, not from damage, so they don't count.
-export function decodeCheck(file, { previews = null } = {}) {
-  // Keep the full-rate null output. A second output can sample that same
-  // decode for previews without decoding the whole 4K movie a second time.
-  const extra = previews ? thumbnailOutput(previews) : [];
+// cameras' timestamps, not from damage, so they don't count. back: it runs in the background, and stopped in the answer
+// says that endBackground ended it, which tells nothing about the video.
+export function decodeCheck(file, { previews = null, before = [], outputs = [], back = false } = {}) {
+  // Keep the full-rate null output. More outputs can use that same
+  // decode without decoding the whole 4K movie a second time.
+  const extra = [...(previews ? thumbnailOutput(previews) : []), ...outputs];
   return new Promise((resolve, reject) => {
-    const p = spawn(FFMPEG, ['-hide_banner', '-nostats', '-v', 'error', '-i', file, '-map', '0:v:0', '-f', 'null', '-', ...extra], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+    const p = spawn(FFMPEG, ['-hide_banner', '-nostats', '-v', 'error', '-y', '-i', file, ...before, '-map', '0:v:0', '-f', 'null', '-', ...extra], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+    if (back) inBackground(p);
     let err = ''; p.stderr.on('data', d => { err += d; });
     p.on('error', reject);
     p.on('close', code => {
       // "Last message repeated N times" follows those dts lines (robot camera .mkv files, ), so it is not damage either
       const lines = err.split(/\r?\n/).filter(l => l.trim() && !/non monotonically increasing dts|Last message repeated \d+ times/.test(l));
-      resolve({ ok: code === 0 && lines.length === 0, errors: lines.length, first: lines[0] || (code ? `ffmpeg exit code ${code}` : '') });
+      resolve({ ok: code === 0 && lines.length === 0, errors: lines.length, first: lines[0] || (code ? `ffmpeg exit code ${code}` : ''), stopped: stopped.has(p) });
     });
   });
 }
