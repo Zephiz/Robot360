@@ -121,19 +121,30 @@ window.R360Link = (() => {
     return { rate: clamp(rate, 0.25, 4) };
   }
 
+  // How far the follower's picture trails the place it belongs, in metres. Not in seconds: while the other robot stood
+  // still, many moments are the same place, and passing over them is no delay.
+  function trailOf({ match: m, follower: tf, leader: tl, leadFrame }, shown) {
+    if (shown < 0 || shown >= m.frame) return 0;
+    return Math.max(0, distance(tf, shown, tl.rows[4 * leadFrame] / 100, tl.rows[4 * leadFrame + 1] / 100) - m.d);
+  }
+
   // A PC that can't play both videos in time plays both slower: staying at the same place matters more than the chosen
-  // speed. newPace: the leader's share of that speed, and what it really reached.
-  const LATE_S = 0.15, HOLD_S = 0.4, JUMP_S = 0.25;
-  const newPace = () => ({ share: 1, limit: 1, decideT: 0, late: 0, held: false, waitT: 0, seen: [], actual: null });
+  // speed. newPace: the leader's share of that speed, how much of its own rate the follower delivers (asked, got: the
+  // last second or so), and what the leader really reached.
+  const LATE_M = 0.15, HOLD_M = SAME_SPOT_M, JUMP_S = 0.25;
+  const newPace = () => ({ share: 1, limit: 1, decideT: 0, late: 0, held: false, waitT: 0, asked: 0, got: 0, shown: null, seen: [], actual: null });
+  // The follower has no part in the playing now, or was moved by hand. What the PC can do is still true.
+  const restPace = pace => Object.assign(pace, { late: 0, held: false, waitT: 0, shown: null, seen: [], actual: null });
 
   // The rate for the leader now. 0 holds its picture until the follower is back beside it.
-  // side: { chosen: the speed picked, behind: how many seconds the follower's picture trails, seeking, loaded: as for
-  // keepUp, leadTime: the leader's place in its own video, in seconds }
-  function paceLeader(pace, now, { chosen, behind, seeking, loaded, leadTime }) {
+  // side: { chosen: the speed picked, trail: from trailOf, seeking, loaded: as for keepUp, followRate: the follower's
+  // rate, 0 when paused, followTime, leadTime: the place of each picture in its own video, in seconds }
+  function paceLeader(pace, now, { chosen, trail, seeking, loaded, followRate, followTime, leadTime }) {
     const last = pace.seen.at(-1);
-    if (last && (leadTime < last.at || now - last.now > 1000)) { pace.seen = []; pace.waitT = 0; }   // moved by hand, or was paused
+    if (last && (leadTime < last.at || now - last.now > 1000)) restPace(pace);   // moved by hand, or was paused
+    const dt = last && pace.seen.length ? (now - last.now) / 1000 : 0;
     pace.seen.push({ now, at: leadTime });
-    while (now - pace.seen[0].now > 2000) pace.seen.shift();
+    while (now - pace.seen[0].now > 4000) pace.seen.shift();   // long enough that one short wait is not a slower speed
     const since = pace.seen[0], span = (now - since.now) / 1000;
     pace.actual = span > 1 ? (leadTime - since.at) / span : null;
 
@@ -142,23 +153,31 @@ window.R360Link = (() => {
     const waiting = seeking || !loaded;
     if (!waiting) pace.waitT = 0;
     else if (!pace.waitT) pace.waitT = loaded ? now : -Infinity;
-    const hold = waiting ? now - pace.waitT > JUMP_S * 1000 : behind > (pace.held ? LATE_S : HOLD_S);
+
+    const fade = Math.exp(-dt);
+    pace.asked *= fade; pace.got *= fade;
+    if (!waiting && followRate && pace.shown !== null) { pace.asked += followRate * dt; pace.got += Math.max(0, followTime - pace.shown); }
+    pace.shown = waiting || !followRate ? null : followTime;
+    // A follower that delivers what it is asked for is only closing a gap in the routes. Slowing down is for a PC that can't.
+    const short = pace.asked > 0.2 && pace.got < 0.85 * pace.asked;
+
+    const hold = trail > (pace.held ? LATE_M : HOLD_M) || pace.waitT === -Infinity || (waiting && trail > LATE_M && now - pace.waitT > JUMP_S * 1000);
     const slower = () => { pace.limit = pace.share; pace.share = Math.max(0.1, pace.share * 0.8); pace.late = 0; };
-    if (hold && !pace.held && behind > HOLD_S && !waiting) slower();
+    if (hold && !pace.held && short) slower();
     pace.held = hold;
     if (now - pace.decideT >= 100) {
       pace.decideT = now;
-      pace.late = behind > LATE_S && !hold ? pace.late + 1 : 0;
+      pace.late = trail > LATE_M && short && !hold ? pace.late + 1 : 0;
       if (pace.late >= 4) slower();
       // quickly back to just under the speed that was too much, then carefully past it
-      else if (!hold && behind < LATE_S / 2) pace.share = Math.min(1, pace.share + (pace.share < 0.9 * pace.limit ? 0.02 : 0.004));
+      else if (!hold && !short) pace.share = Math.min(1, pace.share + (pace.share < 0.9 * pace.limit ? 0.02 : 0.004));
     }
     // steps of 5 percent, so the video is not given a new speed ten times a second
     return hold ? 0 : chosen * Math.max(0.1, Math.floor(pace.share * 20 + 1e-6) / 20);
   }
 
-  // What to tell the person: the real speed when it is clearly below the chosen one, else null.
-  const slowedTo = (pace, chosen) => pace.actual !== null && pace.actual < 0.85 * chosen ? Math.max(0.1, Math.round(pace.actual * 10) / 10) : null;
+  // What to tell the person: the real speed when it is clearly below the chosen one, 0 when it stands still, else null.
+  const slowedTo = (pace, chosen) => pace.actual !== null && pace.actual < 0.85 * chosen ? Math.round(pace.actual * 10) / 10 : null;
 
-  return { SAME_SPOT_M, NEAR_SPOT_M, matchFrame, matchPass, newLink, linkTo, placeOf, keepUp, JUMP_S, newPace, paceLeader, slowedTo };
+  return { SAME_SPOT_M, NEAR_SPOT_M, matchFrame, matchPass, newLink, linkTo, placeOf, keepUp, trailOf, JUMP_S, newPace, restPace, paceLeader, slowedTo };
 })();

@@ -1211,7 +1211,7 @@ try {
     })
     await page.waitForFunction(() => window.__compare.panes[0].video.playbackRate === 0)
     const held = await page.evaluate(() => window.__compare.panes[0].video.currentTime)
-    await page.locator('#slow', { hasText: /Playing at 0\.\d× to keep both videos together/ }).waitFor()
+    await page.locator('#slow', { hasText: 'Waiting for the other video' }).waitFor()
     assert.ok(await page.evaluate((t) => window.__compare.panes[0].video.currentTime - t < 0.15, held))
     await page.evaluate(() => { delete window.__compare.panes[1].video.readyState })
     await page.waitForFunction(() => window.__compare.panes[0].video.playbackRate > 0)

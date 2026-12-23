@@ -6,7 +6,7 @@
 (() => {
 'use strict';
 window.makeDateSplit = ({ V, say, parseRunDate, goRun, runs }) => {
-  const { SAME_SPOT_M, NEAR_SPOT_M, matchPass, newLink, linkTo, keepUp, newPace, paceLeader, slowedTo } = window.R360Link;
+  const { SAME_SPOT_M, NEAR_SPOT_M, matchPass, newLink, linkTo, keepUp, trailOf, newPace, restPace, paceLeader, slowedTo } = window.R360Link;
   const $ = id => document.getElementById(id);
   const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -162,7 +162,7 @@ void main(){
   function keepTogether(now) {
     let rate = V.speed, slow = null;
     if (paceFor !== V.speed) { pace = newPace(); paceFor = V.speed; }
-    if (link.match && rDist <= NEAR_SPOT_M && !vid.error && vid.readyState >= 1 && !(vid.ended && rf >= trk.frames - trk.fps / 2)) {
+    if (trk && link.match && rDist <= NEAR_SPOT_M && !vid.error && vid.readyState >= 1 && !(vid.ended && rf >= trk.frames - trk.fps / 2)) {
       const shown = vid.paused && !vid.seeking ? Math.floor(vid.currentTime * trk.fps + 1e-3) : vidFrame, loaded = vid.readyState >= 2;
       const next = keepUp(link, now, { shown, loaded, leadRate: V.pv.playbackRate, seeking: vid.seeking, seekTime });
       if (next?.rate) {
@@ -172,15 +172,15 @@ void main(){
         if (next.pause) vid.pause();
         if (next.seek != null) seekVid((next.seek + 0.5) / trk.fps);
       }
-      rate = paceLeader(pace, now, { chosen: V.speed, behind: (rf - shown) / trk.fps, leadTime: V.st.frame / V.FPS,
-        seeking: vid.seeking, loaded });
+      rate = paceLeader(pace, now, { chosen: V.speed, trail: trailOf(link, shown), leadTime: V.st.frame / V.FPS,
+        seeking: vid.seeking, loaded, followRate: vid.paused ? 0 : vid.playbackRate, followTime: shown / trk.fps });
       slow = slowedTo(pace, V.speed);
-    }
+    } else restPace(pace);
     if (V.pv.playbackRate !== rate) V.pv.playbackRate = rate;
-    if (rDist > SAME_SPOT_M || now - slowT < 700) return;
+    if (!trk || rDist > SAME_SPOT_M || now - slowT < 700) return;   // another message is showing
     slowT = now;
     notice.classList.toggle('hidden', slow === null);
-    if (slow !== null) notice.textContent = `Playing at ${slow}× to keep both dates together`;
+    if (slow !== null) notice.textContent = slow ? `Playing at ${slow}× to keep both dates together` : 'Waiting for the other date';
   }
   function draw() {
     if (!on || !gl) return;
@@ -232,7 +232,7 @@ void main(){
         if (Math.abs(vel.pitch) <= 0.0008) vel.pitch = 0;
         dirty = true;
       }
-      if (trk && !V.pv.paused) keepTogether(performance.now());
+      if (!V.pv.paused) keepTogether(performance.now());
       if (!vid.paused && (useRaf || performance.now() - lastVfc > 1000)) uploadVid();
       if (dirty) { dirty = false; draw(); }
     }
@@ -285,6 +285,7 @@ void main(){
     notice.textContent = `Loading ${r.label}…`; notice.classList.remove('hidden');
     let t = trackCache.get(r.id);
     if (!t) {
+      trk = null; vid.pause();   // the date before it has no part in the playing any more
       t = await fetch(`/api/track?run=${encodeURIComponent(r.id)}`).then(x => x.ok ? x.json() : null).catch(() => null);
       if (t) trackCache.set(r.id, t);
     }

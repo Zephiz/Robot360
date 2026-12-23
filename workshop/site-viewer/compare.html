@@ -74,7 +74,7 @@ const D2R = Math.PI / 180, wrap180 = a => ((a % 360) + 540) % 360 - 180, clamp =
 let toastT = 0; const toast = t => { $('toast').textContent = t; $('toast').classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => $('toast').classList.remove('on'), 2800); };
 const fmtT = s => { s = Math.max(0, s); const m = Math.floor(s / 60); return `${m}:${String(Math.floor(s - 60 * m)).padStart(2, '0')}`; };
 const Q = new URLSearchParams(location.search);
-const { SAME_SPOT_M: NOT_HERE_M, matchFrame, newLink, linkTo, placeOf, keepUp, newPace, paceLeader, slowedTo } = window.R360Link;
+const { SAME_SPOT_M: NOT_HERE_M, matchFrame, newLink, linkTo, placeOf, keepUp, trailOf, newPace, restPace, paceLeader, slowedTo } = window.R360Link;
 
 // ---------------- WebGL: one canvas, two panes ----------------
 const cv = $('cv'), gl = cv.getContext('webgl2', { antialias: false });
@@ -468,9 +468,14 @@ function showPace(now) {
   const to = view.locked && playing(panes[view.leader]) ? slowedTo(pace, view.speed) : null, el = $('slow');
   if (to !== null && !el.hidden && now - slowT < 700) return;
   slowT = now; el.hidden = to === null;
-  if (to !== null) el.textContent = `Playing at ${to}× to keep both videos together`;
+  if (to !== null) el.textContent = to ? `Playing at ${to}× to keep both videos together` : 'Waiting for the other video';
 }
 function follow(now) {
+  const rate = followNow(now);
+  if (rate === undefined) restPace(pace);   // the other side has ended, is not here or waits: nothing slows the leader
+  return rate;
+}
+function followNow(now) {
   const L = panes[view.leader], F = panes[1 - view.leader], tl = trk(L), tf = trk(F);
   if (!tl || !tf || L.frame < 0) return;
   const link = F.link, m = linkTo(link, tl, tf, L.frame, F.frame, () => {   // the leader's first stop, if the follower missed it
@@ -502,8 +507,8 @@ function follow(now) {
       if (next.pause) pausePane(F);
       if (next.seek != null) seekPane(F, next.seek);
     }
-    return paceLeader(pace, now, { chosen: view.speed, behind: (m.frame - shown) / tf.fps, leadTime: L.frame / tl.fps,
-      seeking: F.video.seeking, loaded });
+    return paceLeader(pace, now, { chosen: view.speed, trail: trailOf(link, shown), leadTime: L.frame / tl.fps,
+      seeking: F.video.seeking, loaded, followRate: F.video.paused ? 0 : F.video.playbackRate, followTime: shown / tf.fps });
   } else {
     link.hist = [];
     if (playing(F)) pausePane(F);
