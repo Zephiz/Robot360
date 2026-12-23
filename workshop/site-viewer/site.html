@@ -381,7 +381,7 @@ function renderStops() {   // a card per stop: the latest run's picture (number 
     el.append(inp);
     if (R) {   // open the latest run that reached this stop in the 360 view there, looking where the robot faced; or compare
       const q = R.stops.find(q => q.n === s.n), acts = mk('div', 'sacts');
-      const o = mk('a', 'sv-btn small pri', R===selected?'Open 360':'Open '+R.label.split(' ').slice(0,2).join(' ')); o.href = `run/${encodeURIComponent(R.id)}/#view=${q.t.toFixed(2)},${q.heading},-5,90,f`; o.title = `Open ${R.label} in the 360 view at stop ${s.n} (the run bar at the top switches to another run at the same spot)`;
+      const o = mk('a', 'sv-btn small pri', R===selected?'Open 360':'Open '+R.label.split(',')[0]); o.href = `run/${encodeURIComponent(R.id)}/#view=${q.t.toFixed(2)},${q.heading},-5,90,f`; o.title = `Open ${R.label} in the 360 view at stop ${s.n} (the run bar at the top switches to another run at the same spot)`;
       acts.append(o);
       if (reached.some(r=>r!==R && r.alignment===R.alignment)) { const c = mk('a', 'sv-btn small', 'Compare'); c.href = `compare.html?run=${encodeURIComponent(R.id)}&stop=${s.n}`; c.title = `Stop ${s.n} side by side with another run`; acts.append(c); }
       el.append(acts);
@@ -472,7 +472,7 @@ function renderIssues() {
     if (it.notes) d.append(mk('div', 'txt', it.notes)); if (it.author) d.append(mk('div', 'dim', 'noted by ' + it.author));
     if (it.closed) d.append(mk('div', 'dim', `closed ${it.closed.by ? 'by ' + it.closed.by : '(no name typed)'}${it.closed.note ? ': ' + it.closed.note : ''}`));
     const fs = mk('td', 'first', it.firstLabel); if (it.lastSeen && it.lastSeen !== it.firstLabel) fs.append(mk('div', 'dim', 'last seen ' + it.lastSeen));
-    const per = mk('td', 'per'); for (const p of it.perRun) { const ch = mk('span', 'chip ' + (STATE_CLS[p.state] || '')); ch.append(mk('span', 'r', p.label.split(' ').slice(0, 3).join(' ')), STATE_LBL[p.state] || p.state); ch.title = p.by ? `marked by ${p.by}${p.note ? ': ' + p.note : ''}` : ''; per.append(ch); }
+    const per = mk('td', 'per'); for (const p of it.perRun) { const ch = mk('span', 'chip ' + (STATE_CLS[p.state] || '')); ch.append(mk('span', 'r', p.label), STATE_LBL[p.state] || p.state); ch.title = p.by ? `marked by ${p.by}${p.note ? ': ' + p.note : ''}` : ''; per.append(ch); }
     const act = mk('td', 'act');
     const cCnt = (it.comments || []).length;
     const cBtn = mk('button', 'small' + (openIssueId === it.id ? ' on' : ''), cCnt ? `Comments (${cCnt})` : 'Comments');

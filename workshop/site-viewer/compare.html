@@ -31,6 +31,7 @@
   <div id="revealBar" hidden></div>
   <div class="cp-slow" id="slow" role="status" hidden></div>
   <div class="pane-msg" id="msgA"></div><div class="pane-msg" id="msgB"></div>
+  <div class="pane-date" id="dateA" hidden></div><div class="pane-date" id="dateB" hidden></div>
   <div class="pane-lbl" id="lblA"></div><div class="pane-lbl" id="lblB"></div>
 </div>
 <div class="cp-transport" id="transport">
@@ -45,11 +46,12 @@
 <div id="help" class="sp-card cp-help" hidden>
   <h2>Compare two runs</h2>
   <div style="font-size:12px;line-height:1.7">
-  Each side shows one run. Pick its date in the box at the bottom of that side (or <b>‹ ›</b> beside it).<br>
+  Each side shows one run. <b>Before</b> and <b>After</b> follow the dates, and the earlier visit opens on the left. Pick its date in the box at the bottom of that side (or <b>‹ ›</b> beside it).<br>
   <b>▶ Play</b> and the speed are at the left of the bar at the bottom; each side also has its own <b>▶</b> and timeline.<br>
   <b>▶</b> plays a side. With <b>🔒 Linked</b> the other side follows: it shows its own run at the same place on the
   floor, so you walk the route on two dates at once. Drag either timeline to move both; the dots on a timeline are the stops.
-  If one run missed the stop, it shows its first frame while the other run leads. The views sync by position.
+  If one visit missed the stop, it shows its own nearest picture, taken while passing, and says how far away that is.
+  If it never came within 3 m, it shows no picture. The views sync by position.
   When a shorter run ends, its last frame stays visible. Unlink to play, turn and zoom each side on its own.<br>
   Drag the picture to look around, wheel or pinch to zoom. Both sides look the same way <i>in the building</i>, and turn
   with the robot while it plays.<br>
@@ -74,7 +76,7 @@ const D2R = Math.PI / 180, wrap180 = a => ((a % 360) + 540) % 360 - 180, clamp =
 let toastT = 0; const toast = t => { $('toast').textContent = t; $('toast').classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => $('toast').classList.remove('on'), 2800); };
 const fmtT = s => { s = Math.max(0, s); const m = Math.floor(s / 60); return `${m}:${String(Math.floor(s - 60 * m)).padStart(2, '0')}`; };
 const Q = new URLSearchParams(location.search);
-const { SAME_SPOT_M: NOT_HERE_M, matchFrame, newLink, linkTo, placeOf, keepUp, trailOf, newPace, restPace, paceLeader, slowedTo } = window.R360Link;
+const { SAME_SPOT_M: NOT_HERE_M, matchFrame, nearestPass, newLink, linkTo, placeOf, keepUp, trailOf, newPace, restPace, paceLeader, slowedTo, datePair } = window.R360Link;
 
 // ---------------- WebGL: one canvas, two panes ----------------
 const cv = $('cv'), gl = cv.getContext('webgl2', { antialias: false });
@@ -170,6 +172,12 @@ function fillStopPicker(Rt) {
     stepper.hidden = true;
   }
 }
+// The earlier visit on the left, the later on the right. The asked one leads: 360 and Report open that visit.
+function setPair(other, asked) {
+  const swap = !!asked.start && !!other.start && asked.start < other.start;
+  panes[0].run = (swap ? asked : other).id; panes[1].run = (swap ? other : asked).id;
+  view.leader = swap ? 0 : 1;
+}
 async function switchRoute(nextRoute) {
   const F = S.floors.find(f => f.id === floor); if (!F) return;
   const Rt = F.routes.find(x => x.id === nextRoute); if (!Rt) return;
@@ -187,7 +195,7 @@ async function switchRoute(nextRoute) {
   const has = r => stop == null ? true : r.stops.some(q => q.n === stop);
   const A = [...runsHere.slice(0, bIdx)].reverse().find(has) || runsHere.slice(bIdx + 1).find(has) || runsHere.find(r => r !== B);
   if (!A) return;
-  panes[0].run = A.id; panes[1].run = B.id;
+  setPair(A, B);
   $('ttl').textContent = $('routeSel').hidden ? `${F.name} · ${Rt.name}` : F.name;
   fillStopPicker(Rt);
   navLinks();
@@ -210,15 +218,15 @@ async function startAlongRoute() {
   });
   if (!ta || !tb) { labels(); view.dirty = true; return; }
   view.where = 'route';
-  view.leader = 1;
-  panes[1].miss = ''; panes[1].preview = false; panes[1].notice = ''; panes[1].away = null;
-  seekPane(panes[1], 0); panes[1].hFrame = 0;
-  const [x0, y0] = posAt(tb, 0);
-  const m = matchFrame(ta, x0, y0, -1);
-  panes[0].miss = ''; panes[0].preview = false; panes[0].away = m.d > NOT_HERE_M ? m.d : null;
-  panes[0].notice = m.d > NOT_HERE_M ? `This run was not here · ${m.d.toFixed(1)} m away` : '';
-  seekPane(panes[0], m.frame); panes[0].hFrame = m.frame;
-  if (!Q.get('az')) view.az = headOf(tb, 0);
+  const L = panes[view.leader], F = panes[1 - view.leader], [tl, tf] = view.leader ? [tb, ta] : [ta, tb];
+  L.miss = ''; L.preview = false; L.notice = ''; L.away = null;
+  seekPane(L, 0); L.hFrame = 0;
+  const [x0, y0] = posAt(tl, 0);
+  const m = matchFrame(tf, x0, y0, -1);
+  F.miss = ''; F.preview = false; F.away = m.d > NOT_HERE_M ? m.d : null;
+  F.notice = m.d > NOT_HERE_M ? `This run was not here · ${m.d.toFixed(1)} m away` : '';
+  seekPane(F, m.frame); F.hFrame = m.frame;
+  if (!Q.get('az')) view.az = headOf(tl, 0);
   renderSheet(); labels(); updateUrl(); view.dirty = true;
 }
 
@@ -257,7 +265,8 @@ async function init() {
     NAV?.update({ site: { href: `/?floor=${encodeURIComponent(floor)}&run=${encodeURIComponent(B.id)}` }, '360': { href: '/run/' + B.id + '/' }, report: { href: '/report/' + B.id } });
     return;
   }
-  panes[0].run = A.id; panes[1].run = B.id;
+  // A link that names both sides opens as it was made. Otherwise the earlier visit goes on the left.
+  if (Q.get('a') === A.id) { panes[0].run = A.id; panes[1].run = B.id; } else setPair(A, B);
   navLinks();   // 360 and Report work as soon as the two runs are known, not after every run's track and video loaded (they stayed grey)
   if (Q.get('az')) view.az = +Q.get('az'); if (Q.get('pitch')) view.pitch = +Q.get('pitch'); if (Q.get('fov')) view.fov = +Q.get('fov');
   if (Q.get('speed')) { view.speed = +Q.get('speed') || 1; $('speed').value = String(view.speed); }
@@ -313,9 +322,15 @@ async function assign(p, runId, { toStop = false } = {}) {
   if (toStop || view.where !== 'route') {
     const at = r._at;
     if (!at && !spot && t.video) {
-      p.miss = ''; p.preview = true; p.notice = `Stop ${stop} missed · First frame`;
-      seekPane(p, 0); p.hFrame = 0;
-      labels(); return;
+      // Its own picture of the place, taken while passing. The visits here share a map, so any that reached the stop says
+      // where it is, and how far along the walk to look when the route passes twice.
+      const known = [runById(other.run), ...runsHere].find(q => q?.stops.some(s => s.n === stop)), at = known?.stops.find(s => s.n === stop);
+      const m = at ? nearestPass(t, at.x, at.y, at.t / known.duration * (t.frames - 1)) : { frame: 0, closest: 0 };
+      p.miss = m.frame < 0 ? `This visit did not reach stop ${stop}. Closest: ${m.d.toFixed(0)} m away` : '';
+      p.preview = true;
+      p.notice = p.miss ? '' : at ? `Stop ${stop} was missed. Nearest picture while passing, ${m.d.toFixed(1)} m away` : `Stop ${stop} was missed. First frame`;
+      seekPane(p, m.closest); p.hFrame = m.closest;
+      labels(); view.dirty = true; return;
     }
     p.miss = at ? '' : spot ? 'This run never came within 0.5 m of this spot' : `Stop ${stop} was missed in this run`;
     if (!at) { p.frame = -1; p.ready = false; labels(); view.dirty = true; return; }
@@ -416,7 +431,7 @@ function playPane(p, replay = true) {
     if (!replay) return;
     seekPane(p, 0);
   }
-  p.preview = false; p.notice = ''; p.away = null;
+  p.preview = false; p.notice = ''; p.away = null; if (!p.video.error) p.miss = '';
   if (view.locked) view.leader = panes.indexOf(p);
   p.video.playbackRate = view.speed; p.hFrame = p.frame;
   if (view.where !== 'route') { view.where = 'route'; showAlong(); }
@@ -462,13 +477,13 @@ function tick(now) {
 // Linked: the follower shows its own run at the leader's place. While the leader plays, the follower plays too, at a
 // rate that keeps it there (its robot may have driven faster or slower); a big gap is closed with a jump.
 // Returns the leader's own rate when the two can't keep up at the chosen speed, else nothing.
-let pace = newPace(), slowT = 0;
+let pace = newPace(), slowT = 0, slowTo = null;
 const setRate = (p, rate) => { if (p.video.playbackRate !== rate) p.video.playbackRate = rate; };
 function showPace(now) {
   const to = view.locked && playing(panes[view.leader]) ? slowedTo(pace, view.speed) : null, el = $('slow');
-  if (to !== null && !el.hidden && now - slowT < 700) return;
-  slowT = now; el.hidden = to === null;
-  if (to !== null) el.textContent = to ? `Playing at ${to}× to keep both videos together` : 'Waiting for the other video';
+  if (to === slowTo || (to && slowTo && now - slowT < 3000)) return;   // no number that changes while someone studies the picture
+  slowT = now; slowTo = to; el.hidden = to === null;
+  if (to !== null) el.textContent = to ? `Playing at about ${to}× to keep both visits together` : 'Waiting for the other visit';
 }
 function follow(now) {
   const rate = followNow(now);
@@ -485,13 +500,14 @@ function followNow(now) {
   const { away, waiting, finished, notice } = placeOf(link, tf, { frame: F.frame, ended: F.video.ended });
   F.away = away;
   if (F.video.error && F.video.dataset.src === window.R360Video.choose(tf)) return;
-  if (away === null && F.miss) F.miss = '';
+  if (F.miss) { F.miss = ''; labels(); }   // it was about a stop or a spot: along the route the notice says where this side is
   if (F.notice !== notice) { F.notice = notice; labels(); }
   if (away !== null || waiting) {
     pausePane(F); link.hist = [];
     if (waiting || L.frame === 0) {
       F.preview = true;
-      if (F.frame !== 0) seekPane(F, 0);
+      const from = waiting ? link.waitAt : 0;
+      if (F.frame !== from) seekPane(F, from);
     }
   } else if (finished || F.preview || F.video.ended) {
     pausePane(F); link.hist = []; F.preview = false;
@@ -565,7 +581,11 @@ function labels() {
     const m = $('msg' + p.key), text = p.miss || p.notice;
     if (m.textContent !== text) m.textContent = text;
     m.classList.toggle('notice', !!p.notice && !p.miss);
-    if (p.notice && !p.miss) {
+    const onTop = view.where === 'stop' && p.preview && view.mode === 'split' && !view.stack && rr.w > 480 && rr.h > 300;   // else just above the date box
+    m.classList.toggle('top', onTop);
+    if (p.notice && !p.miss && onTop) {
+      m.style.left = (rr.x + rr.w / 2) + 'px'; m.style.width = 'auto'; m.style.maxWidth = (rr.w - 20) + 'px'; m.style.top = (rr.y + 52) + 'px';
+    } else if (p.notice && !p.miss) {
       m.style.left = el.style.left; m.style.width = 'auto';
       m.style.maxWidth = el.style.maxWidth; m.style.top = el.style.top;
     } else if (p.miss) {
@@ -573,6 +593,14 @@ function labels() {
       if (view.mode === 'split') { m.style.left = R[i].x + 'px'; m.style.width = R[i].w + 'px'; m.style.top = (R[i].y + R[i].h * 0.42) + 'px'; }
       else { m.style.left = (i ? cv.clientWidth * view.reveal : 0) + 'px'; m.style.width = (i ? cv.clientWidth * (1 - view.reveal) : cv.clientWidth * view.reveal) + 'px'; m.style.top = '42%'; }
     }
+  });
+  const words = datePair(runById(panes[0].run), runById(panes[1].run));
+  panes.forEach((p, i) => {
+    const el = $('date' + p.key); el.hidden = !words; if (!words) return;
+    el.textContent = words[i].text; el.classList.toggle('before', words[i].before);
+    const [x, w] = view.mode === 'split' ? [R[i].x, R[i].w] : i ? [cv.clientWidth * view.reveal, cv.clientWidth * (1 - view.reveal)] : [0, cv.clientWidth * view.reveal];
+    el.style.left = (x + w / 2) + 'px'; el.style.top = (R[i].y + (view.stack && view.mode === 'split' && i ? 26 : 12)) + 'px';
+    el.style.visibility = el.offsetWidth + 16 > w ? 'hidden' : '';   // never over the other visit's picture
   });
   const lb = $('lockBtn'); lb.hidden = view.mode !== 'split';
   if (view.stack) { lb.style.left = (cv.clientWidth / 2) + 'px'; lb.style.top = (cv.clientHeight / 2) + 'px'; lb.style.transform = 'translate(-50%,-50%)'; }
@@ -602,7 +630,7 @@ function transport() {
         if (!trk(p) || p.frame < 0 && p.miss && !view.locked) return;
         scrub = true; wasP = playing(p); tl.setPointerCapture(ev.pointerId); pausePane(p); if (view.locked) { panes.forEach(pausePane); view.leader = i; }
         if (view.where !== 'route') { view.where = 'route'; showAlong(); }
-        if (p.miss && p.frame < 0) p.miss = '';
+        if (!p.video.error) p.miss = '';
         p.preview = false; p.notice = ''; p.away = null; labels();
         seekPane(p, at(ev)); transport();
       });
@@ -817,7 +845,7 @@ const help = on => $('help').hidden = !on; $('helpBtn').onclick = () => help($('
 function nudge(sec) {   // arrow keys: the leading side 2 s back / on (the other follows when Linked)
   const p = panes[view.locked ? view.leader : 1], t = trk(p); if (!t || p.frame < 0) return;
   if (view.where !== 'route') { view.where = 'route'; showAlong(); }
-  p.preview = false; p.notice = ''; p.away = null;
+  p.preview = false; p.notice = ''; p.away = null; if (!p.video.error) p.miss = '';
   seekPane(p, p.frame + sec * t.fps); labels(); updateUrl();
 }
 addEventListener('keydown', ev => {

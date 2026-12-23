@@ -5,8 +5,8 @@
 // whatever arrives late for a date that is no longer chosen is dropped there.
 (() => {
 'use strict';
-window.makeDateSplit = ({ V, say, parseRunDate, goRun, runs }) => {
-  const { SAME_SPOT_M, NEAR_SPOT_M, matchPass, newLink, linkTo, keepUp, trailOf, newPace, restPace, paceLeader, slowedTo } = window.R360Link;
+window.makeDateSplit = ({ V, say, goRun, runs }) => {
+  const { SAME_SPOT_M, NEAR_SPOT_M, matchPass, newLink, linkTo, keepUp, trailOf, newPace, restPace, paceLeader, slowedTo, datePair } = window.R360Link;
   const $ = id => document.getElementById(id);
   const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -25,7 +25,8 @@ window.makeDateSplit = ({ V, say, parseRunDate, goRun, runs }) => {
   const bNext = mk('button', 'ds-step', '›'); bNext.type = 'button'; bNext.title = 'Later date';
   const bOpen = mk('button', 'ds-act', 'Open ↗'); bOpen.type = 'button'; bOpen.title = 'Open this date as the main view at this spot';
   const bClose = mk('button', 'panel split-close hidden', '×'); bClose.type = 'button'; bClose.id = 'dsClose'; bClose.title = 'Close date split'; bClose.setAttribute('aria-label', 'Close split view');
-  bar.append(bReveal, bPrev, sel, bNext, bOpen);
+  const tagR = mk('span', 'ds-when hidden');   // Before or After, beside this side's date
+  bar.append(tagR, bReveal, bPrev, sel, bNext, bOpen);
   const anchor = $('ov'); if (anchor) anchor.after(cv); else document.body.append(cv);
   document.body.append(vid, div, bClose, tagL, notice, bar);
 
@@ -34,7 +35,7 @@ window.makeDateSplit = ({ V, say, parseRunDate, goRun, runs }) => {
   let gl = null, uRes = null, uYaw = null, uPitch = null, uTan = null, uReady = null, uGain = null, uGamma = null;
   let vidTex = null, vidReady = false, stillTex = null, stillFrame = -1, stillTimer = 0, stillAbort = null, maxTex = 4096;
   let lastVfc = 0, useRaf = false;
-  let link = newLink(matchPass), vidFrame = -1, seekT = 0, seekTime = 0, pace = newPace(), paceFor = 1, slowT = 0;   // vidFrame: the frame in vidTex
+  let link = newLink(matchPass), vidFrame = -1, seekT = 0, seekTime = 0, pace = newPace(), paceFor = 1, slowT = 0, slowTo = null;   // vidFrame: the frame in vidTex
   const trackCache = new Map();
 
   const peers = () => {
@@ -177,10 +178,11 @@ void main(){
       slow = slowedTo(pace, V.speed);
     } else restPace(pace);
     if (V.pv.playbackRate !== rate) V.pv.playbackRate = rate;
-    if (!trk || rDist > SAME_SPOT_M || now - slowT < 700) return;   // another message is showing
-    slowT = now;
+    if (!trk || rDist > SAME_SPOT_M) return;   // another message is showing
+    if (slow && slowTo && now - slowT < 3000) return;   // no number that changes while someone studies the picture
+    slowT = now; slowTo = slow;
     notice.classList.toggle('hidden', slow === null);
-    if (slow !== null) notice.textContent = slow ? `Playing at ${slow}× to keep both dates together` : 'Waiting for the other date';
+    if (slow !== null) notice.textContent = slow ? `Playing at about ${slow}× to keep both visits together` : 'Waiting for the other visit';
   }
   function draw() {
     if (!on || !gl) return;
@@ -269,12 +271,15 @@ void main(){
     bNext.disabled = idx < 0 || idx >= list.length - 1;
     bReveal.classList.toggle('on', mode === 'reveal');
     lockBtn.classList.toggle('on', locked);
-    lockBtn.textContent = locked ? '🔒 Linked' : '🔓 Free';
+    lockBtn.textContent = locked ? '🔒 Linked' : '🔓 Unlinked';
     lockBtn.title = locked ? 'Locked: both dates turn and zoom together (click to look independently)' : 'Unlocked: look independently on the right date (click to re-link)';
     const { here } = runs();
     if (here) {
-      const info = parseRunDate(here);
-      tagL.textContent = info.time ? `${info.shortDate} · ${info.time}` : here.label;
+      const [left, right] = datePair(here, rightRun) || [{ text: here.label }];
+      tagL.textContent = left.text;
+      tagL.classList.toggle('before', !!right && left.before); tagL.classList.toggle('after', !!right && !left.before);
+      tagR.classList.toggle('hidden', !right);
+      if (right) { tagR.textContent = right.before ? 'Before' : 'After'; tagR.classList.toggle('before', right.before); }
     }
   }
   async function loadRight(r) {

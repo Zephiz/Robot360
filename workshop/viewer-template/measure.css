@@ -134,6 +134,9 @@ body.phone-p.date-reveal #camPanel { bottom: calc(var(--barH, 60px) + 48px); }
 body.date-reveal #dsClose { left: min(calc(var(--dsReveal, 50%) + 10px), calc(100% - 44px - var(--safeR, 0px))); }
 .ds-bar button.on { background: var(--acc); color: #001522; font-weight: 600; }
 .cloud-tag { position: fixed; z-index: 4; pointer-events: none; padding: 3px 9px; border-radius: 99px; background: rgba(12,15,22,.76); border: 1px solid var(--line); color: #dfe5ef; font-size: 11px; font-weight: 600; backdrop-filter: blur(6px); font-variant-numeric: tabular-nums; }
+.ds-tag-left.before, .ds-tag-left.after, .ds-when { background: var(--acc); color: #001522; font-size: 13px; font-weight: 700; }
+.ds-tag-left.before, .ds-when.before { background: var(--warm); }
+.ds-when { flex: none; padding: 3px 8px; border-radius: 6px; }
 .cloud-tag-360 { right: calc(50% + 10px); bottom: calc(var(--barH, 76px) + 8px); }
 .cloud-tag-cloud { left: calc(50% + 10px); bottom: calc(var(--barH, 76px) + 8px); }
 body.cloud-split:not(.phone-p) #lyStrip, body.date-split:not(.phone-p) #lyStrip, body.bim-split:not(.phone-p) #lyStrip { right: calc(50% + 10px); bottom: calc(var(--barH, 76px) + 46px); }
@@ -142,7 +145,7 @@ body.cloud-split:not(.phone) #badge, body.date-split:not(.phone) #badge { left: 
 .ds-bar button { height: 26px; padding: 0 7px; font-size: 11.5px; border: none; background: transparent; color: var(--fg); border-radius: 6px; white-space: nowrap; }
 .ds-bar button:hover:not(:disabled) { background: rgba(255,255,255,.12); }
 .ds-bar button:disabled { opacity: .35; cursor: default; }
-.ds-bar select { height: 26px; padding: 0 6px; font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; background: rgba(255,255,255,.07); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; max-width: 190px; }
+.ds-bar select { height: 26px; padding: 0 6px; font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; background: rgba(255,255,255,.07); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; max-width: 190px; min-width: 60px; flex: 0 1 auto; }
 .ds-notice { position: fixed; left: calc(50% + 52px); top: 12px; z-index: 5; pointer-events: none; padding: 4px 10px; border-radius: 99px; background: rgba(16,18,24,.86); border: 1px solid rgba(255,179,71,.55); color: #ffd08a; font-size: 11.5px; max-width: calc(50% - 64px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cloud-mini { right: 10px; bottom: calc(var(--barH, 76px) + 8px); z-index: 5; display: flex; align-items: center; gap: 3px; padding: 4px; }
 .cloud-mini button { height: 26px; padding: 0 8px; font-size: 11.5px; border: none; background: transparent; color: var(--fg); border-radius: 6px; white-space: nowrap; }

@@ -15,6 +15,7 @@ import {
   mapOfRun,
   readTour,
   roomsForRun,
+  runLabel,
   routeStops,
   stillSource,
   writeJsonAtomic,
@@ -41,6 +42,7 @@ export function openSite(id) {
       runs = new Map()
       for (const R of site.runs) {
         if (!validName(R.id)) throw new Error('Invalid run id.')
+        R.label = runLabel(R.start) // an index built earlier has labels without the year
         const dir = join(SESSIONS, R.id)
         const viewer = join(dir, 'viewer'),
           T = readTour(viewer)

@@ -51,7 +51,7 @@ export function runStart(sess, dir) {
   return null;
 }
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-export const runLabel = start => start ? `${+start.slice(8, 10)} ${MON[+start.slice(5, 7) - 1]} ${start.slice(11, 16)}` : '?';
+export const runLabel = start => start ? `${+start.slice(8, 10)} ${MON[+start.slice(5, 7) - 1]} ${start.slice(0, 4)}, ${start.slice(11, 16)}` : '?';
 export const startMs = start => start ? Date.UTC(+start.slice(0, 4), +start.slice(5, 7) - 1, +start.slice(8, 10), +start.slice(11, 13), +start.slice(14, 16), +start.slice(17, 19) || 0) : 0;
 const addSeconds = (start, s) => { const d = new Date(startMs(start) + s * 1000); return d.toISOString().slice(0, 19); };
 

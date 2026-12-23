@@ -442,7 +442,7 @@ async function act(it, what, extra) {
 }
 
 // ---------------- another date beside this one (date-split.js; Split menu -> Another date) ----------------
-const ds = window.makeDateSplit({ V, say, parseRunDate, goRun, runs: () => ({ here: R, aligned: alignedRuns, sameRoute: sameRouteRuns }) });
+const ds = window.makeDateSplit({ V, say, goRun, runs: () => ({ here: R, aligned: alignedRuns, sameRoute: sameRouteRuns }) });
 window.__dateSplit = ds;
 
 // ---------------- keys, start ----------------

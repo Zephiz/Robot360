@@ -52,16 +52,25 @@ window.R360Link = (() => {
   }
 
   // One follower's memory of its leader. A new visit on either side starts it again. find: matchFrame or matchPass.
-  const newLink = (find = matchFrame) => ({ find, match: null, follower: null, leader: null, leadFrame: -1, waitUntil: 0, hist: [], rateT: 0 });
+  const newLink = (find = matchFrame) => ({ find, match: null, follower: null, leader: null, leadFrame: -1, waitUntil: 0, waitAt: 0, hist: [], rateT: 0 });
+
+  // A visit that missed a stop: its own nearest picture of the place, taken while passing. near: the frame expected
+  // there, which picks the pass when the route comes by twice. frame -1: it never came within NEAR_SPOT_M.
+  function nearestPass(t, x, y, near) {
+    const m = matchPass(t, x, y, Math.max(0, near));
+    return { frame: m.d <= NEAR_SPOT_M ? m.frame : -1, closest: m.frame, d: m.d };
+  }
 
   // Where the follower belongs. openingStop: the leader's first stop when the follower missed it, else null. Until
-  // that stop is over the follower waits on its first frame, instead of showing a later pass as a stop photo.
+  // that stop is over the follower waits on its nearest picture of that stop, or on its first frame if it never came near.
   function linkTo(link, tl, tf, leadFrame, followFrame, openingStop) {
     const changed = link.follower !== tf || link.leader !== tl;
     if (changed || link.leadFrame !== leadFrame) {
       if (changed) {
         const opening = openingStop();
         link.waitUntil = opening && opening.from <= 0.2 ? opening.to * tl.fps : 0;
+        const at = 4 * Math.min(tl.frames - 1, Math.round((opening?.from || 0) * tl.fps));
+        link.waitAt = link.waitUntil ? Math.max(0, nearestPass(tf, tl.rows[at] / 100, tl.rows[at + 1] / 100, 0).frame) : 0;
       }
       link.match = link.find(tf, tl.rows[4 * leadFrame] / 100, tl.rows[4 * leadFrame + 1] / 100, followFrame);
       link.follower = tf; link.leader = tl; link.leadFrame = leadFrame;
@@ -76,7 +85,7 @@ window.R360Link = (() => {
     // endpoint, but allow a real backwards seek or a replay.
     const finished = m.frame === last || ((side.ended || side.frame === last) && last - m.frame < tf.fps / 2);
     return { away: away ? m.d : null, waiting, finished,
-      notice: away ? `This run was not here · ${m.d.toFixed(1)} m away` : waiting ? 'First frame · Waiting to sync' : finished ? 'Last frame' : '' };
+      notice: away ? `This run was not here · ${m.d.toFixed(1)} m away` : waiting ? `${link.waitAt ? 'Nearest picture' : 'First frame'} · Waiting to sync` : finished ? 'Last frame' : '' };
   }
 
   // A jump takes time, and the leader plays on for the first JUMP_S of it. Aim at the place it will have reached.
@@ -176,8 +185,25 @@ window.R360Link = (() => {
     return hold ? 0 : chosen * Math.max(0.1, Math.floor(pace.share * 20 + 1e-6) / 20);
   }
 
-  // What to tell the person: the real speed when it is clearly below the chosen one, 0 when it stands still, else null.
-  const slowedTo = (pace, chosen) => pace.actual !== null && pace.actual < 0.85 * chosen ? Math.round(pace.actual * 10) / 10 : null;
+  // What to tell the person: about the real speed when it is clearly below the chosen one, 0 when it stands still, else
+  // null. In steps of 0.5 above 1x and 0.25 below, so the number does not keep changing.
+  function slowedTo({ actual }, chosen) {
+    if (actual === null || actual >= 0.85 * chosen) return null;
+    if (actual < 0.05) return 0;
+    const step = actual > 1 ? 0.5 : 0.25, about = Math.max(step, Math.round(actual / step) * step);
+    return about < chosen ? about : null;
+  }
 
-  return { SAME_SPOT_M, NEAR_SPOT_M, matchFrame, matchPass, newLink, linkTo, placeOf, keepUp, trailOf, JUMP_S, newPace, restPace, paceLeader, slowedTo };
+  // Which of two visits is the earlier one, in the words both compare screens use: [{ before, text }, { before, text }],
+  // or null when that can't be said. The time is added only for two visits of one day.
+  function datePair(a, b) {
+    if (!a?.start || !b?.start || a.start === b.start) return null;
+    const oneDay = a.start.slice(0, 10) === b.start.slice(0, 10);
+    return [[a, b], [b, a]].map(([r, other]) => {
+      const before = r.start < other.start;
+      return { before, text: `${before ? 'Before' : 'After'} · ${oneDay ? r.label : r.label.split(',')[0]}` };
+    });
+  }
+
+  return { SAME_SPOT_M, NEAR_SPOT_M, matchFrame, matchPass, nearestPass, newLink, linkTo, placeOf, keepUp, trailOf, JUMP_S, newPace, restPace, paceLeader, slowedTo, datePair };
 })();

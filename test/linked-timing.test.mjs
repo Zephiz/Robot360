@@ -9,7 +9,7 @@ vm.runInNewContext(
   readFileSync(new URL('../workshop/site-viewer/linked-timing.js', import.meta.url), 'utf8'),
   { window, Math },
 )
-const { matchFrame, matchPass, newLink, linkTo, placeOf, keepUp, trailOf, JUMP_S, newPace, restPace, paceLeader, slowedTo } =
+const { datePair, nearestPass, matchFrame, matchPass, newLink, linkTo, placeOf, keepUp, trailOf, JUMP_S, newPace, restPace, paceLeader, slowedTo } =
   window.R360Link
 
 // A visit driven along a straight line: metres per second, with a pause of `hold` seconds at the start.
@@ -161,6 +161,42 @@ test('the leader waits for a slow jump, and a move by hand does not count as spe
   assert.equal(slowedTo(restPace(pace), 1), null)
   // a side with nothing to show yet is waited for at once
   assert.equal(paceLeader(newPace(), 1000, { ...side, loaded: false }), 0)
+})
+
+test('a missed stop shows the pass nearest in time, and nothing beyond 3 m', () => {
+  const there = drive(1, 20)
+  for (let i = 0; i < 200; i++) there.rows[4 * i] = i < 100 ? i * 10 : (200 - i) * 10 // out to 10 m and back
+  assert.equal(nearestPass(there, 4, 0.3, 30).frame, 40)
+  assert.equal(nearestPass(there, 4, 0.3, 170).frame, 160)
+  assert.ok(Math.abs(nearestPass(there, 4, 0.3, 30).d - 0.3) < 1e-9)
+  const far = nearestPass(there, 16, 0, 100)
+  assert.deepEqual([far.frame, far.closest, Math.round(far.d)], [-1, 100, 6])
+})
+
+test('the follower waits at its own picture of an opening stop it missed', () => {
+  const lead = drive(0, 20, { from: 3 }),
+    link = newLink()
+  linkTo(link, lead, drive(1, 20), 5, 0, () => ({ from: 0, to: 4 }))
+  assert.equal(link.waitAt, 30)
+  linkTo(link, lead, drive(1, 20, { from: 9 }), 5, 0, () => ({ from: 0, to: 4 }))
+  assert.equal(link.waitAt, 0, 'it never came near: its first frame')
+})
+
+test('the speed message moves in steps', () => {
+  const about = (actual, chosen) => slowedTo({ actual }, chosen)
+  assert.deepEqual([3.1, 2.7, 1.9, 0.72, 0.31, 0.06].map((v) => about(v, 4)), [3, 2.5, 2, 0.75, 0.25, 0.25])
+  assert.deepEqual([about(0.02, 1), about(0.9, 1), about(null, 1), about(0.42, 0.5)], [0, null, null, null])
+})
+
+test('before and after follow the dates, whichever side they are on', () => {
+  const nov = { start: '2026-11-04T10:00:00', label: '4 Nov 2026, 10:00' },
+    dec = { start: '2026-12-10T10:00:00', label: '10 Dec 2026, 10:00' },
+    later = { start: '2026-12-10T15:30:00', label: '10 Dec 2026, 15:30' },
+    words = (a, b) => datePair(a, b)?.map((q) => q.text)
+  assert.deepEqual(words(nov, dec), ['Before · 4 Nov 2026', 'After · 10 Dec 2026'])
+  assert.deepEqual(words(dec, nov), ['After · 10 Dec 2026', 'Before · 4 Nov 2026'])
+  assert.deepEqual(words(dec, later), ['Before · 10 Dec 2026, 10:00', 'After · 10 Dec 2026, 15:30'])
+  assert.equal(words(dec, dec), undefined)
 })
 
 test('another date shows the nearest frame of the pass being watched, not one up to 25 cm behind', () => {
