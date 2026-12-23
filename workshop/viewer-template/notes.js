@@ -374,9 +374,15 @@ function refreshCard(id) {
   if (card.paintAct) card.paintAct();
   render();
 }
+// Why this visit cannot delete a note, or ''. An issue belongs to the visit that raised it, and once another visit has
+// marked it, it is part of that visit's record too. The server refuses the same (lib/site.mjs applyNotesFromRun).
+function whyKept(n) {
+  if (n.fromRun) return `#${n.num} was raised in the visit of ${runText(n.fromRun)}. Delete it there, or set it to Closed here.`;
+  return (n.observations || []).some(o => o.run !== n.firstRun) ? `Another visit has marked #${n.num}, so it stays. Set it to Closed instead.` : '';
+}
+// The server removes the picture together with the note.
 function deleteNote(n) {
   doc.items = doc.items.filter(x => x.id !== n.id);
-  if (storage === 'file' && n.snapshot && !n.snapshot.startsWith('data:')) fetch(`api/snapshot/${n.id}.jpg`, { method: 'DELETE' }).catch(() => { });
   if (selectedId === n.id) selectedId = null;
   closeCard(); save(); refreshAll(); if (!viewOnly()) toast(`Note #${n.num} deleted`);
 }
@@ -564,7 +570,7 @@ function buildCard() {
       keep.onclick = () => { card.confirmDelete = false; paintBtns(); }; yes.onclick = () => deleteNote(card.note);
       btns.append(mk('span', 'nc-ask', `Delete note #${n.num} and its picture?`), keep, yes); keep.focus(); return;
     }
-    if (!isNew) { const del = mk('button', 'danger', 'Delete'); del.onclick = () => { card.confirmDelete = true; paintBtns(); }; btns.append(del); }
+    if (!isNew) { const del = mk('button', 'danger', 'Delete'); del.onclick = () => { const why = whyKept(card.note); if (why) { toast(why, 8000); return; } card.confirmDelete = true; paintBtns(); }; btns.append(del); }
     btns.append(mk('span', 'grow'));
     const cancel = mk('button', '', isNew ? 'Discard' : 'Cancel'); cancel.onclick = cancelCard;
     const done = mk('button', 'primary', isNew ? 'Save note' : 'Done'); done.onclick = commitCard; done.title = 'Save (Ctrl+Enter)';

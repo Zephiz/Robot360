@@ -1,7 +1,7 @@
 // Everything under /run/<run>/: that run's 360 viewer page, its data and media, and what people save on it.
 // serve.mjs has already decided that the request is allowed.
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { command } from '../../core/media.mjs'
@@ -134,6 +134,9 @@ export function runRoutes({ state, extract }) {
       if (!body || !Array.isArray(body.items))
         return json(res, 400, { error: 'expected {items: [...]}' })
       const out = await state.withIssues((doc) => applyNotesFromRun(state.site, doc, r.R, body))
+      // The picture goes with its issue, and only once the issue is gone for every visit.
+      for (const id of out.removed)
+        if (/^[\w-]{1,64}$/.test(id)) rmSync(join(state.snapshots, id + '.jpg'), { force: true })
       return json(res, 200, { ok: true, count: body.items.length, ...out })
     }
     const cm = /^api\/notes\/([A-Za-z0-9_-]{1,64})\/comment$/.exec(rest)
@@ -282,16 +285,22 @@ export function runRoutes({ state, extract }) {
     if (preview)
       return sendFile(req, res, preview, undefined, 'private, max-age=300, must-revalidate')
     let m = /^api\/snapshot\/([A-Za-z0-9_-]{1,64})\.jpg$/.exec(rest)
-    if (m && req.method === 'PUT') {
-      mkdirSync(state.snapshots, { recursive: true })
-      writeFileSync(join(state.snapshots, m[1] + '.jpg'), await readBody(req, 8e6))
-      return json(res, 200, { ok: true })
-    }
-    if (m && req.method === 'DELETE') {
-      try {
-        unlinkSync(join(state.snapshots, m[1] + '.jpg'))
-      } catch {}
-      return json(res, 200, { ok: true })
+    if (m && ['PUT', 'DELETE'].includes(req.method)) {
+      // An issue has one picture, taken in the visit that raised it. Another visit may fill in a missing one, but never
+      // replaces it, and nobody removes it while the issue is there.
+      const issue = loadIssues(state.dir).items.find((it) => it.id === m[1])
+      if (req.method === 'DELETE') {
+        if (!issue) rmSync(join(state.snapshots, m[1] + '.jpg'), { force: true })
+        return json(res, 200, { ok: true, kept: !!issue })
+      }
+      const body = await readBody(req, 8e6)
+      const kept =
+        !!issue && issue.firstRun !== r.R.id && existsSync(state.snapFile(r, m[1] + '.jpg'))
+      if (!kept) {
+        mkdirSync(state.snapshots, { recursive: true })
+        writeFileSync(join(state.snapshots, m[1] + '.jpg'), body)
+      }
+      return json(res, 200, { ok: true, kept })
     }
     m = /^data\/snapshots\/([A-Za-z0-9_-]{1,64}\.jpg)$/.exec(rest)
     if (m) return sendFile(req, res, state.snapFile(r, m[1]), 'image/jpeg')

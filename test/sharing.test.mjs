@@ -376,3 +376,36 @@ test('a cancelled outside start does not decide the settings of the next one', u
   for await (const chunk of child.stdout) out += chunk
   assert.deepEqual(JSON.parse(out), { downloads: 1, phase: 'on', error: null, password: true, answer: 401 })
 })
+
+test('the picture of an issue stays until the issue itself is gone', async (t) => {
+  const { url, send } = await site(t)
+  const at = (run, id = 'n1') => `${url}/run/${run}/api/snapshot/${id}.jpg`
+  const shown = async (run) => {
+    const res = await fetch(`${url}/run/${run}/data/snapshots/n1.jpg`)
+    return res.ok && Buffer.from(await res.arrayBuffer())
+  }
+  const raised = note({ id: 'n1', num: 1, notes: 'By the door', snapshot: 'data/snapshots/n1.jpg' })
+  await fetch(at('First'), { method: 'PUT', body: picture })
+  await send('/run/First/api/notes', { items: [raised] }, 'PUT')
+
+  // Deleted in a later visit, by a page from before this fix: it removed the picture first, then the note.
+  assert.equal((await (await fetch(at('Second'), { method: 'DELETE' })).json()).kept, true)
+  const out = await send('/run/Second/api/notes', { items: [], removed: ['n1'] }, 'PUT')
+  assert.deepEqual(out.removed, [])
+  assert.deepEqual(await shown('Second'), picture)
+  assert.equal((await fetch(url + '/report/Second.html?offline=1')).status, 200)
+  assert.match(await (await fetch(url + '/report/Second.html?offline=1')).text(), /By the door/)
+
+  // A later visit doesn't replace the picture. The visit that raised the issue does.
+  const newer = Buffer.concat([picture, Buffer.from('newer')])
+  await fetch(at('Second'), { method: 'PUT', body: newer })
+  assert.deepEqual(await shown('First'), picture)
+  await fetch(at('First'), { method: 'PUT', body: newer })
+  assert.deepEqual(await shown('Second'), newer)
+
+  assert.deepEqual(
+    (await send('/run/First/api/notes', { items: [], removed: ['n1'] }, 'PUT')).removed,
+    ['n1'],
+  )
+  assert.equal(await shown('First'), false, 'the picture went with its issue')
+})
