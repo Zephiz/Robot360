@@ -100,7 +100,7 @@ function draw(fullDetail = false) {
   drawnFrame = textureFrame;
   if (resolveFirst) {
     resolveFirst(); resolveFirst = null;
-    requestAnimationFrame(syncCtrl);
+    setTimeout(syncCtrl);   // not on the next drawn frame: a window behind another one draws none, and the box stayed black
   }
   if (frameReady()) {
     // A slow PC can draw the frame after the still timer has already given up on it.

@@ -171,7 +171,7 @@ function setView(v) {
     cam.dist = 0.02; cam.fov = FREE_FOV; cam.pitch = clamp(was === 'robot' ? -st.pitch : 8, -80, 80);
     cam.tx = e[0] + fwd[0] * 0.02; cam.ty = e[1] + fwd[1] * 0.02; cam.tz = was === 'robot' ? e[2] : eyeZ();
   } else if (v === 'orbit') { cam.fov = ORBIT_FOV; cam.pitch = clamp(cam.pitch, -10, 89.5); if (was === 'free') cam.dist = 6; }
-  dirty = true; paintState(); V.drawMap();
+  keep(); dirty = true; paintState(); V.drawMap();
 }
 function paintState() {
   eyeRow.textContent = view === 'free' ? `Free view at x ${cam.tx.toFixed(2)} m, y ${cam.ty.toFixed(2)} m, ${(cam.tz - CAM.floorZ).toFixed(2)} m above the floor` : '';
@@ -197,7 +197,7 @@ function goRobot(keepAngle) {
   setFollow(false);
   const p = camPos(st.frame); cam.tx = p[0]; cam.ty = p[1]; cam.tz = CAM.floorZ + 1;
   if (!keepAngle) { cam.yaw = V.viewMapHeading() + 180; cam.pitch = 50; cam.dist = 14; }
-  dirty = true;
+  keep(); dirty = true;
 }
 // the whole route, oriented like the floor plan (map +x right, +y up: the eye south of the route); pitch 89.5 = straight down
 function overview(pitch = 62) {
@@ -206,6 +206,7 @@ function overview(pitch = 62) {
   let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (let k = 0; k < pathArr.length; k += 3) { x0 = Math.min(x0, pathArr[k]); x1 = Math.max(x1, pathArr[k]); y0 = Math.min(y0, pathArr[k + 1]); y1 = Math.max(y1, pathArr[k + 1]); }
   const a = (cv.clientWidth || innerWidth) / (cv.clientHeight || innerHeight), span = Math.max((y1 - y0) + 8, ((x1 - x0) + 8) / a);
   cam.tx = (x0 + x1) / 2; cam.ty = (y0 + y1) / 2; cam.tz = CAM.floorZ; cam.yaw = 270; cam.pitch = pitch; cam.dist = span / 2 / Math.tan(cam.fov * D2R / 2) * 1.1; dirty = true;
+  keep();
 }
 function matrices() {
   if (follow) syncRobot();
@@ -466,6 +467,21 @@ cv.addEventListener('mousemove', ev => {
 // what the 360 view looked like when we left the cloud: if it is still the same when the cloud opens again, the cloud
 // comes back as it was (free position, a measurement, top view); otherwise it opens in robot view at the 360's moment
 let left = null;
+// how the program itself last placed the cloud's camera: when nobody moved it since, going back to the 360 view leaves
+// the moment and the direction alone
+let placed = '';
+const camKey = () => view + JSON.stringify(cam), keep = () => { placed = camKey(); };
+const movedMsg = mk('div', 'ms-toast act cloud-moved hidden'); movedMsg.setAttribute('role', 'status'); document.body.append(movedMsg);
+let movedT = 0;
+function sayMoved(from) {   // the video went to another moment: say so for 6 s, with the way back
+  clearTimeout(movedT); movedMsg.classList.add('hidden');
+  if (!from || Math.abs(from.frame - st.frame) < FPS) return;
+  const at = f => V.fmt(f / FPS).split('.')[0], b = mk('button', '', `Back to ${at(from.frame)}`); b.type = 'button';
+  b.onclick = () => { sayMoved(); V.seekFrame(from.frame); V.lookAz(from.az); st.pitch = from.pitch; st.fov = from.fov; st.dirty = true; V.updateHud(); };
+  movedMsg.replaceChildren(`Moved to ${at(st.frame)}, the closest point to the spot you were viewing`, b);
+  movedMsg.classList.remove('hidden'); movedMsg.classList.add('on');
+  movedT = setTimeout(sayMoved, 6000);
+}
 const look360 = () => [st.frame, Math.round(V.viewMapHeading() * 10), Math.round(st.pitch * 10), Math.round(st.fov)].join();
 function syncDom() {
   for (const e of [cv, ov]) e.classList.toggle('hidden', !on);
@@ -483,22 +499,24 @@ function show(v) {
     if (v && on && !split) return;
   }
   const wasOn = on, wasSplit = split;
+  let from = null;
   if (C.beforeToggle && wasOn !== v) C.beforeToggle(v);   // measure.js: is a selected measurement on screen? then it stays in view
   on = v; split = false;
   syncDom();
   if (on) {
     load(); if (!shown) { overview(); shown = true; }
     if (!wasSplit) {
-      if (left && left.look === look360() && left.view !== 'robot') { Object.assign(cam, left.cam); view = left.view; follow = false; bFollow.classList.remove('on'); }
+      if (left && left.look === look360() && left.view !== 'robot') { Object.assign(cam, left.cam); view = left.view; follow = false; bFollow.classList.remove('on'); keep(); }
       else setView('robot');
     }
-    dirty = true; paintState();
+    sayMoved(); dirty = true; paintState();
   } else {
-    if (wasOn && !wasSplit && view !== 'robot') focus360();
+    if (wasOn && !wasSplit && view !== 'robot' && camKey() !== placed) from = focus360();
     if (wasOn) left = { view, cam: { ...cam }, look: look360() };
     V.draw();
   }
   if (C.onToggle) C.onToggle(on);
+  if (from) setTimeout(() => { if (!on && from.to === st.frame) sayMoved(from); });   // not when a note or measurement was opened from the cloud
   if (wasSplit) { V.draw(); if (hooks.resize) hooks.resize(); }
 }
 function setSplit(v) {
@@ -525,13 +543,15 @@ function focus360() {
   matrices();
   const t = view === 'free' ? [eye[0] - Math.cos(cam.yaw * D2R) * Math.cos(cam.pitch * D2R) * 2, eye[1] - Math.sin(cam.yaw * D2R) * Math.cos(cam.pitch * D2R) * 2, eye[2] - Math.sin(cam.pitch * D2R) * 2] : [cam.tx, cam.ty, cam.tz];
   const from = view === 'free' ? eye : t;
+  const was = { frame: st.frame, az: V.viewMapHeading(), pitch: st.pitch, fov: st.fov };
   let best = st.frame, bd = Infinity;
   for (let i = 0; i < N; i += 2) { const p = camPos(i), d = Math.hypot(p[0] - from[0], p[1] - from[1]) + Math.abs(i - st.frame) / FPS * 0.02; if (d < bd) { bd = d; best = i; } }
   pv.pause(); V.seekFrame(best);
   const p = camPos(best), dx = t[0] - p[0], dy = t[1] - p[1], dz = t[2] - p[2];
   if (Math.hypot(dx, dy) > 0.05) V.lookAz(Math.atan2(dy, dx) / D2R);
-  st.pitch = clamp(-Math.atan2(dz, Math.hypot(dx, dy)) / D2R, -85, 85);   // 360 pitch: + looks down (as in the robot view)
+  st.pitch = clamp(Math.atan2(dz, Math.max(1, Math.hypot(dx, dy))) / D2R, -85, 85);   // 360 pitch: + looks up (the cloud's looks down)
   st.dirty = true; V.updateHud();
+  return { ...was, to: best };
 }
 let shown = false;
 function setCut(v) { cut = v; bCeil.textContent = CUTS[v]; dirty = true; paintState(); }

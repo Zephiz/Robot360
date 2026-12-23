@@ -347,9 +347,34 @@ function coveredBtn() {   // is the button on screen but something of the page's
   const hit = document.elementsFromPoint(x, y).find(e => !(floatBtn && floatBtn.contains(e)));
   return !!hit && !btn.contains(hit);
 }
+// Where the copy goes: over the button, unless something to press lies there ("Post" of a note on a phone, the marking
+// bar's x on a tablet). Then the nearest spot with nothing to press, and it stays there until that is no longer so.
+const CONTROLS = 'button, a[href], input, select, textarea, summary, label, [role=button], #timeline, #map';
+let spot = null;   // where the copy went, while its own place is taken
+function freeSpot(x, y, w, h) {
+  const EDGE = 6, taken = [];
+  floatBtn.style.pointerEvents = 'none';   // look under it
+  for (const el of document.querySelectorAll(CONTROLS)) {
+    if (el === floatBtn || btn.contains(el)) continue;
+    const q = el.getBoundingClientRect(); if (!q.width || !q.height) continue;
+    const seen = [[.5, .5], [.1, .2], [.9, .2], [.1, .8], [.9, .8]].some(([a, b]) => { const hit = document.elementFromPoint(q.left + q.width * a, q.top + q.height * b); return hit && el.contains(hit); });
+    if (seen) taken.push(q);
+  }
+  floatBtn.style.pointerEvents = '';
+  const free = (a, b, gap = 4) => !taken.some(q => a + w > q.left - gap && a < q.right + gap && b + h > q.top - gap && b < q.bottom + gap);
+  if (free(x, y, -1)) { spot = null; return { x, y }; }
+  if (spot && spot.x + w <= innerWidth - EDGE && spot.y + h <= innerHeight - EDGE && free(spot.x, spot.y, 0)) return spot;
+  spot = null;
+  let best = Infinity;
+  for (let b = EDGE; b <= innerHeight - EDGE - h; b += 4) for (let a = EDGE; a <= innerWidth - EDGE - w; a += 4) {
+    const d = (a - x) ** 2 + (b - y) ** 2;
+    if (d < best && free(a, b)) { best = d; spot = { x: a, y: b }; }
+  }
+  return spot || { x, y };
+}
 function paintFloat() {
   const onBox = ov && !parked, cover = !ov && !away && !lb && coveredBtn();
-  if (!(onBox || cover) || !btn || !btn.isConnected) { if (floatBtn) floatBtn.remove(); floatBtn = null; return; }
+  if (!(onBox || cover) || !btn || !btn.isConnected) { if (floatBtn) floatBtn.remove(); floatBtn = spot = null; return; }
   if (!floatBtn) {
     floatBtn = mk('button'); floatBtn.type = 'button'; floatBtn.id = 'fbBtnBox'; floatBtn.setAttribute('data-feedback-ignore', '');
     floatBtn.innerHTML = `${ICON}<span class="fb-btn-lab">Feedback</span>`;
@@ -366,10 +391,12 @@ function paintFloat() {
   // where the button is; where the box covers it (a phone's rail under the box), the top left corner instead
   const card = ov && ov.querySelector('.fb-card'), cr = card && card.getBoundingClientRect();
   const under = cr && r.width && r.left < cr.right && r.right > cr.left && r.top < cr.bottom && r.bottom > cr.top;
-  Object.assign(floatBtn.style, r.width && !under ? { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' } : { left: '10px', top: '10px', width: r.width ? r.width + 'px' : '', height: r.height ? r.height + 'px' : '' });
+  Object.assign(floatBtn.style, { width: r.width ? r.width + 'px' : '', height: r.height ? r.height + 'px' : '' });
   floatBtn.classList.toggle('fb-float-free', !r.width);
   const host = layer();
   if (floatBtn.parentNode !== host || floatBtn.nextSibling) host.append(floatBtn);   // last, so over what the page opened
+  const at = freeSpot(r.width && !under ? r.left : 10, r.width && !under ? r.top : 10, floatBtn.offsetWidth, floatBtn.offsetHeight);
+  floatBtn.style.left = at.x + 'px'; floatBtn.style.top = at.y + 'px';
 }
 // look again whenever the page changes (a menu opens or closes, a dialog, a resize or scroll), at most every 100 ms;
 // changes Feedback makes itself (its box, the copy, its toasts, the button's count) don't count

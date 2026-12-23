@@ -13,6 +13,16 @@ const { T, D2R, st } = V;
 const { CAM } = SC;
 const RES = 0.03;
 let S = null, loading = null, from = '';   // { lines, openings, ... }
+// Working the edges out takes a second or more, so it is done beside the page (edges-core.js as a worker): the view keeps
+// moving when Measure is pressed. On the page itself only where a worker cannot start.
+const core = document.querySelector('script[src*="edges-core.js"]');
+const beside = cloud => new Promise(done => {
+  let w;
+  try { w = new Worker(core.src); } catch { done(null); return; }
+  const end = found => { w.terminate(); done(found); };
+  w.onmessage = ev => end(ev.data); w.onerror = () => end(null);
+  w.postMessage({ cloud, floorZ: CAM.floorZ, ceilZ: CAM.ceilZ });
+});
 // first use: data/edges.json if processing wrote it, else work them out from the cloud (once the cloud is loaded)
 function load() {
   if (loading) return loading;
@@ -20,13 +30,15 @@ function load() {
   loading = file.then(async d => {
     if (d && Array.isArray(d.lines)) { S = d; from = 'file'; }
     // no file, or one from before the edge finder was last corrected (version 2 could put a door side over the door)
-    if (!S || !(d.version >= window.R360Edges?.version)) { await SC.loadCloud(); if (SC.cloud && window.R360Edges) { S = window.R360Edges.build(SC.cloud, CAM); from = 'cloud'; } }
+    if (!S || !(d.version >= window.R360Edges?.version)) { await SC.loadCloud(); if (SC.cloud && window.R360Edges) { S = await beside(SC.cloud) || window.R360Edges.build(SC.cloud, CAM); from = 'cloud'; } }
     if (S && V.hooks && typeof window.__measure === 'object' && window.__measure.redraw) window.__measure.redraw();
     return S;
   });
   return loading;
 }
 const get = () => { if (!S) load(); return S; };
+// ready before the first Measure, once the view has settled (not when saving data: Measure asks for them then)
+V.firstPicture.then(() => setTimeout(() => { if (!V.savingData()) load(); }, 2000));
 
 // ---------------- snapping ----------------
 const NAME = { corner: 'wall corner', end: 'wall end', jamb: 'door side', head: 'door head', floor: 'wall-floor line', ceiling: 'wall-ceiling line', top: 'top edge' };

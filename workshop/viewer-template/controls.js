@@ -141,6 +141,15 @@ const panoUp = ev => {
   togglePlay();
 };
 cv.addEventListener('pointerup', panoUp); cv.addEventListener('pointercancel', panoUp);
+// After a tap the phone also sends a mouse press and a click to whatever is under the finger by then. When the tap opened a
+// card on that spot, the same tap pressed something on the card. A tap that began on a picture stays with that picture.
+let tapOn = null, tapEnd = 0;
+addEventListener('pointerdown', ev => { tapOn = ev.pointerType !== 'mouse' && ev.target.tagName === 'CANVAS' ? ev.target : null; }, true);
+addEventListener('pointerup', ev => { tapEnd = ev.timeStamp; }, true);
+for (const type of ['mousedown', 'mouseup', 'click']) addEventListener(type, ev => {
+  if (!tapOn || !ev.isTrusted || !ev.detail || ev.target === tapOn || ev.timeStamp - tapEnd > 700) return;
+  ev.preventDefault(); ev.stopImmediatePropagation();
+}, true);
 cv.addEventListener('wheel', ev => { ev.preventDefault(); zoom(ev.deltaY > 0 ? 1.08 : 1 / 1.08); }, { passive: false });
 
 document.querySelectorAll('.seg button').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
@@ -179,8 +188,9 @@ function toggleCam() {
 
 document.addEventListener('keydown', ev => {
   const tg = ev.target.tagName; if (tg === 'SELECT' || tg === 'INPUT' || tg === 'TEXTAREA' || ev.target.isContentEditable) return;
-  if (hooks.keydown && hooks.keydown(ev)) return;
   const k = ev.key;
+  if (k === 'Escape' && !$('speedMenu').classList.contains('hidden')) { $('speedMenu').classList.add('hidden'); return; }
+  if (hooks.keydown && hooks.keydown(ev)) return;
   if (k === ' ') { ev.preventDefault(); togglePlay(); }
   else if (k === 'ArrowLeft' || k === 'ArrowRight') { ev.preventDefault(); const s = (ev.shiftKey ? 5 : 1) * (k === 'ArrowLeft' ? -1 : 1); seekFrame(st.frame + Math.round(s * FPS), { resume: !pv.paused || resumeId === seekId }); }
   else if (k === ',' || k === '.') { pv.pause(); seekFrame(st.frame + (k === ',' ? -1 : 1)); }

@@ -88,12 +88,14 @@ function sharing() {
   R360Share.openPanel(networkPanel, () => view, () => placeMenu(share.menu));
   placeMenu(share.menu);
 }
-item(share.menu, 'Copy link to this view', '', copyLink, 'A link that opens this run at this moment, looking this way');
+const linkItem = item(share.menu, 'Copy link to this view', '', copyLink, 'A link that opens this run at this moment, looking this way');
 item(share.menu, 'Save picture of the view', 'S', savePicture, 'JPG of what you see, stamped with the run, time, position and direction');
 item(share.menu, 'Save full 360 frame', '', save360, 'The whole 360 picture of this moment (from the master when available)');
 item(share.menu, 'One-page PDF of this view', '', printView, 'Picture, floor plan, notes and measurements in view: print or save as PDF');
 const linkBox = mk('div', 'tl-link hidden'), linkIn = mk('input'); linkIn.readOnly = true; linkIn.type = 'text';
-linkBox.append(mk('div', 'tl-lab', 'Link to this view'), linkIn); share.menu.append(linkBox);
+const linkNote = mk('div', 'tl-lab tl-who'), linkShare = mk('button', 'tl-small', 'Share with other people'); linkShare.type = 'button';
+linkShare.onclick = ev => { ev.stopPropagation(); linkBox.classList.add('hidden'); sharing(); };
+linkBox.append(mk('div', 'tl-lab', 'Link to this view'), linkIn, linkNote, linkShare); share.menu.append(linkBox);
 const networkPanel = mk('div', 'share-panel hidden'); share.menu.append(networkPanel);
 // Once an option is picked, the menu shows only that one, with "‹ All share options" at the top (the
 // options, the phone QR code and the outside QR code made one long menu that had to be scrolled)
@@ -101,23 +103,37 @@ const shareBack = mk('button', 'tl-item tl-back'); shareBack.type = 'button'; sh
 shareBack.onclick = ev => { ev.stopPropagation(); share.menu.onopen(); placeMenu(share.menu); networkItem.focus(); };
 share.menu.prepend(shareBack);
 const picked = () => share.menu.classList.add('picked');
-share.menu.onopen = () => { share.menu.classList.remove('picked'); linkBox.classList.add('hidden'); networkPanel.classList.add('hidden'); networkPanel.replaceChildren(); };
+share.menu.onopen = () => { share.menu.classList.remove('picked'); linkBox.classList.add('hidden'); networkPanel.classList.add('hidden'); networkPanel.replaceChildren(); askReach(); };
 
 // ---------------- 1. link to the exact view ----------------
 // #view=<video s>,<direction in the building, deg>,<pitch>,<fov>,<f|b> - the direction is on the floor plan, so the link
 // shows the same thing whichever way the view was turning (follow robot / lock to building)
 function viewHash() { return `view=${(st.frame / FPS).toFixed(2)},${wrap180(V.viewMapHeading()).toFixed(1)},${st.pitch.toFixed(1)},${st.fov.toFixed(0)},${st.mode === 'world' ? 'b' : 'f'}`; }
-function viewLink() { return netOrigin() + location.pathname + location.search + '#' + viewHash(); }
+const viewPath = () => location.pathname + location.search + '#' + viewHash();
+function viewLink() { return location.origin + viewPath(); }
 
-const netOrigin=()=>location.origin;
-
+// Asked when the Share menu opens: on the computer that runs Robot360 its own address opens nowhere else, so the link
+// that is being shared is copied instead, and without one the menu says so.
+let reach = null;
+function askReach() {
+  reach = window.R360Share ? R360Share.reach() : Promise.resolve({ who: 'anyone', url: path => location.origin + path });
+  return reach.then(r => { linkItem.firstChild.textContent = r.who === 'here' ? 'Copy link for this computer' : 'Copy link to this view'; return r; });
+}
+const LINK_FOR = {
+  here: 'Other people cannot open this link.',
+  guests: 'This link only works for people who already opened the shared link.',
+  wifi: 'For people on the same Wi-Fi, until you stop sharing.',
+  password: 'For anyone who has the password you set for the outside link.',
+  anyone: '',
+};
 async function copyLink() {
-  const url = viewLink(); let ok = false;
+  const { who, url: address } = await (reach || askReach()), url = address(viewPath()); let ok = false;
   try { await navigator.clipboard.writeText(url); ok = true; } catch { }
   if (!ok) { const ta = mk('textarea'); ta.value = url; ta.style.cssText = 'position:fixed;opacity:0'; document.body.append(ta); ta.select(); try { ok = document.execCommand('copy'); } catch { } ta.remove(); }
   history.replaceState(null, '', '#' + viewHash());
-  linkIn.value = url; share.menu.classList.remove('hidden'); share.b.classList.add('on'); networkPanel.classList.add('hidden'); picked(); linkBox.classList.remove('hidden'); placeMenu(share.menu); linkIn.focus(); linkIn.select();
-  toast(ok ? 'Link copied: it opens this run at this moment, looking this way' : 'Copy the link from the box (select it and copy)');
+  linkIn.value = url; linkNote.textContent = LINK_FOR[who]; linkShare.classList.toggle('hidden', who !== 'here' || networkItem.hidden);
+  share.menu.classList.remove('hidden'); share.b.classList.add('on'); networkPanel.classList.add('hidden'); picked(); linkBox.classList.remove('hidden'); placeMenu(share.menu); linkIn.focus(); linkIn.select(); linkIn.scrollLeft = 0;
+  toast(ok ? who === 'here' ? 'Link copied. It opens on this computer only' : 'Link copied: it opens this run at this moment, looking this way' : 'Copy the link from the box (select it and copy)');
 }
 function applyHash() {
   const m = /view=([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+)(?:,([fb]))?/.exec(location.hash); if (!m) return false;

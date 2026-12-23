@@ -152,6 +152,20 @@ function surfaceNormal(pts, cam) {   // plane fit of the lidar points around the
   if ((cam.x - mx) * n[0] + (cam.y - my) * n[1] + (cam.z - mz) * n[2] < 0) n = n.map(v => -v);   // face the camera that made the note
   return n.map(r3);
 }
+// Something tall that was put on the floor after the map was made (a ladder, a trolley): the map has its floor, but the
+// rays above it go on to the wall behind, and half a second later the outline had slid off it. When an outline goes from
+// the floor up past the camera's height and everything above the floor is well behind its foot, it stands upright there.
+function standing(cam, us, pts) {
+  const high = pts.filter(p => p[2] > CAM.floorZ + 0.3).map(p => Math.hypot(p[0] - cam.x, p[1] - cam.y));
+  const feet = us.filter((u, k) => pts[k][2] < CAM.floorZ + 0.15 && u[2] < -0.03);
+  if (pts.length < 3 || !high.length || !feet.length || Math.max(...us.map(u => u[2])) <= 0) return null;
+  // the foot: the lowest corner's ray on the floor, at the height the camera stands on (the lidar floor can sag far off)
+  const u0 = feet.reduce((a, b) => b[2] < a[2] ? b : a), t0 = (CAM.floorZ - cam.z) / u0[2], foot = [u0[0] * t0, u0[1] * t0];
+  if (t0 < 0.3 || Math.min(...high) < 1.25 * Math.hypot(...foot) + 0.5) return null;
+  // upright, facing the camera
+  const nx = us.reduce((s, u) => s + u[0], 0), ny = us.reduce((s, u) => s + u[1], 0), reach = foot[0] * nx + foot[1] * ny, ts = us.map(u => reach / (u[0] * nx + u[1] * ny));
+  return ts.every(t => t > 0.3 && t < 2 * t0) ? us.map((u, k) => [cam.x + u[0] * ts[k], cam.y + u[1] * ts[k], cam.z + u[2] * ts[k]]) : null;
+}
 // pin the clicked directions to the building: lidar hit for each point of the outline
 async function anchor(frame, dirs) {
   await loadCloud();
@@ -167,7 +181,7 @@ async function anchor(frame, dirs) {
     let s = 0; for (const q of good) if (Math.abs(q.t - p.t) <= tol(p.t)) s += q.n;
     if (s > bestS || (s === bestS && p.t < D)) { bestS = s; D = p.t; }
   }
-  const pts = us.map((u, k) => {
+  let pts = us.map((u, k) => {
     const h = hits[k]; let t = D;
     if (h) {
       t = h.t;
@@ -178,9 +192,11 @@ async function anchor(frame, dirs) {
     }
     return [cam.x + u[0] * t, cam.y + u[1] * t, cam.z + u[2] * t];
   });
+  const stand = standing(cam, us, pts);
+  if (stand) pts = stand;
   const c = [0, 1, 2].map(k => pts.reduce((s, p) => s + p[k], 0) / pts.length);
-  const src = good.every(x => x.src === 'lidar') ? 'lidar' : good.some(x => x.src === 'lidar') ? 'mixed' : 'plane';
-  return { anchor: 'world', world: { pts: pts.map(p => p.map(r3)), c: c.map(r3), normal: surfaceNormal(pts, cam), cam: [r3(cam.x), r3(cam.y), r3(cam.z)], dist: r3(Math.hypot(c[0] - cam.x, c[1] - cam.y, c[2] - cam.z)), src } };
+  const src = stand ? 'mixed' : good.every(x => x.src === 'lidar') ? 'lidar' : good.some(x => x.src === 'lidar') ? 'mixed' : 'plane';
+  return { anchor: 'world', world: { pts: pts.map(p => p.map(r3)), c: c.map(r3), normal: stand ? null : surfaceNormal(pts, cam), ...(stand ? { stand: true } : {}), cam: [r3(cam.x), r3(cam.y), r3(cam.z)], dist: r3(Math.hypot(c[0] - cam.x, c[1] - cam.y, c[2] - cam.z)), src } };
 }
 // cells (on the floor-plan grid) holding a solid upright surface: dense lidar points at most heights from 0.5 m to
 // 2 m above the floor, i.e. walls, closed doors, tall cabinets. Desks (one height only), open doorways (only the

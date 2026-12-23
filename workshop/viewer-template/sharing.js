@@ -22,6 +22,22 @@
       return false
     }
   }
+  // The Wi-Fi address of a page, with the key that lets a phone in.
+  const onWifi = (base, path) => {
+    const from = new URL(base), url = new URL(path, from)
+    url.searchParams.set('join', from.searchParams.get('join'))
+    return url.href
+  }
+  // Who can open a copied link, and the address that works for them: the outside link when it is on, else the Wi-Fi one.
+  const reach = async () => {
+    const state = location.protocol === 'https:' ? null : await api().catch(() => null)
+    if (state?.outside?.phase === 'on')
+      return { who: state.outside.password ? 'password' : 'anyone', url: (path) => state.outside.url + path }
+    if (state?.urls?.length) return { who: 'wifi', url: (path) => onWifi(state.urls[0], path) }
+    const url = (path) => location.origin + path
+    if (state?.visitor) return { who: 'guests', url }
+    return { who: /^(127\.|localhost$|\[::1\]$)/.test(location.hostname) ? 'here' : 'anyone', url }
+  }
   async function show(box, outside, path, layout = () => {}, action, edit) {
     const pending = document.createTextNode('Checking sharing…')
     box.replaceChildren(pending)
@@ -88,11 +104,8 @@
         }
         const update = () => {
           copy.textContent = 'Copy link'
-          const base = new URL(select?.value || state.urls[0])
-          const url = new URL(path(), base)
-          url.searchParams.set('join', base.searchParams.get('join'))
-          input.value = url.href
-          qr.innerHTML = QR.svg(url.href)
+          input.value = onWifi(select?.value || state.urls[0], path())
+          qr.innerHTML = QR.svg(input.value)
           layout()
         }
         if (select) select.onchange = update
@@ -130,7 +143,7 @@
     }
     select(false, 'start')
   }
-  window.R360Share = { available, openPanel }
+  window.R360Share = { available, openPanel, reach }
   const button = document.getElementById('siteShare')
   if (button)
     available().then((enabled) => {

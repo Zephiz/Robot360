@@ -162,4 +162,6 @@ function build(P, { floorZ, ceilZ }) {
   return { walls: walls.map(w => ({ a: w.a, b: w.b, sd: w.sd, z0: w.z0, z1: w.z1 })), lines, openings, corners: corners.length, ms: Date.now() - t0 };
 }
 root.R360Edges = { build, version: 3 };
+// started as a worker by edges.js: one cloud in, its edges out
+if (typeof WorkerGlobalScope !== 'undefined') root.onmessage = ev => root.postMessage(build(ev.data.cloud, ev.data));
 })(typeof window !== 'undefined' ? window : globalThis);
