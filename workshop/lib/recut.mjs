@@ -8,6 +8,7 @@
 // comes back if a later cut includes it, unless someone has given the item another frame since.
 import { existsSync, readFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
+import { whileLocked } from './filelock.mjs'
 import { readTour } from './performance.mjs'
 import { writeJsonAtomic } from './site.mjs'
 import { wrap180 } from './util.mjs'
@@ -112,7 +113,11 @@ function moveList(items, move, { old: last, next }, name, report) {
 // Call just before the new track replaces the old one: the old track says what the saved numbers mean.
 // next: { base (cut start), Ef (export start), frames, fps, rows ([x m, y m, heading deg, robot-forward deg]),
 // camera (its fitted place on the robot), map, insv }
-export function remapFrames({ id, viewer, siteDir = null, processed = null }, next) {
+export function remapFrames(run, next) {
+  const change = () => moveFrames(run, next)
+  return run.siteDir ? whileLocked(join(run.siteDir, 'issues.json'), change) : change()
+}
+function moveFrames({ id, viewer, siteDir = null, processed = null }, next) {
   const report = {
     from: null,
     to: next.base + startOf(next.Ef),

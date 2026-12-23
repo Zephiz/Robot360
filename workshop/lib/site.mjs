@@ -11,8 +11,10 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, existsSync, readdirSync, mkdirSync, copyFileSync, renameSync } from 'node:fs';
 import { join, basename, dirname, isAbsolute } from 'node:path';
+import { whileLocked } from './filelock.mjs';
 import { chain, linkBetween, moveNote, movePoint, SAME } from './mapframe.mjs';
 import { alignFor, SAFE } from './maplib.mjs';
+import { editsOf, keepInline, nextNum, pickEdits, POSITION } from '../viewer-template/notes-merge.mjs';
 
 export const STOP_MATCH_M = 0.5;   // a run's stop is the same stop as the route's when within this distance
 export const SAME_SPOT_M = 0.5;    // "same spot" across runs anywhere on the path
@@ -153,9 +155,11 @@ export function nameRunMap(dir, id, map, floorZ = null) {
     if (n) writeJsonAtomic(f, old, { backup: true });
   }
   if (!existsSync(join(dir, 'issues.json'))) return;
-  const doc = loadIssues(dir); n = 0;
-  doc.items.filter(q => q.firstRun === id).forEach(name);
-  if (n) writeJsonAtomic(join(dir, 'issues.json'), doc, { backup: true });
+  whileLocked(join(dir, 'issues.json'), () => {
+    const doc = loadIssues(dir); n = 0;
+    doc.items.filter(q => q.firstRun === id).forEach(name);
+    if (n) writeJsonAtomic(join(dir, 'issues.json'), doc, { backup: true });
+  });
 }
 // The same map under two folder names: the same plan picture in the same place.
 const planKey = r => { try { const { res, origin, w, h, png } = r.T.map; return JSON.stringify([res, origin, w, h]) + createHash('sha256').update(readFileSync(join(r.viewer, png))).digest('hex'); } catch { return null; } };
@@ -267,7 +271,7 @@ export function buildSite(siteId, { sessionsDir = undefined, sitesDir = undefine
   if (apart) throw new Error(`The site was not refreshed and nothing was changed. ${why.filter(q => q.map).map(q => q.id).join(', ')}: recorded on another map than the plan of the floor. ${apart.id} ${apart.reason}.`);
   if (removed.length) throw new Error('Local runs are missing or incompatible. Restore them before refreshing: ' + why.map(q => q.id + (q.reason ? ` (${q.reason})` : '')).join(', '));
   writeJsonAtomic(join(dir, 'site.json'), site, { backup: true });
-  const imp = importNotes(dir, site, kept, mapWas);
+  const imp = whileLocked(join(dir, 'issues.json'), () => importNotes(dir, site, kept, mapWas));
   log(`Site ${siteId}: ${site.runs.length} run${site.runs.length === 1 ? '' : 's'} on ${site.floors.length} floor${site.floors.length === 1 ? '' : 's'}` +
     (site.skipped.length ? `, ${site.skipped.length} skipped` : '') + (imp ? `, ${imp} note${imp === 1 ? '' : 's'} imported as issues` : ''));
   for (const F of site.floors) for (const Rt of F.routes) log(`  ${F.name} / ${Rt.name}: ${Rt.stops.length} stops; runs ${site.runs.filter(r => r.floor === F.id && r.route === Rt.id).map(r => `${r.label} (${r.stopsReached}/${r.stopsTotal})`).join(', ')}`);
@@ -391,12 +395,15 @@ export function reopenIssue(it, { run, by, note }) {
   (it.history = it.history || []).push({ at, field: 'status', from: it.status, to: 'Open', by: String(by).trim(), run, note: String(note || '').trim(), was: it.closed });
   it.status = 'Open'; it.closed = null; it.updated = at;
 }
-export function addComment(it, { run, by, text }) {
+// id: given by the page, so that a comment it sends again after a lost answer is not added twice
+export function addComment(it, { run, by, text, id }) {
   const e = OBSERVE_ERR(by); if (e) throw Object.assign(new Error(e), { code: 400 });
   const msg = String(text || '').trim();
   if (!msg) throw Object.assign(new Error('write a comment first'), { code: 400 });
+  const own = /^c[a-z0-9]{8,40}$/.test(id || '') ? id : null, had = own && (it.comments || []).find(c => c.id === own);
+  if (had) return had;
   const at = new Date().toISOString();
-  const c = { id: 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), at, by: String(by).trim().slice(0, 80), text: msg.slice(0, 2000), ...(run ? { run } : {}) };
+  const c = { id: own || 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), at, by: String(by).trim().slice(0, 80), text: msg.slice(0, 2000), ...(run ? { run } : {}) };
   (it.comments = Array.isArray(it.comments) ? it.comments : []).push(c);
   it.updated = at;
   return c;
@@ -404,8 +411,7 @@ export function addComment(it, { run, by, text }) {
 
 // Fields a viewer may change on an issue raised in another run (geometry and frame stay with the run that raised it)
 const SHARED_FIELDS = ['category', 'status', 'severity', 'notes', 'author', 'title', 'assignee', 'due'];
-const SITE_FIELDS = ['site', 'floor', 'firstRun', 'observations', 'history', 'comments', 'closed', 'map', 'was', 'placedFrom'];
-const POSITION = ['anchor', 'world', 'dirs', 'robot', 'view', 'frame', 't'];
+const SITE_FIELDS = ['id', 'num', 'siteState', 'fromRun', 'site', 'floor', 'firstRun', 'observations', 'history', 'comments', 'closed', 'map', 'was', 'placedFrom'];
 // The 360 viewer's notes file, as seen from run R: issues on its floor raised in R or earlier. World-pinned issues from
 // earlier runs get this run's nearest frame and a view that points at them; moment-only ones show only in their own run.
 export function notesForRun(site, doc, R, T) {
@@ -431,17 +437,21 @@ export function notesForRun(site, doc, R, T) {
 }
 // A save from run R's viewer: new notes become issues raised in R; edits to earlier issues change only the shared
 // fields; a note deleted in R is removed only if R raised it and no other run has looked at it. body.removed lists the
-// notes the page deleted; without it (a page from before it was sent) a missing note counts as deleted.
+// notes the page deleted; without it (a page from before it was sent) a missing note counts as deleted. body.edited and
+// body.added say what the page changed itself (viewer-template/notes-merge.mjs). Answers what was deleted, which notes
+// could not be deleted, and which fields someone else changed later.
 export function applyNotesFromRun(site, doc, R, body) {
   const seenIds = new Set(doc.items.filter(it => issueInRun(site, it, R) && (it.firstRun === R.id || (it.anchor === 'world' && it.world && it.world.c))).map(it => it.id));
-  const now = new Date().toISOString(), incoming = new Map();
+  const now = new Date().toISOString(), incoming = new Map(), edits = editsOf(body), lost = [];
   for (const c of body.categories || []) if (c && c.name && !doc.categories.some(x => x.name === c.name)) doc.categories.push({ name: String(c.name), color: c.color });
   for (const n of body.items || []) {
     if (!n || !n.id) continue; incoming.set(n.id, n);
     const it = doc.items.find(x => x.id === n.id);
     if (!it) {
-      const clean = { ...n }; delete clean.siteState; delete clean.fromRun; delete clean.placedFrom;
-      if (doc.items.some(x => x.num === clean.num)) clean.num = doc.items.reduce((m, x) => Math.max(m, x.num || 0), 0) + 1;
+      const isNew = !edits || edits.added.has(n.id);
+      if (!isNew && !edits.fields[n.id]) continue;   // someone else deleted it, and this page did not touch it
+      const clean = { ...n }; if (!isNew) clean.snapshot = keepInline(n.snapshot); delete clean.siteState; delete clean.fromRun; delete clean.placedFrom;
+      if (doc.items.some(x => x.num === clean.num)) clean.num = nextNum(doc.items);
       doc.items.push({ ...clean, map: R.map, site: site.id, floor: R.floor, firstRun: R.id, observations: [],
         comments: Array.isArray(clean.comments) ? clean.comments : [],
         history: [{ at: now, field: 'raised', from: null, to: R.id, by: clean.author || null }],
@@ -455,11 +465,17 @@ export function applyNotesFromRun(site, doc, R, body) {
     // this run was processed again on another map: the viewer was sent a moved copy. Unless someone moved the note there,
     // its saved position stays; if they did, the new position is on this map and the history keeps the old one.
     const shown = own ? issueOnMap(site, it, R.map) : it;
-    const placed = shown !== it && newer && ['world', 'dirs'].some(k => JSON.stringify(shown[k]) !== JSON.stringify(n[k]));
+    // a new note whose answer got lost on the way is sent as new again: read like a page that says nothing
+    const pick = edits && !(edits.added.has(n.id) && !edits.fields[n.id])
+      ? pickEdits(shown, n, edits.fields[n.id], k => own ? !SITE_FIELDS.includes(k) : SHARED_FIELDS.includes(k)) : null;
+    if (pick && pick.lost.length) lost.push({ id: it.id, num: it.num, fields: pick.lost });
+    const moved = k => pick ? pick.take.includes(k) : newer && JSON.stringify(shown[k]) !== JSON.stringify(n[k]);
+    const placed = shown !== it && (moved('world') || moved('dirs'));
     const keep = shown !== it && !placed ? POSITION : [];
     if (placed) { (it.history = it.history || []).push({ at: now, field: 'points', from: { map: it.map, world: it.world || null }, to: 'moved', by: null, run: R.id }); it.map = R.map; if (!n.world) delete it.world; }
-    const fields = !newer ? (own ? ['snapshot', 'snapVer'].filter(k => k in n) : [])
-      : own ? Object.keys(n).filter(k => !SITE_FIELDS.includes(k) && !keep.includes(k) && k !== 'siteState' && k !== 'fromRun') : [...SHARED_FIELDS.filter(k => k in n), 'updated'];
+    const fields = pick ? [...new Set([...pick.take, ...(placed ? POSITION.filter(k => k in n) : []), ...(pick.take.length && newer ? ['updated'] : [])])]
+      : !newer ? (own ? ['snapshot', 'snapVer'].filter(k => k in n) : [])
+      : own ? Object.keys(n).filter(k => !SITE_FIELDS.includes(k) && !keep.includes(k)) : [...SHARED_FIELDS.filter(k => k in n), 'updated'];
     const TRACKED = ['category', 'status', 'severity', 'notes', 'author', 'assignee', 'due'];
     const norm = v => v == null ? '' : v;
     let ptsMoved = placed;
@@ -476,14 +492,14 @@ export function applyNotesFromRun(site, doc, R, body) {
       it[k] = n[k];
     }
   }
-  const removed = [], deleted = Array.isArray(body.removed) ? new Set(body.removed) : null;
+  const removed = [], kept = [], deleted = Array.isArray(body.removed) ? new Set(body.removed) : null;
   doc.items = doc.items.filter(it => {
     if (!seenIds.has(it.id) || incoming.has(it.id) || (deleted && !deleted.has(it.id))) return true;
     const canDelete = it.firstRun === R.id && !(it.observations || []).some(o => o.run !== R.id);
-    if (canDelete) removed.push(it.id);
+    (canDelete ? removed : kept).push(it.id);
     return !canDelete;
   });
-  return { removed };
+  return { removed, kept, lost };
 }
 
 // ---------------------------------------------------------------- still / video source of a run
@@ -515,7 +531,7 @@ export function renderReport(site, doc, runId, { base = '/', evidence = null, co
   const issueRow = ({ it, v }, extra) => {
     const cmts = Array.isArray(it.comments) ? it.comments : [], shown = complete ? cmts : cmts.slice(-3), early = cmts.length - shown.length;
     const cmtHtml = cmts.length ? `<div class="dim">${early ? `+${early} earlier comment${early === 1 ? '' : 's'} · ` : ''}${shown.map(said).join(complete ? '<br>' : ' · ')}</div>` : '';
-    return `<tr><td>${thumb(it)}</td><td><a href="${base}run/${esc(R.id)}/#note=${it.num}">#${it.num}</a></td><td>${esc(it.category)}<div class="dim">${esc(SEV[(it.severity || 1) - 1] || '')}</div></td>
+    return `<tr><td>${thumb(it)}</td><td><a href="${base}run/${esc(R.id)}/#note=${it.num}&amp;id=${encodeURIComponent(it.id)}">#${it.num}</a></td><td>${esc(it.category)}<div class="dim">${esc(SEV[(it.severity || 1) - 1] || '')}</div></td>
     <td>${esc(it.notes || '')}${it.author ? `<div class="dim">noted by ${esc(it.author)}</div>` : ''}${cmtHtml}</td>${extra(it, v)}</tr>`;
   };
   const table = (title, list, head, extra, empty) => `<h2>${title} <span class="n">${list.length}</span></h2>` + (list.length ? `<table class="iss"><tr><th>Picture</th><th>#</th><th>Category</th><th>Note</th>${head}</tr>${list.map(x => issueRow(x, extra)).join('')}</table>` : `<p class="dim">${empty}</p>`);

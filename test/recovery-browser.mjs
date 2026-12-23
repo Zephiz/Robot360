@@ -44,8 +44,8 @@ const saved = (page, action) =>
     page.waitForResponse((r) => r.url().endsWith('/api/notes') && r.request().method() === 'PUT'),
     action(),
   ])
-const notesOf = async (url) =>
-  (await (await fetch(url + 'api/notes')).json()).items.map((n) => n.notes).sort()
+const stored = async (url) => (await (await fetch(url + 'api/notes')).json()).items
+const notesOf = async (url) => (await stored(url)).map((n) => n.notes).sort()
 
 async function twoTabs(url) {
   const first = await tab(url)
@@ -64,20 +64,89 @@ async function twoTabs(url) {
   )
   assert.deepEqual(await notesOf(url), ['first'], 'a deleted note is still deleted')
 
-  // The server cannot save for a while. The edit stays in this browser and is saved at the next opening.
-  await first.route('**/api/notes', (route) =>
-    route.request().method() === 'PUT' ? route.abort() : route.continue(),
+  // Two devices change different things about one note. Neither puts the other's back.
+  const change = (page, fields) =>
+    saved(page, () =>
+      page.evaluate((f) => {
+        const { doc, save } = window.__notes
+        Object.assign(doc.items[0], f, { updated: new Date().toISOString() })
+        save()
+      }, fields),
+    )
+  const held = (page) => page.evaluate(() => window.__notes.doc.items[0])
+  await change(first, { severity: 5 })
+  await change(second, { assignee: 'Ben' })
+  for (const note of [(await stored(url))[0], await held(second)])
+    assert.deepEqual([note.severity, note.assignee], [5, 'Ben'])
+
+  // A note deleted on one device stays deleted when the other, which still shows it, saves something else.
+  await saved(first, () => addNote(first, 'extra'))
+  await change(second, { notes: 'edited here' })
+  await second.waitForFunction(() => window.__notes.doc.items.length === 2)
+  await saved(first, () =>
+    first.evaluate(() => {
+      const { doc, save } = window.__notes
+      doc.items = doc.items.filter((n) => n.notes !== 'extra')
+      save()
+    }),
   )
-  await first.evaluate(() => {
-    const { doc, save } = window.__notes
-    Object.assign(doc.items[0], { notes: 'edited', updated: new Date().toISOString() })
-    save()
-  })
-  await first.waitForFunction(() => window.__notes.storage === 'browser')
-  await first.unroute('**/api/notes')
-  await saved(first, () => first.reload())
+  await change(second, { due: '2026-02-01' })
+  assert.deepEqual(await notesOf(url), ['edited here'])
+  await second.waitForFunction(() => window.__notes.doc.items.length === 1)
+
+  // The server cannot save for a while. The page says so, keeps everything and saves it by itself.
+  const cut = (page) =>
+    page.route('**/api/notes**', (r) => (r.request().method() === 'GET' ? r.continue() : r.abort()))
+  const mend = (page) => page.unroute('**/api/notes**')
+  const card = first.locator('#noteCard')
+  const line = first.locator('#noteWait')
+  await first.reload()
   await ready(first)
-  assert.deepEqual(await notesOf(url), ['edited'], 'an edit made while saving failed is not lost')
+  await cut(first)
+  await first.evaluate(() => window.__notes.openCard(window.__notes.doc.items[0]))
+  await card.locator('textarea').fill('while offline')
+  await card.locator('.nc-ctxt').fill('Seen today')
+  await card.getByRole('button', { name: 'Done' }).click()
+  await first.getByText('Type your name to post this comment').waitFor()
+  await card.locator('.nc-cby').fill('Ann')
+  await card.getByRole('button', { name: 'Done' }).click()
+  await line.getByText('1 note not saved yet. Trying again').waitFor()
+  await first.getByText(/kept here and is added/).waitFor()
+  assert.deepEqual(await notesOf(url), ['edited here'])
+  await first.reload() // nothing is lost by closing the page
+  await line.waitFor()
+  assert.equal((await held(first)).notes, 'while offline')
+  await first.evaluate(() => window.__notes.openCard(window.__notes.doc.items[0]))
+  await card.getByText('not saved yet').waitFor()
+  await mend(first)
+  await line.getByRole('button', { name: 'Try now' }).click()
+  await line.getByText('All notes saved').waitFor()
+  const [kept] = await stored(url)
+  assert.deepEqual([kept.notes, kept.severity, kept.due], ['while offline', 5, '2026-02-01'])
+  assert.deepEqual(
+    kept.comments.map((c) => [c.by, c.text]),
+    [['Ann', 'Seen today']],
+  )
+
+  // Closing the card without saving can be taken back, with everything typed.
+  await card.locator('textarea').fill('typed, then Escape')
+  await card.locator('.nc-ctxt').fill('half a comment')
+  await first.keyboard.press('Escape')
+  await card.waitFor({ state: 'hidden' })
+  await first.locator('#noteToast').getByRole('button', { name: 'Undo' }).click()
+  assert.equal(await card.locator('textarea').inputValue(), 'typed, then Escape')
+  assert.equal(await card.locator('.nc-ctxt').inputValue(), 'half a comment')
+  await card.locator('.nc-ctxt').fill('')
+  await card.getByRole('button', { name: 'Cancel' }).click()
+  const said = () => first.evaluate(() => document.querySelector('#noteToast').textContent)
+  assert.match(await said(), /Note not saved/)
+  await first.evaluate(() => {
+    document.querySelector('#noteToast').textContent = ''
+    window.__notes.openCard(window.__notes.doc.items[0])
+  })
+  await card.getByRole('button', { name: 'Cancel' }).click()
+  assert.equal(await said(), '', 'nothing changed, so there is nothing to bring back')
+  assert.equal((await stored(url))[0].notes, 'while offline')
   await first.close()
   await second.close()
 }
@@ -129,6 +198,20 @@ try {
     })
     await page.waitForFunction(() => document.querySelector('#dsVid').readyState >= 2)
     await page.close()
+
+    // A half-written comment on the Site page stays while the list around it is drawn again.
+    const site = await tab(url + '/site.html')
+    const issue = site.locator('#issues tr').filter({ hasText: 'while offline' }).first()
+    await issue.locator('.iss-cmtbtn, button').first().click()
+    await site.locator('.iss-cby').fill('Ben')
+    await site.locator('.iss-ctxt').fill('half a sentence')
+    await site.locator('.iss-tabs button').nth(1).click()
+    await site.locator('.iss-tabs button').first().click()
+    assert.equal(await site.locator('.iss-ctxt').inputValue(), 'half a sentence')
+    await site.locator('.iss-cform button').click()
+    await site.getByText('Comment added').waitFor()
+    assert.equal(await site.locator('.iss-ctxt').inputValue(), '')
+    await site.close()
 
     await earlyFrame(url)
     await quickRoutes(url)

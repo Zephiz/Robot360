@@ -9,6 +9,13 @@
 #noteToast { position: fixed; bottom: 80px; left: 50%; transform: translateX(-50%); background: #000d; color: #fff; padding: 7px 14px; border-radius: 8px;
   pointer-events: none; z-index: 9; opacity: 0; transition: opacity .2s; box-sizing: border-box; width: max-content; max-width: calc(100vw - 24px); text-align: center; }
 #noteToast.on { opacity: 1; }
+#noteToast.act { pointer-events: auto; }
+#noteToast button { margin-left: 10px; height: 28px; }
+/* what is not saved yet: stays above the play bar until it is */
+#noteWait { left: 50%; transform: translateX(-50%); z-index: 8; display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: max-content;
+  max-width: calc(100vw - 24px); padding: 6px 12px; border-color: rgba(255,179,71,.6); }
+#noteWait.hidden { display: none; }
+#noteWait button { flex: none; height: 28px; }
 
 /* card */
 #noteCard { width: 316px; padding: 10px 12px 12px; z-index: 7; user-select: text; box-shadow: 0 10px 30px #000a; background: rgba(18,21,28,.94);

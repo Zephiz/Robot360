@@ -19,6 +19,7 @@ import {
   stillSource,
   writeJsonAtomic,
 } from '../lib/site.mjs'
+import { whileLocked } from '../lib/filelock.mjs'
 import { APP } from '../viewer-template/feedback-store.mjs'
 
 export function openSite(id) {
@@ -68,12 +69,14 @@ export function openSite(id) {
   let saving = Promise.resolve()
   function withIssues(fn) {
     // one change at a time; atomic write with the previous version kept as issues.bak.json
-    const p = saving.then(() => {
-      const doc = loadIssues(SDIR)
-      const out = fn(doc)
-      writeJsonAtomic(issuesFile, doc, { backup: true })
-      return out
-    })
+    const p = saving.then(() =>
+      whileLocked(issuesFile, () => {
+        const doc = loadIssues(SDIR)
+        const out = fn(doc)
+        writeJsonAtomic(issuesFile, doc, { backup: true })
+        return out
+      }),
+    )
     saving = p.catch(() => {})
     return p
   }

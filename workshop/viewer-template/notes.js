@@ -14,6 +14,8 @@ const $ = id => document.getElementById(id);
 const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const r3 = v => Math.round(v * 1000) / 1000;
+const copy = o => o === undefined ? undefined : JSON.parse(JSON.stringify(o));
+const plain = v => v == null || v === '' ? null : v, same = (a, b) => JSON.stringify(plain(a)) === JSON.stringify(plain(b));
 const nowIso = () => new Date().toISOString();
 const fmtDate = iso => { try { return new Date(iso).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }); } catch { return iso; } };
 const hexA = (hex, a) => { const v = parseInt(hex.slice(1), 16); return `rgba(${v >> 16 & 255},${v >> 8 & 255},${v & 255},${a})`; };
@@ -23,6 +25,10 @@ const DEFAULT_CATS = [
   ['Debris / Obstruction', '#c9a27a'], ['Missing part', '#b48cff'], ['Incomplete work', '#ffd24f'], ['Cleaning needed', '#6ee7a8'], ['Asset', '#cfd6e2'],
 ].map(([name, color]) => ({ name, color }));
 const EXTRA_COLORS = ['#f78fb3', '#8bd3ff', '#e6ee9c', '#ffab91', '#a5d6a7', '#ce93d8', '#80cbc4', '#fff59d'];
+// What this page can change on a note; the rest of it belongs to the server (notes-merge.mjs reads what is sent).
+const TYPED = ['category', 'status', 'severity', 'notes', 'author', 'title', 'assignee', 'due'];
+const POSITION = ['anchor', 'world', 'dirs', 'robot', 'view', 'frame', 't'];
+const FIELDS = [...TYPED, ...POSITION, 'snapshot', 'snapVer'];
 const STATUSES = ['Open', 'In progress', 'Closed'];
 const STATUS_COL = { 'Open': '#ffb347', 'In progress': '#4fb3ff', 'Closed': '#7bd88f' };
 const SEV = ['Low', 'Minor', 'Moderate', 'High', 'Critical'];
@@ -33,10 +39,10 @@ const MOMENT_FRAMES = 3;   // a note always shows within this many frames of the
 const MAX_DIST = 40;       // m: notes farther than this from the camera are not drawn
 
 let doc = { version: 1, title: T.title, video: T.video, categories: DEFAULT_CATS.map(c => ({ ...c })), items: [] };
-let storage = 'loading';                     // 'file' (data/annotations.json via serve.mjs) or 'browser' (localStorage only)
+let storage = 'loading';                     // 'file' (saved by the server, also while a save is waiting) or 'browser' (localStorage only)
 let showOnView = localStorage.getItem(LS_SHOW) !== '0';
 let drawing = null;                          // { frame, dirs: [[lon, lat]...], mouse }
-let card = null;                             // { note, edit, isNew, confirmDelete }
+let card = null;                             // { note, edit, orig: note as the card opened, isNew, confirmDelete, draft: comment being typed }
 let hoverId = null, selectedId = null, highlightId = null;
 let shown = [], mapPins = [], tlMarks = [];
 const filter = { q: '', status: '', category: '', sev: 0, room: '', sort: 'time' };
@@ -217,7 +223,12 @@ const addBtn = $('addNote'), listBtn = $('notesBtn');
 const banner = mk('div', 'hidden'); banner.id = 'noteBanner'; document.body.appendChild(banner);
 const toastEl = mk('div'); toastEl.id = 'noteToast'; document.body.appendChild(toastEl);
 let toastTimer = 0;
-function toast(text, ms = 2600) { toastEl.textContent = text; toastEl.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => toastEl.classList.remove('on'), ms); }
+function toast(text, ms = 2600, action = null) {
+  toastEl.textContent = text; toastEl.classList.add('on'); toastEl.classList.toggle('act', !!action);
+  const hide = () => toastEl.classList.remove('on', 'act');
+  if (action) { const b = mk('button', '', action.label); b.type = 'button'; b.onclick = () => { hide(); action.fn(); }; toastEl.append(b); }
+  clearTimeout(toastTimer); toastTimer = setTimeout(hide, ms);
+}
 function refreshAll() { refreshList(); render(); V.drawMap(); V.drawTimeline(); }
 
 // ---------------- drawing a new note ----------------
@@ -230,7 +241,7 @@ function startDrawing() {
   if (!V.frameReady()) { toast('Wait for the selected frame to load'); return; }
   if (drawing) return;
   if (storage === 'loading') { toast('Notes are still loading. Try again in a moment.'); return; }
-  if (card) commitCard();
+  if (card) commitCard(true);
   pv.pause();
   drawing = { frame: st.frame, dirs: [], mouse: null };
   cv.style.cursor = 'crosshair'; banner.classList.remove('hidden'); bannerText();
@@ -324,26 +335,47 @@ cardEl.addEventListener('keydown', ev => {
 });
 cardEl.addEventListener('pointerdown', ev => ev.stopPropagation());
 function openCard(n, isNew = false) {
-  if (card) { if (card.note.id === n.id) return placeCard(); commitCard(); }
+  if (card) { if (card.note.id === n.id) return placeCard(); commitCard(true); }
+  showCard({ note: n, edit: copy(n), orig: copy(n), isNew, tab: 'comments', draft: { by: '', text: '' } });
+}
+function showCard(c) {
   if (drawing) endDrawing();
-  card = { note: n, edit: JSON.parse(JSON.stringify(n)), isNew, confirmDelete: false, tab: 'comments' };
-  selectedId = n.id; buildCard(); cardEl.classList.remove('hidden'); render(); placeCard(); refreshList(); V.drawMap(); V.drawTimeline();
+  card = { ...c, confirmDelete: false };
+  selectedId = c.note.id; buildCard(); cardEl.classList.remove('hidden'); render(); placeCard(); refreshList(); V.drawMap(); V.drawTimeline();
 }
 function closeCard() { if (card && card.editPts) setEditPts(false); card = null; cardEl.classList.add('hidden'); cardEl.innerHTML = ''; render(); refreshList(); V.drawMap(); V.drawTimeline(); }
-function cancelCard() { if (card) closeCard(); }
-function commitCard() {
+const typedIn = c => FIELDS.filter(k => !same(c.edit[k], c.orig[k]));   // what was changed on the card since it opened
+// Closing without saving. What was typed or drawn can still be brought back from the message.
+function cancelCard() {
   if (!card) return;
-  const { note, edit, isNew } = card, strip = o => JSON.stringify({ ...o, updated: 0, comments: 0, history: 0 });
-  const changed = isNew || strip(note) !== strip(edit);
+  const c = card, lost = c.isNew || typedIn(c).length || c.draft.text.trim();
+  closeCard(); if (lost) offerBack(c, 'Note not saved');
+}
+function offerBack(c, text) {
+  toast(text, 8000, { label: 'Undo', fn: () => { if (card) commitCard(true); showCard({ ...c, editPts: false }); refreshCard(c.note.id); } });
+}
+// leaving: another note is being opened, so the card closes in any case. Returns false when it stays open.
+function commitCard(leaving = false) {
+  if (!card) return true;
+  const { note, edit, orig, isNew } = card, by = card.draft.by.trim(), text = card.draft.text.trim(), c = card;
+  if (text && !by && !leaving) {
+    card.tab = 'comments'; card.paintAct(); const name = cardEl.querySelector('.nc-cby');
+    name.classList.add('nc-need'); name.focus(); toast('Type your name to post this comment'); return false;
+  }
+  let fields = typedIn(card), moved = !!card.ptsMoved;
+  if (note.fromRun && fields.some(k => POSITION.includes(k))) {   // its place belongs to the visit that raised it
+    fields = fields.filter(k => !POSITION.includes(k)); moved = false;
+    toast(`Only the visit of ${runText(note.fromRun)} can move #${note.num}, because it was raised there. Its points are back where they were.`, 8000);
+  }
+  const changed = isNew || fields.length > 0;
   localStorage.removeItem('hallway360.author');   // older viewers remembered the name; authors are typed every time now
   localStorage.setItem(LS_CAT, edit.category);
-  let target = note; const moved = !!card.ptsMoved;
+  let target = note;
   if (changed) {
     let t = nowIso();
     if (note.updated && t <= note.updated) t = new Date(Date.parse(note.updated) + 1).toISOString();
-    edit.updated = t;
-    edit.comments = Array.isArray(note.comments) ? note.comments.slice() : [];
     if (isNew) {
+      edit.updated = t; edit.comments = [];
       edit.history = [{ at: edit.created, field: 'created', from: null, to: edit.status, by: edit.author || null }];
       doc.items.push(edit); target = edit;
       if (!showOnView) {
@@ -351,28 +383,29 @@ function commitCard() {
         toast('Notes are visible again. Hide them in Notes → Show on view.', 3500);
       }
     } else {
-      if (note.observations) edit.observations = note.observations;
-      if (edit.status === 'Closed' && note.status === 'Closed' && note.closed) edit.closed = note.closed;
-      else if (edit.status !== 'Closed') edit.closed = null;
-      const entries = diffHistory(note, edit, edit.updated, moved);
-      edit.history = [...(Array.isArray(note.history) ? note.history : []), ...entries];
-      Object.assign(note, edit);
+      const after = { ...note, updated: t }; for (const k of fields) after[k] = edit[k];
+      if (after.status !== 'Closed') after.closed = null;
+      after.history = [...(Array.isArray(note.history) ? note.history : []), ...diffHistory(note, after, t, moved)];
+      Object.assign(note, after);
+      if (!doc.items.includes(note)) doc.items.push(note);   // deleted on another device while this card was open: changed here, so kept
     }
   }
   closeCard();
   if (changed) { save(); refreshAll(); }
-  if ((isNew || moved) && st.frame === target.frame) takeSnapshot(target);   // the picture shows the outline as it is now
+  if ((isNew || moved || c.ptsMoved) && st.frame === target.frame) takeSnapshot(target);   // the picture shows the outline as it is now
+  if (text && by) postComment(note, by, text);
+  else if (text) offerBack({ ...c, note, edit: copy(note), orig: copy(note), ptsMoved: false }, `Your comment on #${note.num} is not posted: it needs your name`);
+  return true;
 }
+// The open card follows changes that arrive for its note. What is being typed here stays.
 function refreshCard(id) {
-  if (!card || card.note.id !== id) return;
-  const n = card.note;
-  for (const k of ['status', 'history', 'observations', 'closed', 'comments', 'updated']) {
-    if (k in n) card.edit[k] = Array.isArray(n[k]) || (n[k] && typeof n[k] === 'object') ? JSON.parse(JSON.stringify(n[k])) : n[k];
+  if (!card || card.note.id !== id || card.isNew) return;
+  const { note: n, edit, orig } = card;
+  for (const k of new Set([...Object.keys(n), ...Object.keys(orig)])) {
+    if (same(edit[k], orig[k])) edit[k] = copy(n[k]);
+    orig[k] = copy(n[k]);
   }
-  const segBtns = cardEl.querySelectorAll('.nc-seg:not(.nc-tabs)');
-  if (segBtns[0]) [...segBtns[0].children].forEach((b, k) => b.classList.toggle('on', STATUSES[k] === card.edit.status));
-  if (card.paintAct) card.paintAct();
-  render();
+  card.sync(); render();
 }
 // Why this visit cannot delete a note, or ''. An issue belongs to the visit that raised it, and once another visit has
 // marked it, it is part of that visit's record too. The server refuses the same (lib/site.mjs applyNotesFromRun).
@@ -393,7 +426,7 @@ function seg(values, labels, get, set, colors) {
     b.style.background = on && colors ? colors[k] : ''; b.style.borderColor = on && colors ? colors[k] : ''; b.style.color = on && colors ? '#0d1117' : '';
   });
   values.forEach((v, k) => { const b = mk('button', '', labels[k]); b.type = 'button'; b.onclick = () => { set(v); paint(); }; w.append(b); });
-  paint(); return w;
+  paint(); w.paint = paint; return w;
 }
 function catPicker(n, onChange) {
   const wrap = mk('div', 'nc-cat'), btn = mk('button', 'nc-catbtn'), menu = mk('div', 'nc-catmenu hidden'), search = mk('input'), list = mk('div', 'nc-catlist');
@@ -430,7 +463,7 @@ function catPicker(n, onChange) {
     else if (e.key === 'Escape') { e.preventDefault(); close(); btn.focus(); }
   };
   search.onblur = () => setTimeout(close, 150);
-  paintBtn(); return wrap;
+  paintBtn(); wrap.paint = paintBtn; return wrap;
 }
 function buildCard() {
   const n = card.edit, isNew = card.isNew; cardEl.innerHTML = '';
@@ -443,8 +476,9 @@ function buildCard() {
   head.append(dot, title, time, x); cardEl.append(head);
   head.title = 'Drag here to move this window'; head.onpointerdown = dragCard;
   const paintHead = () => { dot.style.background = catOf(n.category).color; title.textContent = `#${n.num} · ${n.category}`; render(); };
-  lab('Category'); cardEl.append(catPicker(n, paintHead));
-  lab('Status'); cardEl.append(seg(STATUSES, STATUSES, () => n.status, v => { n.status = v; render(); }));
+  const cat = catPicker(n, paintHead), stSeg = seg(STATUSES, STATUSES, () => n.status, v => { n.status = v; render(); });
+  lab('Category'); cardEl.append(cat);
+  lab('Status'); cardEl.append(stSeg);
   const sevRow = mk('div', 'nc-sevrow'), sevLab = mk('span', 'nc-sevlab');
   const paintSev = () => { sevLab.textContent = SEV[n.severity - 1]; sevLab.style.color = SEV_COL[n.severity - 1]; };
   const sevSeg = seg([1, 2, 3, 4, 5], ['1', '2', '3', '4', '5'], () => n.severity, v => { n.severity = v; paintSev(); }, SEV_COL);
@@ -461,6 +495,10 @@ function buildCard() {
   const as = mk('input', 'nc-assignee'); as.type = 'text'; as.placeholder = 'Name (optional)'; as.value = n.assignee || ''; as.oninput = () => { n.assignee = as.value.trim(); };
   const du = mk('input'); du.type = 'date'; du.value = n.due || ''; du.oninput = () => { n.due = du.value; };
   c1.append(mk('div', 'nc-lab', 'Assigned to'), as); c2.append(mk('div', 'nc-lab', 'Due date'), du); row2.append(c1, c2); cardEl.append(row2);
+  card.sync = () => {   // show what the card holds now, without touching a box that already says it
+    for (const [box, v] of [[ta, n.notes], [au, n.author], [as, n.assignee], [du, n.due]]) if (box.value.trim() !== String(v || '').trim()) box.value = v || '';
+    cat.paint(); stSeg.paint(); sevSeg.paint(); paintSev(); paintHead(); if (card.paintAct) card.paintAct();
+  };
   const meta = mk('div', 'nc-meta');
   const where = n.anchor === 'world' && n.world
     ? `📍 Pinned to the building: ${surfaceText(n)}, ${n.world.dist.toFixed(1)} m away. Stays on it as the robot moves; hidden behind walls.${n.placedFrom ? ` Placed from the earlier map ${n.placedFrom.map}, using the alignment you accepted.` : ''}`
@@ -485,8 +523,9 @@ function buildCard() {
     act.append(tabs, body); cardEl.append(act);
     const paintAct = () => {
       if (!card) return;
-      const cur = card.note, cmts = Array.isArray(cur.comments) ? cur.comments : [], hist = historyRows(cur);
-      const tab = card.tab || 'comments';
+      const cur = card.note, draft = card.draft, cmts = [...(Array.isArray(cur.comments) ? cur.comments : []), ...unsent.filter(c => c.note === cur.id)], hist = historyRows(cur);
+      const tab = card.tab || 'comments', typing = body.contains(document.activeElement) ? document.activeElement : null;
+      const at = typing && [typing.className, typing.selectionStart, typing.selectionEnd];
       tabs.innerHTML = '';
       for (const [k, label] of [['comments', cmts.length ? `Comments (${cmts.length})` : 'Comments'], ['history', `History (${hist.length})`]]) {
         const b = mk('button', tab === k ? 'on' : '', label); b.type = 'button';
@@ -499,7 +538,7 @@ function buildCard() {
         if (!cmts.length) cl.append(mk('div', 'nc-cempty', 'No comments yet.'));
         for (const c of cmts) {
           const row = mk('div', 'nc-cmt'), ch = mk('div', 'nc-cmt-h');
-          ch.append(mk('b', '', c.by || 'Unknown'), mk('span', 'nc-cmt-meta', `${fmtDate(c.at)}${c.run ? ' · ' + runText(c.run) : ''}`));
+          ch.append(mk('b', '', c.by || 'Unknown'), mk('span', 'nc-cmt-meta', c.note ? 'not saved yet' : `${fmtDate(c.at)}${c.run ? ' · ' + runText(c.run) : ''}`));
           row.append(ch, mk('div', 'nc-cmt-txt', c.text));
           cl.append(row);
         }
@@ -507,43 +546,21 @@ function buildCard() {
         const cby = mk('input', 'nc-cby'); cby.type = 'text'; cby.placeholder = 'Your name (typed by you)'; cby.autocomplete = 'off';
         const crow = mk('div', 'nc-crow'), ctxt = mk('input', 'nc-ctxt'); ctxt.type = 'text'; ctxt.placeholder = 'Add a comment…';
         const cpost = mk('button', 'nc-cpost', 'Post'); cpost.type = 'button';
-        cby.oninput = () => cby.classList.remove('nc-need');
+        cby.value = draft.by; ctxt.value = draft.text;
+        cby.oninput = () => { draft.by = cby.value; cby.classList.remove('nc-need'); };
+        ctxt.oninput = () => { draft.text = ctxt.value; };
         const submitComment = async () => {
-          const by = cby.value.trim(), text = ctxt.value.trim();
+          const by = draft.by.trim(), text = draft.text.trim();
           if (!by) { cby.classList.add('nc-need'); cby.focus(); toast('Type your name first: it is never filled in for you'); return; }
           if (!text) { ctxt.focus(); toast('Write a comment first'); return; }
           if (viewOnly()) { toast(refusal('your comment is'), 8000); return; }
-          cpost.disabled = true;
-          try {
-            if (storage === 'file') {
-              if (pending) await flush();
-              const r = await fetch(`api/notes/${encodeURIComponent(cur.id)}/comment`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ by, text }) });
-              const j = await r.json().catch(() => ({}));
-              if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
-              if (j.item) {
-                cur.comments = Array.isArray(j.item.comments) ? j.item.comments : cur.comments;
-                cur.updated = j.item.updated || cur.updated;
-              } else if (j.comment) {
-                (cur.comments = Array.isArray(cur.comments) ? cur.comments : []).push(j.comment);
-              }
-              card.edit.comments = cur.comments.slice(); card.edit.updated = cur.updated;
-              try { localStorage.setItem(LS_NOTES, JSON.stringify({ ...doc, storage })); } catch { }
-              if (window.__runPanel && window.__runPanel.loadIssues) window.__runPanel.loadIssues();
-            } else {
-              const at = nowIso(), c = { id: 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), at, by: by.slice(0, 80), text: text.slice(0, 2000) };
-              (cur.comments = Array.isArray(cur.comments) ? cur.comments : []).push(c);
-              cur.updated = at; card.edit.comments = cur.comments.slice(); card.edit.updated = at;
-              save();
-            }
-            cby.value = ''; ctxt.value = '';
-            paintAct(); refreshList(); toast('Comment added');
-          } catch (e) { toast('Could not save comment: ' + e.message); }
-          finally { cpost.disabled = false; }
+          draft.by = draft.text = ''; await postComment(cur, by, text);
         };
         cpost.onclick = submitComment;
         ctxt.onkeydown = ev => { if (ev.key === 'Enter' && !ev.ctrlKey && !ev.metaKey) { ev.preventDefault(); submitComment(); } };
         cby.onkeydown = ev => { if (ev.key === 'Enter' && !ev.ctrlKey && !ev.metaKey) { ev.preventDefault(); if (cby.value.trim()) ctxt.focus(); } };
         crow.append(ctxt, cpost); cf.append(cby, crow); body.append(cl, cf);
+        const again = at && body.querySelector('.' + at[0].split(' ')[0]); if (again) { again.focus(); again.setSelectionRange(at[1], at[2]); }
       } else {
         const hl = mk('div', 'nc-clist');
         if (!hist.length) hl.append(mk('div', 'nc-cempty', 'No history yet.'));
@@ -573,7 +590,7 @@ function buildCard() {
     if (!isNew) { const del = mk('button', 'danger', 'Delete'); del.onclick = () => { const why = whyKept(card.note); if (why) { toast(why, 8000); return; } card.confirmDelete = true; paintBtns(); }; btns.append(del); }
     btns.append(mk('span', 'grow'));
     const cancel = mk('button', '', isNew ? 'Discard' : 'Cancel'); cancel.onclick = cancelCard;
-    const done = mk('button', 'primary', isNew ? 'Save note' : 'Done'); done.onclick = commitCard; done.title = 'Save (Ctrl+Enter)';
+    const done = mk('button', 'primary', isNew ? 'Save note' : 'Done'); done.onclick = () => commitCard(); done.title = 'Save (Ctrl+Enter)';
     btns.append(cancel, done);
   };
   [...cardEl.querySelectorAll('button')].forEach(b => b.type = 'button');
@@ -863,9 +880,11 @@ function refreshList() {
   const sel = npList.querySelector('.sel'); if (sel) sel.scrollIntoView({ block: 'nearest' });
   const stEl = $('npStore');
   const inSite = /^\/run\//.test(location.pathname) || !!(window.__runPanel && window.__runPanel.site);
-  stEl.className = 'np-store' + (storage === 'browser' ? ' warn' : '');
-  stEl.textContent = viewOnly() && storage !== 'loading' ? 'This link is view only. Notes you add or change are not saved for the team.' : storage === 'file' ? (inSite ? 'Saved to site issues (shared across runs on this floor)' : 'Saved on this computer: viewer\\data\\annotations.json')
-    : storage === 'browser' ? '⚠ Saved in this browser only. Close the viewer\'s black window and open "Open 360 Viewer.cmd" again to save notes to the notes file.' : 'Loading…';
+  stEl.className = 'np-store' + (storage === 'browser' || waiting ? ' warn' : '');
+  stEl.textContent = viewOnly() && storage !== 'loading' ? 'This link is view only. Notes you add or change are not saved for the team.'
+    : waiting ? '⚠ Not saved yet. Your changes are kept in this browser and tried again every 10 seconds.'
+    : storage === 'file' ? (inSite ? 'Saved to site issues (shared across runs on this floor)' : 'Saved on this computer: viewer\\data\\annotations.json')
+    : storage === 'browser' ? '⚠ Notes are kept in this browser only. Nobody else can see them.' : 'Loading…';
 }
 
 // ---------------- floor plan pins and timeline dots ----------------
@@ -996,13 +1015,8 @@ async function takeSnapshot(n) {
     c.drawImage(cv, sx * kg, sy * kg, w * kg, h * kg, 0, 0, 384, 216);
     c.drawImage(ov, sx * ko, sy * ko, w * ko, h * ko, 0, 0, 384, 216);
     highlightId = null; render();
-    if (storage === 'file') {
-      const blob = await new Promise(r => out.toBlob(r, 'image/jpeg', 0.82));
-      const r = await fetch(`api/snapshot/${n.id}.jpg`, { method: 'PUT', headers: { 'Content-Type': 'image/jpeg' }, body: blob });
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      n.snapshot = `data/snapshots/${n.id}.jpg`;
-    } else n.snapshot = out.toDataURL('image/jpeg', 0.7);
-    n.snapVer = Date.now(); save(); refreshList();
+    n.snapshot = out.toDataURL('image/jpeg', 0.82); n.snapVer = Date.now();   // sent with the note (sendPictures)
+    save(); refreshList();
   } catch (e) { highlightId = null; console.warn('snapshot failed', e); }
 }
 
@@ -1025,7 +1039,7 @@ async function printReport() {
     ppl.append(mk('div', 'ps-dim', fmtDate(n.created)));
     const wh = mk('td'); if (roomName(n)) wh.append(mk('div', '', roomName(n)));
     wh.append(mk('div', '', `Video ${fmt(n.t)}`), mk('div', 'ps-dim', n.anchor === 'world' && n.world ? `${surfaceText(n)}, x ${n.world.c[0].toFixed(1)} y ${n.world.c[1].toFixed(1)} m` : 'this moment only'));
-    const a = mk('a', 'ps-dim', 'open'); a.href = `${location.origin}${location.pathname}#note=${n.num}`; wh.append(a);
+    const a = mk('a', 'ps-dim', 'open'); a.href = `${location.origin}${location.pathname}${hashOf(n)}`; wh.append(a);
     r.append(pic, mk('td', '', '#' + n.num), note, stc, ppl, wh); t.append(r);
   }
   await TL.printSheet([head, items.length ? t : mk('div', 'ps-dim', 'No notes match the filters.'), mk('div', 'ps-foot', 'Robot360 · names are as typed by the people who made or changed each note')]);
@@ -1045,7 +1059,7 @@ function exportCsv() {
     rows.push([cell(n.num), cell(n.category, 1), cell(n.status), cell(n.severity), cell(SEV[n.severity - 1]), cell(n.notes, 1), cell(n.author, 1), cell(n.assignee, 1), cell(n.due), cell(roomName(n), 1), cell(localTime(n.created)), cell(localTime(n.updated)),
       cell(fmt(n.t)), cell(n.t.toFixed(2)), cell(n.frame), cell((n.t + T.robotOffset).toFixed(2)), cell(w ? 'building' : 'moment only'), cell(w ? surfaceText(n) : ''),
       cell(w ? w.c[0] : ''), cell(w ? w.c[1] : ''), cell(w ? w.c[2] : ''), cell(n.robot.x), cell(n.robot.y), cell(n.robot.heading),
-      cell(n.snapshot && !n.snapshot.startsWith('data:') ? n.snapshot.replace(/\//g, '\\') : ''), cell(`${location.origin}${location.pathname}#note=${n.num}`),
+      cell(n.snapshot && !n.snapshot.startsWith('data:') ? n.snapshot.replace(/\//g, '\\') : ''), cell(`${location.origin}${location.pathname}${hashOf(n)}`),
       cell(cmts.length), cell(cmtText, 1), cell(hist.length)].join(','));
   }
   const a = document.createElement('a');
@@ -1069,71 +1083,197 @@ function normalize(j) {
   if (j.updated) d.updated = j.updated;
   return d;
 }
-let saveTimer = 0, pending = false;
 const viewOnly = () => !!window.__robot360ViewOnly;   // a shared link that cannot change anything
 const refusal = what => `This link is view only, so ${what} not saved. Ask for a link that can edit notes.`;
-let unsaved = '';                             // after a refused or failed save: what every later change says too
-// Every note this page has held. A save names the ones it no longer has as removed, so a note someone else added
-// meanwhile, which this page has never seen, is not taken for a deleted one.
-const known = new Set();
-const remember = () => { for (const n of doc.items) known.add(n.id); };
-function save() { remember(); pending = true; clearTimeout(saveTimer); saveTimer = setTimeout(flush, 250); }
-async function flush(keepalive = false) {
-  clearTimeout(saveTimer); if (!pending) return; pending = false;
-  doc.updated = nowIso(); remember();
-  const have = new Set(doc.items.map(n => n.id)), removed = [...known].filter(id => !have.has(id));
-  try { localStorage.setItem(LS_NOTES, JSON.stringify({ ...doc, storage })); } catch (e) { console.warn('local copy failed', e); }
-  if (storage !== 'file') { if (unsaved) toast(unsaved, 8000); refreshList(); return; }
-  try {
-    const r = await fetch('api/notes', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...doc, removed }), keepalive });
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-  } catch (e) {
-    console.warn('save failed', e); storage = 'browser';
-    try { localStorage.setItem(LS_NOTES, JSON.stringify({ ...doc, storage })); } catch { }
-    unsaved = viewOnly() ? refusal('your changes to the notes are') : 'Could not save. New notes are only in this browser: copy their text before you close this page.';
-    toast(unsaved, 8000); refreshList();
+const RETRY_MS = 10000;
+let saveTimer = 0, retryTimer = 0, loadTimer = 0;
+let pending = false;                          // the notes changed since the last save
+let sending = null;                           // the save on its way
+let waiting = false;                          // the last save failed: it is tried again until it works
+let unsaved = '';                             // after a refused save: what every later change says too
+// base: each note as the server last had it. What differs from it was changed on this page, and only that is sent, so
+// two devices can have the same notes open. A note without a base is new. known: every note the server has given this
+// page; one that is no longer in doc was deleted here. unsent: comments still to be added on the server.
+const base = new Map(); let known = new Set(), unsent = [];
+const changedIn = n => { const b = base.get(n.id); return b ? FIELDS.filter(k => !same(n[k], b[k])) : null; };
+function outbox() {
+  const have = new Set(doc.items.map(n => n.id)), edited = {}, added = [];
+  for (const n of doc.items) {
+    const ks = changedIn(n); if (!ks) added.push(n.id);
+    else if (ks.length) edited[n.id] = Object.fromEntries(ks.map(k => [k, base.get(n.id)[k] ?? null]));
+  }
+  return { added, edited, removed: [...known].filter(id => !have.has(id)) };
+}
+function unsavedCount() { const o = outbox(); return { notes: new Set([...o.added, ...Object.keys(o.edited), ...o.removed]).size, comments: unsent.length }; }
+function keepLocal() {   // this browser's own copy, with what the server still has to get
+  const { notes, comments } = unsavedCount(), open = notes || comments;
+  const out = open ? { base: Object.fromEntries(doc.items.filter(n => changedIn(n)?.length).map(n => [n.id, base.get(n.id)])), known: [...known], comments: unsent } : undefined;
+  try { localStorage.setItem(LS_NOTES, JSON.stringify({ ...doc, storage: open ? 'browser' : storage, out })); return true; }
+  catch (e) { console.warn('local copy failed', e); return false; }
+}
+function restoreLocal(local) {
+  doc = normalize(local); const out = local.out || {};
+  known = new Set(out.known || []); unsent = Array.isArray(out.comments) ? out.comments : []; base.clear();
+  for (const n of doc.items) if (known.has(n.id)) base.set(n.id, out.base?.[n.id] || copy(n));
+}
+const laterOf = (a, b) => String(a || '') > String(b || '') ? a : b;
+// The notes as the server has them now (j), put into this page. was: each note as this page last sent or got it. What
+// was changed here since then stays and is sent next, unless someone else changed the same field later.
+function takeIn(j, was, kept = []) {
+  const fresh = normalize(j), here = new Set(fresh.items.map(n => n.id)), lost = [];
+  for (const c of fresh.categories) if (!doc.categories.some(x => x.name === c.name)) doc.categories.push(c);
+  for (const s of fresh.items) {
+    const n = doc.items.find(x => x.id === s.id), w = was.get(s.id);
+    if (!n && known.has(s.id) && !kept.includes(s.id)) { base.set(s.id, copy(s)); continue; }   // deleted here meanwhile
+    base.set(s.id, copy(s));
+    if (!n) { doc.items.push(s); continue; }
+    const newer = String(n.updated || '') > String(s.updated || '');
+    const mine = w ? FIELDS.filter(k => !same(n[k], w[k])) : newer ? FIELDS : [], over = w && !newer ? mine.filter(k => !same(s[k], w[k]) && !same(s[k], n[k])) : [];
+    if (over.some(k => TYPED.includes(k))) lost.push({ num: s.num, fields: over });
+    const stay = mine.filter(k => !over.includes(k)), old = new Set(((w && w.history) || []).map(h => JSON.stringify(h)));
+    if (stay.length) { s.updated = laterOf(n.updated, s.updated); if (w) s.history = [...s.history, ...(n.history || []).filter(h => !old.has(JSON.stringify(h)))]; }
+    for (const k of new Set([...Object.keys(n), ...Object.keys(s)])) if (!stay.includes(k)) { if (k in s) n[k] = s[k]; else delete n[k]; }
+  }
+  doc.items = doc.items.filter(n => {
+    if (here.has(n.id) || !was.has(n.id)) return true;
+    base.delete(n.id);   // someone else deleted it; if it was changed here meanwhile it is sent again as a new one
+    if (FIELDS.every(k => same(n[k], was.get(n.id)[k]))) return false;
+    if (!String(n.snapshot || '').startsWith('data:')) n.snapshot = null;
+    return true;
+  });
+  for (const id of [...base.keys()]) if (!here.has(id)) base.delete(id);
+  known = new Set(here);
+  for (const n of doc.items) if (!base.has(n.id) && doc.items.some(x => x !== n && x.num === n.num)) n.num = Math.max(...doc.items.map(x => x.num || 0)) + 1;
+  return lost;
+}
+const FIELD_NAMES = { notes: 'description', author: 'noted by', assignee: 'assigned to', due: 'due date' };
+const sayLost = lost => { if (lost.length) toast(lost.map(l => `#${l.num}: ${[...new Set(l.fields.map(k => POSITION.includes(k) ? 'place' : FIELD_NAMES[k] || k))].join(', ')}`).join(' · ') + '. Someone else changed this after you, so theirs is kept.', 8000); };
+
+const waitEl = mk('div', 'panel hidden'), waitText = mk('span'), waitBtn = mk('button', '', 'Try now'); waitEl.id = 'noteWait'; waitEl.setAttribute('role', 'status');
+waitBtn.type = 'button'; waitBtn.onclick = () => { if (loadTimer) load(); else { pending = true; flush(); } }; waitEl.append(waitText, waitBtn); document.body.appendChild(waitEl);
+let waitTimer = 0;
+function paintWait(done = false) {
+  clearTimeout(waitTimer);
+  const on = waiting || !!loadTimer; waitEl.classList.toggle('hidden', !on && !done); waitBtn.hidden = !on;
+  waitEl.style.bottom = V.barH() + 8 + 'px';
+  if (waiting) {
+    const { notes, comments } = unsavedCount(), k = notes || comments, what = notes ? 'note' : 'comment';
+    waitText.textContent = `${k} ${what}${k === 1 ? '' : 's'} not saved yet. Trying again` + (keepLocal() ? '' : '. Keep this page open');
+  } else if (loadTimer) waitText.textContent = 'The saved notes could not be loaded. Trying again';
+  else if (done) { waitText.textContent = 'All notes saved'; waitTimer = setTimeout(() => paintWait(), 3000); }
+  toastEl.style.bottom = on || done ? V.barH() + 16 + waitEl.offsetHeight + 'px' : '';   // the message goes above this line
+}
+function save() { pending = true; clearTimeout(saveTimer); saveTimer = setTimeout(flush, 250); }
+// Everything still to be saved, one save at a time. Answers whether it all arrived.
+function flush() {
+  clearTimeout(saveTimer); clearTimeout(retryTimer);
+  sending = sending || (async () => {
+    try { while (pending || unsent.length) if (!await send()) return false; return true; } finally { sending = null; }
+  })();
+  return sending;
+}
+const put = (body, more) => fetch('api/notes', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), ...more });
+const sendComment = (c, more) => fetch(`api/notes/${encodeURIComponent(c.note)}/comment`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: c.id, by: c.by, text: c.text }), ...more });
+const inTime = () => AbortSignal.timeout(30000);
+const answered = async r => { if (r.ok) return r.json().catch(() => ({})); throw Object.assign(new Error('HTTP ' + r.status), { status: r.status }); };
+async function sendPictures() {   // a new picture is held in the note until the server has it
+  for (const n of doc.items) {
+    const pic = n.snapshot; if (!String(pic || '').startsWith('data:') || same(base.get(n.id)?.snapshot, pic)) continue;
+    const blob = await (await fetch(pic)).blob();
+    const r = await fetch(`api/snapshot/${n.id}.jpg`, { method: 'PUT', headers: { 'Content-Type': 'image/jpeg' }, body: blob, signal: inTime() });
+    if (r.status >= 500) throw new Error('HTTP ' + r.status);
+    if (r.ok && n.snapshot === pic) n.snapshot = `data/snapshots/${n.id}.jpg`;
   }
 }
-addEventListener('pagehide', () => { if (pending) flush(true); });
-async function load() {
-  let local = null; try { local = JSON.parse(localStorage.getItem(LS_NOTES) || 'null'); } catch { }
+async function send() {
+  const notes = pending; pending = false; doc.updated = nowIso(); keepLocal();
+  if (storage !== 'file') { if (unsaved) toast(unsaved, 8000); refreshList(); return false; }
   try {
-    const r = await fetch('api/notes', { cache: 'no-store' });
-    if (!r.ok || !(r.headers.get('content-type') || '').includes('json')) throw new Error('no notes api');
-    const j = await r.json(); if (!j || !Array.isArray(j.items)) throw new Error('bad notes file');
-    doc = normalize(j); storage = 'file'; remember();
-    if (local && local.storage === 'browser' && Array.isArray(local.items)) {   // notes made or edited while they could not be saved
-      if (document.readyState === 'loading') await new Promise(r => document.addEventListener('DOMContentLoaded', r, { once: true }));   // feedback.js, last on the page, says if this link is view only
-      const mine = normalize(local).items, extra = mine.filter(n => !doc.items.some(x => x.id === n.id));
-      for (const n of mine) {
-        const i = doc.items.findIndex(x => x.id === n.id), x = doc.items[i];
-        if (x && String(n.updated || '') > String(x.updated || '')) doc.items[i] = { ...n, num: x.num, comments: x.comments, history: x.history };
-      }
-      for (const c of local.categories || []) if (c && c.name && !doc.categories.some(x => x.name === c.name)) doc.categories.push(c);
-      for (const n of extra) {
-        if (doc.items.some(x => x.num === n.num)) n.num = doc.items.reduce((m, x) => Math.max(m, x.num), 0) + 1;
-        if (n.snapshot && n.snapshot.startsWith('data:')) {
-          try { const blob = await (await fetch(n.snapshot)).blob(); const u = await fetch(`api/snapshot/${n.id}.jpg`, { method: 'PUT', body: blob }); n.snapshot = u.ok ? `data/snapshots/${n.id}.jpg` : null; } catch { n.snapshot = null; }
-        }
-        doc.items.push(n);
-      }
-      pending = true; await flush();
-      if (extra.length && storage === 'file') toast(`Moved ${extra.length} note${extra.length > 1 ? 's' : ''} from this browser into the notes file`, 4000);
+    if (notes) {
+      if (!viewOnly()) await sendPictures();
+      const was = new Map(doc.items.map(n => [n.id, copy(n)])), j = await answered(await put({ ...doc, ...outbox() }, { signal: inTime() }));
+      const lost = j.notes ? takeIn(j.notes, was, j.kept) : [];
+      if (!j.notes) { base.clear(); for (const [id, n] of was) base.set(id, n); known = new Set(was.keys()); }   // a server from before `edited`
+      sayLost([...(j.lost || []).filter(l => l.fields.some(k => TYPED.includes(k))), ...lost]);
+      for (const id of j.kept || []) { const n = doc.items.find(x => x.id === id); if (n) toast(whyKept(n) || `#${n.num} can't be deleted in this visit.`, 8000); }
+    }
+    while (unsent.length) {
+      const c = unsent[0], n = doc.items.find(x => x.id === c.note), r = await sendComment(c, { signal: inTime() });
+      if (r.status >= 500 || r.status === 401 || r.status === 403) throw Object.assign(new Error('HTTP ' + r.status), { status: r.status });
+      const j = await r.json().catch(() => ({})); unsent = unsent.filter(x => x !== c);
+      if (!r.ok) toast(r.status === 404 ? `The note was deleted on another device, so this comment has no place: “${c.text}”` : `Could not add the comment “${c.text}”: ${j.error || 'HTTP ' + r.status}`, 12000);
+      else if (n && j.item) { n.comments = Array.isArray(j.item.comments) ? j.item.comments : n.comments; n.updated = laterOf(n.updated, j.item.updated); }
+      if (window.__runPanel && window.__runPanel.loadIssues) window.__runPanel.loadIssues();
     }
   } catch (e) {
-    storage = 'browser';
-    if (local && Array.isArray(local.items)) doc = normalize(local);
+    console.warn('save failed', e); if (notes) pending = true;
+    if (viewOnly()) {
+      pending = false; storage = 'browser'; keepLocal(); unsaved = refusal('your changes to the notes are'); toast(unsaved, 8000); refreshList(); return false;
+    }
+    waiting = true; retryTimer = setTimeout(flush, RETRY_MS); afterSave(); return false;
   }
-  refreshAll(); openFromHash();
+  if (!pending && !unsent.length && waiting) { waiting = false; afterSave(true); } else afterSave();
+  return true;
 }
-function openFromHash() {   // ...index.html#note=3 opens note 3
+function afterSave(done = false) { keepLocal(); paintWait(done); refreshAll(); if (card) refreshCard(card.note.id); }
+async function postComment(n, by, text) {
+  const id = 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  by = by.slice(0, 80); text = text.slice(0, 2000);
+  if (viewOnly()) { toast(refusal('your comment is'), 8000); return; }
+  if (storage !== 'file') {
+    const at = nowIso(); (n.comments = Array.isArray(n.comments) ? n.comments : []).push({ id, at, by, text }); n.updated = at; save();
+    if (card) refreshCard(n.id); refreshList(); toast('Comment added in this browser only'); return;
+  }
+  unsent.push({ id, note: n.id, by, text }); if (card) refreshCard(n.id);
+  await flush();
+  if (unsent.some(c => c.id === id)) toast('Your comment is kept here and is added as soon as the connection is back', 6000);
+  else if ((n.comments || []).some(c => c.id === id)) toast('Comment added');
+}
+addEventListener('online', () => { if (waiting) flush(); else if (loadTimer) load(); });
+addEventListener('pagehide', () => {   // no time to wait for an answer: the copy in this browser settles it at the next opening
+  if (storage !== 'file' || !(pending || unsent.length)) return;
+  keepLocal(); if (pending) put({ ...doc, ...outbox() }, { keepalive: true }).catch(() => { });
+  for (const c of unsent) if (base.has(c.note)) sendComment(c, { keepalive: true }).catch(() => { });
+});
+let opened = false;
+async function load() {
+  clearTimeout(loadTimer); loadTimer = 0;
+  if (card || drawing) { loadTimer = setTimeout(load, RETRY_MS); return; }
+  let local = null, again = false; try { local = JSON.parse(localStorage.getItem(LS_NOTES) || 'null'); } catch { }
+  try {
+    // a page without a server behind it (a demo, a file) never gets one; a server that is busy or restarting comes back
+    const r = await fetch('api/notes', { cache: 'no-store' }).catch(e => { again = location.protocol !== 'file:'; throw e; });
+    again = r.status >= 500;
+    if (!r.ok || !(r.headers.get('content-type') || '').includes('json')) throw new Error('no notes api');
+    const j = await r.json(); if (!j || !Array.isArray(j.items)) throw new Error('bad notes file');
+    if (local && local.storage === 'browser' && Array.isArray(local.items)) {   // changed while it could not be saved
+      if (document.readyState === 'loading') await new Promise(r => document.addEventListener('DOMContentLoaded', r, { once: true }));   // feedback.js, last on the page, says if this link is view only
+      restoreLocal(local); storage = 'file'; sayLost(takeIn(j, new Map(base)));
+      const { notes, comments } = unsavedCount();
+      if (notes || comments) {
+        pending = notes > 0;
+        if (await flush()) toast(`Saved ${[notes && `${notes} note${notes > 1 ? 's' : ''}`, comments && `${comments} comment${comments > 1 ? 's' : ''}`].filter(Boolean).join(' and ')} that this browser had kept`, 4000);
+      } else keepLocal();
+    } else { doc = normalize(j); storage = 'file'; base.clear(); for (const n of doc.items) base.set(n.id, copy(n)); known = new Set(base.keys()); }
+  } catch (e) {
+    storage = 'browser';
+    if (local && Array.isArray(local.items)) restoreLocal(local);
+    if (again) loadTimer = setTimeout(load, RETRY_MS);
+  }
+  paintWait(); refreshAll(); if (!opened) { opened = true; openFromHash(); }
+}
+// ...index.html#note=3&id=n1a2b opens that note. The id finds it whatever its number is; #note=3 alone still works.
+const hashOf = n => `#note=${n.num}&id=${encodeURIComponent(n.id)}`;
+function openFromHash() {
   const m = /note=(\d+)/.exec(location.hash); if (!m) return;
-  const n = doc.items.find(x => x.num === +m[1]); if (n) setTimeout(() => jumpTo(n, true), 300);
+  const id = /&id=([^&]+)/.exec(location.hash), n = doc.items.find(x => id ? x.id === decodeURIComponent(id[1]) : x.num === +m[1]);
+  if (n) setTimeout(() => jumpTo(n, true), 300); else if (id) toast(`#${m[1]} is not in this visit any more`, 5000);
 }
 addEventListener('hashchange', openFromHash);
 
 window.__notes = { get doc() { return doc; }, occluded, get storage() { return storage; }, get shown() { return shown; }, get card() { return card; }, get drawing() { return drawing; },
-  refresh: refreshAll, refreshCard, listedItems, printReport, get filter() { return filter; }, roomName,
+  refresh: refreshAll, refreshCard, get waiting() { return waiting; }, get unsent() { return unsent; },
+  synced(n) { if (base.has(n.id)) base.set(n.id, { ...base.get(n.id), ...copy(Object.fromEntries(['status', 'updated'].map(k => [k, n[k]]))) }); },   // changed on the server by the run panel listedItems, printReport, get filter() { return filter; }, roomName,
   startDrawing, finishDrawing, addVertex, jumpTo, openCard, commitCard, toggleList, attachInspect, setDrawerTab, setInspectBadge, get activeTab() { return activeTab; }, get drawerOpen() { return !panel.classList.contains('hidden'); }, exportCsv, render, save, flush, toast, refusal, viewOnly };
 load();
 })();
