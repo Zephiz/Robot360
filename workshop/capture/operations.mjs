@@ -21,6 +21,7 @@ import {
 } from './connections.mjs';
 export { watchDevices };
 
+import * as gentle from '../lib/gentle.mjs';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PIPE = resolve(HERE, '..');
 const mappingControl = createMapping({ connect: () => device.mappingConnection() });
@@ -69,21 +70,22 @@ function saveSessionMap(dir) {
 
 const siteNames = () => existsSync(SITES) ? readdirSync(SITES, { withFileTypes: true }).filter(d => d.isDirectory() && SAFE_NAME.test(d.name) && !d.name.startsWith('_')).map(d => d.name) : [];
 
-function listSessions() {
-  if (!existsSync(SESSIONS)) return [];
-  return readdirSync(SESSIONS, { withFileTypes: true })
-    .filter(d => d.isDirectory() && !d.name.startsWith('_'))
-    .map(d => {
-      const dir = join(SESSIONS, d.name), meta = readJson(join(dir, 'session.json')) || {};
-      const robot = join(dir, 'robot'), files = existsSync(robot) ? readdirSync(robot) : [];
-      return { name: d.name, dir, title: meta.name || d.name, site: meta.site, floor: meta.floor, route: meta.route,
-        created: meta.created || new Date(statSync(dir).mtimeMs).toISOString(),
-        mapping: meta.run?.mapping ? (meta.run.mapping.name || 'unfinished') : null,
-        viewer: existsSync(join(dir, 'viewer', 'data', 'track.js')), poseLogs: files.filter(f => /^pose_log.*\.jsonl$/.test(f)), maps: files.filter(f => existsSync(join(robot, f)) && statSync(join(robot, f)).isDirectory()) };
-    })
-    .sort((a, b) => Date.parse(b.created) - Date.parse(a.created));
+async function listSessions() {
+  const found = await gentle.listOrNull(SESSIONS);
+  const rows = await Promise.all((found || []).filter(d => d.isDirectory() && !d.name.startsWith('_')).map(async d => {
+    const dir = join(SESSIONS, d.name), robot = join(dir, 'robot');
+    const [meta, files, viewer] = await Promise.all([
+      gentle.text(join(dir, 'session.json')).then(JSON.parse).then(m => m || {}, () => ({})),
+      gentle.listOrNull(robot).then(l => l || []),
+      gentle.here(join(dir, 'viewer', 'data', 'track.js'))]);
+    const folder = await Promise.all(files.map(f => f.isSymbolicLink() ? gentle.info(join(robot, f.name)).then(i => i.isDirectory(), () => false) : f.isDirectory()));
+    return { name: d.name, dir, title: meta.name || d.name, site: meta.site, floor: meta.floor, route: meta.route,
+      created: meta.created || new Date((await gentle.info(dir)).mtimeMs).toISOString(),
+      mapping: meta.run?.mapping ? (meta.run.mapping.name || 'unfinished') : null,
+      viewer, poseLogs: files.map(f => f.name).filter(f => /^pose_log.*\.jsonl$/.test(f)), maps: files.filter((_, i) => folder[i]).map(f => f.name) };
+  }));
+  return rows.sort((a, b) => Date.parse(b.created) - Date.parse(a.created));
 }
-
 function walk(dir) {           // [count, bytes] of all files below dir
   let n = 0, b = 0;
   for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -443,7 +445,7 @@ export const actions = {
       mapping: mappingControl.status(), collecting,
       busyWith: [...INFLIGHT.keys()], restartBlock: busyNow(),
       dataRoot: DATA_ROOT, dataSource: DATA_SOURCE, dataCandidates: DATA_CANDIDATES,
-      sessions: listSessions(), job: jobView(), processing: procView(),
+      sessions: await listSessions(), job: jobView(), processing: procView(),
       sites: siteNames(), library: library(),
     };
   },

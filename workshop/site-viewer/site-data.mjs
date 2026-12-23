@@ -1,22 +1,24 @@
 // The open site: its runs, issues and saved names, reloaded when Process or the other computer publishes a new index.
 // Handlers read state.site and state.runs when they need them, because a reload replaces both.
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import { join, sep } from 'node:path'
 import { validName } from '../../core/inspections.mjs'
+import { buildSiteBeside } from '../lib/build-site.mjs'
+import * as gentle from '../lib/gentle.mjs'
 import { linkBetween } from '../lib/mapframe.mjs'
 import { SESSIONS, SITES, shared } from '../lib/paths.mjs'
 import {
-  buildSite,
+  applyCameraHeight,
   camAt,
+  findStillSource,
   issueInRun,
   issueOnMap,
   issueSummary,
   loadIssues,
   mapOfRun,
-  readTour,
+  parseTour,
   roomsForRun,
   routeStops,
-  stillSource,
   writeJsonAtomic,
 } from '../lib/site.mjs'
 import { APP } from '../viewer-template/feedback-store.mjs'
@@ -27,40 +29,58 @@ export function openSite(id) {
   let site = null,
     runs = new Map(),
     indexTime = 0 // run id -> { R, dir, viewer, T, src }
-  function load(build = true) {
-    if (!SITE) return
-    const previous = site,
-      previousRuns = runs
+  // One load at a time. The site and its runs are replaced together at the end, so a request meanwhile sees the last ones.
+  let loading = Promise.resolve()
+  const load = (build = true) => {
+    const next = loading.then(() => reload(build))
+    loading = next.catch(() => {})
+    return next
+  }
+  const indexOf = () => gentle.infoOrNull(join(SDIR, 'site.json')).then((i) => (i ? i.mtimeMs : 0))
+  async function readRun(R) {
+    if (!validName(R.id)) throw new Error('Invalid run id.')
+    const dir = join(SESSIONS, R.id),
+      viewer = join(dir, 'viewer'),
+      track = join(viewer, 'data', 'track.js')
+    const [at, height, about] = await Promise.all([
+      gentle.infoOrNull(track),
+      gentle.textOrNull(join(viewer, 'data', 'camera.json')),
+      gentle.text(join(viewer, 'data', 'viewer.json')).catch(() => null),
+    ])
+    if (!at) throw new Error('Missing track for ' + R.id)
+    // The track is read and parsed again only when Process has written another one.
+    const key = at.size + '|' + at.mtimeMs,
+      had = runs.get(R.id)
+    const T = applyCameraHeight(
+      had?.key === key ? had.T : parseTour(await gentle.text(track)),
+      viewer,
+      height ? JSON.parse(height) : {},
+    )
+    let vj = {}
     try {
-      const index = join(SDIR, 'site.json')
-      if (!build && shared && !existsSync(index)) return
-      const version = existsSync(index) ? statSync(index).mtimeMs : 0
-      if (build || !existsSync(index))
-        site = buildSite(SITE, { sessionsDir: SESSIONS, sitesDir: SITES })
-      else site = JSON.parse(readFileSync(join(SDIR, 'site.json'), 'utf8'))
-      runs = new Map()
-      for (const R of site.runs) {
-        if (!validName(R.id)) throw new Error('Invalid run id.')
-        const dir = join(SESSIONS, R.id)
-        const viewer = join(dir, 'viewer'),
-          T = readTour(viewer)
-        if (!T) throw new Error('Missing track for ' + R.id)
-        let vj = {}
-        try {
-          vj = JSON.parse(readFileSync(join(viewer, 'data', 'viewer.json'), 'utf8'))
-        } catch {}
-        const src = stillSource(viewer, vj, T)
-        for (const path of [src.master, src.video])
-          if (path && !path.startsWith(dir + sep)) throw new Error('Expected video inside the run.')
-        const map = mapOfRun(R, T)
-        runs.set(R.id, { R: map === R.map ? R : { ...R, map }, dir, viewer, T, vj, src })
-      }
-      indexTime = version
-    } catch (error) {
-      site = previous
-      runs = previousRuns
-      throw error
-    }
+      vj = JSON.parse(about)
+    } catch {}
+    vj ||= {}
+    const src = await findStillSource(viewer, vj, T, gentle.here)
+    for (const path of [src.master, src.video])
+      if (path && !path.startsWith(dir + sep)) throw new Error('Expected video inside the run.')
+    const map = mapOfRun(R, T)
+    return { R: map === R.map ? R : { ...R, map }, dir, viewer, T, vj, src, key }
+  }
+  async function reload(build) {
+    if (!SITE) return
+    const index = join(SDIR, 'site.json')
+    let version = await indexOf()
+    if (!build && shared && !version) return
+    let next
+    if (build || !version) {
+      next = await buildSiteBeside(SITE, { sessionsDir: SESSIONS, sitesDir: SITES })
+      version = await indexOf()
+    } else next = JSON.parse(await gentle.text(index))
+    const read = await Promise.all(next.runs.map(readRun))
+    site = next
+    runs = new Map(read.map((r) => [r.R.id, r]))
+    indexTime = version
   }
 
   let issuesFile = join(SDIR, 'issues.json'),
@@ -78,7 +98,9 @@ export function openSite(id) {
     return p
   }
   function saveSite() {
-    writeJsonAtomic(join(SDIR, 'site.json'), site)
+    const file = join(SDIR, 'site.json')
+    writeJsonAtomic(file, site)
+    indexTime = statSync(file).mtimeMs // what is on the disk is what is open here
   }
 
   function alignmentOf({ R, T }) {
@@ -88,9 +110,15 @@ export function openSite(id) {
       ? JSON.stringify([mapId, grid.res, grid.origin, grid.w, grid.h])
       : 'unknown:' + R.id
   }
-  function evidence({ src, T, vj, viewer, R }) {
-    const file = join(viewer, 'data', 'measurements.json')
-    const measurements = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { items: [] }
+  async function evidence({ src, T, vj, viewer, R }) {
+    const names = async (dir) => new Set((await gentle.listOrNull(join(viewer, dir)))?.map((e) => e.name))
+    const [data, media] = await Promise.all([names('data'), names('media')])
+    const has = (path) =>
+      /^media\/[^/]+$/.test(path) ? media.has(path.slice(6)) : gentle.here(join(viewer, path))
+    const saved =
+      data.has('measurements.json') &&
+      (await gentle.textOrNull(join(viewer, 'data', 'measurements.json')))
+    const measurements = saved ? JSON.parse(saved) : { items: [] }
     // a visit processed again on another map keeps the lengths measured on the earlier one
     const lengthsOf = ({ map, calib, items }) => {
       const scale = calib?.on && Number.isFinite(calib.scale) ? calib.scale : 1
@@ -128,11 +156,11 @@ export function openSite(id) {
       lengths,
       mapSource: T.cloudInfo?.map,
       mapped: T.cloudInfo?.mapped,
-      hasCloud: !!T.cloud && existsSync(join(viewer, 'data/cloud.bin')),
-      las: existsSync(join(viewer, 'data/cloud_full.las')),
+      hasCloud: !!T.cloud && data.has('cloud.bin'),
+      las: data.has('cloud_full.las'),
       cut: T.cut,
-      front: !!T.controller && existsSync(join(viewer, T.controller)),
-      rear: !!T.rear && existsSync(join(viewer, T.rear)),
+      front: !!T.controller && (await has(T.controller)),
+      rear: !!T.rear && (await has(T.rear)),
     }
   }
   // the route's stops where this run's own plan has them, when it ran on another map than the floor's
@@ -145,7 +173,14 @@ export function openSite(id) {
       toPlan: linkBetween(F, R.map, F.map),
     }
   }
-  function siteView() {
+  async function siteView() {
+    let seen, about
+    do {
+      seen = site
+      about = new Map(
+        await Promise.all(site.runs.map(async (R) => [R.id, await evidence(runs.get(R.id))])),
+      )
+    } while (seen !== site) // published again meanwhile
     const doc = loadIssues(SDIR)
     return {
       ...site,
@@ -159,7 +194,7 @@ export function openSite(id) {
         video: runs.get(R.id).T.video,
         fps: runs.get(R.id).T.fps,
         frames: runs.get(R.id).T.frames,
-        ...evidence(runs.get(R.id)),
+        ...about.get(R.id),
         camera: runs.get(R.id).T.camera || null,
       })),
       floors: site.floors.map((F) => ({
@@ -209,12 +244,13 @@ export function openSite(id) {
   }
 
   // The processor and the other Drive client can publish a new site while Wizard is open.
-  function syncSite() {
-    if (!SITE && existsSync(SITES)) {
-      const found = readdirSync(SITES).filter(
-        (id) => validName(id) && existsSync(join(SITES, id, 'site.json')),
-      )
-      if (found.length === 1) {
+  async function syncSite() {
+    if (!SITE) {
+      const names = (await gentle.listOrNull(SITES)) || []
+      const found = []
+      for (const { name } of names)
+        if (validName(name) && (await gentle.here(join(SITES, name, 'site.json')))) found.push(name)
+      if (found.length === 1 && !SITE) {
         SITE = found[0]
         SDIR = join(SITES, SITE)
         issuesFile = join(SDIR, 'issues.json')
@@ -222,22 +258,24 @@ export function openSite(id) {
       }
     }
     if (!SITE) return
-    const file = join(SDIR, 'site.json')
-    if (existsSync(file) && (!site || statSync(file).mtimeMs !== indexTime)) load(false)
+    await loading
+    const version = await indexOf()
+    if (version && (!site || version !== indexTime)) await load(false)
   }
-  function visits() {
+  async function visits() {
     try {
-      syncSite()
+      await syncSite()
     } catch {
       /* keep the last readable visits while Drive syncs */
     }
+    const aligned = new Map((site?.runs || []).map((r) => [r.id, alignmentOf(runs.get(r.id))]))
     return (site?.runs || []).map((r) => {
       const peers = site.runs.filter(
         (q) =>
           q.id !== r.id &&
           q.floor === r.floor &&
           q.route === r.route &&
-          alignmentOf(runs.get(r.id)) === alignmentOf(runs.get(q.id)),
+          aligned.get(r.id) === aligned.get(q.id),
       )
       const stop =
         r.stops.find((q) => peers.some((p) => p.stops.some((x) => x.n === q.n))) || r.stops[0]

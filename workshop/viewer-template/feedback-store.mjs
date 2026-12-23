@@ -21,6 +21,7 @@
 // site-viewer/serve.mjs (including Wizard).
 // The browser side is feedback.js.
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, renameSync, statSync, createReadStream, rmSync, unlinkSync } from 'node:fs';
+import { readFile, readdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -76,6 +77,9 @@ const readJson = f => { try { return JSON.parse(readFileSync(f, 'utf8')); } catc
 function feedbackIds(dir, active = readdirSync(dir)) {
   const deleted = join(dir, 'deleted');
   const files = existsSync(deleted) ? active.concat(readdirSync(deleted)) : active;
+  return idsOf(files);
+}
+function idsOf(files) {
   return [...new Set(files.filter(f => f.endsWith('.json')).map(f => f.slice(0, -5)).filter(isId))].sort();
 }
 const str = (v, n) => String(v == null ? '' : v).replace(/\r\n/g, '\n').slice(0, n);
@@ -141,23 +145,37 @@ export function saveFeedback(dir, body, server = {}) {
 // Every item with its answer (newest first). filter: { status: 'open' | 'answered' | <a status> | 'all' }
 export function listFeedback(dir, { status = 'all' } = {}) {
   if (!existsSync(dir)) return [];
+  const files = readdirSync(dir);
+  return sortFeedback(files, feedbackIds(dir, files), f => readJson(join(dir, f)), f => existsSync(join(dir, f)), status);
+}
+// The same list for the server: read beside its other answers, three files at a time (Node has four file threads and the
+// video needs one). The folder's own list says which pictures and replies exist.
+export async function readFeedback(dir) {
+  let files; try { files = await readdir(dir); } catch (e) { if (e.code === 'ENOENT') return []; throw e; }
+  const deleted = await readdir(join(dir, 'deleted')).catch(e => { if (e.code === 'ENOENT') return []; throw e; });
+  const ids = idsOf(files.concat(deleted)), here = new Set(files), got = new Map(), want = ids.flatMap(id => [id + '.json', id + '.reply.json']).filter(f => here.has(f));
+  let next = 0;
+  await Promise.all([1, 2, 3].map(async () => { while (next < want.length) { const f = want[next++]; got.set(f, await readFile(join(dir, f), 'utf8').then(JSON.parse).catch(() => null)); } }));
+  return sortFeedback(files, ids, f => got.get(f) || null, f => here.has(f), 'all');
+}
+function sortFeedback(files, ids, read, has, status) {
   const out = [];
-  const groups = new Map(), files = readdirSync(dir);
-  const slots = new Map(feedbackIds(dir, files).map((id, i) => [id + '.json', i + 1]));
+  const groups = new Map();
+  const slots = new Map(ids.map((id, i) => [id + '.json', i + 1]));
   for (const file of files) {
     if (!slots.has(file)) continue;
-    const it = readJson(join(dir, file)); if (!it || it.id !== file.slice(0, -5)) continue;
+    const it = read(file); if (!it || it.id !== file.slice(0, -5)) continue;
     // Older submissions have no stored number. Leave their files and replies untouched.
     if (!Number.isSafeInteger(it.number) || it.number < 1) it.number = slots.get(file);
     if (!groups.has(it.number)) groups.set(it.number, []);
     groups.get(it.number).push(it);
-    const r = readJson(join(dir, it.id + '.reply.json'));
+    const r = read(it.id + '.reply.json');
     it.status = r && STATUSES[r.status] ? r.status : 'open';
     it.answer = r && STATUSES[r.status] ? r : null;
     // edited after its answer: open again, the answer kept as the earlier one
     if (it.answer && it.status !== 'open' && it.edited && String(it.edited) > String(it.answer.at || '')) { it.status = 'open'; it.answer = { ...it.answer, earlier: true }; it.editedAfterAnswer = true; }
-    if (it.image && !existsSync(join(dir, it.image))) it.image = null;
-    it.attachments = (Array.isArray(it.attachments) ? it.attachments : []).filter(a => PIC.test(a) && a.startsWith(it.id + '.') && existsSync(join(dir, a)));
+    if (it.image && !has(it.image)) it.image = null;
+    it.attachments = (Array.isArray(it.attachments) ? it.attachments : []).filter(a => PIC.test(a) && a.startsWith(it.id + '.') && has(a));
     out.push(it);
   }
   // Offline PCs can independently reserve the same number. Disambiguate before filtering.
@@ -330,7 +348,7 @@ export async function feedbackApi(req, res, url, { dir, server = {}, noDir = '' 
       return json(200, { ok: true, id: it.id, number: it.number, folder: D }), true;
     }
     if (p === '/api/feedback' && req.method === 'GET') {
-      const items = listFeedback(D).map(brief);
+      const items = (await readFeedback(D)).map(brief);
       return json(200, { folder: D, items, statuses: STATUSES }), true;
     }
     const e = /^\/api\/feedback\/(fb-[0-9a-z-]+)$/.exec(p);

@@ -262,6 +262,11 @@ async function probeVideo(f) {
       ok: false,
       detail: 'empty file (0 bytes): Drive still downloading, or the copy failed',
     }
+  const decoding = run(
+    'ffmpeg',
+    ['-v', 'error', '-sseof', '-3', '-i', f, '-map', '0:v:0', '-f', 'null', '-'],
+    { timeoutMs: 120000 },
+  )
   const p = await run(
     'ffprobe',
     [
@@ -289,11 +294,7 @@ async function probeVideo(f) {
   } catch {}
   const dur = Number(j.format?.duration),
     v = (j.streams || []).find((s) => s.codec_type === 'video') || {}
-  const d = await run(
-    'ffmpeg',
-    ['-v', 'error', '-sseof', '-3', '-i', f, '-map', '0:v:0', '-f', 'null', '-'],
-    { timeoutMs: 120000 },
-  )
+  const d = await decoding
   // robot-camera .mkv: frames that arrive in one burst share a timestamp, so the null muxer prints "non monotonically
   // increasing dts" (and "Last message repeated"). Not damage: every frame decodes (8 Dec route 2, both cameras), the
   // same lines lib/util.mjs decodeCheck and lib/frontcam.mjs ignore.
@@ -387,23 +388,32 @@ async function checkFiles(dir) {
       false,
       'missing: the path recording was not copied from the robot',
     )
-  // videos
-  const vid = async (name, file, missing, need = true) => {
-    if (!file) return row(name, false, missing, need)
-    const r = await probeVideo(file)
-    if (r.ok && pathDur && Number.isFinite(r.dur) && r.dur < pathDur * 0.5) {
-      r.ok = false
-      r.detail =
-        'much shorter than the path recording (' +
-        fmtDur(r.dur) +
-        ' vs ' +
-        fmtDur(pathDur) +
-        '): stopped early or the wrong clip · ' +
-        r.detail
-    }
-    return row(name, r.ok, r.detail, need)
+  // videos: opened side by side, listed in the same order
+  const videos = []
+  const vid = (name, file, missing, need = true) => {
+    const at = rows.push(null) - 1
+    videos.push(
+      (async () => {
+        const put = (ok, detail) => {
+          rows[at] = { name, ok, detail, need }
+        }
+        if (!file) return put(false, missing)
+        const r = await probeVideo(file)
+        if (r.ok && pathDur && Number.isFinite(r.dur) && r.dur < pathDur * 0.5) {
+          r.ok = false
+          r.detail =
+            'much shorter than the path recording (' +
+            fmtDur(r.dur) +
+            ' vs ' +
+            fmtDur(pathDur) +
+            '): stopped early or the wrong clip · ' +
+            r.detail
+        }
+        put(r.ok, r.detail)
+      })(),
+    )
   }
-  await vid(
+  vid(
     'X5 360 video',
     insv,
     run0.x5File
@@ -419,7 +429,7 @@ async function checkFiles(dir) {
       : 'missing: copied together with the X5 clip',
     false,
   )
-  await vid(
+  vid(
     'Front camera',
     frontcam,
     run0.cams
@@ -427,12 +437,12 @@ async function checkFiles(dir) {
       : 'missing: send the front camera video from the controller (ShareMe)',
   )
   if (run0.cams)
-    await vid(
+    vid(
       'Rear camera',
       rearcam,
       'missing: the robot rear camera video was not copied from the robot',
     )
-  if (exportFile) await vid('Stitched 360 video', exportFile, '', false)
+  if (exportFile) vid('Stitched 360 video', exportFile, '', false)
   else
     row(
       'Stitched 360 video',
@@ -442,6 +452,7 @@ async function checkFiles(dir) {
         : 'not yet: Process stitches it once the X5 360 video is here',
       false,
     )
+  await Promise.all(videos)
   return { ok: rows.every((r) => r.ok || !r.need), rows }
 }
 

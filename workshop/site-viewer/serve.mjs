@@ -54,13 +54,17 @@ const arg = (n) => {
     v = i > 0 ? process.argv[i + 1] : undefined
   return v && !v.startsWith('--') ? v : undefined
 }
-const sites = workspaceMissing() ? [] : listSites(SESSIONS, SITES)
+// Every session is read for this, so only when nothing else names the site.
+const onlySite = () => {
+  const sites = workspaceMissing() ? [] : listSites(SESSIONS, SITES)
+  return sites.length === 1 ? sites[0] : null
+}
 const SITE =
   arg('--site') ||
   process.env.R360_SITE ||
   selectedSite ||
   connection?.site ||
-  (sites.length === 1 ? sites[0] : null)
+  onlySite()
 if (SITE && !validName(SITE)) throw new Error('Invalid site name.')
 const PORT = Number(arg('--port') || process.env.PORT || 8370)
 const HOST = '127.0.0.1'
@@ -68,7 +72,7 @@ const HOST = '127.0.0.1'
 // ---------------------------------------------------------------- state
 const state = openSite(SITE)
 try {
-  if (!workspaceMissing()) state.load(false)
+  if (!workspaceMissing()) await state.load(false)
 } catch (e) {
   if (!shared) throw e
   console.warn('Waiting for site data:', e.message)
@@ -97,7 +101,7 @@ const capture = controller({
     process.exit(code)
   },
   reload: () => state.load(false),
-  openResult({ session, what }) {
+  async openResult({ session, what }) {
     if (!validName(session)) throw new Error('Choose a session first.')
     if (what === 'viewerFolder') {
       const dir = join(SESSIONS, session, 'viewer')
@@ -107,8 +111,8 @@ const capture = controller({
         .unref()
       return { ok: true }
     }
-    state.syncSite()
-    if (!state.runs.has(session) && !shared) state.load(true)
+    await state.syncSite()
+    if (!state.runs.has(session) && !shared) await state.load(true)
     if (!state.runs.has(session))
       throw new Error(
         'Wait for this session to finish processing and syncing. Open its site and refresh runs.',
@@ -184,13 +188,13 @@ async function api(req, res, url, visitor) {
       return json(res, 409, { error: e.message })
     }
   }
-  if (p === '/api/site' && M === 'GET' && !visitor) state.syncSite()
+  if (p === '/api/site' && M === 'GET' && !visitor) await state.syncSite()
   if (!state.site) return json(res, 404, { error: 'Connect a site in Wizard.' })
-  if (p === '/api/site' && M === 'GET') return json(res, 200, state.siteView())
+  if (p === '/api/site' && M === 'GET') return json(res, 200, await state.siteView())
 
   if (p === '/api/build' && M === 'POST') {
-    state.load(true)
-    return json(res, 200, state.siteView())
+    await state.load(true)
+    return json(res, 200, await state.siteView())
   }
   if (p === '/api/issues' && M === 'GET')
     return json(res, 200, state.issuesView(url.searchParams.get('floor')))
@@ -377,7 +381,7 @@ async function handle(req, res, visitor = null) {
       const run = state.runs.get(m[1])
       if (!run) return html(res, 404, 'Unknown run')
       const page = renderReport(state.site, loadIssues(state.dir), m[1], {
-        evidence: state.evidence(run),
+        evidence: await state.evidence(run),
         complete: url.searchParams.has('offline'),
       })
       if (url.searchParams.has('offline')) {
