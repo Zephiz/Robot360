@@ -95,6 +95,11 @@ const KNOWN = {
   'The robot stops answering: Stop does not claim that the robot stopped': '23 December 2026',
   'The robot stops answering: Emergency stop does not claim that the robot stopped':
     '23 December 2026',
+  'A start that the network delivers late does not move the robot': '23 December 2026',
+  'Field is restarted during a route: the robot stops, Stop needs no password and nothing starts by itself':
+    '23 December 2026',
+  'Field crashes during a route: the robot stops, Stop needs no password and nothing starts by itself':
+    '23 December 2026',
 }
 
 const checks = [
@@ -329,36 +334,72 @@ const checks = [
     },
   })),
   {
-    name: 'Field restarts during a route: the run is marked and nothing starts by itself',
+    name: 'A start that the network delivers late does not move the robot',
+    async run() {
+      const { route: saved } = await p.routes('save', {
+        route: { name: 'Test loop', map: mapName, points: POINTS },
+      })
+      const pass = await p.pass()
+      await delay(8000)
+      const answer = await p.routes('start', { id: saved.id, confirmed: true, pass }).then(
+        () => 'started',
+        (e) => e.message,
+      )
+      await delay(1000)
+      must(await still(), 'The robot walked off 8 seconds after the tap')
+      return answer
+    },
+  },
+  ...[
+    ['Field is restarted', 'systemctl restart robot360-field'],
+    ['Field crashes', 'systemctl kill -s KILL robot360-field'],
+  ].map(([what, command]) => ({
+    name: `${what} during a route: the robot stops, Stop needs no password and nothing starts by itself`,
     needs: 'runs',
     async run() {
       await route({ record: { path: true } })
       await p.reached(1)
-      await on('nos', 'systemctl restart robot360-field')
-      await until(
+      await setRobot({ speed: 0.3 })
+      const from = await robot()
+      await on('nos', command)
+      // The page asks again and again, with the sign-in it has
+      const first = await until(
         'Field answers',
         () =>
-          p.ask('/status').then(
-            () => true,
-            (e) => e.status === 401,
+          p.see().then(
+            (s) => s,
+            (e) => (e.status === 401 ? 'signed out' : null),
           ),
-        30,
+        40,
       )
-      await p.signIn()
+      if (first === 'signed out') await p.signIn()
       const { run } = await p.ended(30)
-      same(run.status, 'interrupted', 'Route')
-      await until('the robot has reached its point', still, 30)
+      await until('the robot stands still', still, 30)
       const at = await robot()
+      const { x, y } = POINTS[1]
+      must(Math.hypot(at.x - x, at.y - y) > 0.3, 'The robot walked on to its point')
+      must(first !== 'signed out', 'Stop needs the password again')
+      // Field says "Stop not confirmed" until the robot has stood still for a while
+      const now = await until(
+        'the stop is confirmed',
+        async () => {
+          const { run } = await p.see()
+          return !run.unconfirmed && run
+        },
+        15,
+      )
+      must(['stopped', 'interrupted'].includes(now.status), 'Route: ' + now.status)
+      must(run.canContinue, 'Continue is not offered')
       await delay(1500)
       const later = await robot()
       must(Math.hypot(at.x - later.x, at.y - later.y) < 0.01, 'The robot moved on by itself')
-      must(run.canContinue, 'Continue is not offered')
-      // The path recorder goes on until the operator continues or finishes the run
+      // After a crash, the path recorder goes on until the operator continues or finishes the run
       await p.routes('clear')
       const detail = await p.ask('/routes?op=run&id=' + run.runId)
       same((detail.run || detail).parts[0].files[0]?.state, 'saved', 'Path recording')
+      return `The robot walked ${Math.hypot(at.x - from.x, at.y - from.y).toFixed(1)} m before it stopped, at 0.3 m/s`
     },
-  },
+  })),
   {
     name: 'An obstacle ends the route with a reason',
     needs: 'runs',

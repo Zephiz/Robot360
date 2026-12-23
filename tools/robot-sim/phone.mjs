@@ -40,7 +40,18 @@ export function phone(site = FIELD) {
       throw Object.assign(new Refused(value.error || 'Refused'), { status: answer.status })
     return value
   }
-  const routes = (op, more = {}) => ask('/routes', { op, ...more })
+  // Newer versions of Field want a fresh pass with every start, so that a late one cannot move the robot
+  const pass = () =>
+    ask('/routes', { op: 'ready' }).then(
+      (answer) => answer.pass,
+      () => undefined,
+    )
+  const routes = async (op, more = {}) =>
+    ask('/routes', {
+      op,
+      ...(['start', 'continue'].includes(op) && !('pass' in more) && { pass: await pass() }),
+      ...more,
+    })
   const library = async (op, item, more = {}) => {
     const { version } = await ask('/status')
     return ask('/library', { op, version, confirmed: true, ...item, ...more })
@@ -63,6 +74,7 @@ export function phone(site = FIELD) {
   const takeControl = ({ control: { id } }) => ask('/control', { id, confirmed: true })
   return {
     ask,
+    pass,
     takeControl,
     routes,
     library,
