@@ -1711,6 +1711,54 @@ try {
       assert.equal((await guest.request.post(new URL('/api/capture/mapping', phone).href, {
         headers: { Origin: new URL(phone).origin, 'X-Robot360-Action': 'capture' }, data: { op: 'connect' },
       })).status(), 403)
+      // In 360 on a view-only link, every note, comment and room says it was not saved, and a reload claims nothing.
+      const onPc = async () => (await (await page.request.get(url + '/run/First/api/notes')).json()).items.length
+      const before = await onPc()
+      const loaded = () => guest.waitForFunction(() => window.__notes?.storage !== 'loading' && window.__viewer.frameReady())
+      const said = guest.locator('#noteToast.on')
+      const refused = async (what) => {
+        await said.filter({ hasText: 'This link is view only, so ' + what }).waitFor()
+        const box = await said.boundingBox()
+        assert.ok(box.x >= 0 && box.x + box.width <= 390, 'the message fits the phone')
+        await guest.evaluate(() => {
+          document.getElementById('noteToast').classList.remove('on')
+          document.getElementById('noteToast').textContent = ''
+        })
+      }
+      await guest.goto(new URL('/run/First/', phone).href)
+      await loaded()
+      for (const text of ['First try', 'Second try']) {
+        await guest.evaluate(async () => {
+          window.__notes.startDrawing()
+          window.__notes.addVertex(190, 300)
+          await window.__notes.finishDrawing()
+        })
+        await guest.locator('#noteCard textarea').first().fill(text)
+        await guest.locator('#noteCard').getByRole('button', { name: 'Save note' }).click()
+        await refused('your changes to the notes are not saved')
+      }
+      await guest.evaluate(() => window.__notes.openCard(window.__notes.doc.items[0]))
+      await guest.locator('.nc-cby').fill('Guest')
+      await guest.locator('.nc-ctxt').fill('Made-up comment')
+      await guest.locator('.nc-ctxt').press('Enter')
+      await refused('your comment is not saved')
+      await guest.evaluate(() => window.__notes.toggleList(true, 'notes'))
+      assert.match(await guest.locator('#npStore').textContent(), /^This link is view only/)
+      await guest.reload()
+      await loaded()
+      await refused('your changes to the notes are not saved')
+      for (let i = 0; i < 2; i++) {
+        await guest.evaluate(() => {
+          window.__rooms.setMode(true)
+          const map = document.getElementById('map').getBoundingClientRect()
+          for (const [x, y] of [[0.3, 0.3], [0.6, 0.3], [0.6, 0.6]])
+            window.__viewer.hooks.mapClick({ clientX: map.x + map.width * x, clientY: map.y + map.height * y })
+          window.__rooms.finish()
+          document.querySelector('.rm-bar .primary').click()
+        })
+        await refused('your change to the rooms is not saved')
+      }
+      assert.equal(await onPc(), before)
     } finally {
       await guest.close()
     }

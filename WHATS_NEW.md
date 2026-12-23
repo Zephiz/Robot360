@@ -3,6 +3,7 @@
 ## 23 Dec 2026
 
 - **Share → Phone or tablet** is now view only. Choose **Can edit notes** to allow changes. That makes a new QR code and ends the previous link.
+- **Notes, comments and rooms** on a view-only link now say each time that they are not saved. After the first note, later ones looked saved.
 - **Feedback** on a shared link can be sent, but the team's feedback can no longer be read, changed or deleted there.
 - **BIM** on a shared link now shows the model where you placed it, with the saved design measurements. Guests can see both but not change them.
 - The **QA report** links no longer show on a shared link. Guests could not open the report, because it names folders on your PC.

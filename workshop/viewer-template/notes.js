@@ -378,7 +378,7 @@ function deleteNote(n) {
   doc.items = doc.items.filter(x => x.id !== n.id);
   if (storage === 'file' && n.snapshot && !n.snapshot.startsWith('data:')) fetch(`api/snapshot/${n.id}.jpg`, { method: 'DELETE' }).catch(() => { });
   if (selectedId === n.id) selectedId = null;
-  closeCard(); save(); refreshAll(); toast(`Note #${n.num} deleted`);
+  closeCard(); save(); refreshAll(); if (!viewOnly()) toast(`Note #${n.num} deleted`);
 }
 function seg(values, labels, get, set, colors) {
   const w = mk('div', 'seg nc-seg');
@@ -506,6 +506,7 @@ function buildCard() {
           const by = cby.value.trim(), text = ctxt.value.trim();
           if (!by) { cby.classList.add('nc-need'); cby.focus(); toast('Type your name first: it is never filled in for you'); return; }
           if (!text) { ctxt.focus(); toast('Write a comment first'); return; }
+          if (viewOnly()) { toast(refusal('your comment is'), 8000); return; }
           cpost.disabled = true;
           try {
             if (storage === 'file') {
@@ -857,7 +858,7 @@ function refreshList() {
   const stEl = $('npStore');
   const inSite = /^\/run\//.test(location.pathname) || !!(window.__runPanel && window.__runPanel.site);
   stEl.className = 'np-store' + (storage === 'browser' ? ' warn' : '');
-  stEl.textContent = storage === 'file' ? (inSite ? 'Saved to site issues (shared across runs on this floor)' : 'Saved on this computer: viewer\\data\\annotations.json')
+  stEl.textContent = viewOnly() && storage !== 'loading' ? 'This link is view only. Notes you add or change are not saved for the team.' : storage === 'file' ? (inSite ? 'Saved to site issues (shared across runs on this floor)' : 'Saved on this computer: viewer\\data\\annotations.json')
     : storage === 'browser' ? '⚠ Saved in this browser only. Close the viewer\'s black window and open "Open 360 Viewer.cmd" again to save notes to the notes file.' : 'Loading…';
 }
 
@@ -1063,6 +1064,9 @@ function normalize(j) {
   return d;
 }
 let saveTimer = 0, pending = false;
+const viewOnly = () => !!window.__robot360ViewOnly;   // a shared link that cannot change anything
+const refusal = what => `This link is view only, so ${what} not saved. Ask for a link that can edit notes.`;
+let unsaved = '';                             // after a refused or failed save: what every later change says too
 // Every note this page has held. A save names the ones it no longer has as removed, so a note someone else added
 // meanwhile, which this page has never seen, is not taken for a deleted one.
 const known = new Set();
@@ -1073,14 +1077,15 @@ async function flush(keepalive = false) {
   doc.updated = nowIso(); remember();
   const have = new Set(doc.items.map(n => n.id)), removed = [...known].filter(id => !have.has(id));
   try { localStorage.setItem(LS_NOTES, JSON.stringify({ ...doc, storage })); } catch (e) { console.warn('local copy failed', e); }
-  if (storage !== 'file') { refreshList(); return; }
+  if (storage !== 'file') { if (unsaved) toast(unsaved, 8000); refreshList(); return; }
   try {
     const r = await fetch('api/notes', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...doc, removed }), keepalive });
     if (!r.ok) throw new Error('HTTP ' + r.status);
   } catch (e) {
     console.warn('save failed', e); storage = 'browser';
     try { localStorage.setItem(LS_NOTES, JSON.stringify({ ...doc, storage })); } catch { }
-    toast(window.__robot360ViewOnly ? 'This link is view only, so your note is not saved. Ask for a link that can edit notes.' : 'Could not save. New notes are only in this browser: copy their text before you close this page.', 8000); refreshList();
+    unsaved = viewOnly() ? refusal('your changes to the notes are') : 'Could not save. New notes are only in this browser: copy their text before you close this page.';
+    toast(unsaved, 8000); refreshList();
   }
 }
 addEventListener('pagehide', () => { if (pending) flush(true); });
@@ -1092,6 +1097,7 @@ async function load() {
     const j = await r.json(); if (!j || !Array.isArray(j.items)) throw new Error('bad notes file');
     doc = normalize(j); storage = 'file'; remember();
     if (local && local.storage === 'browser' && Array.isArray(local.items)) {   // notes made or edited while they could not be saved
+      if (document.readyState === 'loading') await new Promise(r => document.addEventListener('DOMContentLoaded', r, { once: true }));   // feedback.js, last on the page, says if this link is view only
       const mine = normalize(local).items, extra = mine.filter(n => !doc.items.some(x => x.id === n.id));
       for (const n of mine) {
         const i = doc.items.findIndex(x => x.id === n.id), x = doc.items[i];
@@ -1106,7 +1112,7 @@ async function load() {
         doc.items.push(n);
       }
       pending = true; await flush();
-      if (extra.length) toast(`Moved ${extra.length} note${extra.length > 1 ? 's' : ''} from this browser into the notes file`, 4000);
+      if (extra.length && storage === 'file') toast(`Moved ${extra.length} note${extra.length > 1 ? 's' : ''} from this browser into the notes file`, 4000);
     }
   } catch (e) {
     storage = 'browser';
@@ -1122,6 +1128,6 @@ addEventListener('hashchange', openFromHash);
 
 window.__notes = { get doc() { return doc; }, occluded, get storage() { return storage; }, get shown() { return shown; }, get card() { return card; }, get drawing() { return drawing; },
   refresh: refreshAll, refreshCard, listedItems, printReport, get filter() { return filter; }, roomName,
-  startDrawing, finishDrawing, addVertex, jumpTo, openCard, commitCard, toggleList, attachInspect, setDrawerTab, setInspectBadge, get activeTab() { return activeTab; }, get drawerOpen() { return !panel.classList.contains('hidden'); }, exportCsv, render, save, flush };
+  startDrawing, finishDrawing, addVertex, jumpTo, openCard, commitCard, toggleList, attachInspect, setDrawerTab, setInspectBadge, get activeTab() { return activeTab; }, get drawerOpen() { return !panel.classList.contains('hidden'); }, exportCsv, render, save, flush, toast, refusal, viewOnly };
 load();
 })();
