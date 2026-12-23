@@ -8,6 +8,9 @@ import {
   poseSummary,
   postRouteApi,
   runStatusLabel,
+  sendStop,
+  startMotion,
+  within,
 } from './route-api.js'
 
 const RUNNING = ['starting', 'running', 'stopping']
@@ -27,6 +30,7 @@ export const RECORDER = {
   rear: 'Rear camera',
   x5: 'X5 360° camera',
 }
+const USE_CONTROLLER = 'To stop it now, use the controller or the physical E-stop.'
 const isManual = (run) => run.kind === 'manual'
 const runLabel = (run) =>
   run.unconfirmed
@@ -260,16 +264,23 @@ export function runBanner(info, { parent, onOpenRoute, onRefresh, onLive }) {
       el('p', 'This run could not be saved. Check the free space on the robot.', 'caution'),
     )
   if (info.saving) card.append(el('p', 'Saving the recordings…'))
+  const mayWalk = !isManual(run) || !!run.unconfirmed
   const act = (text, op, cls, busyText) => {
     const b = button(
       text,
       async () => {
+        const again = () => {
+          b.disabled = false
+          b.textContent = text
+        }
         b.disabled = true
         if (busyText) b.textContent = busyText
         try {
-          await postRouteApi({ op })
+          if (op === 'stop' || op === 'estop') await sendStop(op, { mayWalk, onSilence: again })
+          else await postRouteApi({ op })
         } catch (e) {
           error(e)
+          again()
         }
         onRefresh()
       },
@@ -279,9 +290,12 @@ export function runBanner(info, { parent, onOpenRoute, onRefresh, onLive }) {
   }
   const actions = line()
   if (running) {
-    actions.append(
-      act(isManual(run) ? 'Stop recording' : 'Stop route', 'stop', 'danger', 'Stopping…'),
-    )
+    const stopText = !isManual(run)
+      ? 'Stop route'
+      : run.unconfirmed
+        ? 'Stop robot and recording'
+        : 'Stop recording'
+    actions.append(act(stopText, 'stop', 'danger', 'Stopping…'))
     // In a manual run the operator already holds the controls
     if (!isManual(run)) actions.append(act('Soft E-stop', 'estop', 'remove'))
     if (onLive) actions.append(button('Live view', onLive))
@@ -482,6 +496,73 @@ export function markEditor(id, mark, parent) {
   })
 }
 
+// Sends a start from its confirmation screen. Cancel works until the robot has answered.
+export async function sendStart(payload, { go, cancel, name, busyText, notice, next }) {
+  if (panel.pending) return
+  const token = panel.generation
+  const cancelled = new AbortController()
+  let lost = false
+  panel.pending = true
+  go.disabled = byId('dismiss').disabled = byId('up').disabled = true
+  go.textContent = busyText
+  cancel.onclick = () => cancelled.abort()
+  try {
+    await startMotion(payload, cancelled.signal)
+    panel.notice = notice
+  } catch (e) {
+    lost = !!e.lost
+    if (!lost) panel.notice = e.message
+  } finally {
+    panel.pending = false
+    byId('dismiss').disabled = byId('up').disabled = false
+  }
+  if (token !== panel.generation) return
+  if (lost) lostStart(name, next, cancelled.signal.aborted)
+  else next()
+}
+
+// The start was sent and its answer never came. Stop stays in reach until the robot says what it is doing.
+function lostStart(name, next, stopNow) {
+  view('Check the robot', null, (token) => {
+    const sentAt = Date.now()
+    const state = el('p', `“${name}” may have started. ${USE_CONTROLLER}`, 'caution')
+    const stop = button('Stop robot', stopIt, 'danger')
+    const leave = (notice) => {
+      if (token !== panel.generation) return
+      panel.notice = notice
+      next()
+    }
+    async function stopIt() {
+      clearTimeout(panel.timer)
+      stop.disabled = true
+      stop.textContent = 'Stopping…'
+      state.textContent = `Stopping “${name}”. It may be walking. ${USE_CONTROLLER}`
+      try {
+        const info = await sendStop('stop')
+        if (info) leave(info.run.unconfirmed || `Stopped. “${name}” is not running.`)
+      } catch (e) {
+        if (token !== panel.generation) return
+        error(e)
+        stop.disabled = false
+        stop.textContent = 'Stop robot'
+      }
+    }
+    async function look() {
+      const ask = (signal) => getRouteApi('status', {}, signal)
+      const info = await within(4000, ask).catch(() => null)
+      if (token !== panel.generation || stop.disabled) return
+      if (info && RUNNING.includes(info.run.status)) return leave(`“${name}” has started.`)
+      // By now the robot refuses the start, should it still arrive
+      if (info && !info.active && Date.now() - sentAt > 6000)
+        return leave(`“${name}” did not start.`)
+      panel.timer = setTimeout(look, 1000)
+    }
+    body.append(state, stop)
+    if (stopNow) stopIt()
+    else look()
+  })
+}
+
 function continueRun(id, parent) {
   view('Continue run', parent, async (token) => {
     let info = await getRouteApi('resume', { id })
@@ -496,41 +577,33 @@ function continueRun(id, parent) {
     const stop = button(
       'Stop robot',
       async () => {
-        await postRouteApi({ op: 'stop' }).catch(error)
+        await sendStop('stop').catch(error)
       },
       'danger',
     )
-    body.append(status, mapHost, record.box, stop, go, button('Cancel', parent))
+    const cancel = button('Cancel', parent)
+    body.append(status, mapHost, record.box, stop, go, cancel)
     const grid = await loadRouteGrid(run.map, token).catch(() => null)
     if (token !== panel.generation) return
     if (grid) zoomable(grid.canvas, mapHost)
 
-    async function start() {
-      if (panel.pending) return
+    function start() {
       const { plan, mapWarning } = info
-      panel.pending = true
-      go.disabled = byId('dismiss').disabled = byId('up').disabled = true
-      go.textContent = 'Continuing…'
-      try {
-        await postRouteApi({
-          op: 'continue',
-          id,
-          confirmed: true,
-          acceptWarning: !!mapWarning,
-          acceptOffRoute: !!plan?.offRoute,
-          record: record.value(),
-          version: panel.state?.version,
-        })
-        panel.notice = manual
-          ? `Continuing “${run.routeName}”.`
-          : `Continuing “${run.routeName}”. The robot keeps going if this device disconnects.`
-      } catch (e) {
-        panel.notice = e.message
-      } finally {
-        panel.pending = false
-        byId('dismiss').disabled = byId('up').disabled = false
-        if (token === panel.generation) parent()
+      const payload = {
+        op: 'continue',
+        id,
+        confirmed: true,
+        acceptWarning: !!mapWarning,
+        acceptOffRoute: !!plan?.offRoute,
+        record: record.value(),
+        version: panel.state?.version,
       }
+      return sendStart(payload, {
+        ...{ go, cancel, name: run.routeName, busyText: 'Continuing…', next: parent },
+        notice: manual
+          ? `Continuing “${run.routeName}”.`
+          : `Continuing “${run.routeName}”. The robot keeps going if this device disconnects.`,
+      })
     }
 
     function draw() {
