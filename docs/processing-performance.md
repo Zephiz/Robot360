@@ -113,6 +113,16 @@ A new export used to be decoded in full to check it and again to read the moveme
 
 A damaged stitched file stops the stitch of the next one and is named in the error. Stitched files that are good stay for the next try. `test/read-once.test.mjs` covers these cases with a script in the place of the Insta360 stitcher.
 
+### Copying the robot cameras during the stitch
+
+The copies of the robot's front and rear cameras need the frame rate of the 360 video, not its pictures. So Process makes them on the processor, at a low priority, while the graphics card stitches. The movement in the X5's previews is read then too. If the export is already there, the copies start right after it is found.
+
+- A copy that the viewer already shows is only replaced in its own stage, after the stitch, the clocks and the 4K copy. A run that fails before that leaves the old viewer as it was.
+- If something cannot be made ahead, the log names it and its own stage tries again.
+- When a run fails, everything that is still running ends with it.
+
+`test/cameras-ahead.test.mjs` covers these rules.
+
 ### A walk of an hour
 
 The same walk was repeated 24 times in two X5 files of 30 minutes (12 GB each, 86,832 frames), with a robot clock that drifts by 0.14 s. Other tests ran at the same time, so the times are upper bounds.

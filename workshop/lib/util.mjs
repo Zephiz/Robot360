@@ -132,13 +132,13 @@ function endsWithRun(p, low) {
 export const endRunning = () => { ended = true; for (const p of running) { stopped.add(p); p.kill('SIGKILL'); } };
 
 // Runs ffmpeg; shows a percentage when `total` (seconds of output) and `label` are given.
-// `stdout(stream)` receives ffmpeg's stdout when the output is '-'. back: it runs in the background,
+// `stdout(stream)` receives ffmpeg's stdout when the output is '-'. back: it runs at a low priority, and
 // without a percentage while back.quiet.
 export function ffmpeg(args, { total = 0, label = '', stdout = null, back = undefined } = {}) {
   return new Promise((resolve, reject) => {
     const p = spawn(FFMPEG, ['-hide_banner', '-nostats', '-v', 'error', '-progress', 'pipe:2', ...args],
       { windowsHide: true, stdio: ['ignore', stdout ? 'pipe' : 'ignore', 'pipe'] });
-    if (back) inBackground(p);
+    endsWithRun(p, back);
     let err = '', last = -1, buf = '';
     p.stderr.on('data', d => {
       buf += d; let i;

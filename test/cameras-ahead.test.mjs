@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { endBackground, probe, readJson } from '../workshop/lib/util.mjs'
+import { endRunning, probe, readJson } from '../workshop/lib/util.mjs'
 import { workAhead } from '../workshop/process/cameras.mjs'
 import { startRun } from '../workshop/process/run.mjs'
 
@@ -83,7 +83,7 @@ test('work ahead ends with the run', async () => {
   const { sess, clocks } = visit(),
     run = begin(sess),
     ahead = workAhead(run, clocks)
-  endBackground()
+  endRunning()
   const text = await logged(() => ahead.cameras())
   assert.match(text, /not made ahead of time/)
   assert.deepEqual([...run.made], [])
