@@ -15,6 +15,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { request } from 'node:https'
+import { setTimeout as delay } from 'node:timers/promises'
 import { Deframer, encode } from '../workshop/lib/robotproto.mjs'
 import {
   buildNavTaskItems,
@@ -32,6 +33,8 @@ import { createAccess } from '../field/access.mjs'
 import { createField, journal } from '../field/session.mjs'
 import { practiceDriver } from '../field/driver.mjs'
 import { mapClickWorld, routeGrid } from '../field/route-map.js'
+
+const PASS_MS = 400
 
 test('route taps respect padding, downsampling and the original map height', () => {
   const headers = new Headers({
@@ -453,18 +456,23 @@ test('HTTPS /routes API enforces pairing, origin, body limit and autonomous run 
     nav,
     field,
     pollMs: 40,
+    passMs: PASS_MS,
   })
   const code = 'pair-code'
-  const server = serveField({
-    host,
-    extraHosts: ['10.21.41.1'],
-    port: 0,
-    field,
-    routes,
-    tls,
-    code,
-    mapRoot: env.dirs.maps,
-  })
+  let kept = null
+  const serve = () =>
+    serveField({
+      host,
+      extraHosts: ['10.21.41.1'],
+      port: 0,
+      field,
+      routes,
+      tls,
+      code,
+      mapRoot: env.dirs.maps,
+      signIns: { read: () => kept, write: (data) => (kept = data) },
+    })
+  const server = serve()
   t.after(() => {
     nav.close()
     server.close()
@@ -480,7 +488,7 @@ test('HTTPS /routes API enforces pairing, origin, body limit and autonomous run 
       const r = request(
         {
           host,
-          port,
+          port: Number(hostHeader.split(':')[1]),
           path,
           ca: tls.cert,
           method: body !== null ? 'POST' : 'GET',
@@ -562,7 +570,25 @@ test('HTTPS /routes API enforces pairing, origin, body limit and autonomous run 
   assert.equal(locRes.json.ok, true)
   assert.equal(locRes.json.pose.x, 0.5)
 
-  const started = await send('/routes', { op: 'start', id: routeId, confirmed: true }, cookie)
+  // A start needs a fresh pass that works once, so a request that the network held back moves nothing
+  const begin = { op: 'start', id: routeId, confirmed: true }
+  const ready = async () => (await send('/routes', { op: 'ready' }, cookie)).json.pass
+  const refused = async (extra, reason) => {
+    const answer = await send('/routes', { ...begin, ...extra }, cookie)
+    assert.equal(answer.status, 409)
+    assert.match(answer.json.error, reason)
+    assert.equal(routes.active(), false)
+  }
+  await refused({}, /Reload the page/)
+  await refused({ pass: 'x' }, /too late/)
+  const old = await ready()
+  await delay(PASS_MS + 50)
+  await refused({ pass: old }, /too late/)
+  const cancelled = await ready()
+  assert.equal((await send('/routes', { op: 'stop' }, cookie)).status, 200)
+  await refused({ pass: cancelled }, /too late/)
+  const pass = await ready()
+  const started = await send('/routes', { ...begin, pass }, cookie)
   assert.equal(started.status, 200)
   assert.equal(started.json.active, true)
 
@@ -573,6 +599,7 @@ test('HTTPS /routes API enforces pairing, origin, body limit and autonomous run 
   const stopped = await send('/routes', { op: 'stop' }, cookie)
   assert.equal(stopped.status, 200)
   assert.equal(stopped.json.active, false)
+  await refused({ pass }, /too late/)
 
   // A request from a screen that was read before this run cannot start another one. Stop is never refused.
   const again = { op: 'start', id: routeId, confirmed: true }
@@ -584,7 +611,7 @@ test('HTTPS /routes API enforces pairing, origin, body limit and autonomous run 
   assert.equal((await send('/routes', { op: 'stop', rev: started.json.rev }, cookie)).status, 200)
   assert.equal((await send('/routes?op=runs', null, cookie)).json.runs[0].runId, runId)
   const now = (await send('/routes?op=status', null, cookie)).json.rev
-  const next = await send('/routes', { ...again, rev: now }, cookie)
+  const next = await send('/routes', { ...again, rev: now, pass: await ready() }, cookie)
   assert.equal(next.status, 200)
   assert.equal((await send('/routes', { op: 'stop' }, cookie)).status, 200)
 
@@ -623,17 +650,32 @@ test('HTTPS /routes API enforces pairing, origin, body limit and autonomous run 
   assert.ok(before.json.control.now - before.json.control.lostAt < 5000)
   assert.equal((await send('/routes', { op: 'stop' }, cookie)).status, 403)
   assert.equal((await send('/routes', { op: 'stop' }, watcher)).json.active, false)
+  // After a restart both devices are still signed in, and the same one can still press Stop. The file does not hold
+  // what the devices send.
+  for (const sent of [cookie, watcher])
+    assert.equal(JSON.stringify(kept).includes(sent.split('=')[1]), false)
+  const second = serve()
+  await once(second, 'listening')
+  const there = 'https://' + host + ':' + second.address().port
+  const stop = (who) => send('/routes', { op: 'stop' }, who, there, there.slice(8))
+  assert.equal((await stop(watcher)).status, 200)
+  assert.equal((await stop(cookie)).status, 403)
+  second.close()
 })
 
 test('one device controls and the others watch', () => {
   let time = 1000
   const access = createAccess({ now: () => time })
-  const only = access.signIn(true)
+  const signIn = (watch) => {
+    const { token, device } = access.signIn(watch)
+    return Object.assign(device, { token })
+  }
+  const only = signIn(true)
   assert.equal(access.controls(only), false)
   assert.equal(access.view(only).other, null)
   // Someone who only wants to watch does not keep the first operator from controlling
-  const g20 = access.signIn()
-  const phone = access.signIn()
+  const g20 = signIn()
+  const phone = signIn()
   assert.deepEqual([only, g20, phone].map(access.controls), [false, true, false])
 
   // Two watchers look at the same screen. The second one must look again.
@@ -654,7 +696,7 @@ test('one device controls and the others watch', () => {
   // A full list drops the watcher that has been silent the longest, never the device in control
   time += 1000
   access.find(only.token)
-  const more = Array.from({ length: 7 }, () => access.signIn())
+  const more = Array.from({ length: 7 }, () => signIn())
   assert.equal(access.find(only.token), null)
   assert.equal(access.controls(access.find(g20.token)), true)
   assert.equal(
@@ -665,7 +707,7 @@ test('one device controls and the others watch', () => {
   time += 12 * 3600000
   assert.equal(access.find(g20.token), null)
   assert.equal(access.controls(g20), false)
-  assert.equal(access.controls(access.signIn()), true)
+  assert.equal(access.controls(signIn()), true)
 })
 
 test('a robot that stops answering never counts as stopped', async (t) => {
@@ -677,5 +719,5 @@ test('a robot that stops answering never counts as stopped', async (t) => {
     server.close()
   })
   assert.deepEqual(await client.cancelTask(50), { ok: false, timedOut: true })
-  assert.deepEqual(await client.softStop(50), { ok: false })
+  assert.deepEqual(await client.softStop(50), { ok: false, cancelled: false })
 })

@@ -238,19 +238,25 @@ function pairing() {
 }
 // The run this device should pick up, before anything new is started on it.
 function showCurrent({ routing, routeStatus: run }) {
-  const shown = !!run && (routing || run.canContinue)
+  const shown = !!run && (routing || run.canContinue || !!run.unconfirmed)
   $('current').hidden = !shown
   $('controls').classList.toggle('during-run', routing)
   if (!shown) return
   $('currentState').textContent = !routing
-    ? 'Not finished'
+    ? run.unconfirmed
+      ? 'Stop not confirmed'
+      : 'Not finished'
     : run.manual
       ? '● Recording now'
       : '● Route running now'
   $('currentName').textContent = run.routeName
   $('currentTime').textContent =
     `${elapsed(run.elapsedSec)} · ` +
-    (routing ? `started ${clock(run.startedAt)}` : `stopped ${clock(run.endedAt)}`)
+    (routing
+      ? `started ${clock(run.startedAt)}`
+      : run.unconfirmed
+        ? 'the robot may still be walking'
+        : `stopped ${clock(run.endedAt)}`)
 }
 $('openCurrent').onclick = () => fieldPanel.openRun()
 const ago = (ms) => (ms < 60000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60000)} min`)

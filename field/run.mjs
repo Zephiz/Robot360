@@ -144,7 +144,7 @@ const nav = practice
 const recording = practice ? null : recorder(config)
 // Like the real camera, which gives its battery and card space only on request
 const PRACTICE_DETAILS = { battery: 98, card: 'pass', free: 84e9, total: 128e9 }
-const x5Memory = (file) => ({
+const fileMemory = (file) => ({
   read: () => readJson(file),
   write: (data) => writeAtomic(file, data),
 })
@@ -157,7 +157,7 @@ function liveX5() {
     throw new Error('Check the X5 helper command in the private configuration.')
   const can = { canWake: canWake === true, canRead: canRead === true }
   return x5Camera(helperLink({ command, name, ...can }), {
-    keep: x5Memory(join(config, 'x5-card.json')),
+    keep: fileMemory(join(config, 'x5-card.json')),
   })
 }
 const x5 = practice ? x5Camera(practiceX5({ battery: null, details: PRACTICE_DETAILS })) : liveX5()
@@ -178,6 +178,7 @@ const server = serveField({
   tls,
   code,
   login: useRobot ? robotLogin : null,
+  signIns: practice ? null : fileMemory(join(config, 'signin.json')),
   recording,
   routes,
 })
@@ -190,6 +191,17 @@ server.on('listening', () => {
       () => console.log('Open', url),
     )
   }
+})
+function close() {
+  x5?.close()
+  nav.close()
+  process.exit(0)
+}
+// How systemd stops Field, also when the robot computer shuts down
+process.once('SIGTERM', () => {
+  // systemd ends Field by force after 90 seconds
+  setTimeout(close, 75000).unref()
+  void routes.shutDown().finally(close)
 })
 process.on('SIGINT', () => {
   if (!practice && routes.active()) {
@@ -205,7 +217,5 @@ process.on('SIGINT', () => {
     console.error('Resolve mapping before closing Field.')
     return
   }
-  x5?.close()
-  nav.close()
-  process.exit(0)
+  close()
 })

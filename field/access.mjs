@@ -1,4 +1,4 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 
 const LASTS = 12 * 3600000
 const MOST = 8
@@ -9,13 +9,24 @@ export function same(a, b) {
   return bytes.length === Buffer.byteLength(b) && timingSafeEqual(bytes, Buffer.from(b))
 }
 
+const digest = (token) => createHash('sha256').update(token).digest('hex')
+
 // Who is signed in. One device controls. The others only watch, until someone takes control on one of them.
-export function createAccess({ now = Date.now } = {}) {
-  let devices = []
-  let controller = null
-  let since = 0
+// `keep` saves this without the tokens, so nobody needs a password to stop the robot after Field restarts.
+export function createAccess({ now = Date.now, keep = null } = {}) {
+  const saved = keep?.read() || {}
+  let devices = Array.isArray(saved.devices) ? saved.devices : []
+  let controller = devices.find((d) => d.hash === saved.controller) || null
+  let since = saved.since || 0
   // Changes with every new controller, so a screen can only take control from the device it showed
-  let id = 0
+  let id = saved.id || 0
+  function save() {
+    try {
+      keep?.write({ devices, controller: controller?.hash || null, since, id })
+    } catch {
+      // Everything still works. It only does not outlive a restart.
+    }
+  }
 
   const current = () => (controller && now() < controller.until ? controller : null)
   function give(device) {
@@ -26,14 +37,16 @@ export function createAccess({ now = Date.now } = {}) {
 
   return {
     find(token) {
-      const device = devices.find((d) => same(token, d.token))
+      const hash = typeof token === 'string' && digest(token)
+      const device = hash && devices.find((d) => same(hash, d.hash))
       if (!device || now() >= device.until) return null
       device.seen = now()
       return device
     },
-    // The first device controls. Signing in never takes control away.
+    // The first device controls. Signing in never takes control away. Only the device itself gets to know its token.
     signIn(watch = false) {
-      const device = { token: randomBytes(32).toString('hex'), until: now() + LASTS, seen: now() }
+      const token = randomBytes(32).toString('hex')
+      const device = { hash: digest(token), until: now() + LASTS, seen: now() }
       devices = devices.filter((d) => now() < d.until)
       if (devices.length >= MOST) {
         const idle = devices.filter((d) => d !== current()).sort((a, b) => a.seen - b.seen)[0]
@@ -41,13 +54,16 @@ export function createAccess({ now = Date.now } = {}) {
       }
       devices.push(device)
       if (!watch && !current()) give(device)
-      return device
+      save()
+      return { token, device }
     },
     signOut(device) {
       devices = devices.filter((d) => d !== device)
-      if (controller !== device) return
-      controller = null
-      id++
+      if (controller === device) {
+        controller = null
+        id++
+      }
+      save()
     },
     controls: (device) => !!device && device === current(),
     // Returns false when control changed hands after the person looked.
@@ -58,6 +74,7 @@ export function createAccess({ now = Date.now } = {}) {
       if (before) before.lostAt = now()
       delete device.lostAt
       give(device)
+      save()
       return true
     },
     view(device) {

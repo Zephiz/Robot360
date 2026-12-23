@@ -594,6 +594,18 @@ main:has(#tools:not([hidden])) {
   padding: 6px 14px;
   flex: none;
 }
+#panel .stop-waiting:not([hidden]) {
+  position: sticky;
+  top: 72px;
+  z-index: 2;
+}
+.stop-waiting:not([hidden]) {
+  padding: 14px 16px;
+  background: #b3261e;
+  color: #fff;
+  font-size: 16px;
+  font-weight: 600;
+}
 #panelOffline:not([hidden]) {
   position: sticky;
   top: 72px;

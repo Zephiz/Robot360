@@ -343,15 +343,18 @@ export function createNavClient({ host = DEFAULT_ROBOT_HOST, port = DEFAULT_TCP_
     return { ok: code === 0, errorCode: code }
   }
 
+  // The Soft E-stop goes first and waits for nothing. The cancel follows, so that the robot does not walk on to its
+  // point once somebody stands it up.
   async function softStop(timeoutMs = 2000) {
-    await cancelTask(1000).catch(() => {})
-    const r = await sendRequest(
+    const sent = sendRequest(
       2,
       22,
       { MotionParam: MOTION_PARAM.SOFT_ESTOP },
       { timeoutMs, acceptCallStatus: true, allowTimeout: true },
-    )
-    return { ok: !r.timedOut && !r.statusError }
+    ).catch(() => ({ timedOut: true }))
+    const cancel = cancelTask(timeoutMs).catch(() => ({ ok: false }))
+    const [r, { ok: cancelled }] = await Promise.all([sent, cancel])
+    return { ok: !r.timedOut && !r.statusError, cancelled }
   }
 
   function close() {
@@ -558,7 +561,7 @@ export function practiceNavClient({
     },
     async softStop() {
       cancelActive()
-      return { ok: true }
+      return { ok: true, cancelled: true }
     },
     close() {
       cancelActive()

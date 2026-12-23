@@ -43,6 +43,7 @@ export function serveField({
   recording,
   routes,
   login,
+  signIns,
   dirs,
   command,
 }) {
@@ -68,7 +69,7 @@ export function serveField({
   if (!practice && (!tls?.cert || !tls?.key || (!code && !login)))
     throw new Error('Live mode requires TLS and pairing.')
   if (practice && host !== '127.0.0.1') throw new Error('Practice is local only.')
-  const access = createAccess()
+  const access = createAccess({ keep: signIns })
   let failures = 0,
     retry = 0
   // Several screens can ask at once. The robot is asked once for all of them.
@@ -101,6 +102,7 @@ export function serveField({
             endedAt: r.run.endedAt,
             elapsedSec: r.run.elapsedSec,
             canContinue: r.run.canContinue,
+            unconfirmed: r.run.unconfirmed || '',
             currentIndex: r.run.currentIndex,
             total: r.run.total,
             pointStatus: r.run.pointStatus,
@@ -302,7 +304,7 @@ export function serveField({
             added.token +
             '; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=43200',
         )
-        return send(200, await status(added))
+        return send(200, await status(added.device))
       }
       if (!paired()) return signIn()
       if (req.url === '/unpair') {
@@ -351,7 +353,9 @@ export function serveField({
           if (op === 'save') return send(200, { route: routeService.saveRoute(body.route) })
           if (op === 'delete') return send(200, routeService.deleteRoute(body.id))
           if (op === 'localize') return send(200, await routeService.localize(body))
+          if (op === 'ready') return send(200, routeService.ready())
           if (op === 'start' || op === 'continue') {
+            routeService.usePass(body.pass, op === 'continue' && body.id)
             if (body.version && body.version !== field.state().version)
               return fail(409, 'Status changed. Refresh and review before starting.')
             const { confirmed, acceptWarning, acceptOffRoute, record } = body
