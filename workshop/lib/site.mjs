@@ -562,7 +562,7 @@ export function renderReport(site, doc, runId, { base = '/', evidence = null, co
  table { border-collapse: collapse; width: 100%; } td, th { text-align: left; padding: 8px; border-bottom: 1px solid #e8ebf0; vertical-align: top; } th { font-size: 11px; color: #687080; font-weight: 600; padding-top: 0; }
  .facts td { padding: 6px 8px; } .facts td:first-child { color: #687080; width: 180px; padding-left: 0; }
  .th { width: 120px; height: 68px; object-fit: cover; border-radius: 6px; display: block; background: #eef0f4; } .none { font-size: 11px; color: #99a; text-align: center; line-height: 68px; }
- .sev { display: inline-block; margin-top: 3px; padding: 0 7px; border-radius: 9px; color: #fff; font-size: 11px; font-weight: 600; white-space: nowrap; print-color-adjust: exact; -webkit-print-color-adjust: exact; } .sev.s3 { background: #b3261e; } .sev.s2 { background: #a85a00; } .sev.s1 { background: #56606f; } .due { font-weight: 600; }
+ .sev { display: inline-block; margin-top: 3px; padding: 0 7px; border-radius: 9px; color: #fff; font-size: 11px; font-weight: 600; white-space: nowrap; print-color-adjust: exact; -webkit-print-color-adjust: exact; } .sev.s3 { background: #b3261e; } .sev.s2 { background: #a85a00; } .sev.s1 { background: #56606f; } .due { font-weight: 600; white-space: nowrap; }
  tr[id] { scroll-margin-top: 80px; } tr:target td { background: #fff7e7; }
  tr.miss td { color: #b3261e; } .state { font-weight: 600; } .warn { color: #b3261e; } a { color: #0b62c4; text-decoration: none; } a:hover { text-decoration: underline; }
  .bar { display: flex; gap: 8px; margin: 14px 0 0; flex-wrap: wrap; } .bar a { font-size: 12px; display: inline-flex; align-items: center; height: 30px; padding: 0 12px; border: 1px solid #dde1e8; border-radius: 8px; color: #1b1f27; text-decoration: none; } .bar a:hover { background: #f3f5f8; }
@@ -573,7 +573,8 @@ ${PLAN_CSS} @media (max-width: 640px) { body { margin: 16px auto; padding: 0 14p
   table.iss, table.iss tbody { display: block; } table.iss tr { display: grid; grid-template-columns: 124px max-content 1fr; gap: 2px 10px; padding: 12px 0; border-bottom: 1px solid #dde1e8; } table.iss tr:first-child { display: none; }
   table.iss td, table.iss td:first-child, table.iss td:nth-child(n) { width: auto; padding: 0; border: 0; } table.iss td:nth-child(n+4) { grid-column: 1 / -1; margin-top: 4px; } table.iss .th { width: 124px; height: 70px; } table.iss .none { line-height: 70px; }
   table.iss td[data-h] { display: grid; grid-template-columns: 64px 1fr; } table.iss td[data-h]::before { content: attr(data-h); color: #687080; font-size: 12px; font-weight: 400; grid-row: 1 / 5; } table.iss td[data-h] > div { grid-column: 2; } }
- @media print { .bar { display: none; } body { margin: 0 auto; padding: 0; } a { color: inherit; text-decoration: none; } h2 { break-after: avoid; } tr, .tile { break-inside: avoid; } }
+ @media print { .bar { display: none; } body { margin: 0 auto; padding: 0; } a { color: inherit; text-decoration: none; } h2 { break-after: avoid; } tr, .tile { break-inside: avoid; } tr:first-child { break-after: avoid; } .plan .sheet { width: min(100%, calc(var(--w) * .85)); }
+  table.iss td, table.iss th { padding-inline: 6px; } table.iss td:nth-child(2) { width: 24px; } table.iss td:nth-child(3) { width: 84px; } table.iss td[data-h] { width: 110px; }${complete ? ' .th { width: 190px; height: 107px; } table.iss td:first-child, table.iss th:first-child, .stops td:last-child { width: 196px; }' : ''} }
 </style></head><body>
 <div class="eyebrow">${esc(site.name)} · Run report</div>
 <h1>${esc(F.name)} · ${esc(Rt.name)}</h1>
