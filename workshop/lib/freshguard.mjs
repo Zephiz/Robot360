@@ -9,11 +9,12 @@
 //     unfinished parts, set-aside attempts that were never copied) has no copy and is kept;
 //   - a session folder is deleted only while every recording in it (X5 original and preview, robot path recording,
 //     robot camera parts, controller front camera video) is still in the place it was copied from, with the same size
-//     (robot files also the same MD5), and that original is not being deleted in the same go. What the laptop made
-//     itself (navigation log, processed viewer, export) goes with the session, into Google Drive's trash.
+//     (robot files also the same MD5), and that original is not being deleted in the same go. A session that holds typed
+//     notes, a map or other files without a copy elsewhere is kept too. What the laptop made itself (navigation log,
+//     processed viewer, export) goes with the session.
 // Device files are decided first, against the sessions that stay; sessions then count only device files that stay.
 // So when both copies are ticked, the device copy is kept and the session goes: one copy always remains.
-import { existsSync, statSync, readdirSync, createReadStream } from 'node:fs';
+import { existsSync, statSync, readdirSync, readFileSync, createReadStream } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join, basename } from 'node:path';
 
@@ -127,29 +128,74 @@ export const sessionNeeds = dir => {
   return { robot, x5, sources: [...robot, ...x5.map(n => 'x5:' + n)] };
 };
 
+// ---------- session folder -> what else it holds that nobody can make again ----------
+// Made by the Wizard or Process, or part of every new session.
+const MADE = [/^(session|processing|stops|\.source|\.inspection)\.json$/, /^(viewer|export|qa|work|stop-stills)\//, /^robot\/(navstate\.jsonl|nos_info\.txt|cams\.json)$/,
+  /(^|\/)(README\.txt|WHERE FILES GO\.txt|desktop\.ini|Thumbs\.db|\.DS_Store)$/i, /\.part$/i];
+const TYPED = { 'extras/notes.txt': 'notes', 'extras/staged_changes.txt': 'staged changes', 'extras/tape_measurements.txt': 'tape measurements' };
+const IN_VIEWER = { 'annotations.json': 'notes made in the 360 view', 'measurements.json': 'measurements', 'rooms.json': 'rooms' };
+const read = f => { try { return readFileSync(f, 'utf8'); } catch { return ''; } };
+const isMapDir = d => ['occ_grid.yaml', 'full_cloud.pcd', '.sessions'].some(f => existsSync(join(d, f)));
+// maps: name -> folders that may hold the same map (the map library, the sessions that stay).
+// -> ['notes', 'map office-l3-...', '2 other files (extras/photo.jpg, ...)']; empty when nothing would be lost
+export async function sessionExtras(dir, { maps = () => [], md5 = md5File, needMd5 = true } = {}) {
+  const out = [], mine = sessionOriginals(dir).map(o => o.rel), all = filesUnder(dir);
+  for (const [rel, what] of Object.entries(TYPED))
+    if (read(join(dir, rel)).split(/\r?\n/).some(l => l.trim() && !/^(#|Notes - )/.test(l))) out.push(what);
+  for (const [file, what] of Object.entries(IN_VIEWER)) {
+    const text = read(join(dir, 'viewer', 'data', file)); let items = null;
+    try { items = JSON.parse(text).items; } catch { }
+    if (text && (!Array.isArray(items) || items.length)) out.push(what);
+  }
+  for (const e of entries(join(dir, 'robot'))) {
+    const d = join(dir, 'robot', e.name); if (!e.isDirectory() || !isMapDir(d)) continue;
+    mine.push('robot/' + e.name);
+    const files = filesUnder(d); let copied = false;
+    for (const c of maps(e.name)) {
+      copied = files.length > 0;
+      for (const f of files) {
+        const there = join(c, ...f.rel.split('/'));
+        if (sizeOf(there) !== f.size || (needMd5 && (await md5(there)) !== (await md5(join(d, ...f.rel.split('/')))))) { copied = false; break; }
+      }
+      if (copied) break;
+    }
+    if (!copied) out.push('map ' + e.name);
+  }
+  const rest = all.filter(f => !TYPED[f.rel] && !MADE.some(re => re.test(f.rel)) && !mine.some(m => f.rel === m || f.rel.startsWith(m + '/')));
+  if (rest.length) out.push(`${rest.length} other file${rest.length === 1 ? '' : 's'} (${rest.slice(0, 3).map(f => f.rel).join(', ')}${rest.length > 3 ? ', …' : ''})`);
+  return out;
+}
+
 // card: Map name -> size of everything on the X5 card, or null when the card was not listed.
 // robot: Map from parseRobotPrints (keyed by the ~/ paths of sessionNeeds), or null when the robot was not reached.
 // going: Set of 'x5:<name>' and robot paths ('~/robot360_...' form) of device files being deleted in the same go.
-// downloads: the folder the controller's front camera videos come from.
-export async function sessionCopy(dir, { card = null, robot = null, going = new Set(), downloads = null, md5 = md5File, needMd5 = true } = {}) {
-  const missing = [];
-  for (const o of sessionOriginals(dir)) {
+// downloads: the folder the controller's front camera videos come from. extras: from sessionExtras.
+// -> { ok, state, count, places, why }. state: 'safe' (every recording was found where it came from, nothing else is
+// lost), 'unchecked' (a place could not be read) or 'only' (something in it has no copy). Only 'safe' is ok.
+export async function sessionCopy(dir, { card = null, robot = null, going = new Set(), downloads = null, extras = [], md5 = md5File, needMd5 = true } = {}) {
+  const missing = [], unread = new Set(), places = new Set(), all = sessionOriginals(dir);
+  for (const o of all) {
     if (o.kind === 'x5') {
       if (!o.known) { missing.push(`${o.rel}: not an X5 card file name, so its source can't be checked`); continue; }
-      if (!card) { missing.push(`${o.rel}: the X5 card was not listed`); continue; }
+      if (!card) { unread.add('the X5 card was not listed'); continue; }
       if (going.has('x5:' + o.name)) { missing.push(`${o.rel}: the card copy is ticked too`); continue; }
       if (card.get(o.name) !== o.size) missing.push(`${o.rel}: ${card.has(o.name) ? `the card has ${card.get(o.name)} bytes, the session ${o.size}` : 'not on the X5 card any more'}`);
+      else places.add('the X5 card');
     } else if (o.kind === 'robot') {
-      if (!robot) { missing.push(`${o.rel}: the robot was not reached`); continue; }
+      if (!robot) { unread.add('the robot was not reached'); continue; }
       if (going.has(o.remote)) { missing.push(`${o.rel}: the robot copy is ticked too`); continue; }
       const p = robot.get(o.remote);
       if (!p || !p.kind) { missing.push(`${o.rel}: not on the robot any more`); continue; }
       const r = await robotCopy(p, [{ name: basename(dir), dir }], { md5, needMd5 });
       if (!r.ok) missing.push(`${o.rel}: ${r.why.replace(/^the copy does not match: /, 'differs from the robot: ')}`);
+      else places.add('the robot');
     } else {
       const src = downloads && join(downloads, o.name);
       if (!src || sizeOf(src) !== o.size) missing.push(`${o.rel}: not in Downloads with the same size`);
+      else places.add('Downloads');
     }
   }
-  return missing.length ? { ok: false, why: 'the only copy of: ' + missing.join('; ') } : { ok: true };
+  const state = missing.length || extras.length ? 'only' : unread.size ? 'unchecked' : 'safe';
+  const why = [extras.length ? 'no other copy of ' + extras.join(', ') : '', missing.join('; '), unread.size ? 'not checked: ' + [...unread].join(', ') : ''].filter(Boolean).join('; ');
+  return { ok: state === 'safe', state, count: all.length, places: [...places], ...(why && { why }) };
 }

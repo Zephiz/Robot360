@@ -3,7 +3,8 @@ import { readFileSync, writeFileSync, existsSync, readdirSync, statSync, mkdirSy
 import { join, dirname, basename, resolve, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
-import { SESSIONS, DATA_ROOT, SITES, MAPS as MAPLIB, DATA_SOURCE, DATA_CANDIDATES, workDir, partDir, saveLocalSettings, driveOf, onDriveStream } from '../lib/paths.mjs';
+import { SESSIONS, DATA_ROOT, SITES, MAPS as MAPLIB, DATA_SOURCE, DATA_CANDIDATES, dataPlace, workDir, partDir, saveLocalSettings, driveOf, onDriveStream } from '../lib/paths.mjs';
+import { siteProblem } from '../../core/inspections.mjs';
 import { run } from '../lib/util.mjs';
 import { previewName, sessionSources } from '../lib/session-inputs.mjs';
 import { findMapDir } from '../lib/map.mjs';
@@ -13,7 +14,7 @@ import { findStitcher } from '../lib/stitch.mjs';
 import { toolsOf, x5Conf, robotConf, robotConfMissing } from '../lib/setup.mjs';
 import { sqliteSupport } from '../lib/bag.mjs';
 import { startNavLog, navText, summarise as navSummary } from '../lib/navlog.mjs';
-import { robotPrintScript, parseRobotPrints, x5Copy, robotCopy, sessionCopy, sessionNeeds } from '../lib/freshguard.mjs';
+import { robotPrintScript, parseRobotPrints, x5Copy, robotCopy, sessionCopy, sessionExtras, sessionNeeds } from '../lib/freshguard.mjs';
 import { readJson, safeList, gb, freeSync, spaceRows, checkFiles, lastResult, folderStatus as inspectFolders } from './session-files.mjs';
 import {
   device, unavailable, wlanSsid, ble, cams, ssh, hostOf, protocolHostOf,
@@ -96,11 +97,12 @@ function walk(dir) {           // [count, bytes] of all files below dir
 
 // ---------- Start today fresh (team) ----------
 // Everything of today's runs, listed with sizes; deleted only after the operator confirms that exact list. Today's only:
-// session folders made today (Google Drive), the robot's path recordings named <today>_... and camera parts
+// session folders made today, the robot's path recordings named <today>_... and camera parts
 // <cam>_t<epoch today>_pNN.* (also in discarded/), and X5 clips with today's date in their name. Never maps, older runs,
 // the recorder script, code or settings. Day = this computer's local date.
 // Nothing is deleted before a verified copy exists (lib/freshguard.mjs): a card clip or robot file only when a session
-// folder that stays holds a matching copy, a session folder only while its recordings are still on the card / robot.
+// folder that stays holds a matching copy, a session folder only while its recordings are still on the card / robot and
+// nothing else in it (notes, a map, other files) would be lost.
 const DAY = () => new Date().toLocaleDateString('en-CA');
 const ROBOT_PATH = /^\/home\/[A-Za-z0-9._-]+\/robot360_(bags|cams)(\/discarded)?\/[A-Za-z0-9._-]+$/;
 const tilde = p => p.replace(/^\/home\/[^/]+\//, '~/');
@@ -113,13 +115,18 @@ async function robotPrints(paths, md5) {
   if (paths.some(p => !m.has(p))) throw new Error('the robot did not answer for every file' + (r.out ? ': ' + r.out.trim().split('\n').pop() : ''));
   return m;
 }
+// what a session holds that has no copy in the map library or in another session on disk
+const extrasOf = (name, needMd5) => {
+  const dir = join(SESSIONS, name), { site, floor } = readJson(join(dir, 'session.json')) || {}, others = allSessions().filter(s => s.name !== name);
+  return sessionExtras(dir, { needMd5, maps: map => [...(site && floor ? [join(MAPLIB, site, floor, map)] : []), ...others.map(s => join(s.dir, 'robot', map))].filter(d => existsSync(d)) });
+};
 async function freshScan({ x5 = true, md5 = false } = {}) {
   const day = DAY(), d8 = day.replace(/-/g, ''), items = [], notes = [];
   for (const e of safeList(SESSIONS)) {
     if (!e.isDirectory() || e.name.startsWith('_') || !SAFE_NAME.test(e.name)) continue;
     const dir = join(SESSIONS, e.name), meta = readJson(join(dir, 'session.json')) || {};
     const made = meta.created ? new Date(meta.created).toLocaleDateString('en-CA') : null;
-    if (made === day || (!made && e.name.startsWith(day))) { const [n, b] = walk(dir); items.push({ id: 'session:' + e.name, where: 'Google Drive', name: e.name, size: b, detail: n + ' files' }); }
+    if (made === day || (!made && e.name.startsWith(day))) { const [n, b] = walk(dir); items.push({ id: 'session:' + e.name, where: dataPlace(), name: e.name, size: b, detail: n + ' files' }); }
   }
   let robot = null, card = null;
   const sessionRobot = [...new Set(items.flatMap(i => sessionNeeds(join(SESSIONS, i.name)).robot))];
@@ -154,7 +161,7 @@ async function freshScan({ x5 = true, md5 = false } = {}) {
     else {
       const dir = join(SESSIONS, i.name), need = sessionNeeds(dir);
       i.sources = need.sources;
-      i.copy = await sessionCopy(dir, { card, robot, downloads: DOWNLOADS, ...opt });
+      i.copy = await sessionCopy(dir, { card, robot, downloads: DOWNLOADS, extras: await extrasOf(i.name, false), ...opt });
     }
     if (i.copy.ok && i.copy.copy) i.copyIn = i.copy.copy.split('/')[0];
   }
@@ -429,7 +436,7 @@ export const actions = {
       conn: { ...status.conn, nav: NAVLOG ? navText(NAVLOG.state()) : null },
       mapping: mappingControl.status(), collecting,
       busyWith: [...INFLIGHT.keys()], restartBlock: busyNow(),
-      dataRoot: DATA_ROOT, dataSource: DATA_SOURCE, dataCandidates: DATA_CANDIDATES,
+      dataRoot: DATA_ROOT, dataSource: DATA_SOURCE, dataPlace: dataPlace(), dataCandidates: DATA_CANDIDATES,
       sessions: listSessions(), job: jobView(), processing: procView(),
       sites: siteNames(), library: library(),
     };
@@ -529,6 +536,7 @@ export const actions = {
     if (!meta) throw new Error(`No session.json in ${session}.`);
     const NAME = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$/, to = { site: String(site || '').trim(), floor: String(floor || '').trim(), route: String(route || '').trim() };
     for (const [k, v] of Object.entries(to)) if (!NAME.test(v)) throw new Error(`The ${k} must be 1-40 letters, digits, spaces, dots, dashes or underscores.`);
+    if (siteProblem(to.site)) throw new Error(siteProblem(to.site));
     const from = { site: meta.site || '', floor: meta.floor || '', route: meta.route || '' };
     if (from.site === to.site && from.floor === to.floor && from.route === to.route) return { ok: true, out: 'Nothing changed.' };
     if (/-mapping$/.test(from.route) || /-mapping$/.test(to.route)) throw new Error('This is a mapping run: its map is kept in the map library under its floor, so its site and floor are not changed here.');
@@ -558,9 +566,27 @@ export const actions = {
     return { ok: true, out: out.join('\n') };
   },
 
+  // A site name that can't be used never opened as a site, so no findings or maps are filed under it: only the sessions
+  // change, mapping runs too.
+  async renameSite({ from, to }) {
+    if (!from || !siteProblem(from)) throw new Error('Change this site in Process and view, under Site, floor and route.');
+    if (siteProblem(to)) throw new Error(siteProblem(to));
+    const mine = listSessions().filter(s => s.site === from), out = [];
+    if (proc.proc && mine.some(s => s.name === proc.session)) throw new Error('One of these sessions is being processed: change the site once that has finished.');
+    const { buildSite, writeJsonAtomic } = await import('../lib/site.mjs');
+    for (const { dir } of mine) {
+      const f = join(dir, 'session.json'), meta = readJson(f), was = { site: meta.site, floor: meta.floor || '', route: meta.route || '' };
+      writeJsonAtomic(f, { ...meta, site: to, siteHistory: [...(meta.siteHistory || []), { at: new Date().toISOString(), from: was, to: { ...was, site: to } }] });
+    }
+    out.push(`${mine.length} session${mine.length === 1 ? '' : 's'} moved from ${from} to ${to}.`);
+    if (mine.some(s => s.viewer)) try { buildSite(to, { sessionsDir: SESSIONS, sitesDir: SITES, log: () => { } }); } catch (e) { out.push(`Site ${to} is not rebuilt yet: ${e.message}`); }
+    return { ok: true, out: out.join('\n') };
+  },
+
   async newSession({ name, site, floor, route }) {
     if([name, site, floor, route].some(x=>x && (typeof x!=='string'||/^--/.test(x.trim())||/[\\/\x00-\x1f]/.test(x)||x.trim()==='..')))throw new Error('Use a name without path separators or control characters.');
     if (!name || !name.trim()) throw new Error('Type a short name for the run.');
+    if (site && site.trim() && siteProblem(site.trim())) throw new Error(siteProblem(site.trim()));
     const args = [join(PIPE, 'new-session.mjs'), name.trim(), '--no-open'];
     for (const [k, v] of Object.entries({ site, floor, route })) if (v && v.trim()) args.push('--' + k, v.trim());
     const r = await run(process.execPath, args, { timeoutMs: 60000 });
@@ -901,7 +927,9 @@ export const actions = {
       const lost = (i.sources || []).filter(s => devGo.has(s));
       if (lost.length) kept.push(`NOT deleted (no verified copy): session ${i.name}: its originals ${lost.map(s => s.replace(/^x5:/, '')).join(', ')} are being deleted from the ${lost.some(s => s.startsWith('x5:')) ? 'X5 card' : 'robot'}`);
       else {
-        const dir = join(SESSIONS, i.name);
+        // looked at again just before: a session deleted a moment ago may have held the other copy of its map
+        const dir = join(SESSIONS, i.name), extras = await extrasOf(i.name, true);
+        if (extras.length) { kept.push(`NOT deleted (no verified copy): session ${i.name}: no other copy of ${extras.join(', ')}`); continue; }
         rmSync(dir, { recursive: true, force: true });
         out.push((existsSync(dir) ? 'NOT deleted' : 'deleted') + ': session ' + i.name + ' (' + gb(i.size) + ')');
       }
@@ -1009,6 +1037,16 @@ export const actions = {
     appendFileSync(p, `\n--- ${localStamp()} (capture wizard) ---\n${body}\n`);
     return { ok: true, file: p };
   },
+  // the Wizard's own notes, oldest first (lines added by hand stay in the file and are not listed)
+  async readNotes({ session }) {
+    const p = join(sessionDir(session), 'extras', 'notes.txt'), notes = [];
+    const parts = (existsSync(p) ? readFileSync(p, 'utf8') : '').replace(/\r\n/g, '\n').split(/^--- (.+) \(capture wizard\) ---$/m);
+    for (let i = 1; i < parts.length; i += 2) {       // [before, time, text, time, text, …]
+      const typed = /^Notes: ([\s\S]+)/m.exec(parts[i + 1]), again = /^Run redone at: .*(?:\nReason: (.+))?/m.exec(parts[i + 1]);
+      if (typed || again) notes.push({ at: parts[i], text: typed ? typed[1].trim() : 'Run started over' + (again[1] ? ': ' + again[1] : '') });
+    }
+    return { ok: true, notes };
+  },
 };
 export const INFLIGHT = new Map();   // which ones: action name -> how many
 // Only work that a restart would cut off halfway holds up Update & restart and Quit (team: "its for dangerous
@@ -1016,9 +1054,9 @@ export const INFLIGHT = new Map();   // which ones: action name -> how many
 // just drops their answer (the page reloads); anything not listed here (copies, collect, new session, map changes,
 // recording start/stop, the X5, which may switch this computer's Wi-Fi) still holds it up.
 const HARMLESS = new Set(['check', 'activeMap', 'robotMaps', 'mapPicture', 'camsStatus', 'runStatus', 'runAttempt', 'bagStatus', 'viewerLink',
-  'lastResult', 'openResult', 'outside', 'freshList', 'checkFolders', 'checkFiles', 'preflight', 'checkExport', 'open', 'recentVideos']);
+  'lastResult', 'openResult', 'outside', 'freshList', 'checkFolders', 'checkFiles', 'preflight', 'checkExport', 'open', 'recentVideos', 'readNotes']);
 const RISKY_NAME = { collect: 'collecting the files', copyIn: 'a copy into the session', bagCopy: 'copying the robot recording', copyMap: 'copying the map',
-  x5: 'an X5 command (it can switch this computer to the X5 Wi-Fi)', newSession: 'creating a session', editSession: 'changing a session',
+  x5: 'an X5 command (it can switch this computer to the X5 Wi-Fi)', newSession: 'creating a session', editSession: 'changing a session', renameSite: 'changing a site name',
   freshDelete: 'deleting files', runStart: 'starting the recording', runStop: 'stopping the recording', runDiscard: 'setting a run aside',
   camsStart: 'starting the cameras', camsStop: 'stopping the cameras', bagStart: 'starting the robot recording', bagStop: 'stopping the robot recording',
   processStart: 'starting processing', processStop: 'stopping processing', mapSave: 'saving a map', mapUse: 'switching the map', mapAlign: 'aligning a map',

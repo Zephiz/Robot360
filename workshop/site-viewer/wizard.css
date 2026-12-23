@@ -109,6 +109,9 @@
   input[type=text], select, textarea { font:inherit; padding:7px 10px; border:1px solid var(--line); border-radius:6px; background:#fff }
   textarea { width:100%; min-height:60px }
   .grid2 { display:grid; grid-template-columns:150px 1fr; gap:8px 12px; align-items:center; max-width:640px }
+  #runForm { margin:0 } #runForm .under { grid-column:2 } #runForm .under:empty { display:none }
+  #runDiffers { color:var(--warn); font-size:13.5px; margin-top:10px } #runDiffers button.b { padding:2px 10px; margin-left:4px; font-size:13px; color:var(--ink) }
+  .saved { display:flex; gap:10px; margin:4px 0; font-size:14px } .saved b { flex:none; color:var(--muted); font-weight:600 } .saved span { white-space:pre-wrap; overflow-wrap:anywhere }
   .foot { display:flex; justify-content:space-between; margin-top:24px; padding-top:14px; border-top:1px solid var(--line) }
   .note { color:var(--muted); font-size:13.5px }
   .sess { padding:8px 12px; border:1px solid var(--line); border-radius:8px; margin:4px 0; cursor:pointer; display:flex; gap:10px; align-items:center }

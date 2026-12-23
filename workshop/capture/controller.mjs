@@ -147,7 +147,7 @@ export function controller({ visits, openResult, active, shutdown, reload }) {
     INFLIGHT.set(name, 1)
     try {
       const result = await actions[name](body)
-      if (name === 'editSession' && result.ok) reload()
+      if (['editSession', 'renameSite'].includes(name) && result.ok) reload()
       return result
     } finally {
       INFLIGHT.delete(name)

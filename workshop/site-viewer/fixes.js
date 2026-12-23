@@ -137,6 +137,7 @@ const FIXES = [
   { g: 'session', test: /Pick (a|the) session first|No such session/i,
     try: 'Start this run in step 1, or pick today\'s session there.',
     fix: ['Go to step 1', 'go(0)'] },
+  { g: 'session', test: /The site name ".*" can't be used/i, try: 'Correct the site in step 1, then press Start this run.', fix: ['Go to step 1', 'go(0)'] },
   { g: 'session', test: /Type a short name/i, try: 'Type a short name for the run in step 1, then press Start this run.', fix: ['Go to step 1', 'go(0)'] },
   { g: 'session', test: /was made on .*not today/i, try: 'Start a new session for today in step 1, unless you really mean to add to that old one.', fix: ['Go to step 1', 'go(0)'] },
 
