@@ -135,14 +135,15 @@ async function load() {
   }
   lastRoom = undefined; V.drawMap(); if (window.__notes && window.__notes.refresh) window.__notes.refresh();
 }
-let saveT = 0;
+let saveT = 0, unsaved = false;
+const say = () => { const N = window.__notes; if (N) N.toast(N.viewOnly() ? N.refusal('your change to the rooms is') : 'Could not save the rooms. Your change is only on this page.', 8000); };
 function save() {
   lastRoom = undefined; V.drawMap(); if (window.__notes && window.__notes.refresh) window.__notes.refresh();
   clearTimeout(saveT); saveT = setTimeout(async () => {
     try { localStorage.setItem(LS, JSON.stringify(doc)); } catch { }
-    if (storage !== 'file') return;
+    if (storage !== 'file') { if (unsaved) say(); return; }
     try { const r = await fetch('api/rooms', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(doc) }); if (!r.ok) throw new Error(r.status); }
-    catch (e) { console.warn('rooms not saved', e); storage = 'browser'; }
+    catch (e) { console.warn('rooms not saved', e); storage = 'browser'; unsaved = true; say(); }
   }, 200);
 }
 window.__rooms = { at, drawOn, get doc() { return doc; }, get storage() { return storage; }, setMode, finish, load, get mode() { return mode; } };

@@ -37,7 +37,7 @@ export function fitRobot(imu, W, poses) {
     const k = sxx > 0 ? Math.max(0, sxy / sxx) : 0; return Math.sqrt(Math.max(0, sbb - k * (2 * sxy - k * sxx) - 1e-9 * sdd) / N);
   });
   const order = Uint32Array.from(Ds.keys()).sort((i, j) => floor[i] - floor[j]);
-  let best = { i: -1, rms: Infinity };
+  let best = { i: 0, rms: quick(Ds[0]) };
   for (const i of order) {
     if (floor[i] > best.rms) break;
     const rms = quick(Ds[i]); if (rms < best.rms || (rms === best.rms && i < best.i)) best = { i, rms };

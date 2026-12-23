@@ -121,15 +121,15 @@ export function probe(file) {
     video: v ? { codec: v.codec_name, width: v.width, height: v.height, fps: rd ? rn / rd : 0, rate, frames: Number(v.nb_frames) || 0, start: Number(v.start_time) || 0, range: v.color_range || 'unknown' } : null, audio: !!a };
 }
 
-// Work done while something slower has the machine gives way to it (priority) and ends with the run.
-const background = new Set(), stopped = new WeakSet();
+// What still runs when a run fails ends with it. low: it gives way to something slower that has the machine.
+const running = new Set(), stopped = new WeakSet();
 let ended = false;
-function inBackground(p) {
-  background.add(p); p.on('close', () => background.delete(p));
-  if (ended) endBackground();
-  try { os.setPriority(p.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { } // it only runs a little less politely
+function endsWithRun(p, low) {
+  running.add(p); p.on('close', () => running.delete(p));
+  if (ended) endRunning();
+  if (low) try { os.setPriority(p.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { } // it only runs a little less politely
 }
-export const endBackground = () => { ended = true; for (const p of background) { stopped.add(p); p.kill('SIGKILL'); } };
+export const endRunning = () => { ended = true; for (const p of running) { stopped.add(p); p.kill('SIGKILL'); } };
 
 // Runs ffmpeg; shows a percentage when `total` (seconds of output) and `label` are given.
 // `stdout(stream)` receives ffmpeg's stdout when the output is '-'. back: it runs in the background,
@@ -177,7 +177,7 @@ export async function encodeAndDecode(args, file, { previews = null, ...options 
   // If the second ffmpeg stops early, the encoder must not wait for it: the rest is read and thrown away.
   const feed = s => { s.pipe(check.stdin); const drain = () => { s.unpipe(check.stdin); s.resume(); }; check.stdin.on('error', drain); check.on('close', drain); };
   try {
-    await ffmpeg([...args, '-flags', '+global_header', '-f', 'tee', `[movflags=+faststart]${teeName(file)}|[select=v:f=nut]pipe\\:1`], { ...options, stdout: feed });
+    await ffmpeg([...args, '-flags', '+global_header', '-f', 'tee', `[onfail=abort:movflags=+faststart]${teeName(file)}|[onfail=ignore:select=v:f=nut]pipe\\:1`], { ...options, stdout: feed });
   } catch (e) { check.kill(); await checked; throw e; }
   const { code, out, err } = await checked;
   return { ok: code === 0 && !err && /^murmur3=\w+$/m.test(out), first: err.split('\n')[0] || (code ? `ffmpeg exit code ${code}` : ''), packets: out };
@@ -191,15 +191,15 @@ export async function holdsPackets(file, packets) {
 // Decodes every frame of a video and reports decoder errors. A damaged mp4 once passed silently (test capture's
 // controller.mp4 had two moov boxes after ffmpeg's +faststart rewrite inside the Google Drive folder), so every
 // encode is checked before it is used. The null muxer's "non monotonically increasing dts" lines come from some
-// cameras' timestamps, not from damage, so they don't count. back: it runs in the background, and stopped in the answer
-// says that endBackground ended it, which tells nothing about the video.
+// cameras' timestamps, not from damage, so they don't count. back: it runs at a low priority. stopped in the answer
+// says that endRunning ended it, which tells nothing about the video.
 export function decodeCheck(file, { previews = null, before = [], outputs = [], back = false } = {}) {
   // Keep the full-rate null output. More outputs can use that same
   // decode without decoding the whole 4K movie a second time.
   const extra = [...(previews ? thumbnailOutput(previews) : []), ...outputs];
   return new Promise((resolve, reject) => {
     const p = spawn(FFMPEG, ['-hide_banner', '-nostats', '-v', 'error', '-y', '-i', file, ...before, '-map', '0:v:0', '-f', 'null', '-', ...extra], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
-    if (back) inBackground(p);
+    endsWithRun(p, back);
     let err = ''; p.stderr.on('data', d => { err += d; });
     p.on('error', reject);
     p.on('close', code => {

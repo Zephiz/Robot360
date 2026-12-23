@@ -90,6 +90,29 @@ One real walk on the gaming PC (Ryzen 7 7800X3D and RTX 4070 SUPER, 150.8 s reco
 
 The clocks are measured on small streams first, so the route is cut once. The graphics card encodes the 4K copy. On 20 seconds of a real walk it took 3.5 s where the processor took 10.7 s, at 47.0 and 45.6 MB and a VMAF score of 97.3 and 96.5. Without an NVIDIA card, or if it fails, the processor makes the copy. Heading checks, body tracking and the camera fit run on all cores, a few frames at a time, so their memory does not grow with the length of the walk.
 
+### The same sums with less work
+
+The gyro match, body tracking, camera fit, heading check and edge alignment do the same sums in fewer steps. Measured on a cloud computer with 4 cores and made-up recordings, one run each:
+
+| Step | Before | Now |
+|---|---:|---:|
+| Gyro match, hour-long walk | 22 s | 4 s |
+| Body tracking, 3 minutes of video | 23 s | 4.4 s |
+| Camera fit | 75 s | 23 s |
+| Heading check and edge alignment | 15 s | 7 s |
+
+Two made-up visits, one with one X5 file and one with two, gave the same videos and data files byte for byte, apart from times and folder names. `test/sums.test.mjs` compares the new sums with the plain ones. The body sums run in WebAssembly. Its source is `workshop/lib/bodysums.wat`. The gaming PC has not been timed yet.
+
+### Reading the stitched video once
+
+A new export used to be decoded in full to check it and again to read the movement, and the 4K copy was decoded after it was made. Now one read does both:
+
+- The check of a new export also writes the small movement and robot body streams. They stay in the temp folder until the clocks are measured. If the disk has too little room for them beside the stitch, or anything about them is unclear, Process reads the movement later, as before.
+- When a walk has several X5 files, each stitched file is checked while the next one is stitched. The joined export is not decoded again if it holds exactly the checked packets and the same decoder setup. Otherwise all of it is decoded. The log says which.
+- FFmpeg decodes the 4K copy while it is encoded. The file on the disk then only has to hold the same packets. If that fails, it is decoded as before.
+
+A damaged stitched file stops the stitch of the next one and is named in the error. Stitched files that are good stay for the next try. `test/read-once.test.mjs` covers these cases with a script in the place of the Insta360 stitcher.
+
 ### A walk of an hour
 
 The same walk was repeated 24 times in two X5 files of 30 minutes (12 GB each, 86,832 frames), with a robot clock that drifts by 0.14 s. Other tests ran at the same time, so the times are upper bounds.

@@ -19,7 +19,7 @@ import {
 import {
   FFPROBE,
   decodeCheck,
-  endBackground,
+  endRunning,
   ffBuffer,
   ffmpeg,
   fileSig,
@@ -126,18 +126,19 @@ async function joinedAsChecked(file, { sent, made }) {
   const { codec } = probe(file).video,
     setup = decoderSetup(made[0])
   let got = ''
-  await ffmpeg(
-    [
-      ...['-i', file, '-map', '0:v:0', '-c', 'copy', '-bsf:v', `${codec}_metadata`],
-      ...['-f', 'hash', '-hash', HASH, '-'],
-    ],
-    { stdout: (s) => s.on('data', (c) => (got += c)) },
-  )
+  if (sent)
+    await ffmpeg(
+      [
+        ...['-i', file, '-map', '0:v:0', '-c', 'copy', '-bsf:v', `${codec}_metadata`],
+        ...['-f', 'hash', '-hash', HASH, '-'],
+      ],
+      { stdout: (s) => s.on('data', (c) => (got += c)) },
+    ).catch(() => {}) // the full decode tells what is wrong
   if (sent && got === sent && setup && [file, ...made].every((f) => decoderSetup(f) === setup)) {
     log('  the joined file holds exactly the pictures that were checked')
     return { ok: true, errors: 0, first: '' }
   }
-  log('  the joined file differs from its parts, so all of it is decoded')
+  log('  the joined file cannot be compared with its parts, so all of it is decoded')
   return decodeCheck(file)
 }
 
@@ -178,7 +179,7 @@ async function stitchParts(run, { exe, clips, size, output, turnsFile, dir }) {
   // Nothing may still be reading these files when a failure clears them away. A damaged file explains a failure best.
   const fail = async (e) => {
     const why = damaged.signal.reason || e
-    endBackground()
+    endRunning()
     await Promise.allSettled(checks)
     for (const file of bad) rmSync(file, { force: true, maxRetries: 10, retryDelay: 100 })
     throw why
@@ -230,36 +231,42 @@ async function stitchParts(run, { exe, clips, size, output, turnsFile, dir }) {
       ...(stopped ? { stopped } : {}),
     }
   }
-  const list = join(dir, 'list.txt')
-  writeFileSync(
-    list,
-    made
-      .map((file, i) => {
-        const { frames, fps } = clips[i]
-        return [
-          `file '${file.replaceAll('\\', '/').replaceAll("'", "'\\''")}'`,
-          `outpoint ${((frames - 0.5) / fps).toFixed(6)}`,
-          `duration ${(frames / fps).toFixed(6)}`,
-        ].join('\n')
-      })
-      .join('\n') + '\n',
-  )
-  // The export is only read from a disk, so its index can stay at the end: moving it to the front writes the file twice.
   let sent = ''
-  const { codec } = probe(made[0]).video,
-    joining = run.audit.time('stitch join', () =>
-      ffmpeg(
-        [
-          ...['-y', '-f', 'concat', '-safe', '0', '-i', list, '-map', '0:v:0', '-map', '0:a:0?'],
-          // -copyts: without it the picture starts 21 ms late, after the sound's encoder delay, and a seek lands a frame early
-          ...['-c', 'copy', '-copyts', part(output)],
-          ...['-map', '0:v:0', '-c', 'copy', '-bsf:v', `${codec}_metadata`],
-          ...['-f', 'hash', '-hash', HASH, '-'],
-        ],
-        { stdout: (s) => s.on('data', (c) => (sent += c)) },
-      ),
+  // The export is only read from a disk, so its index can stay at the end: moving it to the front writes the file twice.
+  const joinFiles = async () => {
+    const list = join(dir, 'list.txt')
+    writeFileSync(
+      list,
+      made
+        .map((file, i) => {
+          const { frames, fps } = clips[i]
+          return [
+            `file '${file.replaceAll('\\', '/').replaceAll("'", "'\\''")}'`,
+            `outpoint ${((frames - 0.5) / fps).toFixed(6)}`,
+            `duration ${(frames / fps).toFixed(6)}`,
+          ].join('\n')
+        })
+        .join('\n') + '\n',
     )
-  const [joined] = await Promise.allSettled([joining, ...checks])
+    const { codec } = probe(made[0]).video,
+      input = ['-y', '-f', 'concat', '-safe', '0', '-i', list],
+      // -copyts: without it the picture starts 21 ms late, after the sound's encoder delay, and a seek lands a frame early
+      copy = ['-map', '0:v:0', '-map', '0:a:0?', '-c', 'copy', '-copyts', part(output)],
+      hash = [
+        ...['-map', '0:v:0', '-c', 'copy', '-bsf:v', `${codec}_metadata`],
+        ...['-f', 'hash', '-hash', HASH, '-'],
+      ]
+    try {
+      await ffmpeg([...input, ...copy, ...hash], {
+        stdout: (s) => s.on('data', (c) => (sent += c)),
+      })
+    } catch {
+      // The hash reads the video's headers more strictly than a decoder does. The joined file is decoded in full then.
+      sent = ''
+      await ffmpeg([...input, ...copy])
+    }
+  }
+  const [joined] = await Promise.allSettled([run.audit.time('stitch join', joinFiles), ...checks])
   if (damaged.signal.aborted || joined.status === 'rejected') await fail(joined.reason)
   const want = clips.reduce((n, c) => n + c.frames, 0),
     { frames: got, start } = probe(part(output)).video
@@ -350,8 +357,8 @@ async function sdkStitch(run, inp, onStitch) {
           (file) => {
             if (many) return joinedAsChecked(file, joined)
             if (!run.movement) return decodeCheck(file)
-            const { width, frames } = probe(file).video
-            return run.movement.check(file, { width, frames, toCome: statSync(file).size })
+            const { width, frames, start } = probe(file).video
+            return run.movement.check(file, { width, frames, start, toCome: statSync(file).size })
           },
         )
         rmSync(dir, { recursive: true, force: true })
