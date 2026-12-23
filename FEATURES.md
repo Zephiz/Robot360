@@ -100,7 +100,7 @@ The office link and direct X5 transfer share one GOS Wi-Fi adapter. Switching th
 
 ## Sharing and feedback
 
-- **Private review** — Share a site or a viewing position through a QR code or link. Local Wi-Fi and outside sharing are separate actions. A link to a moment gives access to every visit, floor and report of that site. Stop sharing when finished.
+- **Private review** — Share a site or a viewing position through a QR code or link. Local Wi-Fi and outside sharing are separate actions. A link to a moment gives access to every visit, floor and report of that site. Links are view only unless you allow editing. Guests on Wi-Fi, and outside guests who can edit notes, can send feedback but cannot read the team's. They see the saved BIM position and design measurements read only, and no QA report. Stop sharing when finished.
 - **Team feedback** — Two teammates use a shared Drive workspace for numbered submissions, replies and status updates. Drafts stay local. Inspection notes belong to the visit. Coordinate edits while Drive syncs.
 - **[Public demo](https://demo.robot360.dev/)** — Five published visits, a six-step tour, original X5 audio, mobile playback, measurement, linked views, date comparison, notes and printable reports. The hosting PC can be off. Demo edits stay in the browser tab. Visitor feedback goes to a separate inbox. Published media is downloadable.
 

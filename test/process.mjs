@@ -99,7 +99,8 @@ try {
   // The route is walked from 8 to 35.5 s; the picture starts 0.25 s after the recorded clock.
   near(tour.cut.from, 7.75, 0.1, 'route start in the export')
   near(tour.duration, 27.5, 0.15, 'route length')
-  near(tour.camera.cz, 0.6, 0.05, 'camera height above the lidar')
+  // The walls of this room lie exactly on pixel borders, so 0.62 and 0.65 m score almost the same.
+  near(tour.camera.cz, 0.6, 0.06, 'camera height above the lidar')
   near(tour.camera.floorZ, -0.6, 0.05, 'floor height')
   assert.equal(tour.rows.length, tour.frames * 4)
   assert.deepEqual(tour.rows.slice(0, 2), [-400, -300], 'starts at the first stop')
@@ -107,6 +108,43 @@ try {
   near(tour.rows.at(-3), -260, 8, 'end y')
   assert.deepEqual(readdirSync(parts), [], 'the temp folder is empty afterwards')
   console.log('Route, timing, camera height and floor match the made-up visit')
+
+  // The X5 starts a new file every 30 minutes. The same visit in two files must give the same answers.
+  const split = await processFixture(sessions, 'split', {
+    kind: 'route',
+    cameras: 'robot',
+    split: 20,
+  })
+  ;({ code, log } = await processed(split))
+  assert.equal(code, 0, log)
+  assert.equal(json(join(split, 'session.json')).processed.inputs.insvFiles.length, 2)
+  const joined = tourOf(split)
+  assert.equal(joined.frames, tour.frames)
+  near(joined.cut.from, tour.cut.from, 0.001, 'route start of the split recording')
+  near(joined.ctrlOffset, tour.ctrlOffset, 0.03, 'front camera of the split recording')
+  for (let i = 0; i < tour.rows.length; i += 40) {
+    near(joined.rows[i], tour.rows[i], 3, 'x of frame ' + i / 4)
+    near(joined.rows[i + 1], tour.rows[i + 1], 3, 'y of frame ' + i / 4)
+  }
+  console.log('A recording split over two files gives the same route')
+
+  // Stopped at 20 s and continued five minutes later with new recordings: still one run, with the stop on its timeline.
+  const paused = await processFixture(sessions, 'stopped', { split: 20, stop: 300 })
+  ;({ code, log } = await processed(paused))
+  assert.equal(code, 0, log)
+  const whole = tourOf(paused),
+    first = Math.round((whole.cut?.from || 0) * whole.fps),
+    same = Math.round(tour.cut.from * tour.fps) - first
+  const mark = whole.events.find((e) => /^Stopped for 5 min 0 s/.test(e.label))
+  assert.ok(mark, JSON.stringify(whole.events))
+  near(mark.t + first / whole.fps, 20, 0.05, 'time of the stop')
+  for (let i = 0; i < tour.frames; i += 10) {
+    if (!whole.rows[4 * (i + same)] || i + same < 0) continue
+    near(whole.rows[4 * (i + same)], tour.rows[4 * i], 4, 'x after a stop, frame ' + i)
+    near(whole.rows[4 * (i + same) + 1], tour.rows[4 * i + 1], 4, 'y after a stop, frame ' + i)
+  }
+  near(whole.ctrlOffset - first / whole.fps, tour.ctrlOffset - tour.cut.from, 0.05, 'front camera')
+  console.log('A stopped and continued route is one run')
 
   // Stopped while the playback copy is made again: the finished one stays, and the next run clears up and completes.
   const video = join(visit, 'viewer/media/pano_4k.mp4')

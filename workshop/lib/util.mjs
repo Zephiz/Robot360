@@ -115,7 +115,7 @@ export function probe(file) {
   const rate = v ? (v.avg_frame_rate && v.avg_frame_rate !== '0/0' ? v.avg_frame_rate : v.r_frame_rate) : '0/1';
   const [rn, rd] = rate.split('/').map(Number);
   return { file, duration: Number(j.format.duration), size: Number(j.format.size),
-    video: v ? { codec: v.codec_name, width: v.width, height: v.height, fps: rd ? rn / rd : 0, rate, frames: Number(v.nb_frames) || 0, range: v.color_range || 'unknown' } : null, audio: !!a };
+    video: v ? { codec: v.codec_name, width: v.width, height: v.height, fps: rd ? rn / rd : 0, rate, frames: Number(v.nb_frames) || 0, start: Number(v.start_time) || 0, range: v.color_range || 'unknown' } : null, audio: !!a };
 }
 
 // Runs ffmpeg; shows a percentage when `total` (seconds of output) and `label` are given.
@@ -173,6 +173,24 @@ export async function grayFrames(input, w, h, onFrame, { pre = [], vf = '', tota
     pending = Buffer.from(pending.subarray(off));
   }) });
   return n;
+}
+
+// The key frames of a video as small gray pictures. The decoder waits while the reader is busy.
+export async function* keyFrames(input, w, h) {
+  const F = w * h;
+  const p = spawn(FFMPEG, ['-hide_banner', '-v', 'error', '-skip_frame', 'nokey', '-i', input, '-map', '0:v:0', '-vf', `scale=${w}:${h}:flags=area,format=gray`, '-fps_mode', 'passthrough', '-f', 'rawvideo', '-'], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  let err = ''; p.stderr.on('data', d => { err += d; });
+  const closed = new Promise((resolve, reject) => { p.on('error', reject); p.on('close', resolve); });
+  closed.catch(() => { });
+  try {
+    let frame = Buffer.allocUnsafeSlow(F), at = 0;
+    for await (const c of p.stdout) for (let o = 0; o < c.length;) {
+      const n = c.copy(frame, at, o, Math.min(c.length, o + F - at)); at += n; o += n;
+      if (at === F) { yield frame; frame = Buffer.allocUnsafeSlow(F); at = 0; }
+    }
+    const code = await closed;
+    if (code !== 0 || at) throw new Error(`Could not read ${basename(input)}: ${err.trim().slice(-500) || 'it ends in the middle of a frame'}`);
+  } finally { p.kill(); }
 }
 
 // Mean absolute difference between consecutive frames (a motion signal for lining videos up).

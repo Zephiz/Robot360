@@ -7,7 +7,7 @@
 #noteBanner { position: fixed; top: 46px; left: 50%; transform: translateX(-50%); max-width: calc(100vw - 680px); min-width: 360px; text-align: center;
   padding: 7px 14px; border-radius: 9px; background: rgba(255,179,71,.95); color: #1d1200; font-weight: 500; pointer-events: none; z-index: 4; box-shadow: 0 4px 18px #0008; }
 #noteToast { position: fixed; bottom: 80px; left: 50%; transform: translateX(-50%); background: #000d; color: #fff; padding: 7px 14px; border-radius: 8px;
-  pointer-events: none; z-index: 9; opacity: 0; transition: opacity .2s; white-space: nowrap; }
+  pointer-events: none; z-index: 9; opacity: 0; transition: opacity .2s; box-sizing: border-box; width: max-content; max-width: calc(100vw - 24px); text-align: center; }
 #noteToast.on { opacity: 1; }
 
 /* card */

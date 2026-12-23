@@ -52,7 +52,7 @@ export function keyframesFromLog(samples, { maxDt = 1.0, dist = 0.5, turn = 10 }
     const k = K.at(-1);
     if (!k) { K.push(s); continue; }
     let dy = Math.abs(s.yaw - k.yaw) % 360; if (dy > 180) dy = 360 - dy;
-    if (s.t - k.t >= maxDt - 1e-6 || Math.hypot(s.x - k.x, s.y - k.y) >= dist || dy >= turn) K.push(s);
+    if (s.edge || s.t - k.t >= maxDt - 1e-6 || Math.hypot(s.x - k.x, s.y - k.y) >= dist || dy >= turn) K.push(s);
   }
   if (ok.length && K.at(-1) !== ok.at(-1)) K.push(ok.at(-1));
   return K.map(s => ({ t: s.t, x: s.x, y: s.y, z: s.z, yaw: s.yaw }));
