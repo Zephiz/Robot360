@@ -32,7 +32,7 @@ const NVENC =
   '-c:v h264_nvenc -preset p4 -tune hq -rc vbr -cq 26 -b:v 0 -bf 2 -spatial-aq 1 -no-scenecut 1'.split(
     ' ',
   )
-const X264 = '-c:v libx264 -preset ultrafast -crf 20 -keyint_min 15 -sc_threshold 0'.split(' ')
+const X264 = '-c:v libx264 -preset faster -crf 20 -keyint_min 15 -sc_threshold 0'.split(' ')
 
 function turnFilter(turns, from, width) {
   return turns

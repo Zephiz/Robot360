@@ -110,8 +110,7 @@ export async function digest(file, signal = undefined, progress = (_n) => {}) {
   return hash.digest('hex')
 }
 
-// sum: a hash that also gets every byte as it is read from the source
-export async function resume(src, dest, size, signal, progress, sum = undefined) {
+export async function resume(src, dest, size, signal, progress) {
   const input = await open(src, 'r')
   try {
     const output = await open(dest, existsSync(dest) ? 'r+' : 'w+')
@@ -124,7 +123,6 @@ export async function resume(src, dest, size, signal, progress, sum = undefined)
         signal?.throwIfAborted()
         const { bytesRead: n } = await input.read(block, 0, Math.min(size - pos, block.length), pos)
         check(n > 0, 'Source changed during copy.')
-        sum?.update(n === block.length ? block : block.subarray(0, n))
         if (
           pos + n <= length &&
           (await output.read(existing, 0, n, pos)).bytesRead === n &&

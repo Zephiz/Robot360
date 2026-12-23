@@ -89,13 +89,13 @@ export async function stageRaw(source, sessions, progress = (_done, _total) => {
   check(!inside(root, await realpath(sessions)), 'Workshop points inside the source.')
   const release = await lock(sessions)
   try {
+    const beforeHash = performance.now()
+    const entries = []
+    for (const f of report.files)
+      entries.push({ key: f.key, hash: await digest(join(root, f.key)) })
+    const hash = createHash('sha256').update(JSON.stringify(entries)).digest('hex')
+    timing.hashMs = performance.now() - beforeHash
     if (existsSync(target)) {
-      const beforeHash = performance.now()
-      const entries = []
-      for (const f of report.files)
-        entries.push({ key: f.key, hash: await digest(join(root, f.key)) })
-      const hash = createHash('sha256').update(JSON.stringify(entries)).digest('hex')
-      timing.hashMs = performance.now() - beforeHash
       const beforeVerify = performance.now()
       const receipt = join(target, '.source.json')
       check(
@@ -114,10 +114,7 @@ export async function stageRaw(source, sessions, progress = (_done, _total) => {
       timing.reusedBytes = report.bytes
       return { ...report, target, duplicate: true, timing }
     }
-    // Named after the file list, so an interrupted copy is found again. resume() compares every block it keeps.
-    const list = createHash('sha256').update(JSON.stringify(report.files)).digest('hex')
-    const entries = []
-    const temp = join(sessions, '.incoming-' + list)
+    const temp = join(sessions, '.incoming-' + hash)
     const disk = await statfs(sessions)
     let missing = report.bytes
     for (const f of report.files) {
@@ -129,36 +126,21 @@ export async function stageRaw(source, sessions, progress = (_done, _total) => {
       'Free space for the local copy and retry.',
     )
     let done = 0
-    // The source is hashed as it is copied. Each finished copy is read back while the next file is copied.
-    let reading = Promise.resolve()
-    for (const f of report.files) {
+    for (const [i, f] of report.files.entries()) {
       const dest = join(temp, f.key)
       await mkdir(dirname(dest), { recursive: true })
       const beforeCopy = performance.now()
-      const sum = createHash('sha256')
-      const reused = await resume(
-        join(root, f.key),
-        dest,
-        f.bytes,
-        undefined,
-        (n) => progress(done + n, report.bytes),
-        sum,
+      const reused = await resume(join(root, f.key), dest, f.bytes, undefined, (n) =>
+        progress(done + n, report.bytes),
       )
       timing.copyMs += performance.now() - beforeCopy
       timing.reusedBytes += reused
       timing.writtenBytes += f.bytes - reused
-      const hash = sum.digest('hex')
-      entries.push({ key: f.key, hash })
-      reading = reading.then(async () => {
-        const beforeVerify = performance.now()
-        check((await digest(dest)) === hash, 'Raw recording changed or transfer damaged.')
-        timing.verifyMs += performance.now() - beforeVerify
-      })
-      reading.catch(() => {}) // thrown below
+      const beforeVerify = performance.now()
+      check((await digest(dest)) === entries[i].hash, 'Raw recording changed or transfer damaged.')
+      timing.verifyMs += performance.now() - beforeVerify
       done += f.bytes
     }
-    await reading
-    const hash = createHash('sha256').update(JSON.stringify(entries)).digest('hex')
     check(
       JSON.stringify((await plan(root)).files) === JSON.stringify(report.files),
       'Source still recording or changing. Retry once stable.',
