@@ -30,15 +30,16 @@ export function writeJsonAtomic(file, obj, { backup = false } = {}) {
 // ---------------------------------------------------------------- runs
 export function readTour(viewerDir) {
   const f = join(viewerDir, 'data', 'track.js'); if (!existsSync(f)) return null;
-  return applyCameraHeight(JSON.parse(readFileSync(f, 'utf8').replace(/^[\s\S]*?window\.TOUR\s*=\s*/, '').replace(/;\s*$/, '')), viewerDir);
+  return applyCameraHeight(parseTour(readFileSync(f, 'utf8')), viewerDir);
 }
+export const parseTour = text => JSON.parse(text.replace(/^[\s\S]*?window\.TOUR\s*=\s*/, '').replace(/;\s*$/, ''));
 // camera height set by hand in the viewer (Display menu, viewer/data/camera.json { height_m }): moves camera.cz so
 // that the camera is height_m above the floor, the same change the viewer makes (tools.js, V.camDz). Can be called
 // again after the file changes: the pipeline's own fit is kept in camera.czFit.
-export function applyCameraHeight(T, viewerDir) {
+export function applyCameraHeight(T, viewerDir, saved = null) {
   const cam = T && T.camera; if (!cam || !Number.isFinite(cam.cz) || !Number.isFinite(cam.floorZ)) return T;
   if (!Number.isFinite(cam.czFit)) cam.czFit = cam.cz;
-  const h = readJson(join(viewerDir, 'data', 'camera.json'), {}).height_m;
+  const h = (saved || readJson(join(viewerDir, 'data', 'camera.json'), {})).height_m;
   cam.cz = Number.isFinite(h) && h >= 0.2 && h <= 3 ? +(cam.floorZ + h).toFixed(3) : cam.czFit;
   return T;
 }
@@ -487,11 +488,19 @@ export function applyNotesFromRun(site, doc, R, body) {
 }
 
 // ---------------------------------------------------------------- still / video source of a run
+const stillFiles = (viewerDir, vj, T) => ({
+  masters: [vj.master && (isAbsolute(vj.master) ? vj.master : join(viewerDir, vj.master)), vj.masterName && join(viewerDir, 'media', vj.masterName)].filter(Boolean),
+  video: T && T.video ? join(viewerDir, T.video) : null,
+});
+const chosen = (master, video, vj) => ({ master, video, width: master ? vj.width || 7680 : null });
 export function stillSource(viewerDir, vj, T) {
-  const cands = [vj.master && (isAbsolute(vj.master) ? vj.master : join(viewerDir, vj.master)), vj.masterName && join(viewerDir, 'media', vj.masterName)].filter(Boolean);
-  const master = cands.find(p => existsSync(p)) || null;
-  const video = T && T.video ? join(viewerDir, T.video) : null;
-  return { master, video: video && existsSync(video) ? video : null, width: master ? vj.width || 7680 : null };
+  const { masters, video } = stillFiles(viewerDir, vj, T);
+  return chosen(masters.find(p => existsSync(p)) || null, video && existsSync(video) ? video : null, vj);
+}
+export async function findStillSource(viewerDir, vj, T, here) {
+  const { masters, video } = stillFiles(viewerDir, vj, T);
+  const [found, played] = await Promise.all([(async () => { for (const p of masters) if (await here(p)) return p; return null; })(), video && here(video)]);
+  return chosen(found, played ? video : null, vj);
 }
 
 // ---------------------------------------------------------------- run report (printable HTML)

@@ -53,7 +53,7 @@ export function station(site, reload) {
         },
         signal,
       )
-      reload(result.added > 0)
+      await reload(result.added > 0)
       job.message = `${result.added} new runs copied and verified. ${result.kept} local runs preserved.`
     } else if (action === 'check') {
       const report = await plan(join(SESSIONS, run))
@@ -92,7 +92,7 @@ export function station(site, reload) {
       })
       if (!existsSync(join(SESSIONS, run, 'viewer/data/track.js')))
         throw new Error('Processing did not produce a walkthrough.')
-      reload(true)
+      await reload(true)
       job.message = 'Processing complete. Review the quality checks before presenting.'
     }
   }

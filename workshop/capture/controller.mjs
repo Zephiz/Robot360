@@ -108,7 +108,7 @@ export function controller({ visits, openResult, active, shutdown, reload }) {
       }
     }
     if (name === 'status')
-      return { ...(await actions.status()), runs: visits(), restartBlock: blocked() }
+      return { ...(await actions.status()), runs: await visits(), restartBlock: blocked() }
     if (name === 'openResult') return openResult(body)
     if (name === 'setDataRoot') {
       const folder = resolve(
@@ -147,7 +147,7 @@ export function controller({ visits, openResult, active, shutdown, reload }) {
     INFLIGHT.set(name, 1)
     try {
       const result = await actions[name](body)
-      if (name === 'editSession' && result.ok) reload()
+      if (name === 'editSession' && result.ok) await reload()
       return result
     } finally {
       INFLIGHT.delete(name)
