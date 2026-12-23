@@ -103,6 +103,16 @@ The gyro match, body tracking, camera fit, heading check and edge alignment do t
 
 Two made-up visits, one with one X5 file and one with two, gave the same videos and data files byte for byte, apart from times and folder names. `test/sums.test.mjs` compares the new sums with the plain ones. The body sums run in WebAssembly. Its source is `workshop/lib/bodysums.wat`. The gaming PC has not been timed yet.
 
+### Reading the stitched video once
+
+A new export used to be decoded in full to check it and again to read the movement, and the 4K copy was decoded after it was made. Now one read does both:
+
+- The check of a new export also writes the small movement and robot body streams. They stay in the temp folder until the clocks are measured. If the disk has too little room for them beside the stitch, or anything about them is unclear, Process reads the movement later, as before.
+- When a walk has several X5 files, each stitched file is checked while the next one is stitched. The joined export is not decoded again if it holds exactly the checked packets and the same decoder setup. Otherwise all of it is decoded. The log says which.
+- FFmpeg decodes the 4K copy while it is encoded. The file on the disk then only has to hold the same packets. If that fails, it is decoded as before.
+
+A damaged stitched file stops the stitch of the next one and is named in the error. Stitched files that are good stay for the next try. `test/read-once.test.mjs` covers these cases with a script in the place of the Insta360 stitcher.
+
 ### A walk of an hour
 
 The same walk was repeated 24 times in two X5 files of 30 minutes (12 GB each, 86,832 frames), with a robot clock that drifts by 0.14 s. Other tests ran at the same time, so the times are upper bounds.
