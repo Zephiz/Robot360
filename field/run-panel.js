@@ -644,10 +644,15 @@ function continueRun(id, parent) {
     // What to read before the tap does not wait for the map
     draw()
     panel.timer = setTimeout(tick, 1500)
-    grid = await loadRouteGrid(run.map, token).catch(() => null)
-    if (token !== panel.generation || !grid) return
-    zoomable(grid.canvas, mapHost)
-    draw()
+    loadRouteGrid(run.map, token).then(
+      (loaded) => {
+        if (token !== panel.generation) return
+        grid = loaded
+        zoomable(grid.canvas, mapHost)
+        draw()
+      },
+      () => {},
+    )
 
     function start() {
       const { plan, mapWarning } = info

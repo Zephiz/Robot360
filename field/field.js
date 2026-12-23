@@ -357,7 +357,7 @@ function render(s) {
   seenAt = Date.now()
   showStop(s.stop)
   showCurrent(s)
-  $('stray').hidden = !s.stray || !$('current').hidden
+  $('stray').hidden = !s.stray || !!s.routeStatus.unconfirmed
   showWatching(s)
   $('offline').hidden = $('retry').hidden = $('pair').hidden = true
   $('controls').hidden = false
@@ -547,7 +547,11 @@ $('pair').onsubmit = (event) => {
   request('pair', { code, watch: $('watch').checked })
 }
 $('cancel').onclick = () => $('ask').close()
-connectStop((e) => ($('panel').open ? error(e) : showError(e.message)))
+connectStop((e) => {
+  if ($('panel').open) error(e)
+  // The sign-in screen already says it when the robot may still be walking
+  else if ($('pair').hidden || $('pair').querySelector('.not-stopped').hidden) showError(e.message)
+})
 $('unpair').onclick = () => choose('unpair')
 $('retry').onclick = () => request()
 window.addEventListener('field-map-changed', () => request())
