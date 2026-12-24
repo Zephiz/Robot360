@@ -233,6 +233,9 @@ const recording = {
   setX5(active) {
     X5S.recording = active ? Date.now() : null
   },
+  robot() {
+    return CONN.recording
+  },
   setRobot(session) {
     CONN.recording = session
   },

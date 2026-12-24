@@ -3,6 +3,7 @@
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import net from 'node:net'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 
@@ -20,6 +21,9 @@ const last = process.argv.at(-1), script = /^echo (\\S+) \\| base64 -d \\| bash$
 const cmd = script ? Buffer.from(script[1], 'base64').toString() : last
 const here = cmd.replaceAll('/home/robot/', robot + '/').replaceAll('/var/opt/robot/data/maps', ${JSON.stringify(maps)})
 const r = spawnSync('bash', ['-c', here], { env: { ...process.env, HOME: robot, PATH: ${JSON.stringify(join(root, 'robotbin') + ':')} + process.env.PATH }, input: process.stdin.isTTY ? '' : require('fs').readFileSync(0), encoding: 'utf8' })
+// a lost answer: the robot did it, but the laptop never hears back. The file names a word of the command.
+const lose = ${JSON.stringify(join(root, 'lose'))}, word = require('fs').existsSync(lose) && require('fs').readFileSync(lose, 'utf8')
+if (word && cmd.includes(word)) { console.log('ssh: connection lost'); process.exit(255) }
 process.stdout.write((r.stdout + r.stderr).replaceAll(robot, '/home/robot').replaceAll(${JSON.stringify(maps)}, '/var/opt/robot/data/maps'))
 process.exitCode = r.status
 `)
@@ -49,6 +53,7 @@ Object.assign(process.env, {
 const bags = '/home/robot/robot360_bags'
 const session = (name, run) => put(join(data, 'sessions', name, 'session.json'), JSON.stringify({ site: 'office', floor: 'L1', route: 'loop', run: { cams: ['front', 'rear'], ...run } }))
 
+const lose = (word) => put(join(root, 'lose'), word)
 const run = async (name) => JSON.parse(await readFile(join(data, 'sessions', name, 'session.json'), 'utf8')).run
 const load = async () => {
   const { robotConf } = await import('../workshop/lib/setup.mjs')
@@ -123,4 +128,90 @@ test('one run at a time, and each run keeps its map, its path and its cameras', 
   const kept = await sessionCopy(dir, { extras: await sessionExtras(dir) })
   assert.equal(kept.ok, false)
   assert.equal(kept.why, 'not collected yet: the path recording, the robot cameras')
+})
+
+test('a lost answer, a start by mistake and a missing Stop do not mix up runs', { skip: process.platform !== 'linux', timeout: 180000 }, async (t) => {
+  const actions = await load(), active = join(maps, 'active')
+  const open = async (map) => { await rm(active, { force: true }); await symlink(join(maps, map), active) }
+  for (const map of ['office-l1', 'office-l2']) await put(join(maps, map, 'occ_grid.yaml'), map)
+  await open('office-l1')
+  for (const name of ['lost', 'twice', 'open', 'after']) await session(name, {})
+  // the login port answers, nothing else of the robot does
+  const port22 = net.createServer((s) => s.destroy()), real = net.connect
+  await new Promise((done) => port22.listen(0, '127.0.0.1', () => done()))
+  t.mock.method(net, 'connect', (/** @type {any} */ o) => real({ host: '127.0.0.1', port: o.port === 22 ? port22.address().port : 1 }))
+  // the X5 card is drive D: of this made-up PC
+  const here = process.cwd(), card = join(root, 'pc', 'D:\\', 'DCIM/Camera01')
+  await mkdir(card, { recursive: true })
+  process.chdir(join(root, 'pc'))
+  t.after(async () => { await lose(''); await actions.runStop({ session: 'after', x5: false }); process.chdir(here); port22.close() })
+  const x5 = false, second = () => new Promise((r) => setTimeout(r, 1100)) // camera files are named by the second they start
+  const start = (session) => actions.runStart({ session, x5 })
+  const stop = async (session) => { const r = await actions.runStop({ session, x5 }); await second(); return r }
+  const files = (session, ...p) => readdir(join(data, 'sessions', session, ...p))
+  const robotDirs = async (session) => (await files(session, 'robot')).filter((f) => !/\.(json|jsonl|txt)$/.test(f)).sort()
+
+  // the robot starts a second time, but the laptop doesn't hear it: Stop says which files they are
+  assert.equal((await start('lost')).ok, true)
+  assert.equal((await stop('lost')).ok, true)
+  const first = await run('lost')
+  await lose('robot360_bags; mkdir')
+  const again = await start('lost')
+  assert.equal(again.parts.bag, false)
+  await lose('')
+  assert.equal((await run('lost')).unsure, true)
+  assert.equal((await stop('lost')).ok, true)
+  const found = await run('lost')
+  assert.equal(found.bagDir, bags + '/lost_2')
+  assert.equal(found.map, 'office-l1')
+  assert.deepEqual(found.before.map((b) => [b.bagDir, b.camsT]), [[first.bagDir, first.camsT]])
+
+  // Start pressed once more after a good run, then Start over: the good run counts again, with its own map
+  assert.equal((await start('twice')).ok, true)
+  assert.equal((await stop('twice')).ok, true)
+  const good = await run('twice')
+  await start('twice')
+  assert.equal((await run('twice')).bagDir, bags + '/twice_2')
+  await second()
+  assert.equal((await actions.runDiscard({ session: 'twice', del: true })).ok, true)
+  const back = await run('twice')
+  for (const k of ['started', 'stopped', 'bagDir', 'camsT', 'map']) assert.equal(back[k], good[k], k)
+  assert.deepEqual([back.bagDirs, back.camsTs], [good.bagDirs, good.camsTs])
+
+  // the answer to Stop is lost and nobody presses it again
+  assert.equal((await start('open')).ok, true)
+  await lose('case "stop" in')
+  assert.equal((await stop('open')).ok, false)
+  await lose('')
+  assert.equal((await run('open')).stopped, null)
+  await open('office-l2')
+  assert.equal((await start('after')).ok, true)
+  // the clips start right after the path; the next run's clip is the longer one
+  const clip = (iso, n) => { const d = new Date(Date.parse(iso) + 5000), p = (v) => String(v).padStart(2, '0'); return `VID_${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}_00_00${n}.insv` }
+  // the run without a Stop was 20 minutes earlier
+  const meta = join(data, 'sessions/open/session.json'), m = JSON.parse(await readFile(meta, 'utf8'))
+  m.run.started = new Date(Date.parse(m.run.started) - 1200000).toISOString()
+  await writeFile(meta, JSON.stringify(m))
+  const own = clip(m.run.started, 1), next = clip((await run('after')).started, 2)
+  await put(join(card, own), 'short')
+  await put(join(card, next), 'the longer clip')
+  await stop('after')
+  for (const name of ['lost', 'twice', 'open']) await actions.collect({ session: name })
+  await second()
+  assert.deepEqual(await robotDirs('lost'), ['lost_2', 'office-l1'])
+  assert.deepEqual(await files('lost', 'frontcam'), found.camsTs.map((t) => `front_t${t}_p01.mkv`))
+  assert.deepEqual(await robotDirs('twice'), ['office-l1', 'twice'])
+  assert.deepEqual(await files('twice', 'frontcam'), [`front_t${good.camsT}_p01.mkv`])
+  assert.deepEqual(await robotDirs('open'), ['office-l1', 'open'])
+  assert.deepEqual(await files('open', 'x5'), [own])
+
+  // the X5 said at Stop which clip it closed: that one is taken, also when a longer one is on the card
+  const later = join(data, 'sessions/after/session.json'), a = JSON.parse(await readFile(later, 'utf8'))
+  a.run.x5File = next
+  await writeFile(later, JSON.stringify(a))
+  await put(join(card, clip(a.run.started, 3)), 'a clip that is longer still')
+  await actions.collect({ session: 'after' })
+  await second()
+  assert.deepEqual(await files('after', 'x5'), [next])
+  assert.deepEqual(await robotDirs('after'), ['after', 'office-l2'])
 })

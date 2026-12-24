@@ -179,8 +179,18 @@ async function refresh() {
     document.getElementById('deviceHint').textContent=ST.devices?'':'Devices offline'
   }catch(e){ ST.offline=true; document.getElementById('rootKind').textContent='Reopen Robot360.cmd' }
   finally{refreshing=false}
-  followSession();recount();header();liveUpdate()
+  followSession();recount();header();liveUpdate();checkRecording()
 }
+// Another run recorded last and was never stopped here (robot switched off, or stopped from another laptop). Ask the
+// robot once, so that recording doesn't hold up this run for nothing.
+let recAsked = null;
+async function checkRecording() {
+  if (!S.rec || !S.session || recording() === S.session || ST.offline || !ST.conn?.robot) { recAsked = null; return; }
+  if (recAsked === S.session) return;
+  recAsked = S.session; const asked = S.recFor;
+  if (allOff(await api('runStatus', { session: S.session }).catch(() => null)) && S.recFor === asked) { S.rec = null; save(); header(); liveUpdate(); }
+}
+const allOff = r => !!r?.ok && !r.running.bag && !r.running.front && !r.running.rear;
 document.getElementById('sessionList').onchange = e => chooseSession(e.target.value);
 setInterval(()=>{if(!document.hidden)refresh()},2500)
 addEventListener('pageshow',e=>{if(e.persisted)refresh()})
@@ -1157,7 +1167,7 @@ async function doRun(b, action, box) {
         : `Failed: ${bad.join(', ')} (details below; use "One part at a time")`; }
     if (action === 'runStart' && (r.parts?.bag || (isMap() && r.parts?.cams))) { startedRec(op.session); const map = recordOf(op.session).mapName; if (p.onboard && map && p.site && p.floor) S.floorMaps[`${p.site}/${p.floor}`] = map; }
     if (action === 'runStop' && (r.parts?.bag || (isMap() && r.parts?.cams))) S.rec = null;
-    if (action === 'runStatus' && r.ok && !r.running.bag && !r.running.front && !r.running.rear) S.rec = null;      // stopped from another laptop
+    if (action === 'runStatus' && allOff(r)) S.rec = null;      // stopped from another laptop
     const good = action === 'runStatus' ? !!(r.running && (r.running.bag || isMap()) && r.running.front && r.running.rear && r.running.x5 !== false) : r.ok;
     setOut(box, head, good ? 'ok' : 'bad', r.out || r.error, op);
   }, { box, readOnly: action === 'runStatus' });
@@ -1313,7 +1323,7 @@ async function discardRun(b, del) {
   if (!S.session) return alert('Pick the session first.');
   if (!toRecording()) return;
   const a = await api('runAttempt', { session: S.session }).catch(() => ({}));
-  const list = [a.bagDir ? `• robot path recording: ${a.bagDir.split('/').pop()}` : null,
+  const list = [a.unsure ? '• what the robot recorded since this start (it did not answer, so the files are looked up)' : null, a.bagDir ? `• robot path recording: ${a.bagDir.split('/').pop()}` : null,
     a.camsT ? `• robot front and rear camera files started ${new Date(a.camsUtc).toLocaleTimeString('en-GB')} (robot clock)` : null,
     a.x5File ? `• X5 clip ${a.x5File}${del ? ' and its preview, on the card' : ' (stays on the card)'}` : a.x5Started ? `• the X5 clip started ${new Date(a.x5Started).toLocaleTimeString('en-GB')}${del ? ' and its preview, on the card' : ' (stays on the card)'}` : null].filter(Boolean);
   if (!confirm((del ? 'Stop all recording, then DELETE only this:\n' : 'Stop all recording, then set aside (in a "discarded" folder on the robot, not used) only this:\n') +

@@ -469,6 +469,20 @@ try {
       await w.press('Is it recording?')
       await page.locator('.verdict', { hasText: 'path off' }).waitFor()
       assert.equal(await page.locator('#recPill').isVisible(), false)
+      // a run that ended without Stop: with the robot in reach, the next run asks by itself and can load its map
+      w.answer = true
+      await page.unroute('**/api/capture/runStart')
+      await page.route('**/api/capture/runStart', (r) => r.fulfill({ json: { ok: true, parts: { bag: true, cams: true }, out: 'made up' } }))
+      await w.press('Start all recording')
+      await page.locator('#recPill').waitFor()
+      const asked = w.calls.filter((c) => c.action === 'runStatus').length
+      await page.route('**/api/capture/status', async (r) => {
+        const res = await r.fetch(), json = await res.json()
+        await r.fulfill({ response: res, json: { ...json, devices: true, conn: { ...json.conn, robot: true, checked: Date.now() } } })
+      })
+      const last = await w.start('record', 'L4', 'loop')
+      await page.locator('#recPill').waitFor({ state: 'hidden' })
+      assert.deepEqual(w.calls.filter((c) => c.action === 'runStatus').slice(asked).map((c) => c.body.session), [last])
     })
 
     // ---- Start today fresh ----

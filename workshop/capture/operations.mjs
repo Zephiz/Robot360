@@ -225,16 +225,29 @@ const BAG_TOPICS = ['/LIO_ODOM', '/ODOM', '/fibo_fusion_pose_', '/LOCATION_STATU
 // The recorder runs as root (sudo, same vendor password): as user "user" the topics are listed but no data arrives
 // (Fast DDS shared memory owned by root; tested 7 Dec: /ODOM 10 Hz as root, 0 messages as user).
 const BAG_DIR = /^\/home\/[A-Za-z0-9._-]+\/robot360_bags\/[A-Za-z0-9._-]+$/;
-// What a session recorded on the robot: bagDir and camsT for its latest start, bagDirs and camsTs for every start that
+// What a session recorded on the robot: bagDir and camsT for its last start, bagDirs and camsTs for every start that
 // was not started over. Collecting a run later must not take the files of another run.
 const runOf = dir => readJson(join(dir, 'session.json'))?.run || {};
 const bagsOf = run => [...new Set([...(run.bagDirs || []), run.bagDir])].filter(d => BAG_DIR.test(d || ''));
 const camsOf = run => [...new Set([...(run.camsTs || []), run.camsT])].filter(t => /^\d{9,11}$/.test(t || '')).sort();
 const camTimes = out => [...new Set([...(out || '').matchAll(/_t(\d{9,11})_p\d+\.mkv\.part/g)].map(m => m[1]))].sort();
 const startedBy = (session, match) => allSessions().find(s => s.name !== session && match(runOf(s.dir)))?.name;
-function setCams(dir, out, patch = {}) {
+const namedAfter = (session, d) => BAG_DIR.test(d || '') && basename(d).startsWith(session) && /^(_\d+)?$/.test(basename(d).slice(session.length))
+  && !allSessions().some(s => s.name !== session && (s.name === basename(d) || bagsOf(runOf(s.dir)).includes(d)));
+// Recording again in the same session is a new start. The start before it waits in run.before, and Start over goes back
+// to it. unsure: Start got no answer, so what it recorded is asked at Stop or Collect.
+const startOf = run => Object.fromEntries(['started', 'stopped', 'bagDir', 'camsT', 'map', 'x5File', 'x5Started', 'unsure'].map(k => [k, run?.[k] ?? null]));
+const startsOf = run => [run, ...(run.before || []), ...(run.discarded || [])];
+function newStart(dir, patch = {}) {
+  const run = runOf(dir), again = run.bagDir || run.stopped;     // else another part of the same start
+  const before = again && (run.bagDir || run.camsT) ? [...(run.before || []), startOf(run)] : run.before;
+  return setRun(dir, { ...(again && startOf(null)), before, started: new Date().toISOString(), stopped: null, x5File: null, unsure: null,
+    ...patch, bagDirs: bagsOf({ ...run, ...patch }) });
+}
+const lastStart = run => ({ ...startOf(run.before?.at(-1)), before: (run.before || []).slice(0, -1) });
+function setCams(dir, out) {
   const now = camTimes(out);
-  setRun(dir, { ...patch, camsT: now[0] || null, camsTs: camsOf({ camsTs: [...camsOf(runOf(dir)), ...now] }) });
+  if (now.length) setRun(dir, { camsT: now[0], camsTs: camsOf({ camsTs: [...camsOf(runOf(dir)), ...now] }) });
 }
 // One run at a time: with a second start, both sessions would hold the same camera files.
 async function stillRecording(session) {
@@ -250,6 +263,7 @@ function bagScript(cmd, session = '') {
   const s = `B=~/robot360_bags; mkdir -p $B; source /opt/robot/scripts/setup_ros2.sh >/dev/null 2>&1
 ${device.elevate()}
 alive() { P=$(cat $B/current.pid 2>/dev/null); [ -n "$P" ] && [ -d /proc/$P ]; }
+map() { echo "MAP $(basename "$(readlink -f ${MAPS}/active)")"; }
 info() { D=$(cat $B/current.dir 2>/dev/null); [ -n "$D" ] && echo "SIZE $(du -sh $D 2>/dev/null | cut -f1) $D"; }
 case ${JSON.stringify(cmd)} in
 start)
@@ -258,7 +272,7 @@ start)
   SU bash -c "source /opt/robot/scripts/setup_ros2.sh >/dev/null 2>&1; umask 022; setsid nohup ros2 bag record -o $D ${BAG_TOPICS.join(' ')} > $D.log 2>&1 < /dev/null & echo \\$!" > $B/current.pid
   echo $D > $B/current.dir
   sleep 6
-  if alive; then echo "STARTED $D (pid $(cat $B/current.pid))"; echo "MAP $(basename "$(readlink -f ${MAPS}/active)")"; else echo "FAILED to start"; fi
+  if alive; then echo "STARTED $D (pid $(cat $B/current.pid))"; map; else echo "FAILED to start"; fi
   tail -n 15 $D.log ;;
 status)
   if alive; then echo "RUNNING pid $(cat $B/current.pid)"; else echo "NOT RUNNING"; fi; info ;;
@@ -267,7 +281,7 @@ stop)
   P=$(cat $B/current.pid); SU kill -INT $P
   for i in $(seq 1 40); do [ -d /proc/$P ] || break; sleep 0.5; done
   if [ -d /proc/$P ]; then echo "STILL RUNNING after 20 s"; exit 1; fi
-  D=$(cat $B/current.dir); rm -f $B/current.pid; echo "STOPPED $D"; info
+  D=$(cat $B/current.dir); rm -f $B/current.pid; echo "STOPPED $D"; map; info
   SU bash -c "source /opt/robot/scripts/setup_ros2.sh >/dev/null 2>&1; timeout 30 ros2 bag info $D" 2>&1 | head -n 40 ;;
 last)
   D=${session.includes('/') ? session : `$B/${session}; [ -d "$D" ] || D=$(cat $B/current.dir 2>/dev/null)`}; if alive; then echo "STILL RECORDING $D"; exit 1; fi
@@ -279,14 +293,27 @@ esac`;
 async function startPath(session) {
   const dir = sessionDir(session), run = runOf(dir);
   const r = await ssh(bagScript('start', session), 60000), [, how, bagDir] = r.out.match(/^(STARTED|ALREADY running:) (\S+)/m) || [];
-  if (how !== 'STARTED') {      // Start pressed again: this run's own recording goes on
-    const own = !!bagDir && (bagsOf(run).includes(bagDir) || basename(bagDir) === session);
-    if (own) setRun(dir, { bagDir, bagDirs: bagsOf({ ...run, bagDir }) });
+  if (how && how !== 'STARTED') {      // Start pressed again: this run's own recording goes on
+    const own = bagsOf(run).includes(bagDir) || namedAfter(session, bagDir);
+    if (own) setRun(dir, { bagDir, bagDirs: bagsOf({ ...run, bagDir }), unsure: null });
     return { ok: own, out: r.out };
   }
   // started: the run's window, files are matched to it. map: the one the path belongs to
-  setRun(dir, { started: new Date().toISOString(), stopped: null, bagDir, bagDirs: bagsOf({ ...run, bagDir }), map: r.out.match(/^MAP (?!active$)([^\s/]+)$/m)?.[1] || null });
-  return { ok: true, out: r.out };
+  if (how) newStart(dir, { bagDir, map: mapIn(r.out) });
+  else if (!/^FAILED to start/m.test(r.out)) newStart(dir, { unsure: true });
+  return { ok: !!how, out: r.out };
+}
+const mapIn = out => out.match(/^MAP (?!active$)([^\s/]+)$/m)?.[1] || null;
+// The path of a start that got no answer: the newest folder with the session's name, unless an earlier start or another
+// session has it. When that start recorded nothing at all, the start before it counts again.
+async function findPath(session) {
+  const dir = sessionDir(session), run = runOf(dir), own = `~/robot360_bags/${session}`;
+  const r = await ssh(`ls -dt ${own}/ ${own}_[0-9]*/ 2>/dev/null; echo DONE`, 20000);
+  if (!/^DONE$/m.test(r.out)) return run;
+  const bagDir = r.out.split('\n').map(l => l.trim().replace(/\/$/, '')).find(d => namedAfter(session, d));
+  if (bagDir && !bagsOf(run).includes(bagDir)) return setRun(dir, { bagDir, bagDirs: bagsOf({ ...run, bagDir }), unsure: null });
+  if (!run.camsT && run.before?.length) return setRun(dir, lastStart(run));
+  return run.unsure ? setRun(dir, { unsure: null }) : run;
 }
 
 // ---------- navigation-state log ----------
@@ -324,14 +351,21 @@ function setRun(dir, patch) {
 function runWindow(dir) {
   const meta = readJson(join(dir, 'session.json')) || {}, r = meta.run || {};
   const from = Date.parse(r.started || meta.created || 0) || statSync(dir).birthtimeMs;
-  // never stopped here: it ended before the next run started
-  const to = Date.parse(r.stopped || '') || Math.min(Date.now(), ...(r.started ? allSessions().map(s => Date.parse(runOf(s.dir).started || '')).filter(t => t > from) : []));
+  const next = Math.min(...allSessions().filter(s => s.name !== basename(dir)).flatMap(s => startsOf(runOf(s.dir)).map(x => Date.parse(x.started || ''))).filter(t => t > from));
+  // never stopped here: it ended before the next run, whose own window (3 min slack) stays out of this one
+  const to = Math.min(Date.parse(r.stopped || '') || Math.max(from, Math.min(Date.now(), next - 240000)), next - 60000);
   return { from, to, known: !!r.started };
 }
 const nameTime = name => {            // VID_20261207_111225 / 2026-12-07-11-12-14 -> ms (this PC's time zone), or null
   const m = /(\d{4})-?(\d{2})-?(\d{2})[-_ T](\d{2})[-_:]?(\d{2})[-_:]?(\d{2})/.exec(name);
   return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime() : null;
 };
+// The X5's clock can be minutes off, so its own file name decides whenever the run has one. Another clip from about
+// the same time is not a substitute.
+export function pickX5Clip(found, w, name) {
+  if (name) return found.find(f => f.name.toLowerCase() === name.toLowerCase());
+  return found.filter(f => { const t = nameTime(f.name); return t && t >= w.from - 180000 && t <= w.to + 60000; }).sort((a, b) => b.size - a.size)[0];
+}
 const fmtTime = ms => new Date(ms).toLocaleTimeString('en-GB', { hour12: false });
 
 // ---------- collect: everything of the run into the session, by itself ----------
@@ -454,8 +488,7 @@ async function collect(dir, robot, progress, skipMissing = false) {
   //    Started over Wi-Fi and no card in: download it over the X5 Wi-Fi once everything from the robot is in.
   if (!fs.has.insv && !left.has('insv') && !busy) {
     report('Searching the X5 card for this run…');
-    const x = await actions.findX5(), inRun = x.found.filter(f => { const t = nameTime(f.name); return t && t >= w.from - 180000 && t <= w.to + 60000; });
-    const pick = inRun.sort((a, b) => b.size - a.size)[0];
+    const x = await actions.findX5(), pick = pickX5Clip(x.found, w, run.x5File);
     if (pick) { report('Found on X5 card: ' + pick.name); await actions.copyIn({ session: sess, what: 'x5', path: pick.path }); report(`X5: copying ${pick.name}${pick.lrv ? ' + ' + pick.lrv : ''} (recorded ${fmtTime(nameTime(pick.name))})`); }
     else if (run.x5File && robot && robotDone) { x5WifiDownload(dir, run.x5File); report(`X5: downloading ${run.x5File} over the X5 Wi-Fi`); }
     else if (run.x5File) report(`X5: ${run.x5File} downloads over the X5 Wi-Fi once the robot files are in (or put the X5 card in a card reader)`);
@@ -664,7 +697,7 @@ export const actions = {
     } else a = await actions.activeMap();
     if (!a.ok || !SAFE_NAME.test(a.name)) return { ok: false, out: 'Could not read the active map name.\n' + a.out };
     // the map that was loaded when the run started: another one can be active by now
-    const used = !isMapping(dir) && runOf(dir).map;
+    const used = !isMapping(dir) && (runOf(dir).unsure ? await findPath(session) : runOf(dir)).map;
     if (used && SAFE_NAME.test(used)) a = { ok: true, name: used };
     const remote = `${MAPS}/${a.name}`;
     const cnt = await ssh(`find ${remote} -type f -printf '%s\\n' | awk '{s+=$1} END {print NR, s}'`);
@@ -696,12 +729,14 @@ export const actions = {
     else res.bag = bag.ok;
     out.push(`POSE RECORDING: ${mapping ? 'not needed (mapping run: the new map has the path)' : bag.ok ? 'started' : 'FAILED'}\n${bag.out.trim()}`);
     const c = await cams.start({ cams: 'front,rear' }).catch(e => ({ ok: false, out: e.message }));
+    const times = camTimes(c.out), known = camsOf(runOf(dir));
+    if (!bag.ok && !runOf(dir).unsure && (times.length ? times.some(t => !known.includes(t)) : c.ok)) newStart(dir);      // cameras only
     res.cams = c.ok; out.push(`ROBOT CAMERAS: ${c.ok ? 'front + rear recording on the robot' : 'FAILED'}\n${(c.out || '').trim()}`);
     if (c.ok) setRun(dir, { cams: ['front', 'rear'] });
     if (!mapping && (bag.ok || c.ok)) { out.push(await navLogStart(dir)); nosInfo(dir); }
     // remember this attempt's files on the robot, so "discard this attempt" touches exactly these and nothing else:
     // the bag folder (STARTED <dir>) and the camera parts <cam>_t<robot epoch>_pNN (from the status line)
-    setCams(dir, c.out, bag.ok ? {} : { bagDir: null });
+    setCams(dir, c.out);
     if (bag.ok || c.ok) { recording.setRobot(session); await recording.rememberNetwork(); }
     const b = x5 ? await bleX5('start') : null;
     if (b?.ok) {
@@ -745,13 +780,22 @@ export const actions = {
     }
     // after the X5 hop the laptop needs a moment to be back on the robot Wi-Fi
     for (let i = 0; i < 10 && !await reach(); i++) await new Promise(r => setTimeout(r, 3000));
+    if (!runOf(dir).camsT) {       // the start didn't say which camera files are its own: ask before they are closed
+      const now = (await cams.status().catch(() => null))?.out;
+      if (!startedBy(session, r => camTimes(now).some(t => camsOf(r).includes(t)))) setCams(dir, now);
+    }
     const c = await cams.stop({ cams: 'front,rear' }).catch(e => ({ ok: false, out: e.message }));
     res.cams = c.ok; out.push(`ROBOT CAMERAS: ${c.ok ? 'stopped' : 'FAILED'}\n${(c.out || '').trim()}`);
     if (isMapping(dir)) { setRun(dir, { stopped: new Date().toISOString() }); if (c.ok) recording.setRobot(null); return { ok: Object.values(res).every(Boolean), parts: res, out: out.join('\n\n') }; }
     const bag = await actions.bagStop({ session });
     const bagIdle = !bag.ok && /^NOT RUNNING/m.test(bag.out);   // never started, or already stopped: nothing to stop
     res.bag = bag.ok || bagIdle; out.push(`POSE RECORDING: ${bag.ok ? 'stopped' : bagIdle ? 'was not running' : 'FAILED'}\n${bag.out.trim()}`);
-    if (c.ok && res.bag) { recording.setRobot(null); const n = await navLogStop(); if (n) out.push(n); }
+    if (c.ok && res.bag) {
+      // it was off already, for example when the answer to the first Stop got lost: the run ended by now
+      const { started, stopped } = runOf(dir);
+      if (started && !stopped && !startedBy(session, r => r.started > started)) setRun(dir, { stopped: new Date().toISOString() });
+      recording.setRobot(null); const n = await navLogStop(); if (n) out.push(n);
+    }
     return { ok: Object.values(res).every(Boolean), parts: res, out: out.join('\n\n') };
   },
   // Interrupted run: stop everything, then set this attempt's robot files aside (keep) or delete them (del), the
@@ -773,8 +817,8 @@ export const actions = {
       : `mkdir -p "\${C:?}"/discarded "\${B:?}"/discarded; ${Ts.map(t => `ls "\${C:?}"/*_t${t}_p* 2>/dev/null | sed 's/^/moving /'; mv "\${C:?}"/*_t${t}_p* "\${C:?}"/discarded/ 2>/dev/null; `).join('')}${D ? `echo "moving ${D}"; SU mv "${D}" "${D}.log" "\${B:?}"/discarded/; ` : ''}`) +
       `echo DONE; df -h $C | tail -1`;
     const r = await ssh(`echo ${Buffer.from(sh).toString('base64')} | base64 -d | bash`, 60000), ok = /^DONE$/m.test(r.out);   // base64: no quoting surprises
-    const disc = { at: new Date().toISOString(), deleted: !!del, bagDir: D, camsT: T, x5File: r0.x5File || null };
-    setRun(dir, { discarded: [...(r0.discarded || []), disc], started: null, stopped: null, bagDir: null, bagDirs: bagsOf(r0).filter(d => d !== D), camsT: null, camsTs: camsOf(r0).filter(t => !Ts.includes(t)), map: null, x5File: null, x5Started: null });
+    const disc = { at: new Date().toISOString(), deleted: !!del, started: r0.started || null, bagDir: D, camsT: T, x5File: r0.x5File || null };
+    if (ok) setRun(dir, { discarded: [...(r0.discarded || []), disc], ...lastStart(r0), bagDirs: bagsOf(r0).filter(d => d !== D), camsTs: camsOf(r0).filter(t => !Ts.includes(t)) });
     // X5: kept on the card when the attempt is set aside; deleted (this clip and its .lrv only) when the operator chose delete
     let x5 = '';
     const m = (r0.x5File || '').match(/^VID_(\d{8}_\d{6})_\d{2}_(\d{3})\./);
@@ -799,7 +843,7 @@ export const actions = {
     const dir = sessionDir(session), other = await stillRecording(session);
     if (other) return other;
     const c = await cams.start({ cams: 'front,rear' }).catch(e => ({ ok: false, out: e.message }));
-    if (c.ok) { setCams(dir, c.out, { cams: ['front', 'rear'] }); recording.setRobot(session); }
+    if (c.ok) { if (runOf(dir).stopped) newStart(dir); setRun(dir, { cams: ['front', 'rear'] }); setCams(dir, c.out); recording.setRobot(session); }
     return { ok: c.ok, out: c.out };
   },
   async camsStop() { const c = await cams.stop({ cams: 'front,rear' }).catch(e => ({ ok: false, out: e.message })); return { ok: c.ok, out: c.out }; },
@@ -807,14 +851,16 @@ export const actions = {
   // what the current start recorded, shown before Cancel/Redo deletes or sets it aside
   async runAttempt({ session }) {
     const r = (readJson(join(sessionDir(session), 'session.json')) || {}).run || {};
-    return { ok: true, bagDir: r.bagDir || null, camsT: r.camsT || null, camsUtc: r.camsT ? new Date(Number(r.camsT) * 1000).toISOString() : null, x5Started: r.x5Started || null, x5File: r.x5File || null };
+    return { ok: true, bagDir: r.bagDir || null, camsT: r.camsT || null, camsUtc: r.camsT ? new Date(Number(r.camsT) * 1000).toISOString() : null, x5Started: r.x5Started || null, x5File: r.x5File || null, unsure: !!r.unsure };
   },
   async runStatus() {
+    const was = recording.robot();
     // the X5 too when Bluetooth reaches it (no Wi-Fi hop here: the robot stays reachable)
     const [b, c, x] = await Promise.all([actions.bagStatus(), cams.status({ cams: 'front,rear' }).catch(e => ({ ok: false, running: {}, out: e.message })), bleX5('status')]);
     const running = { bag: !!b.running, front: !!c.running?.front, rear: !!c.running?.rear, x5: x.ok ? x.recording : null };
     const x5line = x.ok ? `X5: ${x.out}` : `X5: not reached over Bluetooth (${x.error}): look for its red light, or Check X5`;
     if (!b.ok && !c.ok && /^ssh:/m.test(`${b.out}\n${c.out}`)) return { ok: false, reachable: false, running, out: `Robot not reachable (no answer from ${hostOf() || 'robot.local.json not configured'}): is the laptop on the robot Wi-Fi?\n\n${b.out}\n${c.out || ''}` };
+    if (b.ok && c.ok && !running.bag && !running.front && !running.rear && recording.robot() === was && !INFLIGHT.has('runStart')) recording.setRobot(null);      // ended without Stop here
     const sp = await robotSpace();
     return { ok: b.ok && c.ok, reachable: true, running, space: sp, out: `robot storage: ${sp.text}\npose recording: ${running.bag ? 'RUNNING' : 'not running'}${NAVLOG ? `\nnavigation (read-only log): ${navText(NAVLOG.state())}` : ''}\nfront camera: ${running.front ? 'RUNNING' : 'not running'}\nrear camera: ${running.rear ? 'RUNNING' : 'not running'}\n${x5line}\n\n${b.out}\n${c.out || ''}` };
   },
@@ -824,16 +870,24 @@ export const actions = {
   async bagStart({ session }) { sessionDir(session); return await stillRecording(session) || startPath(session); },
   async bagStatus() { const r = await ssh(bagScript('status'), 40000); return { ok: r.code === 0, running: /^RUNNING /m.test(r.out), out: r.out }; },
   async bagStop({ session = undefined } = {}) {
-    const r = await ssh(bagScript('stop'), 90000), ok = /^STOPPED /m.test(r.out);
-    if (ok && session) setRun(sessionDir(session), { stopped: new Date().toISOString() });
+    const r = await ssh(bagScript('stop'), 90000), ok = /^STOPPED /m.test(r.out), bagDir = /^SIZE .*?(\S+)$/m.exec(r.out)?.[1];
+    if (session) {
+      const dir = sessionDir(session), run = runOf(dir), other = startedBy(session, r => bagsOf(r).includes(bagDir)), stopped = ok && { stopped: new Date().toISOString() };
+      // the answer to Start can be lost: Stop says which folder it was
+      const found = !run.bagDir && namedAfter(session, bagDir) && !bagsOf(run).includes(bagDir) && { bagDir, bagDirs: bagsOf({ ...run, bagDir }), unsure: null };
+      if (other) { if (ok) setRun(sessionDir(other), stopped); } else if (ok || found) setRun(dir, { ...found, ...stopped, map: run.map || (ok ? mapIn(r.out) : null) });
+    }
     return { ok, out: r.out };
   },
   async bagCopy({ session }) {
     const dir = sessionDir(session), robot = join(dir, 'robot'); mkdirSync(robot, { recursive: true });
-    const run = runOf(dir), mine = bagsOf(run).includes(run.bagDir) ? run.bagDir : bagsOf(run).at(-1);
+    let run = runOf(dir); if (!bagsOf(run).includes(run.bagDir)) run = await findPath(session);
+    const mine = run.bagDir;
+    if (!mine && bagsOf(run).length) return { ok: false, out: 'The last start of this run has no path recording.' };
     const st = await ssh(bagScript('last', mine || session), 40000);
     const m = st.out.match(/^LAST (\S+) (\d+) (\d+)/m), other = m && m[1] !== mine && startedBy(session, r => bagsOf(r).includes(m[1]));
     if (other) return { ok: false, out: `The last on-board recording was started in session ${other}.` };
+    if (m && mine && m[1] !== mine) return { ok: false, out: `${basename(mine)}, the path recording of this run, is not on the robot.` };
     if (!m || !SAFE_NAME.test(basename(m[1]))) return { ok: false, out: 'No finished on-board recording found.\n' + st.out };
     const scp = await device.download(m[1], robot);
     const local = join(robot, basename(m[1])), [ln, lb] = existsSync(local) ? walk(local) : [0, 0];

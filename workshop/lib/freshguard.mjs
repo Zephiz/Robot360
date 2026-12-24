@@ -152,7 +152,7 @@ function notCollected(dir) {
   const run = saved(join(dir, 'session.json')).run || {}, names = sub => entries(join(dir, sub)).map(e => e.name);
   const bags = [run.bagDir, ...(run.bagDirs || [])].filter(Boolean), times = [run.camsT, ...(run.camsTs || [])].filter(Boolean), videos = [...names('frontcam'), ...names('rearcam')];
   return [
-    bags.length && !bags.some(d => names('robot').includes(basename(d))) && 'the path recording',
+    (bags.length || run.unsure) && !bags.some(d => names('robot').includes(basename(d))) && 'the path recording',
     times.some(t => !videos.some(n => n.includes(`_t${t}_p`))) && 'the robot cameras',
     (run.x5File || run.x5Started) && !names('x5').some(n => /\.(insv|mp4)$/i.test(n)) && 'the X5 video',
   ].filter(Boolean);
