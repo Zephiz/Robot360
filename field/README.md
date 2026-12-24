@@ -12,6 +12,8 @@ For the Windows Wizard, team workspace and processing instructions see the [desk
 2. Join the matching network and select **Office Wi-Fi** for the configured office relay or **Robot hotspot** for the M20 Wi-Fi gateway (`10.21.41.1`). **Direct** uses `10.21.31.106` when reachable. The selector does not change Wi-Fi networks. Choose **Open robot**.
 3. The browser opens the robot directly over HTTPS on port 8388. Pair only on that private page. Bookmark `https://10.21.41.1:8388/` for direct access on robot Wi-Fi.
 
+A phone needs the robot's certificate once, or its browser shows a warning. On the connection page open **First time on this phone? Add the certificate**, download it while online and follow the steps for Android or iPhone. The page shows this only when it was published with a certificate.
+
 For another robot, select **Enter another IP address…** and enter its private IPv4 address without the port. This browser remembers the last address opened and up to eight recent custom addresses. Select a custom entry and tap **Forget address** to remove it. **Forget selection** clears the last preset choice.
 
 Cloudflare serves the connection page only. On the team's M20, enter the Linux account password used for SSH on the private HTTPS page. Password changes apply at the next sign-in. Pairing replaces the previous operator and lasts up to 12 hours. Unpair when finished. Verify the certificate before entering credentials.
@@ -139,7 +141,9 @@ Before any live operation, verify all of the following on the specific robot.
 
 ## Publishing the connection page
 
-Run `node field/web/build.mjs` from the root. Inspect the files in `field/web/dist` before using `wrangler deploy --config field/web/wrangler.jsonc`. Only publish the static connection page to the dedicated Field Worker. Keep the M20 bundle, certificates, pairing codes and maps outside that directory. The public viewer demo is a separate deployment.
+Run `node field/web/build.mjs <certificate>` from the root, with the path of the robot's public `local-ca.pem` or the same certificate as a `.cer` file. The page then offers it as a download with the steps for each phone. The build refuses private keys, expired certificates and certificates that phones cannot install. Without a path, the page is built without the download. The certificate stays out of this repository, so name it every time you publish, and publish again after a renewal.
+
+Compare the fingerprint that the build prints with the team's private notes. Inspect the files in `field/web/dist` before using `wrangler deploy --config field/web/wrangler.jsonc`. Only publish the static connection page to the dedicated Field Worker. Keep the M20 bundle, private keys, pairing codes and maps outside that directory. The public viewer demo is a separate deployment.
 
 ## Connection tests on real devices
 
