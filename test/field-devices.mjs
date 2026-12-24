@@ -407,7 +407,14 @@ try {
       // It stays in sight below the bar, where it cannot take the tap
       await page.locator('.recorder-alert').waitFor()
       await page.setViewportSize({ width: 390, height: 500 })
-      await page.locator('#panel').evaluate((panel) => (panel.scrollTop = 200))
+      const scrolled = await page.locator('#panel').evaluate((panel) => (panel.scrollTop = 200))
+      assert.ok(scrolled > 0 && (await page.locator('.recorder-alert').isVisible()))
+      const { x, y, width, height } = await phone.stop().boundingBox()
+      const top = await page.evaluate(
+        (at) => document.elementFromPoint(...at).className,
+        [x + width / 2, y + height / 2],
+      )
+      assert.equal(top, 'stop-now')
     }
     await phone.snap('stop-' + open.replace(/\W/g, ''))
     await stopped(phone, screen)

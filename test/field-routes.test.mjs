@@ -654,7 +654,7 @@ test('HTTPS /routes API enforces pairing, origin, body limit and autonomous run 
   const { queryNavState } = nav
   nav.queryNavState = async () => ({ status: 3 })
   const offers = async (who) => (await send('/status', null, who)).json.stop
-  while (!(await offers(watcher))) await delay(50)
+  for (let i = 0; i < 100 && !(await offers(watcher)); i++) await delay(50)
   assert.deepEqual([await offers(cookie), await offers(watcher)], ['all', 'robot'])
   nav.queryNavState = queryNavState
   assert.equal((await send('/routes', { op: 'stop' }, watcher)).status, 200)
