@@ -1,9 +1,12 @@
 // measure.js - the ruler: point-to-point measuring in the 360 view, the point cloud and on the floor plan.
 // One ruler, the same in every view (overhaul, ):
-//  - Measure (D, the ruler on the right edge or the cloud rail) opens a small bar at the top: what to click next, the
-//    live distance, Free / Level / Vertical (the second end at the first end's height, or straight above / below it;
-//    Shift picks the nearer of the two for one click), "Snap to ends" (a click near the end of another measurement
-//    takes that exact point, so measurements chain), Undo point (Backspace) and Done (Esc).
+//  - Measure (D, the ruler on the right edge or the cloud rail) opens one line at the top: what to click next, Undo,
+//    Done, and behind ⋯ the direction of the line (Any way / Level / Straight up; Shift picks the nearer of the last two
+//    for one click) and snapping to corners, edges and the ends of other measurements.
+//  - After the second click a card opens beside the line: the length, ±, a name. A line that slopes has three lengths,
+//    straight, across and height, and which one counts is picked there. Seen from above it is across by itself.
+//    More details has the rest. The same card opens for a measurement that is clicked, in a view or in the list.
+//  - The list is a tab beside the notes. It never opens by itself.
 //  - In the 360 view each click is ray-cast into the lidar cloud (the same code that pins notes); in the point cloud it
 //    takes the nearest cloud point under the pointer. Both are in the map frame, so a measurement can be started in one
 //    view and finished in the other, and every measurement shows in both views and on the floor plan.
@@ -13,9 +16,10 @@
 //    Shift, keep it level with or straight above the other end); on the plan it moves flat, keeping its height.
 //    Dragging the middle: on the plan it moves the whole measurement flat, in the 360 view and the cloud up / down.
 //    Mouse: any measurement; finger: the selected one, so looking around stays easy on a tablet. Esc cancels a drag.
-//  - Clear (list header) deletes them all after a second click to confirm, with Undo in the message
-//  - Delete (or × in the list) removes the selected one at once, with Undo in the message; Ctrl+Z undoes the last
-//    change (new, moved, named, taped, deleted) and nothing else; Ctrl+Y or Ctrl+Shift+Z does it again. "Reset ends" in the list puts moved ends back where they were clicked.
+//  - Delete (in the card, or the key) removes the selected one at once and Delete all (⋯ in the list) all of them after a
+//    second click, both with Undo in the message. Ctrl+Z undoes the last change (new, moved, named, taped, another
+//    length, deleted) and nothing else; Ctrl+Y or Ctrl+Shift+Z does it again. "Put the ends back" (More details) puts
+//    moved ends back where they were clicked.
 //  - Switching 360 <-> Cloud with a selected measurement on screen keeps it in view: the cloud orbits it, the 360 view
 //    goes to the moment that sees it best (the view jumped back to the robot).
 // The precision is shown next to every number: the web cloud is on a 3 cm grid and comes from the mapping run, so it is
@@ -50,6 +54,7 @@ let drag = null;          // { m, part: 'a' | 'b' | 'mid', view: 'plan' | '360' 
 let hoverGrab = null;     // { m, part, view } under the mouse in the 360 view or the cloud (what a press would move)
 let shift = false;        // Shift held: Level or Vertical, whichever is nearer
 const opts = (() => { try { return { lock: 'free', snap: true, edges: true, ...JSON.parse(localStorage.getItem(OPT_LS) || '{}') }; } catch { return { lock: 'free', snap: true, edges: true }; } })();
+opts.snap = opts.edges = opts.snap || opts.edges;   // one box now (it was two)
 // Snap to edges (edges.js): wall corners, door and opening sides and heads, wall ends, wall-floor / ceiling lines, top
 // edges, from the lidar map. A toggle in the measuring bar, on by default ().
 const EDG = window.__edges || null;
@@ -178,7 +183,7 @@ function placed() {
     oldOf = doc.earlier;
     oldItems = earlier().flatMap(e => {
       const L = linkOf(e), at = m => ({ ...m, a: placeOn(L, m.a), b: placeOn(L, m.b) });
-      return L ? e.items.map(m => ({ ...at(m), ...(m.picked ? { picked: at(m.picked) } : {}), was: m, map: e.map, link: L, k: scaleOf(e.calib) })) : [];
+      return L ? e.items.map(m => ({ ...at(m), ...(m.line ? { line: at(m.line) } : {}), ...(m.picked ? { picked: at(m.picked) } : {}), was: m, map: e.map, link: L, k: scaleOf(e.calib) })) : [];
     });
   }
   return oldItems;
@@ -268,7 +273,7 @@ function paintBar() {
   bar.classList.toggle('hidden', !mode); if (!mode || mode.a) optMenu.classList.add('hidden'); document.body.classList.toggle('measuring', !!mode); btn.classList.toggle('on', !!mode);
   if (!mode) return;
   for (const b of lockSeg.children) b.classList.toggle('on', b.dataset.lock === opts.lock);
-  bSnap.checked = opts.snap || !!opts.edges; bUndoPt.classList.toggle('hidden', !mode.a);
+  bSnap.checked = opts.snap; bUndoPt.classList.toggle('hidden', !mode.a);
   const verb = matchMedia('(pointer: coarse)').matches ? 'Tap' : 'Click';
   barText.textContent = (mode.a ? `${verb} the other end` : `${verb} one end`) + (opts.lock !== 'free' ? ` · ${LOCKS[opts.lock][0].toLowerCase()}` : '') + (bSnap.checked ? '' : ' · snapping is off');
 }
@@ -287,7 +292,7 @@ const bShow = mk('button', '', 'Show: all'); bShow.id = 'msShow'; bShow.title = 
 const bCsv = mk('button', '', 'Download as a spreadsheet'); bCsv.title = 'The measurements as a CSV file';
 const bClear = mk('button', 'ms-clear', 'Clear'); let clearArm = 0;
 for (const b of [bNew, bShow, bCsv, bClear]) b.type = 'button';
-moreBox.append(bShow, bCsv, bClear); headBtns.append(bNew, more);
+moreBox.append(bShow, bCsv, bClear); moreBox.addEventListener('click', e => { if (e.target !== bClear) more.open = false; }, true); headBtns.append(bNew, more);
 document.addEventListener('pointerdown', e => { if (!more.contains(e.target)) more.open = false; if (!optMenu.contains(e.target) && !bOpt.contains(e.target)) optMenu.classList.add('hidden'); }, true);
 const list = mk('div', 'ms-list');
 // The accuracy note and the CloudCompare link fold into one line under the list, so they never cover measurements
@@ -299,7 +304,11 @@ if (mapped && T.kind === 'Route') {
   date.title = 'Changes since the mapping visit may be missing. Check the surface before measuring.';
   panel.insertBefore(date, list);
 }
-NT.attachMeasured(panel);
+NT.attachMeasured(panel, on => {   // the card makes room for the list, and on a phone the list covers everything
+  if (!card) return;
+  if (on && document.body.classList.contains('phone')) closeCard(true); else placeMsCard(look(card.id));
+});
+panel.addEventListener('click', e => { const b = e.detail && e.target.closest('button, summary'); if (b) b.blur(); });   // so that Esc, D and Ctrl+Z work at once after a click there
 const footBody = mk('div', 'ms-foot-body');
 footBody.append(mk('div', '', `Web cloud on a ${Math.round(GRID * 100)} cm grid: about ±${Math.round(GRID * 100)} cm per measurement, more for far clicks in the 360 view, plus the map's own error.`),
   mk('div', '', SOURCE + (INFO.from === 'the mapping run' ? ', not this run: anything built or moved since (boxes, furniture) is not in it, and a click on it lands on whatever is behind, which reads too long.' : '.')));
@@ -321,31 +330,35 @@ function stop() { mode = null; hoverPt = null; paintBar(); redraw(); }
 // that slopes has three lengths. Which one counts is picked here, after measuring, with the numbers in view.
 const cardEl = mk('div', 'panel hidden'); cardEl.id = 'msCard'; cardEl.setAttribute('role', 'dialog'); cardEl.setAttribute('aria-label', 'Measurement'); document.body.append(cardEl);
 for (const ev of ['pointerdown', 'wheel']) cardEl.addEventListener(ev, e => e.stopPropagation());
-let card = null;   // { id, hint, more, num: the number element }
+let card = null;   // { id, n: its number, hint, more, num: the element with the length }
 function closeCard(done) {
   if (!card) return; card = null; cardEl.classList.add('hidden'); cardEl.innerHTML = ''; document.body.classList.remove('ms-card-open');
-  if (done) { selected = null; refreshList(); redraw(); }
+  placeWait(); if (done) { selected = null; refreshList(); redraw(); }
 }
-function openCard(m, hint = '') { if (!m) return; const same = card && card.id === m.id; card = { id: m.id, hint: hint || (same ? card.hint : ''), more: same && card.more }; paintCard(true); if (!same) placeMsCard(m); redraw(); }
+function openCard(m, hint = '') { if (!m) return; const same = card && card.id === m.id; card = { id: m.id, n: m.num, hint: hint || (same ? card.hint : ''), more: same && card.more }; paintCard(true); if (!same) placeMsCard(m); redraw(); }
 const WAYS = { straight: 'Straight', across: 'Across', height: 'Height' };
 const wayOf = m => m.lock === 'level' ? 'across' : m.lock === 'vertical' ? 'height' : 'straight';
-// the ends as they were clicked, while one of the other two lengths is picked
-const clicked = m => m.lock && m.picked && !m.picked.lock ? m.picked : m;
-function pick(m, way, say = true) {
-  if (say) remember(`length of #${m.num}`);
-  const c = snapOf(clicked(m));
-  if (way === 'straight') { restore(m, c); if (!c.lock) delete m.lock; delete m.picked; }
-  else {
-    // one of the two dashed lines under the sloping one (legsOf): level at the lower end, or straight up to the higher end
-    const lo = Math.min(c.a[2], c.b[2]), up = c.a[2] > c.b[2] ? c.a : c.b;
-    m.picked = c; m.ea = c.ea; m.eb = c.eb;
-    if (way === 'across') { m.a = [c.a[0], c.a[1], lo]; m.b = [c.b[0], c.b[1], lo]; m.lock = 'level'; } else { m.a = [up[0], up[1], lo]; m.b = up; m.lock = 'vertical'; }
-  }
-  afterEdit(m); if (say) paintCard(true);
+// While Across or Height is picked, m.line is the line as it was clicked (or dragged since) and m.a, m.b are the ends of
+// the level or upright one taken from it. So the pick can be changed later, and everything else reads m.a and m.b.
+const lineOf = m => m.line || { a: m.a, b: m.b, ea: m.ea, eb: m.eb, srcA: m.srcA, srcB: m.srcB };
+const clicked = m => m.line ? { ...m, ...m.line } : m;
+// level at the lower end, or straight up to the higher one: the two dashed lines under a sloping one (legsOf)
+function take(m, way, line = lineOf(m)) {
+  const lo = Math.min(line.a[2], line.b[2]), foot = p => [p[0], p[1], lo], up = line.a[2] > line.b[2] ? line.a : line.b;
+  Object.assign(m, line); delete m.line; delete m.lock;
+  if (way === 'straight') return m;
+  const ends = way === 'across' ? [foot(line.a), foot(line.b)] : up === line.a ? [up, foot(up)] : [foot(up), up];
+  return Object.assign(m, { a: ends[0], b: ends[1], lock: way === 'across' ? 'level' : 'vertical', line });
+}
+function pick(id, way) {
+  const m = look(id); if (!m) return;
+  remember(`length of #${m.num}`); card.hint = '';
+  if (m.was) { replaceOld(m, take({ ...m.was }, way)); save(); refreshList(); redraw(); } else { take(m, way); afterEdit(m); }   // turning a map keeps level lines level
+  paintCard(true);
 }
 function paintCard(place) {
-  const m = card && findAny(card.id); if (!m) { closeCard(); return; }
-  const p = partsOf(m), c = clicked(m), all = m.was ? p : parts(c.a, c.b), slopes = !m.was && !m.from && all.v >= 0.08 && all.h >= 0.08;
+  const m = card && look(card.id); if (!m) { closeCard(); return; }
+  const p = partsOf(m), all = partsOf(clicked(m)), slopes = all.v >= 0.08 && all.h >= 0.08;
   const touch = matchMedia('(pointer: coarse)').matches;
   if (!place && card.num && cardEl.contains(card.num)) { card.num.textContent = fmtLen(p.d); card.pm.textContent = plusMinus(m); if (slopes === !!card.seg) { if (card.seg) for (const b of card.seg.children) b.lastChild.textContent = fmtLen({ straight: all.d, across: all.h, height: all.v }[b.dataset.way]); return; } }
   const typed = document.activeElement && cardEl.contains(document.activeElement) && document.activeElement.classList.contains('ms-label');
@@ -357,16 +370,17 @@ function paintCard(place) {
     const seg = card.seg = mk('div', 'mc-ways'); seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', 'Which length');
     for (const [way, v] of [['straight', all.d], ['across', all.h], ['height', all.v]]) {
       const b = mk('button'); b.type = 'button'; b.dataset.way = way; b.setAttribute('aria-pressed', String(wayOf(m) === way)); b.append(mk('span', '', WAYS[way]), mk('b', '', fmtLen(v)));
-      b.title = { straight: 'From one end to the other', across: 'The level length, as on a floor plan', height: 'How much higher one end is' }[way]; b.onclick = () => { card.hint = ''; pick(m, way); }; seg.append(b);
+      b.title = { straight: 'From one end to the other', across: 'The level length, as on a floor plan', height: 'How much higher one end is' }[way]; b.onclick = () => pick(m.id, way); seg.append(b);
     }
     cardEl.append(seg);
   }
   if (card.hint) cardEl.append(mk('div', 'mc-hint', card.hint));
   const lab = mk('input', 'ms-label'); lab.placeholder = 'Name it, for example Door width'; lab.setAttribute('aria-label', 'Name'); lab.value = m.label || ''; lab.enterKeyHint = 'done';
-  let step = null;   // one name is one step to undo, however many letters it has
+  let step = null, at = 0;   // one name is one step to undo, however many letters it has
   lab.oninput = () => {
-    const q = findAny(m.id); if (!q) return;
-    if (!step || undoStack.at(-1) !== step) { remember('name of #' + m.num); step = undoStack.at(-1); }
+    const q = look(m.id); if (!q) return;
+    // a new step once someone else's changes came in, so that undoing the name leaves those alone
+    if (!step || at !== merges || undoStack.at(-1) !== step) { remember('name of #' + m.num); step = undoStack.at(-1); at = merges; }
     q.label = lab.value; if (q.was) q.was.label = lab.value;
     step.to = null; save(); refreshList(); draw360(); if (C) C.redraw();
   };
@@ -375,21 +389,21 @@ function paintCard(place) {
   cardEl.append(lab, bMore);
   if (card.more) {
     const f = mk('div', 'nc-facts'), fact = (k, v) => f.append(mk('span', '', k), mk('div', 'nc-fact', v));
-    fact('Number', '#' + m.num); fact('Ends', `${above(m.a).toFixed(2)} m and ${above(m.b).toFixed(2)} m above the floor`);
+    fact('Number', '#' + m.num); if (m.apart) fact('Not drawn', `It was measured on the earlier map ${m.apart}, which is not lined up with this one.`); else fact('Ends', `${above(m.a).toFixed(2)} m and ${above(m.b).toFixed(2)} m above the floor`);
     if (mapped) fact('Map', `${mapped}. What was moved or built later is not in it.`);
     fact('Measured', howMade(m).replace(/^measured /, ''));
     if (Number.isFinite(m.tape_m)) fact('Tape', tapeText(m).slice(8));
     if (m.srcA === 'plane' || m.srcB === 'plane') fact('Less sure', 'One end is on the floor or ceiling height, not on a point of the map');
-    fact('To move it', `Drag an end onto another spot${touch ? '' : ', or the middle to move the whole line'}`);
+    if (!m.apart) fact('To move it', `Drag an end onto another spot${touch ? '' : ', or the middle to move the whole line'}`);
     cardEl.append(f);
-    if (m.picked && !slopes) { const rs = mk('button', 'nc-del mc-reset', 'Put the ends back'); rs.type = 'button'; rs.onclick = () => { resetEnds(m); paintCard(true); }; cardEl.append(rs); }
+    if (m.picked) { const rs = mk('button', 'nc-del mc-reset', 'Put the ends back'); rs.type = 'button'; rs.onclick = () => { resetEnds(look(m.id)); if (card) paintCard(true); }; cardEl.append(rs); }
   }
   const btns = mk('div', 'nc-btns'), del = mk('button', '', 'Delete'), next = mk('button', '', 'Measure another'), done = mk('button', 'primary', 'Done');
   for (const b of [del, next, done]) b.type = 'button';
-  del.title = 'Delete it (you can undo)'; del.onclick = () => remove(findAny(m.id)); next.onclick = () => { closeCard(true); if (!mode) start(); }; done.onclick = () => { closeCard(true); stop(); };
+  del.title = 'Delete it (you can undo)'; del.onclick = () => remove(look(m.id)); next.onclick = () => { closeCard(true); if (!mode) start(); }; done.onclick = () => { closeCard(true); stop(); };
   btns.append(del, next, done); cardEl.append(btns);
   cardEl.classList.remove('hidden'); document.body.classList.add('ms-card-open');
-  if (typed) lab.focus();
+  if (typed) lab.focus(); placeWait();
   if (!document.body.classList.contains('phone')) { const maxY = innerHeight - V.barH() - cardEl.offsetHeight - 2; if (cardEl.offsetTop > maxY) cardEl.style.top = Math.max(60, maxY) + 'px'; }   // it grew: still above the play bar, and not moved otherwise
 }
 // beside the line, never on it. On a phone it is a sheet at the bottom, and the picture turns so that the line stays in view
@@ -397,22 +411,20 @@ function placeMsCard(m) {
   const P = projIn(cloudOn() ? 'cloud' : '360'), W = innerWidth, H = innerHeight, cw = cardEl.offsetWidth, ch = cardEl.offsetHeight;
   if (document.body.classList.contains('phone')) {
     cardEl.style.left = cardEl.style.top = '';
-    if (cloudOn()) return;
+    if (cloudOn() || m.apart) return;
     const top = document.body.classList.contains('phone-p') ? cardEl.getBoundingClientRect().top - 24 : H - 24;
     const S = [P(m.a), P(m.b)].filter(Boolean), low = Math.max(...S.map(s => s[1]), 0);
     if (S.length && low > top) V.setView(V.viewLon(), st.pitch - (low - top) * st.fov / Math.max(W, 1) * 0.9, st.fov);
     return;
   }
-  const c = clicked(m), g = legsOf(c), mid = P(midOf(c)), S = [P(c.a), P(c.b), g && P(g[1]), mid && [mid[0] - 80, mid[1]], mid && [mid[0] + 80, mid[1]]].filter(Boolean), nl = $('notesPanel'), minX = nl && !nl.classList.contains('hidden') ? nl.getBoundingClientRect().right + 12 : 84, maxX = W - cw - 12, maxY = H - V.barH() - ch - 2;
+  const c = clicked(m), g = legsOf(c), mid = P(midOf(c)), S = [P(c.a), P(c.b), g && P(g[1]), mid && [mid[0] - 80, mid[1]], mid && [mid[0] + 80, mid[1]]].filter(p => p && !m.apart), nl = $('notesPanel'), minX = nl && !nl.classList.contains('hidden') ? nl.getBoundingClientRect().right + 12 : 84, maxX = W - cw - 12, maxY = H - V.barH() - ch - 2;
   const fit = (x, y) => [Math.max(minX, Math.min(maxX, x)), Math.max(60, Math.min(maxY, y))];
-  let best = fit(W - cw - 90, 90);
-  if (S.length) {
-    const L = { left: Math.min(...S.map(s => s[0])) - 14, right: Math.max(...S.map(s => s[0])) + 14, top: Math.min(...S.map(s => s[1])) - 40, bottom: Math.max(...S.map(s => s[1])) + 14 }, cy = (L.top + L.bottom - ch) / 2, cx = (L.left + L.right - cw) / 2;
-    const keep = [L, ...['mapPanel', 'lyStrip'].map($).filter(e => e && e.getClientRects().length).map(e => e.getBoundingClientRect())];
-    const over = ([x, y]) => keep.reduce((n, r, k) => n + Math.max(0, Math.min(x + cw, r.right) - Math.max(x, r.left)) * Math.max(0, Math.min(y + ch, r.bottom) - Math.max(y, r.top)) * (k ? 1 : 4), 0);
-    let least = Infinity;
-    for (const at of [[L.right + 10, cy], [L.left - 10 - cw, cy], [cx, L.bottom + 10], [cx, L.top - 10 - ch], [L.right + 10, maxY], [L.left - 10 - cw, maxY], [minX, 60]]) { const q = fit(...at), n = over(q); if (n < least - 1) { least = n; best = q; } }
-  }
+  const L = S.length ? { left: Math.min(...S.map(s => s[0])) - 14, right: Math.max(...S.map(s => s[0])) + 14, top: Math.min(...S.map(s => s[1])) - 40, bottom: Math.max(...S.map(s => s[1])) + 14 } : null;
+  const keep = [L, ...['mapPanel', 'lyStrip'].map($).filter(e => e && e.getClientRects().length).map(e => e.getBoundingClientRect())];
+  const over = ([x, y]) => keep.reduce((n, r, k) => n + (r ? Math.max(0, Math.min(x + cw, r.right) - Math.max(x, r.left)) * Math.max(0, Math.min(y + ch, r.bottom) - Math.max(y, r.top)) * (k ? 1 : 4) : 0), 0);
+  const cy = L && (L.top + L.bottom - ch) / 2, cx = L && (L.left + L.right - cw) / 2, far = [[maxX - 78, 90], [minX, 60], [maxX - 78, maxY]];   // the last ones: the line is not in view, or there is no room beside it
+  let best = null, least = Infinity;
+  for (const at of [...(L ? [[L.right + 10, cy], [L.left - 10 - cw, cy], [cx, L.bottom + 10], [cx, L.top - 10 - ch], [L.right + 10, maxY], [L.left - 10 - cw, maxY]] : []), ...far]) { const q = fit(...at), n = over(q); if (n < least - 1) { least = n; best = q; } }
   cardEl.style.left = best[0] + 'px'; cardEl.style.top = best[1] + 'px';
 }
 
@@ -440,14 +452,14 @@ async function clickAt(x, y, view, ev) {
   // camera height. A moved end no longer matches its point, so it is left out there.
   const ra = ray(a, a.frame), rb = ray({ ...h, view }, st.frame); if (ra || rb) m.rays = { a: ra, b: rb };
   if (m.view === 'cloud') m.frame = viewFrame(m);   // made in the cloud only: the 360 moment that sees it best
-  doc.items.push(m); selected = m.id; save();
-  mode.a = null; hoverPt = null; paintBar(); refreshList(); redraw();
-  const door = EDG && a.open && h.open === a.open && /^jamb/.test(a.kind) && /^jamb/.test(h.kind) ? EDG.opening(a.open) : null, above2 = view === 'cloud' && C.view === 'orbit' && C.cam.pitch > 75;
+  const door = EDG && a.open && h.open === a.open && /^jamb/.test(a.kind) && /^jamb/.test(h.kind) ? EDG.opening(a.open) : null, fromAbove = view === 'cloud' && C.view === 'orbit' && C.cam.pitch > 75;
   let hint = door ? `Door or opening: ${fmtLen(door.width)} wide, ${fmtLen(door.head)} high` : h.snapped === true ? 'The second end was put on the same wall as the first.' : '';
-  if (heightsApart(m, above2)) {
-    if (above2) { pick(m, 'across', false); hint = 'Seen from above, so this is the level length.'; }
+  if (heightsApart(m, fromAbove)) {
+    if (fromAbove) { take(m, 'across'); hint = 'Seen from above, so this is the level length.'; }
     else hint = 'One end is on the floor and the other on the ceiling. Pick the length you need.';
   }
+  doc.items.push(m); selected = m.id; save();
+  mode.a = null; hoverPt = null; paintBar(); refreshList(); redraw();
   openCard(m, hint);
 }
 // Seen from above, a floor and a ceiling point look the same, so a width measured there can quietly become a slope: a
@@ -456,13 +468,6 @@ function heightsApart(m, fromAbove) {
   const p = rawParts(m.a, m.b), on = (q, z) => Math.abs(q[2] - z) < 0.15, floor = CAM.floorZ, ceil = CAM.ceilZ;
   if (m.lock || p.h < 0.3) return false;   // straight up or down: a height
   return fromAbove ? p.v > 0.15 : (on(m.a, floor) && on(m.b, ceil)) || (on(m.a, ceil) && on(m.b, floor));
-}
-function makeLevel(id) {   // the second end at the height of the first
-  const m = byId(id); if (!m) return;
-  remember('level #' + m.num);
-  if (!m.picked) m.picked = snapOf(m);
-  m.b = [m.b[0], m.b[1], m.a[2]]; m.lock = 'level'; afterEdit(m);
-  toast(`#${m.num} is level now: ${fmtLen(parts(m.a, m.b).d)} ${plusMinus(m)}`, 4000, { label: 'Undo', fn: undo });
 }
 // the video frame whose camera is closest to 2.5 m from the measurement's middle (close enough to see it, not on top of it)
 function viewFrame(m) {
@@ -632,6 +637,12 @@ if (C) {
 let carry = null;
 const byId = id => doc.items.find(m => m.id === id) || null;   // measured on this map
 const findAny = id => byId(id) || placed().find(m => m.id === id) || null;
+// one from an earlier map that is not lined up with this one: no place here, but its card has the length, the name and Delete
+function apart(id) {
+  for (const e of earlier()) { const q = !linkOf(e) && e.items.find(o => o.id === id); if (q) return { ...q, was: q, k: scaleOf(e.calib), apart: e.map }; }
+  return null;
+}
+const look = id => findAny(id) || apart(id);
 const sameGrab = (a, b) => (!a && !b) || (a && b && a.m === b.m && a.part === b.part);
 function onScreen(m, view) {
   if (!m) return false;
@@ -673,12 +684,18 @@ function chip(ctx, S, text) {   // a small distance tag on the plan
 
 // ---------------- selecting, dragging ----------------
 const planPx = () => (T.map.res || 0.05) / (V.mScale * V.mv.z);   // metres per CSS pixel of the plan now
-const snapOf = m => ({ a: m.a, b: m.b, ea: m.ea, eb: m.eb, srcA: m.srcA, srcB: m.srcB, lock: m.lock, ...(m.was ? { k: m.k } : {}) });
-const restore = (m, s) => { Object.assign(m, s); if (!s.lock) delete m.lock; };
+const snapOf = m => ({ a: m.a, b: m.b, ea: m.ea, eb: m.eb, srcA: m.srcA, srcB: m.srcB, lock: m.lock, ...(m.line ? { line: m.line } : {}), ...(m.was ? { k: m.k } : {}) });
+const restore = (m, s) => { Object.assign(m, s); for (const k of ['lock', 'line']) if (!s[k]) delete m[k]; };
 const midOf = m => [0, 1, 2].map(k => (m.a[k] + m.b[k]) / 2);
 // how an end was placed: 'plan' (moved across the plan), 'height' (moved up/down), 'plan+height'; else where it was picked
 const withSrc = (src, how) => { const p = /plan/.test(src) || how === 'plan', h = /height/.test(src) || how === 'height'; return p && h ? 'plan+height' : p ? 'plan' : h ? 'height' : src; };
 function setEnd(m, end, p, err, src) { m[end] = p; if (end === 'a') { m.ea = err; m.srcA = src; } else { m.eb = err; m.srcB = src; } }
+// while Across or Height is picked, a drag moves the clicked line, and the picked length follows it
+function setEnds(m, s, ends) {   // ends: [[end, point, error, source], ...], s: the measurement before the drag (snapOf)
+  if (!s.line) { for (const e of ends) setEnd(m, ...e); return; }
+  const line = { ...s.line }; for (const e of ends) setEnd(line, ...e);
+  take(m, s.lock === 'level' ? 'across' : 'height', line);
+}
 function afterEdit(m) { if (m.view === 'cloud') m.frame = viewFrame(m); save(); refreshList(); redraw(); }
 function resetEnds(m) {
   if (!m.picked) return;
@@ -764,7 +781,7 @@ hooks.mapGrab = (ev, peek) => {
   const busy = NT.drawing || (window.__rooms && window.__rooms.mode);
   const h = busy || drag ? null : grabPlan(ev);
   if (!h) return prevGrab ? prevGrab(ev, peek) : null;
-  const { m, part } = h, name = `#${m.num} ${m.label ? m.label + ', ' : ''}${fmtLen(partsOf(m).d)}`;
+  const m = h.m, part = m.line && m.lock === 'vertical' ? 'mid' : h.part, name = `#${m.num} ${m.label ? m.label + ', ' : ''}${fmtLen(partsOf(m).d)}`;   // a picked height is one spot on the plan
   if (peek) return part === 'mid' ? `${name}: drag the middle to move the whole measurement (flat, heights kept)`
     : `${name}: drag this end to move it (flat, height kept; drag it in the 360 view or the cloud to put it on another surface)`;
   const r = V.mapCv.getBoundingClientRect(), P = part === 'mid' ? midOf(m) : m[part];
@@ -781,12 +798,11 @@ hooks.mapGrab = (ev, peek) => {
       if (!drag.moved && Math.hypot(V.msx(w.x) - V.msx(drag.from[0]), V.msy(w.y) - V.msy(drag.from[1])) < 3) return;   // a click, not a drag
       drag.moved = true; if (m.was && part !== 'mid') m.k = K();   // measured again, on this map
       // placed by eye on the plan: half a plan grid cell or half a screen pixel, whichever is coarser, on top of the 3 cm cloud grid
-      const err = r3(Math.hypot(GRID / 2, Math.max(T.map.res || 0.05, planPx()) / 2)), s = drag.snap;
+      const err = r3(Math.hypot(GRID / 2, Math.max(T.map.res || 0.05, planPx()) / 2)), s = drag.snap, L = s.line || s, by = (end, x, y) => [end, [r3(x), r3(y), L[end][2]], part === 'mid' ? Math.max(end === 'a' ? L.ea : L.eb, err) : err, withSrc(end === 'a' ? L.srcA : L.srcB, 'plan')];
       if (part === 'mid') {
         const dx = w.x - drag.from[0], dy = w.y - drag.from[1];
-        setEnd(m, 'a', [r3(s.a[0] + dx), r3(s.a[1] + dy), s.a[2]], Math.max(s.ea, err), withSrc(s.srcA, 'plan'));
-        setEnd(m, 'b', [r3(s.b[0] + dx), r3(s.b[1] + dy), s.b[2]], Math.max(s.eb, err), withSrc(s.srcB, 'plan'));
-      } else setEnd(m, part, [r3(w.x), r3(w.y), drag.from[2]], err, withSrc(part === 'a' ? s.srcA : s.srcB, 'plan'));
+        setEnds(m, s, ['a', 'b'].map(end => by(end, L[end][0] + dx, L[end][1] + dy)));
+      } else setEnds(m, s, [by(part, w.x, w.y)]);
       redraw(); liveRow(m);
     },
     end(e, done) { endDrag(done, () => jump(m)); },
@@ -822,11 +838,12 @@ function endOldDrag(d) {
     // both ends by the same step, turned back to their own map, so the length stays exactly what it was
     const by = [0, 1, 2].map(i => m.a[i] - d.snap.a[i]), c = Math.cos(link.theta * D2R), s = Math.sin(link.theta * D2R), step = [c * by[0] + s * by[1], c * by[1] - s * by[0], by[2]].map(r3);
     const go = p => p.map((v, i) => r3(v + step[i]));
-    replaceOld(d.m, { ...m, a: go(was.a), b: go(was.b), picked: was.picked || snapOf(was) });
+    replaceOld(d.m, { ...m, a: go(was.a), b: go(was.b), ...(was.line ? { line: { ...m.line, a: go(was.line.a), b: go(was.line.b) } } : {}), picked: was.picked || snapOf(was) });
   } else {
     const { k: before, ...first } = d.snap, { calib } = (doc.earlier || []).find(e => e.map === map) || {};
     replaceOld(d.m, null);
-    doc.items.push({ ...m, a: m.a.map(r3), b: m.b.map(r3), picked: m.picked || first, from: { map, ...snapOf(was), ...(was.picked ? { picked: was.picked } : {}), ...(calib ? { calib } : {}) } });
+    const near = q => ({ ...q, a: q.a.map(r3), b: q.b.map(r3) });
+    doc.items.push({ ...near(m), ...(m.line ? { line: near(m.line) } : {}), picked: m.picked || first, from: { map, ...snapOf(was), ...(was.picked ? { picked: was.picked } : {}), ...(calib ? { calib } : {}) } });
   }
   save(); refreshList(); redraw();
   return findAny(m.id);
@@ -862,15 +879,15 @@ function grabStart(ev, view) {
     if (part === 'mid') {
       const h2 = vertAt(e.clientX, e.clientY, drag.from, view); if (!h2) return;
       // dz, kept so that every moved end stays between just under the floor and just over the ceiling
-      const zs = [s.a[2], s.b[2]], dz = Math.max(Z_LO - Math.min(...zs), Math.min(Z_HI - Math.max(...zs), h2.z + drag.off - drag.from[2]));
+      const L = s.line || s, zs = [L.a[2], L.b[2]], dz = Math.max(Z_LO - Math.min(...zs), Math.min(Z_HI - Math.max(...zs), h2.z + drag.off - drag.from[2]));
       const eye = r3(Math.hypot(GRID / 2, Math.max(0.02, h2.range * (view === '360' ? st.fov : C.cam.fov) * D2R / Math.max(1, innerWidth)) / 2));
-      for (const end of ['a', 'b']) setEnd(m, end, [s[end][0], s[end][1], r3(s[end][2] + dz)], Math.max(end === 'a' ? s.ea : s.eb, eye), withSrc(end === 'a' ? s.srcA : s.srcB, 'height'));
+      setEnds(m, s, ['a', 'b'].map(end => [end, [L[end][0], L[end][1], r3(L[end][2] + dz)], Math.max(end === 'a' ? L.ea : L.eb, eye), withSrc(end === 'a' ? L.srcA : L.srcB, 'height')]));
     } else {
-      const other = part === 'a' ? 'b' : 'a', fixed = { p: m[other], err: other === 'a' ? m.ea : m.eb, src: other === 'a' ? m.srcA : m.srcB };
+      const other = part === 'a' ? 'b' : 'a', L = s.line || s, fixed = { p: L[other], err: other === 'a' ? L.ea : L.eb, src: other === 'a' ? L.srcA : L.srcB };
       const q = pickPoint(e.clientX, e.clientY, view, drag.ev, fixed, { m, part });
       if (!q) return;   // nothing under the pointer (open air, glass): the end stays where it was last
-      setEnd(m, part, q.p.map(r3), q.err, q.src); drag.lock = q.lock || null; drag.onEnd = q.snapped === 'end' ? q.ref : null;
-      if (q.lock) m.lock = q.lock; else delete m.lock;   // moved freely: no longer level / vertical by construction
+      setEnds(m, s, [[part, q.p.map(r3), q.err, q.src]]); drag.lock = q.lock || null; drag.onEnd = q.snapped === 'end' ? q.ref : null;
+      if (s.line) { /* it stays the picked length */ } else if (q.lock) m.lock = q.lock; else delete m.lock;   // moved freely: no longer level / vertical by construction
     }
     redraw(); liveRow(m);
   };
@@ -978,7 +995,7 @@ function refreshList() {
 }
 function rowOf(m, here = true) {   // here: it has a place on this map
   const p = partsOf(m), sel = here && m.id === selected, row = mk('div', 'ms-item' + (m.was ? ' ms-earlier' : '') + (sel ? ' sel' : ''));
-  const go = () => { if (document.body.classList.contains('phone')) NT.toggleList(false); if (here) jump(m); else { selected = null; pv.pause(); V.seekFrame(m.frame); refreshList(); redraw(); } };   // no place on this map: still the moment it was measured at
+  const go = () => { if (document.body.classList.contains('phone')) NT.toggleList(false); if (here) jump(m); else { selected = null; pv.pause(); V.seekFrame(m.frame); refreshList(); redraw(); openCard(look(m.id)); } };   // no place on this map: still the moment it was measured at
   const top = mk('div', 'ms-top'), wide = errOf(m) > GRID + 0.004;
   top.append(mk('span', 'ms-num', '#' + m.num), mk('span', 'ms-name' + (m.label ? '' : ' none'), m.label || 'No name'), mk('b', 'ms-d', fmtLen(p.d)), ...(wide ? [mk('span', 'ms-pm', plusMinus(m))] : []));
   row.tabIndex = 0;
@@ -1031,7 +1048,12 @@ const alike = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const placesIn = d => new Map([...(d.items || []).map((m, k) => [m.id, { map: null, k, m }]), ...(d.earlier || []).flatMap(e => e.items.map((m, k) => [m.id, { map: e.map, k, m, calib: e.calib }]))]);
 // Makes on the current measurements the change that led from one state to another: field by field, so it can be made
 // on measurements that have changed otherwise since (undo, redo, and a save that meets someone else's).
-function patch(from, to) {
+// late: the change was made a while ago. What someone else has changed since then stays as they left it.
+const PLACE = new Set(['a', 'b', 'ea', 'eb', 'srcA', 'srcB', 'lock', 'line', 'picked', 'rays', 'view', 'frame', 'from']);   // these belong together
+const changed = (f, g) => [...new Set([...Object.keys(f), ...Object.keys(g)])].filter(k => !alike(f[k], g[k]));
+// the same object with other contents: the tape check, a name being typed and a drag hold on to it
+const become = (m, next) => { for (const k of Object.keys(m)) if (!(k in next)) delete m[k]; return Object.assign(m, next); };
+function patch(from, to, late = false) {
   const F = placesIn(from), G = placesIn(to), added = new Set();
   const listOf = (map, calib) => {
     if (map === null) return doc.items;
@@ -1040,15 +1062,19 @@ function patch(from, to) {
   };
   for (const id of new Set([...F.keys(), ...G.keys()])) {
     const f = F.get(id), g = G.get(id), now = placesIn(doc).get(id); if (f && g && f.map === g.map && alike(f.m, g.m)) continue;
-    if (!g) { if (now) listOf(now.map).splice(now.k, 1); continue; }
+    if (late && f && (!now || now.map !== f.map)) continue;
+    const theirs = late && f ? changed(f.m, now.m) : [];
+    if (!g) { if (now && !theirs.length) listOf(now.map).splice(now.k, 1); continue; }
     if (!f && now) continue;
     const m = now ? { ...now.m } : { ...g.m };
-    if (now) for (const k of new Set([...Object.keys(f.m), ...Object.keys(g.m)])) if (!alike(f.m[k], g.m[k])) { if (k in g.m) m[k] = g.m[k]; else delete m[k]; }
-    if (now && (f.map === g.map || now.map === g.map)) { listOf(now.map)[now.k] = m; continue; }
+    const kept = k => theirs.includes(k) || (PLACE.has(k) && theirs.some(q => PLACE.has(q)));
+    if (now && f.map !== g.map && theirs.some(q => PLACE.has(q))) continue;
+    if (now) for (const k of changed(f.m, g.m)) if (!kept(k)) { if (k in g.m) m[k] = g.m[k]; else delete m[k]; }
+    if (now && (f.map === g.map || now.map === g.map)) { become(now.m, m); continue; }
     if (now) listOf(now.map).splice(now.k, 1); else added.add(id);
     listOf(g.map, g.calib).splice(g.k, 0, m);
   }
-  if (!alike(from.calib, to.calib)) { if (to.calib) doc.calib = to.calib; else delete doc.calib; }
+  if (!alike(from.calib, to.calib) && (!late || alike(doc.calib, from.calib))) { if (to.calib) doc.calib = to.calib; else delete doc.calib; }
   if (doc.earlier) doc.earlier = [...doc.earlier];   // placed() works them out again
   // a number belongs to one measurement: a new one that met someone else's takes the next
   const all = [...earlier().flatMap(e => e.items), ...doc.items];
@@ -1069,7 +1095,7 @@ function paintClear() {
 }
 function clearAll() {
   const n = doc.items.length; if (!n) return;
-  clearTimeout(clearArm); clearArm = 0;
+  clearTimeout(clearArm); clearArm = 0; more.open = false;
   remember(`delete all ${n}`);
   doc.items = []; selected = null; save(); refreshList(); redraw();
   toast(`Deleted all ${n} measurement${n > 1 ? 's' : ''}`, 8000, { label: 'Undo', fn: undo });
@@ -1084,7 +1110,7 @@ function step(fromStack, toStack, said, button, other) {
   const back = fromStack === undoStack;
   patch(JSON.parse(back ? u.to : u.from), JSON.parse(back ? u.from : u.to)); toStack.push(u);
   hoverGrab = null; if (selected && !findAny(selected)) selected = null;
-  save(); refreshList(); redraw(); if (window.__measure.onStep) window.__measure.onStep();
+  save(); refreshList(); redraw(); if (card) paintCard(true); if (window.__measure.onStep) window.__measure.onStep();
   toast(`${said}: ${u.what}`, 4000, { label: button, fn: other });
 }
 function undo() { if (drag) cancelDrag(); step(undoStack, redoStack, 'Undone', 'Redo', redo); }
@@ -1097,67 +1123,102 @@ statusLine.hidden = true; panel.insertBefore(statusLine, list);
 let revision = null, writing = false, dirty = false, retryTimer = 0;
 let base = null;    // the measurements as the server last had them: what differs from it was changed on this page
 let draft = null;   // on a view-only link: changes from an earlier opening that could not be saved, not shown yet
-function status(text) { statusLine.textContent = text; statusLine.hidden = !text; }
+// Each save says which page made it and how many changes that page had made (`saves` in the file). A page that closes
+// before the answer comes can so find out later that its changes did arrive, and does not make them a second time.
+const page = Date.now().toString(36) + Math.random().toString(36).slice(2, 8), PAGES_KEPT = 60;
+let made = 0, sent = null, merges = 0;   // sent: { n, doc } on its way to the server, no answer yet
+const arrived = (d, q, n) => !!(d.saves && d.saves[q] >= n);
+const stamp = () => { const { [page]: _, ...others } = doc.saves || {}; doc.saves = Object.fromEntries([...Object.entries(others), [page, made]].slice(-PAGES_KEPT)); };
+function keepDraft() { try { localStorage.setItem(LS, JSON.stringify(doc)); localStorage.setItem(draftKey, JSON.stringify({ doc, base, revision, page, made, sent })); } catch { } }
+function dropDraft() { try { if ((JSON.parse(localStorage.getItem(draftKey)) || {}).page === page) localStorage.removeItem(draftKey); } catch { } }   // another window's stays
+// The list is usually closed, so what could not be saved is also said above the play bar, with the button that helps.
+const waitEl = mk('div', 'panel hidden'), waitText = mk('span'), waitBtn = mk('button'); waitEl.id = 'msWait'; waitEl.setAttribute('role', 'status'); waitBtn.type = 'button';
+waitEl.append(waitText, waitBtn); document.body.append(waitEl);
+let waitTimer = 0;
+function status(text, help = null) {   // help: [label, fn]
+  statusLine.textContent = text; statusLine.hidden = !text;
+  if (text && !help) return;   // 'Saving…' changes nothing there
+  clearTimeout(waitTimer);
+  if (help) { waitText.textContent = text; waitBtn.textContent = help[0]; waitBtn.onclick = help[1]; waitEl.classList.remove('hidden'); }
+  else if (!waitEl.classList.contains('hidden')) { waitText.textContent = 'All measurements saved'; waitTimer = setTimeout(() => { waitEl.classList.add('hidden'); placeWait(); }, 3000); }
+  waitBtn.hidden = !help; placeWait();
+}
+function placeWait() {   // above the play bar, a phone's card, and the same line of the notes
+  const on = !waitEl.classList.contains('hidden'), notes = $('noteWait'), under = card && document.body.classList.contains('phone-p') ? innerHeight - cardEl.getBoundingClientRect().top : V.barH();
+  waitEl.style.bottom = under + 8 + (notes && !notes.classList.contains('hidden') ? notes.offsetHeight + 8 : 0) + 'px';
+  toastEl.style.bottom = on ? under + 16 + waitEl.offsetHeight + 'px' : '';
+}
+window.addEventListener('resize', placeWait);
+const sheet = ['Download', () => bCsv.onclick()];
 function save() {
-  settle(); dirty = true; if (draft) openDraft();
-  try { localStorage.setItem(LS, JSON.stringify(doc)); localStorage.setItem(draftKey, JSON.stringify({ doc, base, revision })); } catch { }
-  status(storage === 'file' ? 'Saving…' : 'Kept in this browser only. Export CSV before leaving.');
+  settle(); dirty = true; made++; if (draft) openDraft();
+  keepDraft();
+  status(storage === 'file' ? 'Saving…' : 'Kept in this browser only. Download the spreadsheet before leaving.');
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => flush(), 300);
 }
 async function flush(keepalive = false) {
   clearTimeout(retryTimer);
   if (storage !== 'file' || writing || !dirty || drag) return;   // a drag saves when it ends
-  dirty = false; writing = true;
+  dirty = false; writing = true; stamp();
   const body = JSON.stringify(doc); let more = true;
+  sent = { n: made, doc: JSON.parse(body) }; keepDraft();
   try {
     const headers = { 'Content-Type': 'application/json' };
     if (revision) headers['If-Match'] = revision;
     const r = await fetch('api/measurements', { method: 'PUT', headers, body, keepalive });
-    if (r.status === 412) { dirty = true; if (drag) more = false; else await meet(); }   // someone else saved this visit meanwhile
-    else if (r.status === 403) { dirty = true; more = false; status('This link is view only, so nothing was saved. Export CSV before reloading.'); }
+    if (r.status === 412) { dirty = true; more = await meet(); }   // someone else saved this visit meanwhile
+    else if (r.status === 403) { dirty = true; more = false; status('This link is view only, so nothing was saved. Download the spreadsheet before reloading.', sheet); }
     else if (!r.ok) throw new Error('HTTP ' + r.status);
     else {
-      revision = r.headers.get('ETag'); base = JSON.parse(body);
-      if (!dirty) { status(''); try { localStorage.removeItem(draftKey); } catch { } }
+      revision = r.headers.get('ETag'); base = sent.doc; sent = null;
+      if (dirty) keepDraft(); else { status(''); dropDraft(); }
     }
   } catch (e) {
     console.warn('measurements not saved', e); dirty = true; more = false; if (!keepalive) retryTimer = setTimeout(() => flush(), RETRY_MS);
-    status('Not saved yet, trying again. Your measurements are kept in this browser.');
+    status('Measurements not saved yet, trying again. They are kept in this browser.', ['Try now', () => flush()]);
   } finally { writing = false; }
   if (dirty && more) await flush(keepalive);
 }
 const fetchSaved = async () => {
   const r = await fetch('api/measurements', { cache: 'no-store' }); if (!r.ok) throw new Error('HTTP ' + r.status);
   const j = await r.json(); if (!Array.isArray(j.items)) throw new Error('bad file');
-  revision = r.headers.get('ETag'); return { version: 1, ...j };
+  return [{ version: 1, ...j }, r.headers.get('ETag')];
 };
-// Someone else saved this visit: their measurements come in, and what was changed here is put on top.
+// Someone else saved this visit: their measurements come in, and what was changed here is put on top. Not while one is
+// being dragged: the save at the end of the drag comes back here.
 async function meet() {
-  const theirs = await fetchSaved(), mine = JSON.parse(JSON.stringify(doc)), was = base || { items: [] };
-  base = JSON.parse(JSON.stringify(theirs)); doc = theirs; patch(was, mine);
+  const [theirs, tag] = await fetchSaved(); if (drag) return false;
+  const mine = JSON.parse(JSON.stringify(doc)), was = sent && arrived(theirs, page, sent.n) ? sent.doc : base || { items: [] };
+  const had = new Map([...placesIn(doc)].map(([id, q]) => [id, q.m])), same = m => had.has(m.id) ? become(had.get(m.id), m) : m;
+  revision = tag; base = JSON.parse(JSON.stringify(theirs)); doc = theirs; sent = null; patch(was, mine);
+  doc.items = doc.items.map(same); if (doc.earlier) doc.earlier = doc.earlier.map(e => ({ ...e, items: e.items.map(same) }));
+  merges++; keepDraft();
   if (selected && !findAny(selected)) selected = null; hoverGrab = null;
-  if (!typing({ target: document.activeElement })) refreshList(); redraw();
+  refreshList(); redraw();
+  if (card && !look(card.id)) { toast(`#${card.n} was deleted by someone else`, 5000); closeCard(); } else if (card && !cardEl.contains(document.activeElement)) paintCard(true);   // a name being typed stays as it is
+  if (window.__measure.onMerge) window.__measure.onMerge();
+  return true;
 }
 // Changes that an earlier opening of this page could not save, put on the measurements as they are now.
 function openDraft() {
   const d = draft; draft = null;
-  // a draft from before this kept no `base`. On the same saved version that version is it.
-  patch(d.base || (d.revision === revision ? base : { items: [], earlier: d.doc.earlier }), d.doc);
+  // Part of it may have arrived: then what arrived is the start. A draft from before this kept no `base`; on the same
+  // saved version that version is it.
+  const from = d.sent && arrived(doc, d.page, d.sent.n) ? d.sent.doc : d.base;
+  patch(from || (d.revision === revision ? base : { items: [], earlier: d.doc.earlier }), d.doc, true);
 }
 async function load() {
   let local = null; try { local = JSON.parse(localStorage.getItem(LS) || 'null'); } catch { }
   try {
-    doc = await fetchSaved(); base = JSON.parse(JSON.stringify(doc)); storage = 'file';
+    [doc, revision] = await fetchSaved(); base = JSON.parse(JSON.stringify(doc)); storage = 'file';
     try { draft = JSON.parse(localStorage.getItem(draftKey)); } catch { }
     if (!Array.isArray(draft?.doc?.items) || alike(draft.doc, doc)) draft = null;
+    else if (draft.page && arrived(doc, draft.page, draft.made)) { draft = null; localStorage.removeItem(draftKey); }   // all of it was saved after all
     if (draft) {
       if (document.readyState === 'loading') await new Promise(r => document.addEventListener('DOMContentLoaded', r, { once: true }));   // feedback.js, last on the page, says if this link is view only
       if (NT.viewOnly()) {
-        status('Changes made here before were not saved. ');
-        const show = mk('button', 'ms-small', 'Show them'); show.type = 'button';
-        show.onclick = () => { openDraft(); status('This link is view only, so these are not saved. Export CSV to keep them.'); refreshList(); redraw(); };
-        statusLine.append(show);
+        status('Measurements made here before were not saved.', ['Show them', () => { openDraft(); status('This link is view only, so these are not saved. Download the spreadsheet to keep them.', sheet); refreshList(); redraw(); }]);
       } else {
         const had = stateNow(); remember('changes from before'); openDraft();
         if (stateNow() !== had) { save(); toast('Measurements that could not be saved before are back', 6000, { label: 'Undo', fn: undo }); } else { undoStack.pop(); localStorage.removeItem(draftKey); }
@@ -1170,9 +1231,9 @@ addEventListener('online', () => { if (dirty) flush(); });
 addEventListener('pagehide',()=>{ clearTimeout(saveTimer); flush(true); });
 
 window.__measure = { get doc() { return doc; }, get mode() { return mode; }, get storage() { return storage; }, get selected() { return selected; }, get showAll() { return showAll; }, get dragging() { return !!drag; }, get drag() { return drag; },
-  get opts() { return opts; }, setLock(v) { opts.lock = v; saveOpts(); paintBar(); }, setSnap(v) { opts.snap = !!v; saveOpts(); paintBar(); }, get hover() { return hoverPt; },
+  get opts() { return opts; }, setLock(v) { opts.lock = v; saveOpts(); paintBar(); }, setSnap(v) { opts.snap = opts.edges = !!v; saveOpts(); paintBar(); }, get hover() { return hoverPt; },
   onStep: null,   // called after an undo or redo (tapecheck.js draws its table again)
-  start, stop, clickAt, jump, redo, makeLevel, select: id => select(findAny(id)), remove: id => remove(findAny(id)), clearAll, undo, get undoDepth() { return undoStack.length; },
+  start, stop, clickAt, jump, redo, take, pick, select: id => select(findAny(id)), remove: id => remove(findAny(id)), clearAll, undo, get undoDepth() { return undoStack.length; },
   hit360, hitCloud, pickPoint, parts, rawParts, partsOf, get placed() { return placed(); }, resetEnds, hitDir, heightDir, fmtLen, errOf, howMade, remember, toast, save, refreshList, redraw, byId, setDoc(d) { doc = d; }, endAt, grabPlan, grab360, grabCloud, heightAt, vertAt, wallAt, onSameWall, grazes, frameInCloud };
 load();
 })();

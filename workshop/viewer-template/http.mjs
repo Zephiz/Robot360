@@ -60,8 +60,9 @@ export function sendFile(req, res, file, type, cacheControl, useEtag = true) {
     return res.end()
   }
   res.writeHead(200, { ...headers, 'Content-Length': size })
-  if (req.method === 'HEAD') return res.end()
-  pipeline(createReadStream(file), res, () => {})
+  if (req.method === 'HEAD' || !size) return res.end()
+  // Never more than announced: a file that grows meanwhile would spill into the next answer on this connection.
+  pipeline(createReadStream(file, { end: size - 1 }), res, () => {})
 }
 
 export const json = (res, code, obj) => {

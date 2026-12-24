@@ -53,10 +53,11 @@ function stats(ms = taped()) {
 
 // ---------------- camera height: cast the 360 clicks again ----------------
 const same = (p, q) => p && q && Math.abs(p[0] - q[0]) < 0.003 && Math.abs(p[1] - q[1]) < 0.003 && Math.abs(p[2] - q[2]) < 0.003;
-const rayOf = (m, end) => m.rays && m.rays[end] && same(m.rays[end].p, m[end]) ? m.rays[end] : null;   // a moved end has no ray
+const rayOf = (m, end) => m.rays && m.rays[end] && same(m.rays[end].p, (m.line || m)[end]) ? m.rays[end] : null;   // a moved end has no ray
 const castable = m => !!(rayOf(m, 'a') || rayOf(m, 'b'));
 // the measurement's ends with the camera at the height in force now (V.camDz), or null if a click hits nothing
 function recast(m) {
+  if (m.line) { const r = recast({ ...m, ...m.line, line: null, lock: null }); return r && MS.take({ ...m }, m.lock === 'level' ? 'across' : 'height', { ...m.line, ...r }); }
   const ra = rayOf(m, 'a'), rb = rayOf(m, 'b');
   let a = m.a;
   if (ra) { const h = MS.hitDir(ra.f, ra.dir); if (!h) return null; a = h.p; }
@@ -97,7 +98,8 @@ function useHeight(H) {
   let n = 0;
   for (const m of ms) {
     const ra = rayOf(m, 'a'), rb = rayOf(m, 'b'), r = recast(m); if (!r) continue;
-    m.a = r.a; m.b = r.b; if (ra) ra.p = r.a.slice(); if (rb) rb.p = r.b.slice(); n++;
+    m.a = r.a; m.b = r.b; if (r.line) m.line = r.line;
+    const { a, b } = r.line || r; if (ra) ra.p = a.slice(); if (rb) rb.p = b.slice(); n++;
   }
   MS.save(); MS.refreshList(); MS.redraw();
   return n;
@@ -123,12 +125,16 @@ if (msHead) msHead.prepend(bOpen);
 bOpen.onclick = e => { e.stopPropagation(); pan.classList.contains('hidden') ? open() : close(); };
 bX.onclick = () => close();
 MS.onStep = () => { fit = null; if (!pan.classList.contains('hidden')) render(); };
+// someone else's measurements came in: shown at once, or when the box that is being typed in is left
+let behind = false;
+MS.onMerge = () => { behind = true; catchUp(); };
+function catchUp() { if (behind && !pan.classList.contains('hidden') && !pan.contains(document.activeElement)) render(); }
 
 function open() { fit = null; render(); pan.classList.remove('hidden'); bOpen.classList.add('on'); }
 function close() { pan.classList.add('hidden'); bOpen.classList.remove('on'); }
 
 function render() {
-  body.innerHTML = '';
+  behind = false; body.innerHTML = '';
   const items = [...MS.doc.items].sort((a, b) => a.num - b.num);
   if (!items.length) {
     body.append(mk('div', 'tc-how', 'No measurements yet. Measure a few things that are easy to tape on site (a door width, wall to wall, a table, floor to ceiling): press D, click the two ends, and name each one. Then come back here.'));
@@ -153,7 +159,9 @@ function render() {
       offTd.classList.add(ok ? 'ok' : 'bad');
       offTd.append(mk('b', '', signed(d)), mk('div', 'tc-dim', `${pct(d / m.tape_m)} ${d > 0 ? 'long' : d < 0 ? 'short' : ''}${ok ? ' · within ±' : ''}`));
     };
+    inp.onblur = () => setTimeout(catchUp);
     inp.onchange = () => {
+      if (!MS.byId(m.id)) { MS.toast(`#${m.num} was deleted by someone else, so its tape length is not kept`, 6000); return; }
       const v = parseLen(inp.value);
       if (Number.isNaN(v)) { inp.classList.add('bad'); MS.toast('Type a length like 2.49 (metres), 249 cm or 2490 mm'); return; }
       inp.classList.remove('bad'); MS.remember('tape length of #' + m.num);

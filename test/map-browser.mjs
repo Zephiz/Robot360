@@ -116,6 +116,24 @@ async function measure(page, a, b, at) {
   await page.evaluate(() => window.__measure.stop())
 }
 const onMap = (map, p) => movePoint(frame[map], p)
+// the list of measurements, and the tape check behind its ⋯, opened the way a person does
+async function list(page) {
+  if (await page.locator('#msPanel').isVisible()) return
+  await page.locator('#lyNotesBtn').click()
+  await page.getByRole('tab', { name: /Measured/ }).click() // the drawer opens on it the next time
+}
+async function tapeCheck(page) {
+  await list(page)
+  await page.locator('.ms-more summary').click()
+  await page.locator('#tcBtn').click()
+}
+const tapeDone = (page) => page.locator('#tcPanel button[title^="Close"]').click()
+const card = (page) => page.locator('#msCard')
+async function putBack(page) {
+  const more = card(page).getByRole('button', { name: 'More details' })
+  if ((await more.getAttribute('aria-expanded')) === 'false') await more.click()
+  await card(page).getByRole('button', { name: 'Put the ends back' }).click()
+}
 const lengthsOf = (page) =>
   page.evaluate(() =>
     window.__measure.doc.items.map((m) => +window.__measure.rawParts(m.a, m.b).d.toFixed(2)),
@@ -275,7 +293,8 @@ try {
       const was = Math.hypot(...original[k].a.map((v, i) => v - original[k].b[i]))
       assert.ok(Math.abs(m.length - was) < 1e-9, 'the length is the one measured then')
     })
-    await page.locator('#msPanel').waitFor()
+    assert.equal(await page.locator('#msPanel').isVisible(), false, 'the list opens when asked')
+    await list(page)
     const text = await page.locator('#msPanel').innerText()
     assert.match(text, /From the earlier map demo-L1-20260101-090000\. Drawn dashed/)
     assert.match(text, /match to about 3 cm/)
@@ -308,9 +327,9 @@ try {
     const kept = read().earlier[0].items.find((m) => m.id === original[0].id)
     assert.ok(Math.abs(kept.a[2] - original[0].a[2] - raised) < 1e-9, 'saved on its own map')
     assert.deepEqual(kept.picked.a, original[0].a)
-    await page.locator('.ms-reset').click()
+    await putBack(page)
     up = (await placed())[0]
-    assert.deepEqual([up.a, up.b], [drawn[0].a, drawn[0].b], 'Reset ends')
+    assert.deepEqual([up.a, up.b], [drawn[0].a, drawn[0].b], 'Put the ends back')
     await page.evaluate(() => [window.__measure.undo(), window.__measure.undo()])
     assert.deepEqual(await placed(), drawn, 'undone')
     // an end: a new reading on this map, which remembers the first one
@@ -348,6 +367,7 @@ try {
     assert.deepEqual(read().earlier[0].items, original)
     await page.evaluate(() => window.__cloud.show(true))
     await page.waitForFunction(() => window.__cloud.on)
+    await list(page)
     await page.locator('.ms-earlier').first().click()
     await page.waitForTimeout(shots ? 1500 : 0)
     await shot(page, '5-cloud')
@@ -391,14 +411,22 @@ try {
     writeFileSync(mfile, JSON.stringify(doc))
     const apart = await open(url, 'first')
     assert.equal(await apart.evaluate(() => window.__measure.placed.length), 0)
-    await apart.locator('#msPanel').waitFor()
+    await list(apart)
     assert.match(
       await apart.locator('#msPanel').innerText(),
       /elsewhere\. Not drawn, because that map is not lined up[^]*(89|90) cm/,
     )
     await apart.locator('.ms-earlier').first().click()
     assert.equal(await apart.evaluate(() => window.__viewer.st.frame), original[0].frame)
+    // it can still be named and deleted
+    await card(apart).locator('.ms-label').fill('Old door')
+    await list(apart)
+    await apart.locator('.ms-earlier').getByText('Old door').waitFor()
     await shot(apart, '7-not-lined-up')
+    await saved(apart, 'measurements', () =>
+      card(apart).getByRole('button', { name: 'Delete' }).click(),
+    )
+    assert.equal(await apart.locator('.ms-earlier').count(), 1)
     await apart.close()
   })
   assert.deepEqual(errors, [])
@@ -425,6 +453,7 @@ async function olderFaults(page, { drawn, original, read, mfile, placed, state, 
   await page.waitForFunction(
     () => window.__measure?.storage === 'file' && window.__viewer.frameReady(),
   )
+  await list(page)
   await page.locator('.ms-earlier').nth(1).click()
   await page.waitForTimeout(400)
   const start = await planAt(mid(drawn[1]))
@@ -483,13 +512,15 @@ async function olderFaults(page, { drawn, original, read, mfile, placed, state, 
   await page.mouse.click(...(await first()))
   await drag(await M((p) => window.__scene.project(p), drawn[0].a), [0, 60])
   assert.deepEqual((await state()).slice(0, 2), [1, 1])
-  await page.locator('.ms-reset').click()
+  await putBack(page)
   assert.deepEqual(await placed(), longer, 'back under the earlier map, with its length')
 
   // The row of one that is not drawn: Delete must not take the one selected before.
   await page.mouse.click(...(await first()))
+  await list(page)
   await page.locator('.ms-item[data-id="gone"]').click()
   assert.equal(await M(() => window.__measure.selected), null)
+  await card(page).getByRole('button', { name: 'Done' }).click()
   await page.keyboard.press('Delete')
   assert.deepEqual(await placed(), longer)
 
@@ -518,7 +549,7 @@ async function olderFaults(page, { drawn, original, read, mfile, placed, state, 
   await touch([end])
   assert.equal(await M(() => window.__measure.selected), original[1].id)
 
-  // A name typed after a move survives undoing the move alone, and Reset ends stays while it is still moved.
+  // A name typed after a move survives undoing the move alone, and the ends can still be put back while it is still moved.
   await page.reload()
   await page.waitForFunction(
     () => window.__measure?.storage === 'file' && window.__viewer.frameReady(),
@@ -533,16 +564,61 @@ async function olderFaults(page, { drawn, original, read, mfile, placed, state, 
   await plan([12, -12])
   await M(() => window.__measure.undo())
   assert.deepEqual((await placed())[1], once)
-  assert.equal(await page.locator('.ms-reset').count(), 1, 'moved once still, so it can be reset')
   await page.locator('.ms-label').pressSequentially('Named later ')
   await page.locator('.ms-label').press('Enter')
   const named = () =>
     M((id) => window.__measure.placed.find((m) => m.id === id).label, original[1].id)
   const text = await named()
   assert.match(text, /^Named later/)
-  await page.locator('.ms-reset').click()
+  await M((id) => window.__measure.select(id), original[1].id)
+  await putBack(page) // moved once still, so it can be put back
   assert.equal(await named(), text)
   assert.deepEqual((await placed())[1].a, longer[1].a)
+
+  // Another length of a sloping one is picked: it stays on its own map, moves in one piece and can be put back.
+  const slope = structuredClone(untouched)
+  const steep = {
+    ...original[1],
+    id: 'steep',
+    num: 3,
+    a: [...original[1].a],
+    b: [...original[1].b],
+  }
+  steep.b[2] += 1
+  slope.earlier[0].items.push(steep)
+  writeFileSync(mfile, JSON.stringify(slope))
+  await page.reload()
+  await page.waitForFunction(
+    () => window.__measure?.storage === 'file' && window.__viewer.frameReady(),
+  )
+  const sloped = (await placed())[2]
+  const kept = () => read().earlier[0].items.find((m) => m.id === 'steep')
+  const until = async (ok) => {
+    for (let i = 0; i < 60 && !ok(kept()); i++) await page.waitForTimeout(50)
+    assert.ok(ok(kept()), JSON.stringify(kept()))
+  }
+  const across = Math.hypot(steep.a[0] - steep.b[0], steep.a[1] - steep.b[1])
+  const isAcross = async () => assert.ok(Math.abs((await placed())[2].length - across) < 1e-9)
+  await M((id) => window.__measure.select(id), 'steep')
+  await card(page)
+    .getByRole('button', { name: /Across/ })
+    .click()
+  await isAcross()
+  await until((m) => m.line)
+  assert.deepEqual([kept().a, kept().b], [steep.a, [steep.b[0], steep.b[1], steep.a[2]]])
+  assert.deepEqual(kept().line.b, steep.b)
+  await drag(await planAt(mid((await placed())[2])), [12, -12])
+  await isAcross()
+  await until((m) => m.picked)
+  assert.ok(Math.abs(kept().line.b[2] - steep.b[2]) < 1e-9)
+  assert.ok(Math.hypot(kept().line.b[0] - kept().b[0], kept().line.b[1] - kept().b[1]) < 1e-9)
+  await putBack(page)
+  await isAcross()
+  await card(page)
+    .getByRole('button', { name: /Straight/ })
+    .click()
+  assert.deepEqual((await placed())[2], sloped)
+  await until((m) => !m.line && !m.picked)
 
   // A note's pin on top of an older end still opens.
   await M((world) => {
@@ -606,7 +682,7 @@ async function ownFaults(url) {
   await page.keyboard.press('Control+Shift+z')
   await page.keyboard.press('Control+y')
   assert.deepEqual(await labels(), ['Width A', 'Width B'], 'and all of it again')
-  await page.locator('#tcBtn').click()
+  await tapeCheck(page)
   await page.locator(`#tcPanel tr[data-id="${one.id}"] .tc-in`).fill('6.01')
   await page.locator(`#tcPanel tr[data-id="${one.id}"] .tc-in`).press('Tab')
   assert.equal((await doc())[had].tape_m, 6.01)
@@ -614,7 +690,7 @@ async function ownFaults(url) {
   assert.equal((await doc())[had].tape_m, undefined)
   assert.equal(await page.locator(`#tcPanel tr[data-id="${one.id}"] .tc-in`).inputValue(), '')
   assert.deepEqual(await labels(), ['Width A', 'Width B'])
-  await page.locator('#tcBtn').click()
+  await tapeDone(page)
   await idle(page)
 
   // The same visit in two windows: both keep what they measured. A save that fails is tried again.
@@ -635,7 +711,7 @@ async function ownFaults(url) {
     r.request().method() === 'PUT' ? r.abort() : r.continue(),
   )
   await measure(other, on([6.5, 0, 1.2]), on([6.5, 6, 1.2]), 5)
-  await other.getByText(/Not saved yet, trying again/).waitFor()
+  await other.locator('#msWait').getByText('Measurements not saved yet, trying again').waitFor()
   await other.unroute('**/api/measurements')
   await other.reload() // before it was tried again: it comes back, and it is saved now
   await other.waitForFunction(() => window.__measure?.storage === 'file')
@@ -643,37 +719,185 @@ async function ownFaults(url) {
   assert.equal((await stored()).length, had + 4)
   await other.close()
 
-  // Seen from above, a click on the floor and one on the ceiling: a slope that looks like a width
+  // Lengths typed in the tape check while someone else saves are all kept, and so is what the other one did.
+  const colleague = await open(url, 'second')
+  const rename = (m, text) =>
+    colleague.evaluate(
+      ([id, label]) => {
+        const M = window.__measure
+        M.remember('name')
+        M.byId(id).label = label
+        M.save()
+      },
+      [m.id, text],
+    )
+  await page.reload()
+  await page.waitForFunction(() => window.__measure?.storage === 'file')
+  await tapeCheck(page)
+  await rename(two, 'By a colleague')
+  await idle(colleague)
+  const tapes = page.locator('#tcPanel .tc-in')
+  assert.equal(await tapes.count(), had + 4)
+  for (let i = 0; i < had + 4; i++) {
+    await tapes.nth(i).fill(`6.0${i + 1}`)
+    await tapes.nth(i).press('Enter')
+    await page.waitForTimeout(500) // each one is saved on its own; the first meets the colleague's
+  }
+  await idle(page)
+  const both = await stored()
+  assert.deepEqual(
+    both.map((m) => m.tape_m),
+    both.map((_, i) => +`6.0${i + 1}`),
+  )
+  assert.equal(both[had + 1].label, 'By a colleague')
+  await page.locator('#tcPanel h2, #tcPanel .hdr').first().click()
+  await page.locator('#tcPanel').getByText('By a colleague').waitFor()
+  await tapeDone(page)
+
+  // An end dragged while someone else's changes are on their way ends where it was let go.
+  await colleague.evaluate(() => window.__measure.select(null))
+  await rename(two, 'Width B')
+  await idle(colleague)
+  let asked, letGo
+  const fetching = new Promise((r) => (asked = r)),
+    released = new Promise((r) => (letGo = r))
+  await page.route('**/api/measurements', async (r) => {
+    if (r.request().method() === 'GET') {
+      asked()
+      await released
+    }
+    await r.continue()
+  })
+  await page.evaluate((id) => window.__measure.select(window.__measure.byId(id).id), one.id)
+  await name(one, 'My ')
+  await face(page, one.a, 5)
+  await fetching
+  const end = await page.evaluate((p) => window.__scene.project(p), one.a)
+  await page.mouse.move(...end)
+  await page.mouse.down()
+  await page.mouse.move(end[0] + 20, end[1] + 20, { steps: 3 })
+  letGo()
+  await page.waitForTimeout(600)
+  await page.mouse.move(end[0] + 60, end[1] + 60, { steps: 4 })
+  await page.mouse.up()
+  const ended = await page.evaluate((id) => window.__measure.byId(id), one.id)
+  assert.ok(ended.picked, 'it can be reset')
+  assert.notDeepEqual(ended.a, one.a)
+  await page.unroute('**/api/measurements')
+  await idle(page)
+  const dragged = await stored()
+  assert.deepEqual(dragged[had].a, ended.a)
+  assert.deepEqual([dragged[had].label, dragged[had + 1].label], ['My Taped Width A', 'Width B'])
+  await page.evaluate(() => window.__measure.undo())
+  assert.deepEqual((await doc())[had].a, one.a)
+  await idle(page)
+
+  // A page that closes before the answer comes: what arrived is not made a second time over a later correction, and
+  // what did not arrive comes back, except where someone else has changed the same thing since.
+  const lost = async (arrives) => {
+    await page.route('**/api/measurements', async (r) => {
+      if (r.request().method() !== 'PUT') return r.continue()
+      if (arrives) await r.fetch()
+      await r.abort()
+    })
+    await name(one, 'Old ')
+    await name(two, arrives ? 'Mine ' : 'Late ')
+    await page.locator('#msWait').getByText('Measurements not saved yet').waitFor()
+    await page.goto('about:blank')
+    await page.unroute('**/api/measurements')
+    await colleague.reload()
+    await colleague.waitForFunction(() => window.__measure?.storage === 'file')
+    await rename(one, 'Corrected')
+    await idle(colleague)
+    await page.goto(`${url}/run/second/`)
+    await page.waitForFunction(() => window.__measure?.storage === 'file')
+    await page.waitForTimeout(600)
+    await idle(page)
+    return (await stored()).slice(had, had + 2).map((m) => m.label)
+  }
+  assert.deepEqual(await lost(true), ['Corrected', 'Mine Width B'])
+  assert.deepEqual(await lost(false), ['Corrected', 'Late Mine Width B'])
+  await colleague.close()
+
+  // Seen from above, a click on the floor and one part way up a wall: a slope that looks like a width
   await page.reload()
   await page.waitForFunction(
     () => window.__measure?.storage === 'file' && window.__viewer.frameReady(),
   )
-  await page.evaluate(async () => {
-    window.__cloud.show(true)
-    window.__cloud.setView('top')
-    window.__measure.start()
-  })
-  await page.waitForFunction(() => window.__cloud.on && window.__cloud.view === 'top')
+  await page.evaluate(() => window.__cloud.show(true))
+  await page.waitForFunction(() => window.__cloud.on)
   await page.waitForTimeout(500) // its first picture
-  await page.evaluate(
-    async ([a, b]) => {
-      const C = window.__cloud,
-        pick = C.pick
-      for (const p of [a, b]) {
-        C.pick = () => ({ p })
-        await window.__measure.clickAt(400, 400, 'cloud', { pointerType: 'mouse' })
-      }
-      C.pick = pick
-      window.__measure.stop()
-    },
-    [on([10, 2, 0]), on([12.44, 2, 2.6])],
-  )
-  await page.getByText(/one end is 2\.60 m higher than the other\. Across it is 2\.44 m/).waitFor()
+  await page.keyboard.press('t')
+  await page.waitForTimeout(500)
+  await page.keyboard.press('d')
+  for (const p of [on([10, 2, 0]), on([10, 0, 1.2])]) {
+    const at = await page.evaluate((q) => window.__cloud.project(q), p)
+    await page.mouse.click(...at)
+    await page.waitForTimeout(200)
+  }
+  const box = card(page)
+  await box.getByText('Seen from above, so this is the level length.').waitFor()
   await shot(page, '8-heights-apart')
-  await page.locator('#msToast').getByRole('button', { name: 'Make it level' }).click()
-  const level = (await doc()).at(-1)
-  assert.ok(Math.abs(Math.hypot(...level.a.map((v, i) => v - level.b[i])) - 2.44) < 0.005)
-  assert.equal(level.lock, 'level')
+  const last = async () => (await doc()).at(-1)
+  const level = await last()
+  assert.deepEqual([level.a[2], level.lock], [level.b[2], 'level'])
+  const { a, b } = level.line
+  const [flat, tall] = [Math.hypot(a[0] - b[0], a[1] - b[1]), Math.abs(a[2] - b[2])]
+  assert.ok(flat > 1.8 && flat < 2.2 && tall > 1, `across ${flat}, up ${tall}`)
+
+  // Every length of it can be picked, and undone. The name goes with it, and one undo takes the measurement back.
+  const length = async () => {
+    const m = await last()
+    return Math.hypot(...m.a.map((v, i) => v - m.b[i]))
+  }
+  const near = async (want) => assert.ok(Math.abs((await length()) - want) < 1e-9)
+  const chosen = (name) =>
+    box.getByRole('button', { name, pressed: true }).waitFor({ timeout: 3000 })
+  const way = (name) => box.getByRole('button', { name }).click()
+  await chosen(/Across/)
+  await near(flat)
+  await way(/Height/)
+  await near(tall)
+  await way(/Straight/)
+  await near(Math.hypot(flat, tall))
+  assert.deepEqual([(await last()).line, (await last()).lock], [undefined, undefined])
+  await page.keyboard.press('Escape') // no more measuring; the card stays
+  await page.keyboard.press('Control+z')
+  await chosen(/Height/)
+  await page.keyboard.press('Control+z')
+  await chosen(/Across/)
+  await near(flat)
+
+  // A length that was picked follows an end that is moved, and the ends can be put back.
+  await page.keyboard.press('Escape')
+  await page.evaluate(() => window.__cloud.show(false))
+  const wide = [on([4.5, 0.02, 1.0]), on([4.5, 6, 1.6]), 5]
+  await measure(page, ...wide)
+  await box.getByRole('button', { name: /Across/ }).click()
+  const before = await last()
+  const from = await face(page, before.b, 5)
+  await page.mouse.move(...from)
+  await page.mouse.down()
+  await page.mouse.move(from[0] + 60, from[1] - 40, { steps: 4 })
+  await page.mouse.up()
+  const moved = await last()
+  assert.equal(moved.lock, 'level')
+  assert.equal(moved.a[2], moved.b[2], 'still level')
+  assert.deepEqual(moved.line.a, before.line.a)
+  assert.notDeepEqual(moved.line.b, before.line.b)
+  assert.deepEqual(moved.b.slice(0, 2), moved.line.b.slice(0, 2))
+  await chosen(/Across/)
+  await putBack(page)
+  assert.deepEqual([(await last()).a, (await last()).b], [before.a, before.b])
+  await chosen(/Across/)
+
+  // Deleted from the card, with a way back.
+  const count = (await doc()).length
+  await box.getByRole('button', { name: 'Delete' }).click()
+  await box.waitFor({ state: 'hidden' })
+  assert.equal((await doc()).length, count - 1)
+  await page.locator('#msToast').getByRole('button', { name: 'Undo' }).click()
+  assert.equal((await doc()).length, count)
   await idle(page)
   await page.close()
 }

@@ -21,10 +21,10 @@ body.touch #noteBanner button { height: 44px; padding: 0 16px; border-radius: 22
 #noteToast.act { pointer-events: auto; }
 #noteToast button { margin-left: 10px; height: 28px; }
 /* what is not saved yet: stays above the play bar until it is */
-#noteWait { left: 50%; transform: translateX(-50%); z-index: 8; display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: max-content;
+#noteWait, #msWait { left: 50%; transform: translateX(-50%); z-index: 8; display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: max-content;
   max-width: calc(100vw - 24px); padding: 6px 12px; border-color: rgba(255,179,71,.6); }
-#noteWait.hidden { display: none; }
-#noteWait button { flex: none; height: 28px; }
+#noteWait.hidden, #msWait.hidden { display: none; }
+#noteWait button, #msWait button { flex: none; height: 28px; }
 
 /* card: a note to read, or the form */
 #noteCard { width: 340px; padding: 14px 16px 16px; z-index: 7; user-select: text; box-shadow: 0 10px 30px #000a; background: rgba(18,21,28,.96); border-radius: 14px;

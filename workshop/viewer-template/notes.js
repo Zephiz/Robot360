@@ -899,7 +899,7 @@ function setDrawerTab(tab, remember = true) {
   if (bi) { bi.classList.toggle('on', activeTab === 'inspect'); bi.setAttribute('aria-selected', String(activeTab === 'inspect')); }
   const open = !panel.classList.contains('hidden');
   document.body.classList.toggle('inspecting', open && activeTab === 'inspect');
-  if (remember && inspectHost) { try { sessionStorage.setItem(SS_TAB, activeTab); } catch { } }
+  if (remember) { try { sessionStorage.setItem(SS_TAB, activeTab); } catch { } }
   if (open) {
     if (activeTab === 'inspect') { if (inspectHost && inspectHost.onOpen) inspectHost.onOpen(); }
     else refreshList();
@@ -917,7 +917,9 @@ function attachInspect(el, opts = {}) {
   setDrawerTab(activeTab, false);
   refreshList();
 }
-function attachMeasured(el) {   // measure.js puts its list here
+let measuredHost = null;
+function attachMeasured(el, onList) {   // measure.js puts its list here, and is told when the drawer opens or closes
+  measuredHost = onList;
   $('npPaneMeasured').append(el); $('npTabMeasured').classList.remove('hidden'); $('npTabInspect').classList.toggle('hidden', !inspectHost);
   panel.classList.add('np-unified'); $('npHeadTitle').classList.add('hidden'); $('npTabs').classList.remove('hidden');
   $('npTabNotes').onclick = () => setDrawerTab('notes', true); $('npTabMeasured').onclick = () => setDrawerTab('measured', true);
@@ -999,14 +1001,15 @@ function toggleList(on, tab) {
     if (inspectHost && inspectHost.onClose) inspectHost.onClose();
   } else {
     let pick = tab;
-    if (!pick && inspectHost) {
+    if (!pick) {
       let saved = ''; try { saved = sessionStorage.getItem(SS_TAB) || ''; } catch { }
-      pick = saved === 'notes' || saved === 'inspect' ? saved : (inspectHost.count > 0 ? 'inspect' : 'notes');
+      pick = ['notes', 'measured', ...(inspectHost ? ['inspect'] : [])].includes(saved) ? saved : inspectHost && inspectHost.count > 0 ? 'inspect' : 'notes';
     }
     placeList();
     setDrawerTab(pick || 'notes', !!tab);
   }
   if (card) placeCard();
+  if (measuredHost) measuredHost(on);
 }
 new MutationObserver(() => { if (!panel.classList.contains('hidden')) placeList(); }).observe($('camPanel'), { attributes: true, attributeFilter: ['class'] });
 const thumbSrc = n => n.snapshot ? (n.snapshot.startsWith('data:') ? n.snapshot : `${n.snapshot}?v=${n.snapVer || 0}`) : null;
@@ -1398,8 +1401,9 @@ async function postComment(n, by, text, quiet = false) {
     const at = nowIso(); (n.comments = Array.isArray(n.comments) ? n.comments : []).push({ id, at, by, text }); n.updated = at; save();
     if (card) refreshCard(n.id); refreshList(); toast('Comment added in this browser only'); return;
   }
-  unsent.push({ id, note: n.id, by, text }); if (card) refreshCard(n.id);
-  await flush();
+  unsent.push({ id, note: n.id, by, text });
+  const saved = flush(); if (card) refreshCard(n.id);   // sent first: nothing on the card can hold it up
+  await saved;
   if (unsent.some(c => c.id === id)) toast('Your comment is kept here and is added as soon as the connection is back', 6000);
   else if (!quiet && (n.comments || []).some(c => c.id === id)) toast('Comment added');
 }

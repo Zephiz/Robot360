@@ -2,12 +2,15 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
+import { appendFileSync } from 'node:fs'
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { createServer as createHttpServer, Agent, get } from 'node:http'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { fixture } from './fixtures.mjs'
+import { sendFile } from '../workshop/viewer-template/http.mjs'
 
 const viewer = fileURLToPath(new URL('../workshop/viewer-template/serve.mjs', import.meta.url))
 
@@ -119,4 +122,32 @@ test('a second window cannot save measurements over newer ones', async (t) => {
   assert.equal((await save([{ id: 'b' }], opened)).status, 412)
   assert.deepEqual((await (await fetch(api)).json()).items, [{ id: 'a' }])
   assert.equal((await save([{ id: 'a' }, { id: 'b' }], saved.headers.get('etag'))).status, 200)
+})
+
+test('a file that grows while it is sent does not spill into the next answer', async (t) => {
+  const file = join(await workspace(t), 'picture.jpg')
+  await writeFile(file, 'first')
+  const server = createHttpServer((req, res) => {
+    sendFile(req, res, file)
+    appendFileSync(file, ' and more')
+  }).listen(0, '127.0.0.1')
+  const agent = new Agent({ keepAlive: true, maxSockets: 1 })
+  t.after(() => {
+    agent.destroy()
+    server.close()
+  })
+  await once(server, 'listening')
+  const read = async () => {
+    const [res] = await once(
+      get({ port: server.address().port, host: '127.0.0.1', agent }),
+      'response',
+    )
+    let body = ''
+    for await (const chunk of res) body += chunk
+    return body
+  }
+  assert.equal(await read(), 'first')
+  assert.equal(await read(), 'first and more')
+  await writeFile(file, '')
+  assert.equal(await read(), '')
 })
