@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { runInNewContext } from 'node:vm'
 
 const root = mkdtempSync(join(tmpdir(), 'r360-refile-')),
   data = join(root, 'data')
@@ -68,10 +69,17 @@ test('a visit cannot move to a floor on another map, and nothing is saved when i
   const before = [file('one'), join(siteDir, 'issues.json'), join(siteDir, 'site.json')].map((f) =>
     readFileSync(f, 'utf8'),
   )
-  await assert.rejects(
-    move('one', 'L2'),
-    /Not moved to demo \/ L2 \/ loop.*one ran on map map-a.*map-b/s,
+  let refusal
+  await assert.rejects(move('one', 'L2'), (e) => {
+    refusal = e.message
+    return /Not moved to demo \/ L2 \/ loop.*one ran on map map-a.*map-b/s.test(refusal)
+  })
+  // the Wizard shows the reason itself under the failed result
+  const { fixHtml } = runInNewContext(
+    readFileSync(new URL('../workshop/site-viewer/fixes.js', import.meta.url), 'utf8') +
+      ';({ fixHtml })',
   )
+  assert.match(fixHtml('Not changed\n' + refusal, 'editSite'), /one ran on map map-a/)
   assert.deepEqual(
     [file('one'), join(siteDir, 'issues.json'), join(siteDir, 'site.json')].map((f) =>
       readFileSync(f, 'utf8'),
@@ -141,4 +149,42 @@ test('a visit can move to another site, and both sites still refresh', async () 
   const { out } = await move('two', 'L1', 'other')
   assert.doesNotMatch(out, /not rebuilt/)
   assert.deepEqual([runsOn(build()), runsOn(build('other'))], [{ one: 'L1' }, { two: 'L1' }])
+})
+
+test('two visits on the wrong floor can be corrected in either order, also with names that look alike', async () => {
+  for (const order of [
+    ['half', 'half_2'],
+    ['half_2', 'half'],
+  ]) {
+    rmSync(data, { recursive: true, force: true })
+    visit('one', 'L1', 'map-a', '02')
+    visit('half', 'L2', 'map-b', '03')
+    visit('half_2', 'L2', 'map-b', '04')
+    build()
+    for (const id of order)
+      writeFileSync(file(id), JSON.stringify({ ...read(file(id)), floor: 'L1' }))
+    assert.throws(() => build(), /not refreshed/)
+    for (const id of order) assert.match((await move(id, 'L2')).out, /^Saved: demo \/ L2/)
+    assert.deepEqual(runsOn(build()), { one: 'L1', half: 'L2', half_2: 'L2' })
+  }
+})
+
+test('a visit does not move to a new site whose name cannot be used', async () => {
+  visit('one', 'L1', 'map-a', '02')
+  build()
+  const before = readFileSync(file('one'), 'utf8')
+  await assert.rejects(move('one', 'L1', 'head office'), /site name/i)
+  assert.equal(readFileSync(file('one'), 'utf8'), before)
+})
+
+test('a first visit on the wrong floor can be corrected on a site that did not name its maps yet', async () => {
+  visit('wrong', 'L2', 'map-a', '02')
+  build()
+  const saved = read(join(siteDir, 'site.json'))
+  for (const q of [...saved.runs, ...saved.floors, ...saved.floors[0].routes[0].stops]) delete q.map
+  delete saved.floors[0].maps
+  writeFileSync(join(siteDir, 'site.json'), JSON.stringify(saved))
+  visit('right', 'L2', 'map-b', '03')
+  await move('wrong', 'L1')
+  assert.deepEqual(runsOn(build()), { wrong: 'L1', right: 'L2' })
 })

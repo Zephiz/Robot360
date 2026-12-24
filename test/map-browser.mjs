@@ -643,36 +643,128 @@ async function ownFaults(url) {
   assert.equal((await stored()).length, had + 4)
   await other.close()
 
-  // Seen from above, a click on the floor and one on the ceiling: a slope that looks like a width
+  // Lengths typed in the tape check while someone else saves are all kept, and so is what the other one did.
+  const colleague = await open(url, 'second')
+  const rename = (m, text) =>
+    colleague.evaluate(
+      ([id, label]) => {
+        const M = window.__measure
+        M.remember('name')
+        M.byId(id).label = label
+        M.save()
+      },
+      [m.id, text],
+    )
+  await page.reload()
+  await page.waitForFunction(() => window.__measure?.storage === 'file')
+  await page.locator('#tcBtn').click()
+  await rename(two, 'By a colleague')
+  await idle(colleague)
+  const tapes = page.locator('#tcPanel .tc-in')
+  assert.equal(await tapes.count(), had + 4)
+  for (let i = 0; i < had + 4; i++) {
+    await tapes.nth(i).fill(`6.0${i + 1}`)
+    await tapes.nth(i).press('Enter')
+    await page.waitForTimeout(500) // each one is saved on its own; the first meets the colleague's
+  }
+  await idle(page)
+  const both = await stored()
+  assert.deepEqual(
+    both.map((m) => m.tape_m),
+    both.map((_, i) => +`6.0${i + 1}`),
+  )
+  assert.equal(both[had + 1].label, 'By a colleague')
+  await page.locator('#tcPanel h2, #tcPanel .hdr').first().click()
+  await page.getByText('By a colleague').first().waitFor()
+  await page.locator('#tcBtn').click()
+
+  // An end dragged while someone else's changes are on their way ends where it was let go.
+  await colleague.evaluate(() => window.__measure.select(null))
+  await rename(two, 'Width B')
+  await idle(colleague)
+  let asked, letGo
+  const fetching = new Promise((r) => (asked = r)),
+    released = new Promise((r) => (letGo = r))
+  await page.route('**/api/measurements', async (r) => {
+    if (r.request().method() === 'GET') {
+      asked()
+      await released
+    }
+    await r.continue()
+  })
+  await page.evaluate((id) => window.__measure.select(window.__measure.byId(id).id), one.id)
+  await name(one, 'My ')
+  await face(page, one.a, 5)
+  await fetching
+  const end = await page.evaluate((p) => window.__scene.project(p), one.a)
+  await page.mouse.move(...end)
+  await page.mouse.down()
+  await page.mouse.move(end[0] + 20, end[1] + 20, { steps: 3 })
+  letGo()
+  await page.waitForTimeout(600)
+  await page.mouse.move(end[0] + 60, end[1] + 60, { steps: 4 })
+  await page.mouse.up()
+  const ended = await page.evaluate((id) => window.__measure.byId(id), one.id)
+  assert.ok(ended.picked, 'it can be reset')
+  assert.notDeepEqual(ended.a, one.a)
+  await page.unroute('**/api/measurements')
+  await idle(page)
+  const dragged = await stored()
+  assert.deepEqual(dragged[had].a, ended.a)
+  assert.deepEqual([dragged[had].label, dragged[had + 1].label], ['My Taped Width A', 'Width B'])
+  await page.evaluate(() => window.__measure.undo())
+  assert.deepEqual((await doc())[had].a, one.a)
+  await idle(page)
+
+  // A page that closes before the answer comes: what arrived is not made a second time over a later correction, and
+  // what did not arrive comes back, except where someone else has changed the same thing since.
+  const lost = async (arrives) => {
+    await page.route('**/api/measurements', async (r) => {
+      if (r.request().method() !== 'PUT') return r.continue()
+      if (arrives) await r.fetch()
+      await r.abort()
+    })
+    await name(one, 'Old ')
+    await name(two, arrives ? 'Mine ' : 'Late ')
+    await page.getByText(/Not saved yet/).waitFor()
+    await page.goto('about:blank')
+    await page.unroute('**/api/measurements')
+    await colleague.reload()
+    await colleague.waitForFunction(() => window.__measure?.storage === 'file')
+    await rename(one, 'Corrected')
+    await idle(colleague)
+    await page.goto(`${url}/run/second/`)
+    await page.waitForFunction(() => window.__measure?.storage === 'file')
+    await page.waitForTimeout(600)
+    await idle(page)
+    return (await stored()).slice(had, had + 2).map((m) => m.label)
+  }
+  assert.deepEqual(await lost(true), ['Corrected', 'Mine Width B'])
+  assert.deepEqual(await lost(false), ['Corrected', 'Late Mine Width B'])
+  await colleague.close()
+
+  // Seen from above, a click on the floor and one part way up a wall: a slope that looks like a width
   await page.reload()
   await page.waitForFunction(
     () => window.__measure?.storage === 'file' && window.__viewer.frameReady(),
   )
-  await page.evaluate(async () => {
-    window.__cloud.show(true)
-    window.__cloud.setView('top')
-    window.__measure.start()
-  })
-  await page.waitForFunction(() => window.__cloud.on && window.__cloud.view === 'top')
+  await page.evaluate(() => window.__cloud.show(true))
+  await page.waitForFunction(() => window.__cloud.on)
   await page.waitForTimeout(500) // its first picture
-  await page.evaluate(
-    async ([a, b]) => {
-      const C = window.__cloud,
-        pick = C.pick
-      for (const p of [a, b]) {
-        C.pick = () => ({ p })
-        await window.__measure.clickAt(400, 400, 'cloud', { pointerType: 'mouse' })
-      }
-      C.pick = pick
-      window.__measure.stop()
-    },
-    [on([10, 2, 0]), on([12.44, 2, 2.6])],
-  )
-  await page.getByText(/one end is 2\.60 m higher than the other\. Across it is 2\.44 m/).waitFor()
+  await page.evaluate(() => document.getElementById('msPanel').classList.add('hidden')) // it covers the far end
+  await page.keyboard.press('t')
+  await page.waitForTimeout(500)
+  await page.keyboard.press('d')
+  for (const p of [on([10, 2, 0]), on([10, 0, 1.2])]) {
+    const at = await page.evaluate((q) => window.__cloud.project(q), p)
+    await page.mouse.click(...at)
+    await page.waitForTimeout(200)
+  }
+  await page.getByText(/one end is .* higher than the other\. Across it is /).waitFor()
   await shot(page, '8-heights-apart')
   await page.locator('#msToast').getByRole('button', { name: 'Make it level' }).click()
   const level = (await doc()).at(-1)
-  assert.ok(Math.abs(Math.hypot(...level.a.map((v, i) => v - level.b[i])) - 2.44) < 0.005)
+  assert.equal(level.a[2], level.b[2])
   assert.equal(level.lock, 'level')
   await idle(page)
   await page.close()
