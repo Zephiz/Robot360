@@ -2,6 +2,10 @@
 
 ## 24 Dec 2026
 
+- **Site → Issues** shows late issues first, then the ones nobody has, then the rest by due date. Choose **By number** for the old order. It is remembered on that device.
+- **Assigned to** is a new column. It shows who fixes an issue and by when, and in red how many days late it is. Press the name or **Assign…** to change either. The change is in the issue's history and in the 360 view.
+- **Press the small picture** of an issue to see its place on the visit before it was found, when it was found and on the newest visit. Press one of them to open that visit there. If the newest visit did not pass within 1.5 m, it says so.
+- **Comments** on a phone have a full-size box again. The one for the comment was squashed to a line.
 - **Note** in the 360 view takes one click on the problem. Write what is wrong, choose how serious it is and save. Category, status, who fixes it and the due date are under **More details**.
 - **Draw around it** on that form marks the problem in one stroke of the mouse or finger. You can also click its corners one by one, or draw a line along a crack. Drag a white point to correct it. The mark shows in reports as before.
 - **Opening a note** shows what it says, how serious it is, who fixes it, how late it is and the comments. **Change** opens the form. **Mark as fixed** closes the issue, and **Undo** takes that back.

@@ -21,6 +21,7 @@ export const SAME_SPOT_M = 0.5;    // "same spot" across runs anywhere on the pa
 const VISIT_GAP_H = 4;             // runs closer together than this form one inspection (one visit, across floors)
 const wrap180 = a => ((a % 360) + 540) % 360 - 180;
 const D2R = Math.PI / 180;
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 const readJson = (f, dflt) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch (e) { if(e.code==='ENOENT')return dflt; throw e; } };
 export function writeJsonAtomic(file, obj, { backup = false } = {}) {
@@ -427,6 +428,68 @@ export function addComment(it, { run, by, text, id = null }) {
   return c;
 }
 
+// Who fixes an issue and by when. Either may be empty. The history gets a row for each one that changed.
+export function assignIssue(it, { assignee, due }) {
+  const day = String(due || '').trim(), at = new Date().toISOString();
+  const ms = /^\d{4}-\d\d-\d\d$/.test(day) ? Date.parse(day) : NaN, real = !day || (!isNaN(ms) && new Date(ms).toISOString().startsWith(day));   // 30 Feb is not
+  if (!real) throw Object.assign(new Error('the due date is not a real date'), { code: 400 });
+  for (const [field, to] of Object.entries({ assignee: String(assignee || '').trim().slice(0, 80), due: day })) {
+    if ((it[field] || '') === to) continue;
+    (it.history = Array.isArray(it.history) ? it.history : []).push({ at, field, from: it[field] || null, to: to || null, by: null });
+    it[field] = to; it.updated = at;
+  }
+}
+
+// ---------------------------------------------------------------- looking at an issue from a run
+// The frame of a run closest to where a world-pinned issue was first seen from (same viewpoint), else to the issue
+// itself, and where the issue is in that picture.
+export function lookAtIssue(it, T, maxDist) {
+  const [cx, cy, cz] = it.world.c, from = it.world.cam || (it.robot ? [it.robot.x, it.robot.y] : null);
+  const { frame, dist } = from ? nearestFrame(T, from[0], from[1], maxDist) : nearestFrame(T, cx, cy, maxDist);
+  if (frame < 0) return null;
+  const cam = camAt(T, frame), az = Math.atan2(cy - cam.y, cx - cam.x) / D2R;
+  return { frame, dist, lon: wrap180(cam.K - az), pitch: Math.atan2(cz - cam.z, Math.hypot(cx - cam.x, cy - cam.y)) / D2R };
+}
+// Middle and size of an outline drawn on a picture (dirs: image longitude and pitch in degrees)
+function outline(dirs) {
+  const v = dirs.map(([lon, lat]) => [Math.cos(lat * D2R) * Math.sin(lon * D2R), Math.sin(lat * D2R), Math.cos(lat * D2R) * Math.cos(lon * D2R)]);
+  const [x, y, z] = [0, 1, 2].map(k => v.reduce((sum, p) => sum + p[k], 0));
+  const lon = Math.atan2(x, z) / D2R, pitch = Math.atan2(y, Math.hypot(x, z)) / D2R;
+  const wide = Math.max(...dirs.map(d => Math.abs(wrap180(d[0] - lon)))) * Math.cos(pitch * D2R), high = Math.max(...dirs.map(d => Math.abs(d[1] - pitch)));
+  return { lon, pitch, wide, high };
+}
+export const SAME_PLACE_M = 1.5;
+// The place of an issue on the visits that matter: the last one before it was found, the one that found it, and the
+// newest one. runs: this floor's visits in order, [{ R, T }]. A visit that never passed there is left out; missed names
+// the newest visit when it is one of those. Every picture has the same width, so they can be compared.
+export function issuePlaces(site, it, runs) {
+  const i = runs.findIndex(({ R }) => R.id === it.firstRun), first = runs[i];
+  if (!first || !it.dirs?.length) return { items: [], missed: null };
+  const o = outline(it.dirs), f0 = clamp(Math.round(+it.frame || 0), 0, first.T.frames - 1);
+  const fov = clamp(Math.round(2.8 * Math.max(o.wide, 1.6 * o.high)) || 75, 55, 100);
+  const on = ({ R, T }) => {
+    const at = q => ({ run: R.id, label: R.label, frame: q.frame, t: +(q.frame / T.fps).toFixed(3), lon: +q.lon.toFixed(1), pitch: +clamp(q.pitch, -85, 85).toFixed(1), fov, heading: +wrap180(camAt(T, q.frame).K - q.lon).toFixed(1) });
+    if (R.id === it.firstRun) return at({ ...o, frame: f0 });
+    const here = issueOnMap(site, it, R.map), pinned = here.anchor === 'world' && here.world?.c && here.world;
+    if (!here.robot) { const q = pinned && lookAtIssue(here, T, SAME_PLACE_M); return q && at(q); }
+    const from = pinned?.cam || [here.robot.x, here.robot.y], { frame } = nearestFrame(T, from[0], from[1], SAME_PLACE_M); if (frame < 0) return null;
+    // the way the first picture looked, on this visit's map
+    const az = here.robot.heading + camAt(first.T, f0).K - first.T.rows[4 * f0 + 2] / 10 - o.lon, cam = camAt(T, frame);
+    if (!pinned?.cam) return at({ frame, lon: wrap180(cam.K - az), pitch: o.pitch });
+    // corrected for standing a little further along. The nearest point of the outline counts as the distance: the thing
+    // stands in front, and the other corners can fall on what is behind it.
+    const far = Math.min(...(pinned.pts?.length ? pinned.pts : [pinned.c]).map(p => Math.hypot(...p.map((v, k) => v - (from[k] ?? cam.z)))));
+    const flat = far * Math.cos(o.pitch * D2R), dx = from[0] + flat * Math.cos(az * D2R) - cam.x, dy = from[1] + flat * Math.sin(az * D2R) - cam.y;
+    return at({ frame, lon: wrap180(cam.K - Math.atan2(dy, dx) / D2R), pitch: Math.atan2((from[2] ?? cam.z) + far * Math.sin(o.pitch * D2R) - cam.z, Math.hypot(dx, dy)) / D2R });
+  };
+  const last = list => { for (const r of list) { const p = on(r); if (p) return p; } return null; };
+  const before = last(runs.slice(0, i).reverse()), found = on(first), latest = last(runs.slice(i + 1).reverse()), newest = runs.at(-1).R;
+  return {
+    items: [before && { ...before, what: 'before' }, { ...found, what: newest.id === it.firstRun ? 'first seen, latest visit' : 'first seen' }, latest && { ...latest, what: latest.run === newest.id ? 'latest visit' : 'later visit' }].filter(Boolean),
+    missed: newest.id !== it.firstRun && latest?.run !== newest.id ? newest.label : null,
+  };
+}
+
 // Fields a viewer may change on an issue raised in another run (geometry and frame stay with the run that raised it)
 const SHARED_FIELDS = ['category', 'status', 'severity', 'notes', 'author', 'title', 'assignee', 'due'];
 const SITE_FIELDS = ['id', 'num', 'siteState', 'fromRun', 'site', 'floor', 'firstRun', 'observations', 'history', 'comments', 'closed', 'map', 'was', 'placedFrom'];
@@ -440,12 +503,9 @@ export function notesForRun(site, doc, R, T) {
     if (it.firstRun !== R.id && !(it.anchor === 'world' && it.world && it.world.c)) continue;
     const n = { ...it, siteState: v.state };
     if (it.firstRun !== R.id) {
-      // the frame of this run closest to where the issue was first seen from (same viewpoint), else to the issue itself
-      const [cx, cy, cz] = it.world.c, from = it.world.cam || (it.robot ? [it.robot.x, it.robot.y] : null);
-      const nf = from ? nearestFrame(T, from[0], from[1]) : nearestFrame(T, cx, cy);
-      const f = nf.frame, cam = camAt(T, f), az = Math.atan2(cy - cam.y, cx - cam.x) / D2R;
+      const q = lookAtIssue(it, T), f = q.frame;
       n.frame = f; n.t = +(f / T.fps).toFixed(3);
-      n.view = { lon: +wrap180(cam.K - az).toFixed(3), pitch: +(Math.atan2(cz - cam.z, Math.hypot(cx - cam.x, cy - cam.y)) / D2R).toFixed(3), fov: (it.view && it.view.fov) || 90 };
+      n.view = { lon: +q.lon.toFixed(3), pitch: +q.pitch.toFixed(3), fov: (it.view && it.view.fov) || 90 };
       n.robot = { x: +(T.rows[4 * f] / 100).toFixed(3), y: +(T.rows[4 * f + 1] / 100).toFixed(3), heading: +(T.rows[4 * f + 2] / 10).toFixed(1) };
       n.fromRun = it.firstRun;
     }

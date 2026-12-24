@@ -39,6 +39,7 @@
         <h2 title="Each run's column shows what a person marked while looking at that run. Only a person closes an issue, and the name is typed every time.">Issues</h2>
         <div class="seg" id="issueFilters" role="group" aria-label="Show issues"><button data-f="open" class="on">Open <span class="n" id="nOpen"></span></button><button data-f="closed">Closed <span class="n" id="nClosed"></span></button><button data-f="all">All</button></div>
         <span class="grow"></span>
+        <select id="orderBy" title="Order"><option value="late">Late first</option><option value="num">By number</option></select>
         <select id="catFilter" title="Category"><option value="">All categories</option></select>
       </div>
       <table class="iss" id="issues"></table>
@@ -393,8 +394,71 @@ function renderStops() {   // a card per stop: the latest run's picture (number 
 }
 
 const drafts = {};   // comments being written, per issue
+// Late first (the latest of them on top), then what nobody has, then by the day it is due.
+const today = () => { const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-'); };
+const isLate = it => !it.closed && !!it.due && it.due < today();
+const rank = it => it.closed ? '9' : isLate(it) ? '0' + it.due : !it.assignee ? '1' : '2' + (it.due || '9999');
+function dueText(it) {
+  const n = Math.round((Date.parse(today()) - Date.parse(it.due)) / 864e5), y = it.due.slice(0, 4);
+  if (isLate(it)) return `${n} day${n === 1 ? '' : 's'} late`;
+  return `due ${n === 0 ? 'today' : `${+it.due.slice(8)} ${MON[+it.due.slice(5, 7) - 1]}${y === today().slice(0, 4) ? '' : ' ' + y}`}`;
+}
+async function refreshIssues() {
+  issues = await fetch('/api/issues?floor=' + encodeURIComponent(floor)).then(r => r.json());
+  renderIssues();
+}
+function assignCell(it) {   // who fixes it and by when; the name opens the small form
+  const td = mk('td', 'fix');
+  if (it.closed) { if (it.assignee) td.append(mk('div', '', it.assignee)); return td; }
+  const b = window.__robot360ViewOnly ? mk('div', '', it.assignee) : mk('button', 'who', it.assignee || 'Assign…'); if (b.matches('button')) { b.title = 'Change who fixes it and the due date'; b.onclick = () => assignFlow(it, td); }
+  if (!it.assignee) td.append(mk('div', 'dim', 'Nobody yet'));
+  td.append(b);
+  if (it.due) { const d = mk('div', isLate(it) ? 'late' : 'dim', dueText(it)); d.title = 'Due ' + dayLabel(it.due); td.append(d); }
+  return td;
+}
+function assignFlow(it, cell) {
+  cell.replaceChildren(); cell.classList.add('asking');
+  const who = mk('input'), due = mk('input'), ok = mk('button', 'small pri', 'Save'), no = mk('button', 'small', 'Cancel');
+  who.type = 'text'; who.placeholder = 'Name'; who.value = it.assignee || ''; who.maxLength = 80; who.autocomplete = 'off'; who.setAttribute('aria-label', `Who fixes issue ${it.num}`);
+  due.type = 'date'; due.value = it.due || ''; due.title = 'Due date'; due.setAttribute('aria-label', 'Due date');
+  // names already used on this floor
+  const names = mk('datalist'); names.id = 'assignees'; who.setAttribute('list', names.id);
+  for (const n of new Set(issues.items.map(i => i.assignee).filter(Boolean))) { const o = mk('option'); o.value = n; names.append(o); }
+  ok.onclick = async () => {
+    if (due.validity.badInput) { due.focus(); toast('Finish the due date, or clear it'); return; }
+    ok.disabled = true;
+    try { await post(`/api/issues/${encodeURIComponent(it.id)}/assign`, { assignee: who.value, due: due.value }); await refreshIssues(); toast(`#${it.num} saved`); }
+    catch (e) { ok.disabled = false; toast('Could not save: ' + e.message); }
+  };
+  no.onclick = () => renderIssues();
+  for (const i of [who, due]) i.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); ok.click(); } if (ev.key === 'Escape') no.click(); };
+  cell.append(who, names, mk('div', 'dim', 'Due date'), due, ok, no); who.focus();
+}
+// The same place on the visit before the issue was found, the one that found it, and the newest one.
+const places = new Map();
+function placesBox(it) {
+  const box = mk('div', 'iss-places'), key = `${it.id} ${it.updated} ${it.latestRun}`;
+  const draw = P => {
+    box.replaceChildren();
+    for (const p of P.items) {
+      const f = mk('figure'), a = mk('a'), img = mk('img'), c = mk('figcaption'), run = `run/${encodeURIComponent(p.run)}/`;
+      a.href = `${run}#view=${p.t},${p.heading},${p.pitch},${p.fov},f`; a.title = 'Open this visit here';
+      img.src = `${run}still?f=${p.frame}&look=${p.lon},${p.pitch},${p.fov}`; img.alt = `Issue ${it.num}, ${p.label}, ${p.what}`;
+      img.onerror = () => img.replaceWith(mk('span', 'noimg', 'no picture'));
+      c.append(mk('b', '', p.label.split(' ').slice(0, 3).join(' ')), mk('span', 'dim', ' · ' + p.what)); a.append(img); f.append(a, c); box.append(f);
+    }
+    if (P.missed) box.append(mk('div', 'dim note', `The newest visit (${P.missed.split(' ').slice(0, 3).join(' ')}) did not pass here.`));
+    box.hidden = !box.children.length;
+  };
+  if (places.has(key)) { draw(places.get(key)); return box; }
+  box.append(mk('div', 'dim note', 'Getting the pictures of this place…'));
+  fetch(`/api/issues/${encodeURIComponent(it.id)}/places`).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+    .then(P => { places.set(key, P); draw(P); }, () => { box.firstChild.textContent = 'Could not get the pictures of this place.'; });
+  return box;
+}
+
 function renderIssueDrawer(it) {
-  const row = mk('tr', 'iss-det'), td = mk('td'); td.colSpan = 5;
+  const row = mk('tr', 'iss-det'), td = mk('td'); td.colSpan = 6;
   const box = mk('div', 'iss-detbox'), cmts = Array.isArray(it.comments) ? it.comments : [], hist = historyRows(it);
   const head = mk('div', 'iss-dethead'), tabs = mk('div', 'seg iss-tabs');
   for (const [k, label] of [['comments', `Comments (${cmts.length})`], ['history', `History (${hist.length})`]]) {
@@ -402,7 +466,7 @@ function renderIssueDrawer(it) {
     b.onclick = () => { openIssueTab = k; renderIssues(); };
     tabs.append(b);
   }
-  head.append(tabs); box.append(head);
+  head.append(tabs); box.append(placesBox(it), head);
   if (openIssueTab === 'comments') {
     const list = mk('div', 'iss-clist');
     if (!cmts.length) list.append(mk('div', 'iss-cempty', 'No comments yet.'));
@@ -429,8 +493,7 @@ function renderIssueDrawer(it) {
       try {
         await post(`/api/issues/${encodeURIComponent(it.id)}/comment`, { run: it.latestRun, by, text: msg });
         delete drafts[it.id];
-        issues = await fetch('/api/issues?floor=' + encodeURIComponent(floor)).then(r => r.json());
-        renderIssues();
+        await refreshIssues();
         toast('Comment added');
       } catch (e) { toast('Could not save comment: ' + e.message); }
       finally { postBtn.disabled = false; }
@@ -460,11 +523,11 @@ function renderIssueDrawer(it) {
 
 function renderIssues() {
   const cat = $('catFilter').value;
-  const list = issues.items.filter(it => (ifilter === 'all' || (ifilter === 'open' ? !it.closed : !!it.closed)) && (!cat || it.category === cat)).sort((a, b) => a.num - b.num);
+  const list = issues.items.filter(it => (ifilter === 'all' || (ifilter === 'open' ? !it.closed : !!it.closed)) && (!cat || it.category === cat)).sort((a, b) => ($('orderBy').value === 'late' ? rank(a).localeCompare(rank(b)) : 0) || a.num - b.num);
   $('nOpen').textContent = issues.items.filter(i => !i.closed).length; $('nClosed').textContent = issues.items.filter(i => i.closed).length;
   const t = $('issues'); t.innerHTML = '';
   if (!list.length) { t.innerHTML = `<tr><td class="empty">${ifilter === 'open' ? 'No open issues on this floor.' : ifilter === 'closed' ? 'No closed issues on this floor.' : 'No issues on this floor yet.'}</td></tr>`; return; }
-  const head = mk('tr'); for (const h of ['Picture', 'Issue', 'First seen', 'Each run', '']) head.append(mk('th', '', h)); t.append(head);
+  const head = mk('tr'); for (const h of ['Picture', 'Issue', 'Assigned to', 'First seen', 'Each run', '']) head.append(mk('th', '', h)); t.append(head);
   const catCol = n => (issues.categories.find(c => c.name === n) || { color: '#cfd6e2' }).color;
   for (const it of list) {
     const tr = mk('tr'), th = mk('td', 'pic');
@@ -482,11 +545,12 @@ function renderIssues() {
     const act = mk('td', 'act');
     const cCnt = (it.comments || []).length;
     const cBtn = mk('button', 'small' + (openIssueId === it.id ? ' on' : ''), cCnt ? `Comments (${cCnt})` : 'Comments');
-    cBtn.title = 'Comments and change history';
+    cBtn.title = 'Comments, change history and this place before and now'; cBtn.setAttribute('aria-expanded', String(openIssueId === it.id));
+    const pic = mk('button', 'pic-btn'); pic.title = 'See this place before and now'; pic.setAttribute('aria-label', `See the place of issue ${it.num} before and now`); pic.append(...th.childNodes); pic.onclick = () => cBtn.click(); th.append(pic);
     cBtn.onclick = () => { openIssueId = openIssueId === it.id ? null : it.id; renderIssues(); };
     const btn = mk('button', 'small', it.closed ? 'Reopen…' : 'Close…'); btn.onclick = () => closeFlow(it, act);
     act.append(cBtn, btn);
-    tr.append(th, d, fs, per, act); t.append(tr);
+    tr.append(th, d, assignCell(it), fs, per, act); t.append(tr);
     if (openIssueId === it.id) t.append(renderIssueDrawer(it));
   }
 }
@@ -506,6 +570,8 @@ function closeFlow(it, cell) {   // name typed every time, never filled in
 }
 document.querySelectorAll('#issueFilters button').forEach(b => b.onclick = () => { ifilter = b.dataset.f; document.querySelectorAll('#issueFilters button').forEach(x => x.classList.toggle('on', x === b)); renderIssues(); });
 $('catFilter').onchange = renderIssues;
+$('orderBy').value = localStorage.getItem('robot360.site.issueOrder') === 'num' ? 'num' : 'late';
+$('orderBy').onchange = () => { localStorage.setItem('robot360.site.issueOrder', $('orderBy').value); renderIssues(); };
 $('rebuild').onclick = async () => {
   const was = S ? S.runs.length : 0; $('rebuild').disabled = true; $('rebuild').classList.add('busy');
   try { await load(true); const d = S.runs.length - was; toast(d > 0 ? `${d} new run${d === 1 ? '' : 's'} added` : `Up to date: ${S.runs.length} run${S.runs.length === 1 ? '' : 's'}`); } catch (e) { toast('Could not look for new runs: ' + e.message); }

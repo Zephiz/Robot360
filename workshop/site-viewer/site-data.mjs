@@ -10,6 +10,7 @@ import {
   camAt,
   issueInRun,
   issueOnMap,
+  issuePlaces,
   issueSummary,
   loadIssues,
   mapOfRun,
@@ -211,6 +212,18 @@ export function openSite(id) {
     }
   }
 
+  function placesOf(id) {
+    const it = loadIssues(SDIR).items.find((x) => x.id === id)
+    return (
+      it &&
+      issuePlaces(
+        site,
+        it,
+        site.runs.filter((R) => R.floor === it.floor).map((R) => runs.get(R.id)),
+      )
+    )
+  }
+
   // The processor and the other Drive client can publish a new site while Wizard is open.
   function syncSite() {
     if (!SITE && existsSync(SITES)) {
@@ -284,6 +297,7 @@ export function openSite(id) {
     saveSite,
     siteView,
     issuesView,
+    issuePlaces: placesOf,
     alignmentOf,
     evidence,
     visits,

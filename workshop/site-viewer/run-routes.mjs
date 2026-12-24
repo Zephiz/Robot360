@@ -317,15 +317,26 @@ export function runRoutes({ state, extract }) {
         0,
         Math.min(r.T.frames - 1, Math.floor(Number(url.searchParams.get('f')) || 0)),
       )
+      // look=<image longitude>,<pitch>,<field of view>: a flat picture of one direction
+      const look = /^(-?\d{1,3}(?:\.\d)?),(-?\d{1,2}(?:\.\d)?),(\d{2,3})$/.exec(
+        url.searchParams.get('look') || '',
+      )
+      const [lon, pitch, fov] = look ? look.slice(1).map(Number) : []
       try {
         return sendFile(
           req,
           res,
-          await extract(
-            id,
-            f,
-            url.searchParams.get('w') ? Math.min(7680, +url.searchParams.get('w')) : 0,
-          ),
+          look
+            ? await extract(id, f, 640, true, {
+                lon: Math.max(-180, Math.min(180, lon)),
+                pitch,
+                fov: Math.max(30, Math.min(120, fov)),
+              })
+            : await extract(
+                id,
+                f,
+                url.searchParams.get('w') ? Math.min(7680, +url.searchParams.get('w')) : 0,
+              ),
           'image/jpeg',
           'private, max-age=3600',
         )

@@ -52,6 +52,7 @@ For a local training visit without equipment, use [standalone review](README.md#
 | **Split** | Put the panorama and point cloud side by side, or stack them on portrait phones. Link the viewing directions or explore independently. |
 | **Measure** | Click two ends to get a length. A line that slopes shows its straight length, its length across and its height, and you pick the one that counts. Name it, move its ends, check it against a tape and download all lengths as a spreadsheet. Verify the scan date and a known dimension before relying on a result. [Tape check](docs/measuring-check.md) |
 | **Notes and Inspect** | Click a defect and describe it. Draw around it in one stroke, or along a crack. Save its location and time, track severity and status, jump back to evidence and work through unchecked findings. Closing an issue is a separate action. |
+| **Issue list on Site** | See late issues first, who fixes each one and by when, and change both. Open an issue to see its place on the visit before it was found, when it was found and on the newest visit, with its comments and history. |
 
 **On a slow connection**, use **Display → Lower resolution** when the host has prepared smaller videos. **On a slower device**, use **Performance mode** to reduce rendering work while playing. Paused views and saved images retain full rendering detail. The viewer also caches repeated assets, preloads previews and keeps the previous frame visible while seeking. [Viewer operating guide](README.md#review-a-visit)
 
