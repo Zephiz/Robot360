@@ -7,6 +7,10 @@
 - **Opening a note** shows what it says, how serious it is, who fixes it, how late it is and the comments. **Change** opens the form. **Mark as fixed** closes the issue, and **Undo** takes that back.
 - **Closing a note without saving** can be undone, with everything you typed and drew.
 - **On a phone** the note opens along the bottom, and the picture turns so that the problem stays in view above it.
+- **Measure** takes two clicks. The length opens in a small card beside the line, with a box for a name. The rest is under **More details**.
+- **A line that slopes** shows three lengths: straight, across and height. Pick the one you need. Seen from above, across is picked for you. You can pick another one later, also for older measurements.
+- **The list of measurements** is now a tab beside **Notes**. It no longer opens by itself over the plan. The tape check, the spreadsheet and **Delete all** are under **⋯** there.
+- **A measurement that could not be saved** is now shown above the play bar, with **Try now**.
 
 ## 23 Dec 2026
 

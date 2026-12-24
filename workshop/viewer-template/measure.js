@@ -280,11 +280,12 @@ function paintBar() {
 function toast(text, ms = 2800, action = null) {
   toastEl.textContent = text; toastEl.classList.add('on'); toastEl.classList.toggle('act', !!action);
   if (action) { const b = mk('button', 'ms-small', action.label); b.type = 'button'; b.onclick = () => { toastEl.classList.remove('on', 'act'); action.fn(); }; toastEl.append(' ', b); }
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => toastEl.classList.remove('on', 'act'), action ? Math.max(ms, 6000) : ms);
+  placeWait(); clearTimeout(toastTimer); toastTimer = setTimeout(() => toastEl.classList.remove('on', 'act'), action ? Math.max(ms, 6000) : ms);
 }
 
 // the list: a tab beside Notes and Inspect (notes.js), so it never lies over the plan or the buttons
 const panel = mk('div'); panel.id = 'msPanel';
+const tight = () => document.body.classList.contains('phone') || innerHeight < 620;
 const headBtns = mk('div', 'np-row ms-hbtns');
 const bNew = mk('button', 'ms-new', '+ Measure'); bNew.title = 'Measure two points (D)'; bNew.onclick = () => { if (NT.setShowOnView && document.body.classList.contains('phone')) NT.toggleList(false); start(); };
 const more = mk('details', 'ms-more'), moreSum = mk('summary', '', '⋯'), moreBox = mk('div', 'panel ms-menu'); moreSum.setAttribute('aria-label', 'More'); moreSum.title = 'Tape check, spreadsheet, show or delete all'; more.append(moreSum, moreBox);
@@ -304,9 +305,9 @@ if (mapped && T.kind === 'Route') {
   date.title = 'Changes since the mapping visit may be missing. Check the surface before measuring.';
   panel.insertBefore(date, list);
 }
-NT.attachMeasured(panel, on => {   // the card makes room for the list, and on a phone the list covers everything
-  if (!card) return;
-  if (on && document.body.classList.contains('phone')) closeCard(true); else placeMsCard(look(card.id));
+NT.attachMeasured(panel, on => {   // the card makes room for the list, and there is no room for both on a phone or the robot's controller
+  if (on && document.body.classList.contains('phone')) stop();
+  if (card) { if (on && tight()) closeCard(true); else { placeMsCard(look(card.id)); placeWait(); } }
 });
 panel.addEventListener('click', e => { const b = e.detail && e.target.closest('button, summary'); if (b) b.blur(); });   // so that Esc, D and Ctrl+Z work at once after a click there
 const footBody = mk('div', 'ms-foot-body');
@@ -330,12 +331,13 @@ function stop() { mode = null; hoverPt = null; paintBar(); redraw(); }
 // that slopes has three lengths. Which one counts is picked here, after measuring, with the numbers in view.
 const cardEl = mk('div', 'panel hidden'); cardEl.id = 'msCard'; cardEl.setAttribute('role', 'dialog'); cardEl.setAttribute('aria-label', 'Measurement'); document.body.append(cardEl);
 for (const ev of ['pointerdown', 'wheel']) cardEl.addEventListener(ev, e => e.stopPropagation());
-let card = null;   // { id, n: its number, hint, more, num: the element with the length }
+let card = null;   // { id, n: its number, hint, undo: the hint has an Undo button, more, num: the element with the length }
 function closeCard(done) {
   if (!card) return; card = null; cardEl.classList.add('hidden'); cardEl.innerHTML = ''; document.body.classList.remove('ms-card-open');
   placeWait(); if (done) { selected = null; refreshList(); redraw(); }
 }
-function openCard(m, hint = '') { if (!m) return; const same = card && card.id === m.id; card = { id: m.id, n: m.num, hint: hint || (same ? card.hint : ''), more: same && card.more }; paintCard(true); if (!same) placeMsCard(m); redraw(); }
+function openCard(m, hint = '') { if (!m) return; if (NT.card) NT.commitCard(true);   // one card at a time
+  const same = card && card.id === m.id; card = { id: m.id, n: m.num, hint: hint || (same ? card.hint : ''), more: same && card.more }; paintCard(true); if (!same) placeMsCard(m); placeWait(); redraw(); }
 const WAYS = { straight: 'Straight', across: 'Across', height: 'Height' };
 const wayOf = m => m.lock === 'level' ? 'across' : m.lock === 'vertical' ? 'height' : 'straight';
 // While Across or Height is picked, m.line is the line as it was clicked (or dragged since) and m.a, m.b are the ends of
@@ -374,7 +376,7 @@ function paintCard(place) {
     }
     cardEl.append(seg);
   }
-  if (card.hint) cardEl.append(mk('div', 'mc-hint', card.hint));
+  if (card.hint) { const h = mk('div', 'mc-hint', card.hint); if (card.undo) { const u = mk('button', '', 'Undo'); u.type = 'button'; u.onclick = undo; h.append(u); } cardEl.append(h); }
   const lab = mk('input', 'ms-label'); lab.placeholder = 'Name it, for example Door width'; lab.setAttribute('aria-label', 'Name'); lab.value = m.label || ''; lab.enterKeyHint = 'done';
   let step = null, at = 0;   // one name is one step to undo, however many letters it has
   lab.oninput = () => {
@@ -389,14 +391,14 @@ function paintCard(place) {
   cardEl.append(lab, bMore);
   if (card.more) {
     const f = mk('div', 'nc-facts'), fact = (k, v) => f.append(mk('span', '', k), mk('div', 'nc-fact', v));
-    fact('Number', '#' + m.num); if (m.apart) fact('Not drawn', `It was measured on the earlier map ${m.apart}, which is not lined up with this one.`); else fact('Ends', `${above(m.a).toFixed(2)} m and ${above(m.b).toFixed(2)} m above the floor`);
+    fact('Number', '#' + m.num); if (m.apart) fact('Not drawn', `It was measured on the earlier map ${m.apart}, which is not lined up with this one.`); else { const c = clicked(m); fact('Ends', `${above(c.a).toFixed(2)} m and ${above(c.b).toFixed(2)} m above the floor`); }
     if (mapped) fact('Map', `${mapped}. What was moved or built later is not in it.`);
     fact('Measured', howMade(m).replace(/^measured /, ''));
     if (Number.isFinite(m.tape_m)) fact('Tape', tapeText(m).slice(8));
     if (m.srcA === 'plane' || m.srcB === 'plane') fact('Less sure', 'One end is on the floor or ceiling height, not on a point of the map');
     if (!m.apart) fact('To move it', `Drag an end onto another spot${touch ? '' : ', or the middle to move the whole line'}`);
     cardEl.append(f);
-    if (m.picked) { const rs = mk('button', 'nc-del mc-reset', 'Put the ends back'); rs.type = 'button'; rs.onclick = () => { resetEnds(look(m.id)); if (card) paintCard(true); }; cardEl.append(rs); }
+    if (m.picked) { const rs = mk('button', 'nc-del mc-reset', 'Put the ends back'); rs.type = 'button'; rs.onclick = () => { card.hint = ''; resetEnds(look(m.id)); if (card) paintCard(true); }; cardEl.append(rs); }
   }
   const btns = mk('div', 'nc-btns'), del = mk('button', '', 'Delete'), next = mk('button', '', 'Measure another'), done = mk('button', 'primary', 'Done');
   for (const b of [del, next, done]) b.type = 'button';
@@ -411,6 +413,7 @@ function placeMsCard(m) {
   const P = projIn(cloudOn() ? 'cloud' : '360'), W = innerWidth, H = innerHeight, cw = cardEl.offsetWidth, ch = cardEl.offsetHeight;
   if (document.body.classList.contains('phone')) {
     cardEl.style.left = cardEl.style.top = '';
+    if (cloudOn() && !m.apart) { const g = cardEl.getBoundingClientRect(), S = [P(m.a), P(m.b)].filter(Boolean); if (C.view === 'orbit' && S.some(s => s[0] > g.left && s[1] > g.top - 10)) C.flyTo(midOf(m)); }   // out from under the card
     if (cloudOn() || m.apart) return;
     const top = document.body.classList.contains('phone-p') ? cardEl.getBoundingClientRect().top - 24 : H - 24;
     const S = [P(m.a), P(m.b)].filter(Boolean), low = Math.max(...S.map(s => s[1]), 0);
@@ -420,7 +423,7 @@ function placeMsCard(m) {
   const c = clicked(m), g = legsOf(c), mid = P(midOf(c)), S = [P(c.a), P(c.b), g && P(g[1]), mid && [mid[0] - 80, mid[1]], mid && [mid[0] + 80, mid[1]]].filter(p => p && !m.apart), nl = $('notesPanel'), minX = nl && !nl.classList.contains('hidden') ? nl.getBoundingClientRect().right + 12 : 84, maxX = W - cw - 12, maxY = H - V.barH() - ch - 2;
   const fit = (x, y) => [Math.max(minX, Math.min(maxX, x)), Math.max(60, Math.min(maxY, y))];
   const L = S.length ? { left: Math.min(...S.map(s => s[0])) - 14, right: Math.max(...S.map(s => s[0])) + 14, top: Math.min(...S.map(s => s[1])) - 40, bottom: Math.max(...S.map(s => s[1])) + 14 } : null;
-  const keep = [L, ...['mapPanel', 'lyStrip'].map($).filter(e => e && e.getClientRects().length).map(e => e.getBoundingClientRect())];
+  const keep = [L, ...['mapPanel', 'lyStrip', 'fbBtn'].map($).filter(e => e && e.getClientRects().length).map(e => e.getBoundingClientRect())];
   const over = ([x, y]) => keep.reduce((n, r, k) => n + (r ? Math.max(0, Math.min(x + cw, r.right) - Math.max(x, r.left)) * Math.max(0, Math.min(y + ch, r.bottom) - Math.max(y, r.top)) * (k ? 1 : 4) : 0), 0);
   const cy = L && (L.top + L.bottom - ch) / 2, cx = L && (L.left + L.right - cw) / 2, far = [[maxX - 78, 90], [minX, 60], [maxX - 78, maxY]];   // the last ones: the line is not in view, or there is no room beside it
   let best = null, least = Infinity;
@@ -438,8 +441,8 @@ async function clickAt(x, y, view, ev) {
   }
   const h = pickPoint(x, y, view, ev, mode.a);
   if (!h) { toast(view === 'cloud' ? 'No point there: click on the cloud itself' : 'No lidar surface there: try a wall, floor or object edge (glass and open air have no points)'); return; }
-  if (h.src === 'plane') toast('No lidar points there: that point is on the floor or ceiling height of the map, so it is less certain', 3500);
-  if (!mode.a) { closeCard(); mode.a = { ...h, view, frame: st.frame }; hoverPt = null; paintBar(); redraw(); return; }
+  const unsure = 'No point of the map there, so that end is put on the floor or ceiling height. It is less certain.';
+  if (!mode.a) { if (h.src === 'plane') toast(unsure, 3500); closeCard(); mode.a = { ...h, view, frame: st.frame }; hoverPt = null; paintBar(); redraw(); return; }
   const a = mode.a, ray = (q, f) => q.view === '360' && q.dir && q.snapped !== 'end' && q.snapped !== 'edge' ? { f, dir: q.dir.map(v => Math.round(v * 1e4) / 1e4), p: q.p } : null;
   remember('new measurement');
   const m = {
@@ -453,7 +456,7 @@ async function clickAt(x, y, view, ev) {
   const ra = ray(a, a.frame), rb = ray({ ...h, view }, st.frame); if (ra || rb) m.rays = { a: ra, b: rb };
   if (m.view === 'cloud') m.frame = viewFrame(m);   // made in the cloud only: the 360 moment that sees it best
   const door = EDG && a.open && h.open === a.open && /^jamb/.test(a.kind) && /^jamb/.test(h.kind) ? EDG.opening(a.open) : null, fromAbove = view === 'cloud' && C.view === 'orbit' && C.cam.pitch > 75;
-  let hint = door ? `Door or opening: ${fmtLen(door.width)} wide, ${fmtLen(door.head)} high` : h.snapped === true ? 'The second end was put on the same wall as the first.' : '';
+  let hint = door ? `Door or opening: ${fmtLen(door.width)} wide, ${fmtLen(door.head)} high` : h.snapped === true ? 'The second end was put on the same wall as the first.' : h.src === 'plane' ? unsure : '';
   if (heightsApart(m, fromAbove)) {
     if (fromAbove) { take(m, 'across'); hint = 'Seen from above, so this is the level length.'; }
     else hint = 'One end is on the floor and the other on the ceiling. Pick the length you need.';
@@ -822,9 +825,8 @@ function endDrag(done, onClick) {
     afterEdit(m);
   }
   const p = partsOf(m);
-  toast(d.view === 'plan' ? `#${m.num} ${d.part === 'mid' ? 'moved' : 'end moved'} on the plan, now ${fmtLen(p.d)} ${plusMinus(m)} (${d.part === 'mid' ? 'heights' : 'height'} kept)`
-    : d.part === 'mid' ? `#${m.num} raised/lowered: now ${fmtLen(p.d)} ${plusMinus(m)}, up/down ${fmtLen(p.v)}`
-      : `#${m.num} end moved: now ${fmtLen(p.d)} ${plusMinus(m)} · across ${fmtLen(p.h)}, up/down ${fmtLen(p.v)}`, 3500, { label: 'Undo', fn: undo });
+  const what = d.part !== 'mid' ? 'End moved' : d.view === 'plan' ? 'Moved' : 'Raised or lowered';
+  if (card && card.id === m.id) { card.hint = what + '.'; card.undo = true; paintCard(true); } else toast(`#${m.num}: ${what.toLowerCase()}, now ${fmtLen(p.d)} ${plusMinus(m)}`, 3500, { label: 'Undo', fn: undo });
 }
 
 // One from an earlier map was moved. The whole line: it goes back to its own map with its length. An end: that is a new
@@ -937,7 +939,8 @@ hooks.keydown = ev => {
   const k = ev.key;
   const back = (ev.ctrlKey || ev.metaKey) && (k === 'z' || k === 'Z'), again = back ? ev.shiftKey : (ev.ctrlKey || ev.metaKey) && (k === 'y' || k === 'Y');
   if (drag && (k === 'Escape' || back)) { ev.preventDefault(); cancelDrag(); return true; }
-  if ((back || again) && !typing(ev) && !NT.drawing && !mode && (again ? redoStack : undoStack).length) { ev.preventDefault(); if (again) redo(); else undo(); return true; }
+  if ((back || again) && !typing(ev) && !NT.drawing && !(mode && mode.a) && (again ? redoStack : undoStack).length) { ev.preventDefault(); if (again) redo(); else undo(); return true; }
+  if (k === 'Delete' && card && !typing(ev)) { ev.preventDefault(); if (drag) cancelDrag(); remove(look(card.id)); return true; }
   if (mode) {
     if (k === 'Escape') { stop(); return true; }
     if (k === 'Backspace') { ev.preventDefault(); mode.a = null; hoverPt = null; paintBar(); redraw(); return true; }
@@ -955,8 +958,8 @@ btn.onclick = () => mode ? stop() : start();
 window.addEventListener('resize', () => draw360());
 
 // ---------------- go to a measurement (list, plan click, mode switch) ----------------
-function jump(m) {
-  selected = m.id; const mid = midOf(m); setTimeout(() => openCard(findAny(m.id)), cloudOn() ? 0 : 250);
+function jump(m, bare = false) {   // bare: without the card
+  selected = m.id; const mid = midOf(m); if (!bare) setTimeout(() => { if (selected === m.id) openCard(findAny(m.id)); }, cloudOn() ? 0 : 250);
   if (cloudOn()) { frameInCloud(m); refreshList(); redraw(); return; }
   pv.pause(); V.seekFrame(m.frame);
   const cam = SC.camAt(m.frame), d = w2c(cam, mid[0] - cam.x, mid[1] - cam.y, mid[2] - cam.z), L = Math.hypot(...d);
@@ -995,7 +998,7 @@ function refreshList() {
 }
 function rowOf(m, here = true) {   // here: it has a place on this map
   const p = partsOf(m), sel = here && m.id === selected, row = mk('div', 'ms-item' + (m.was ? ' ms-earlier' : '') + (sel ? ' sel' : ''));
-  const go = () => { if (document.body.classList.contains('phone')) NT.toggleList(false); if (here) jump(m); else { selected = null; pv.pause(); V.seekFrame(m.frame); refreshList(); redraw(); openCard(look(m.id)); } };   // no place on this map: still the moment it was measured at
+  const go = () => { if (tight()) NT.toggleList(false); if (here) jump(m); else { selected = null; pv.pause(); V.seekFrame(m.frame); refreshList(); redraw(); openCard(look(m.id)); } };   // no place on this map: still the moment it was measured at
   const top = mk('div', 'ms-top'), wide = errOf(m) > GRID + 0.004;
   top.append(mk('span', 'ms-num', '#' + m.num), mk('span', 'ms-name' + (m.label ? '' : ' none'), m.label || 'No name'), mk('b', 'ms-d', fmtLen(p.d)), ...(wide ? [mk('span', 'ms-pm', plusMinus(m))] : []));
   row.tabIndex = 0;
@@ -1043,7 +1046,9 @@ bCsv.onclick = () => {
 // nothing that was typed or measured elsewhere goes with it. remember() is called before a change, save() after it.
 const stateNow = (items = doc.items) => JSON.stringify({ items, earlier: doc.earlier, calib: doc.calib });
 function settle() { const top = undoStack.at(-1); if (top && !top.to) { top.to = stateNow(); if (top.to === top.from) undoStack.pop(); } }
-function remember(what, items) { settle(); undoStack.push({ what, from: stateNow(items), to: null }); if (undoStack.length > 100) undoStack.shift(); redoStack = []; }
+function remember(what, items) {
+  if (toastEl.classList.contains('act')) toastEl.classList.remove('on', 'act'); if (card) { card.undo = false; cardEl.querySelector('.mc-hint button')?.remove(); }   // that Undo was for the change before this one
+  settle(); undoStack.push({ what, from: stateNow(items), to: null }); if (undoStack.length > 100) undoStack.shift(); redoStack = []; }
 const alike = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const placesIn = d => new Map([...(d.items || []).map((m, k) => [m.id, { map: null, k, m }]), ...(d.earlier || []).flatMap(e => e.items.map((m, k) => [m.id, { map: e.map, k, m, calib: e.calib }]))]);
 // Makes on the current measurements the change that led from one state to another: field by field, so it can be made
@@ -1110,7 +1115,7 @@ function step(fromStack, toStack, said, button, other) {
   const back = fromStack === undoStack;
   patch(JSON.parse(back ? u.to : u.from), JSON.parse(back ? u.from : u.to)); toStack.push(u);
   hoverGrab = null; if (selected && !findAny(selected)) selected = null;
-  save(); refreshList(); redraw(); if (card) paintCard(true); if (window.__measure.onStep) window.__measure.onStep();
+  save(); refreshList(); redraw(); if (card) { card.hint = ''; paintCard(true); } if (window.__measure.onStep) window.__measure.onStep();
   toast(`${said}: ${u.what}`, 4000, { label: button, fn: other });
 }
 function undo() { if (drag) cancelDrag(); step(undoStack, redoStack, 'Undone', 'Redo', redo); }
@@ -1144,9 +1149,17 @@ function status(text, help = null) {   // help: [label, fn]
   waitBtn.hidden = !help; placeWait();
 }
 function placeWait() {   // above the play bar, a phone's card, and the same line of the notes
-  const on = !waitEl.classList.contains('hidden'), notes = $('noteWait'), under = card && document.body.classList.contains('phone-p') ? innerHeight - cardEl.getBoundingClientRect().top : V.barH();
+  const sheet = card && document.body.classList.contains('phone-p'), on = !waitEl.classList.contains('hidden'), notes = $('noteWait'), under = sheet ? innerHeight - cardEl.getBoundingClientRect().top : V.barH();
   waitEl.style.bottom = under + 8 + (notes && !notes.classList.contains('hidden') ? notes.offsetHeight + 8 : 0) + 'px';
-  toastEl.style.bottom = on ? under + 16 + waitEl.offsetHeight + 'px' : '';
+  toastEl.style.bottom = on && !sheet ? under + 16 + waitEl.offsetHeight + 'px' : '';
+  aside(waitEl); aside(toastEl);
+}
+function aside(el) {   // beside the card where there is room for it, else above the card
+  el.style.left = el.style.maxWidth = ''; if (!card || document.body.classList.contains('phone-p')) return;
+  const q = el.getBoundingClientRect(), c = cardEl.getBoundingClientRect(); if (q.right < c.left || q.left > c.right || q.bottom < c.top || q.top > c.bottom) return;
+  const from = ['notesPanel', 'lyRail'].map($).reduce((x, e) => e && e.getClientRects().length ? Math.max(x, e.getBoundingClientRect().right) : x, 60) + 8, left = c.left - 8 - from, right = innerWidth - c.right - 16, w = Math.max(left, right);
+  if (w < 240) { el.style.bottom = innerHeight - c.top + 8 + 'px'; return; }
+  el.style.maxWidth = w + 'px'; el.style.left = (left >= right ? from : c.right + 8) + w / 2 + 'px';
 }
 window.addEventListener('resize', placeWait);
 const sheet = ['Download', () => bCsv.onclick()];
@@ -1233,7 +1246,7 @@ addEventListener('pagehide',()=>{ clearTimeout(saveTimer); flush(true); });
 window.__measure = { get doc() { return doc; }, get mode() { return mode; }, get storage() { return storage; }, get selected() { return selected; }, get showAll() { return showAll; }, get dragging() { return !!drag; }, get drag() { return drag; },
   get opts() { return opts; }, setLock(v) { opts.lock = v; saveOpts(); paintBar(); }, setSnap(v) { opts.snap = opts.edges = !!v; saveOpts(); paintBar(); }, get hover() { return hoverPt; },
   onStep: null,   // called after an undo or redo (tapecheck.js draws its table again)
-  start, stop, clickAt, jump, redo, take, pick, select: id => select(findAny(id)), remove: id => remove(findAny(id)), clearAll, undo, get undoDepth() { return undoStack.length; },
+  start, stop, clickAt, closeCard, jump, redo, take, pick, select: id => select(findAny(id)), remove: id => remove(findAny(id)), clearAll, undo, get undoDepth() { return undoStack.length; },
   hit360, hitCloud, pickPoint, parts, rawParts, partsOf, get placed() { return placed(); }, resetEnds, hitDir, heightDir, fmtLen, errOf, howMade, remember, toast, save, refreshList, redraw, byId, setDoc(d) { doc = d; }, endAt, grabPlan, grab360, grabCloud, heightAt, vertAt, wallAt, onSameWall, grazes, frameInCloud };
 load();
 })();

@@ -262,6 +262,7 @@ function begin(d) {
   addBtn.textContent = drawing.place ? '× Cancel' : '✓ Finish'; addBtn.classList.add('on'); render();
 }
 function startDrawing() {
+  window.__measure?.closeCard(true);
   if (!V.frameReady()) { toast('Wait for the selected frame to load'); return; }
   if (drawing) return;
   if (storage === 'loading') { toast('Notes are still loading. Try again in a moment.'); return; }
@@ -431,6 +432,7 @@ cardEl.addEventListener('pointerdown', ev => ev.stopPropagation());
 const isPhone = () => document.body.classList.contains('phone');
 // A new note opens as the form. One that exists opens as a card to read, and Change turns that into the form.
 function openCard(n, isNew = false) {
+  window.__measure?.closeCard(true);   // one card at a time
   if (card) { if (card.note.id === n.id) return placeCard(); commitCard(true); }
   showCard({ note: n, edit: copy(n), orig: copy(n), isNew, form: isNew, draft: { by: '', text: '' } });
 }

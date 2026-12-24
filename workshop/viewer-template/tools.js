@@ -963,7 +963,7 @@ helpRow('path click', 'click anywhere on or near the blue floor ribbon to jump s
 helpRow('S', 'save a picture of the view (Share menu: link to this view, full 360 frame, one-page PDF)');
 helpRow('plan', 'wheel or pinch zooms, drag pans, ↻ rotates 90°, ⤢ enlarges, drag the bottom-left corner to resize; hover the path for a picture of that spot');
 helpRow('W', 'show / hide the robot\'s path on the floor (opacity & width in Display)');
-helpRow('Tape check', 'Measurements list: type real lengths taped on site, see how far off the viewer is, print a tape sheet');
+helpRow('Tape check', 'in Notes > Measured, under ⋯: type real lengths taped on site, see how far off the viewer is, print a tape sheet');
 helpRow('Display', 'brightness, path on the floor, floor plan, robot\'s camera, camera height (if the X5 mast was moved)');
 if (touch) { helpRow('tablet', 'one finger turns, two fingers zoom, tap plays / pauses, double-tap goes there'); }
 

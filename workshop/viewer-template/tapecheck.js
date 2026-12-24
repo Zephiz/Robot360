@@ -1,7 +1,7 @@
 // tapecheck.js - the tape check (): the ruler's lengths against a tape measure or laser meter on site.
 //  1. Measure things that are easy to tape (door widths, wall to wall, a table, floor to ceiling) and name them.
 //  2. "Tape sheet" prints each one with a picture of it on the 360 view, its viewer length and a blank for the tape.
-//  3. Type the tape lengths into the table here (Measurements > Tape check). The viewer then shows, per measurement and
+//  3. Type the tape lengths into the table here (Notes > Measured > ⋯ > Tape check). The viewer then shows, per measurement and
 //     overall, how far it is off, and what would correct it:
 //     - a scale: when every length is off by the same share (the map itself a little too big or small), "Correct every
 //       length" multiplies the ruler's lengths by the best fit (saved with the measurements; the ends do not move);
@@ -130,7 +130,7 @@ let behind = false;
 MS.onMerge = () => { behind = true; catchUp(); };
 function catchUp() { if (behind && !pan.classList.contains('hidden') && !pan.contains(document.activeElement)) render(); }
 
-function open() { fit = null; render(); pan.classList.remove('hidden'); bOpen.classList.add('on'); }
+function open() { MS.closeCard(); fit = null; render(); pan.classList.remove('hidden'); bOpen.classList.add('on'); }
 function close() { pan.classList.add('hidden'); bOpen.classList.remove('on'); }
 
 function render() {
@@ -172,7 +172,7 @@ function render() {
     inp.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') { inp.blur(); const nx = tb.querySelectorAll('.tc-in')[[...tb.querySelectorAll('.tc-in')].indexOf(inp) + 1]; if (nx) nx.focus(); } };
     const tTd = mk('td'); tTd.append(inp);
     const go = mk('button', 'ms-small', 'Go'); go.type = 'button'; go.title = 'Show it on the view';
-    go.onclick = () => { MS.select(m.id); MS.jump(m); };
+    go.onclick = () => { MS.select(m.id); MS.closeCard(); MS.jump(m, true); };   // this panel would cover the card
     const gTd = mk('td'); gTd.append(go);
     tr.append(mk('td', 'tc-dim', '#' + m.num), what, vTd, tTd, offTd, gTd); tb.append(tr);
     paintOff();
@@ -312,7 +312,7 @@ async function tapeSheet(opts = {}) {
     Object.assign(st, { rel: keep.rel, M: keep.M, pitch: keep.pitch, fov: keep.fov }); V.seekFrame(keep.frame); MS.select(keep.sel); st.dirty = true;
   }
   const h = mk('div', 'ps-head'); h.append(mk('div', 'ps-title', `Tape sheet · ${T.title || 'Robot360'}`), mk('div', 'ps-sub', `${items.length} measurement${items.length > 1 ? 's' : ''} · printed ${stamp()}`));
-  const how = mk('div', 'ps-dim ts-how', 'Measure each one on site with a tape or laser meter, between the same two points as in the picture (the blue line). Write the length down, then type it into the viewer: Measurements > Tape check.');
+  const how = mk('div', 'ps-dim ts-how', 'Measure each one on site with a tape or laser meter, between the same two points as in the picture (the blue line). Write the length down, then type it into the viewer: Notes > Measured > ⋯ > Tape check.');
   await TL.printSheet([h, how, ...cards, mk('div', 'ps-foot', 'Robot360 tape check')], { test: opts.test });
 }
 async function report(opts = {}) {

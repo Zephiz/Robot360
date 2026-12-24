@@ -898,6 +898,22 @@ async function ownFaults(url) {
   assert.equal((await doc()).length, count - 1)
   await page.locator('#msToast').getByRole('button', { name: 'Undo' }).click()
   assert.equal((await doc()).length, count)
+
+  // The keys work while measuring goes on, and only one card is open at a time.
+  await page.evaluate(() => window.__measure.start())
+  await page.evaluate(() => window.__measure.select(window.__measure.doc.items.at(-1).id))
+  await page.keyboard.press('Delete')
+  assert.equal((await doc()).length, count - 1)
+  await page.keyboard.press('Control+z')
+  assert.equal((await doc()).length, count)
+  await page.keyboard.press('Escape')
+  await page.evaluate(() => window.__measure.select(window.__measure.doc.items.at(-1).id))
+  await box.waitFor()
+  await page.evaluate(() => window.__notes.openCard(window.__notes.doc.items[0]))
+  await box.waitFor({ state: 'hidden' })
+  await page.evaluate(() => window.__measure.select(window.__measure.doc.items.at(-1).id))
+  await box.waitFor()
+  assert.equal(await page.locator('#noteCard').isVisible(), false)
   await idle(page)
   await page.close()
 }
