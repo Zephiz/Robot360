@@ -883,6 +883,9 @@ test('a sign-out that cannot be saved is reported and saved later', (t) => {
   const access = createAccess({ keep })
   const { token, device } = access.signIn()
   full = true
+  const other = access.signIn({ watch: true })
+  assert.equal(other.kept, false)
+  assert.deepEqual(access.take(other.device, access.view(device).id), { kept: false })
   assert.equal(access.signOut(device), false)
   assert.ok(createAccess({ keep }).find(token))
   full = false
@@ -943,13 +946,38 @@ test('a stop goes out again on a new connection when the robot does not react', 
   assert.deepEqual(seen, [['1003/1', '1004/1'], ['1004/1']])
   seen.length = 0
   assert.deepEqual(await connect().softStop(), { ok: true, cancelled: true })
-  assert.deepEqual(
-    seen.map((sent) => sent.sort()),
-    [
-      ['1004/1', '2/22'],
-      ['1004/1', '2/22'],
-    ],
-  )
+  // The Soft E-stop goes first, also the second time
+  assert.deepEqual(seen, [
+    ['2/22', '1004/1'],
+    ['2/22', '1004/1'],
+  ])
+})
+
+test('a stop that went out twice waits for a robot whose program hangs', async (t) => {
+  const sockets = []
+  let hangs = true
+  const server = net.createServer((s) => {
+    sockets.push(s)
+    const waiting = []
+    const df = new Deframer()
+    const answer = (m) => s.write(encode(m.type, m.command, m.id, { ErrorCode: 0 }))
+    s.on('error', () => {})
+    s.on('data', (chunk) => {
+      for (const m of df.push(chunk)) hangs ? waiting.push(m) : answer(m)
+    })
+    s.goOn = () => waiting.forEach(answer)
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  const nav = createNavClient({ host: '127.0.0.1', port: server.address().port, stuckMs: 60 })
+  t.after(() => nav.close())
+  const stop = nav.cancelTask()
+  await delay(300)
+  hangs = false
+  assert.equal(sockets.length, 2)
+  sockets[1].goOn()
+  assert.equal((await stop).ok, true)
 })
 
 test('a walk that outlasts all request numbers still gets its answer', async (t) => {
@@ -997,7 +1025,7 @@ test('one device controls and the others watch', () => {
 
   // Two watchers look at the same screen. The second one must look again.
   const { id } = access.view(phone)
-  assert.equal(access.take(phone, id), true)
+  assert.deepEqual(access.take(phone, id), { kept: true })
   assert.equal(access.take(only, id), false)
   assert.deepEqual([only, g20, phone].map(access.controls), [false, false, true])
   assert.equal(access.view(g20).lostAt, 1000)
@@ -1007,7 +1035,7 @@ test('one device controls and the others watch', () => {
   access.signOut(phone)
   assert.equal(access.find(phone.token), null)
   assert.deepEqual([only, g20].map(access.controls), [false, false])
-  assert.equal(access.take(g20, access.view(g20).id), true)
+  assert.ok(access.take(g20, access.view(g20).id))
   assert.equal(access.view(g20).lostAt, 0)
 
   // A full list drops the watcher that has been silent the longest, never the device in control
@@ -1025,6 +1053,33 @@ test('one device controls and the others watch', () => {
   assert.equal(access.find(g20.token), null)
   assert.equal(access.controls(g20), false)
   assert.equal(access.controls(signIn()), true)
+})
+
+test('a sign-in stays over when the clock goes back, and the latest ones to end can still stop', () => {
+  const hour = 3600000
+  let time = 100 * hour
+  let kept = null
+  const keep = {
+    read: () => structuredClone(kept),
+    write: (data) => (kept = structuredClone(data)),
+  }
+  const open = () => createAccess({ now: () => time, keep })
+  const access = open()
+  const { token } = access.signIn()
+  time += 13 * hour
+  assert.equal(access.find(token), null)
+  time -= 13 * hour
+  const next = open()
+  assert.equal(next.find(token), null)
+  assert.ok(next.known(token))
+
+  // Many devices ended before the clock went back by more than a day. The one that ends now is not the first to go.
+  for (let i = 0; i < 20; i++) next.signOut(next.signIn().device)
+  time -= 30 * hour
+  const last = open()
+  const mine = last.signIn()
+  last.signOut(mine.device)
+  assert.equal(last.known(mine.token), mine.device)
 })
 
 test('a robot that stops answering never counts as stopped', async (t) => {

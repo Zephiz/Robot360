@@ -221,6 +221,7 @@ const progressText = (run) =>
 
 // A run with an open stop ends only after a look at the robot. Holds the run for which that question is open.
 let looked = ''
+let lookedAt = 0
 const LOOKED = 'I checked: the robot stands still'
 
 export function runBanner(info, { parent, onOpenRoute, onRefresh, onLive }) {
@@ -332,17 +333,26 @@ export function runBanner(info, { parent, onOpenRoute, onRefresh, onLive }) {
     const label =
       isManual(run) && run.canContinue ? 'Finish' : run.canContinue ? 'End run' : 'Clear'
     const open = run.unconfirmed && looked !== run.runId
+    // The second tap of a double tap is no answer. The card is drawn again and again, so the time counts from the first.
+    const answer = () => {
+      const sure = act(LOOKED, 'clear', undefined, 'Ending…')
+      const wait = lookedAt + 1000 - performance.now()
+      sure.disabled = info.saving || wait > 0
+      if (wait > 0) setTimeout(() => (sure.disabled = !!info.saving), wait)
+      return sure
+    }
     const clear = open
       ? control(
           button(label, () => {
             looked = run.runId
-            const sure = act(LOOKED, 'clear', undefined, 'Ending…')
-            sure.disabled = clear.disabled
-            clear.replaceWith(sure)
+            lookedAt = performance.now()
+            clear.replaceWith(answer())
           }),
         )
-      : act(run.unconfirmed ? LOOKED : label, 'clear', undefined, 'Ending…')
-    clear.disabled = !!info.saving
+      : run.unconfirmed
+        ? answer()
+        : act(label, 'clear', undefined, 'Ending…')
+    if (!run.unconfirmed || open) clear.disabled = !!info.saving
     actions.append(clear)
   }
   if (actions.childNodes.length) card.append(actions)

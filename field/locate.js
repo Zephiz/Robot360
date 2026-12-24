@@ -1,6 +1,6 @@
 // Tells the robot where it stands on the map. Every way ends with an arrow on the map and a yes, because a wrong
 // position sends the robot along the wrong path.
-import { button, control, el, error, problem } from './panel-view.js'
+import { button, control, el, error, problem, steady } from './panel-view.js'
 import { poseSummary, postRouteApi } from './route-api.js'
 import { startPointPose } from './route-map.js'
 
@@ -76,7 +76,11 @@ export function locator({ host, points, hasMap, allowed, redraw, onPose = () => 
       const first = startPointPose(points())
       if (step === 'heading')
         actions.append(button('It faces right on the map', () => go('check', { ...pin, yaw: 0 })))
-      if (step === 'check') actions.append(button('Yes, set position', send, ''))
+      if (step === 'check') {
+        const yes = button('Yes, set position', send, '')
+        steady(yes)(false)
+        actions.append(yes)
+      }
       if (!step && ps.ok && !open)
         actions.append(button('Change position', () => go('', null, true)))
       else if (!step) {

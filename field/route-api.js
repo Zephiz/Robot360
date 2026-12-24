@@ -62,6 +62,7 @@ export async function sendStop(op, { mayWalk = true, onSilence } = {}) {
   const began = performance.now()
   const beganAt = Date.now()
   const age = () => Math.round(performance.now() - began)
+  let unknown = false
   const silence = setTimeout(() => {
     if (sending !== own) return
     stopWaiting(
@@ -78,7 +79,9 @@ export async function sendStop(op, { mayWalk = true, onSilence } = {}) {
         return await within(RESEND_MS, (signal) => postRouteApi(payload, signal))
       } catch (e) {
         if (sending !== own) return null
-        if (e.answered) throw e
+        // This device may have got a new sign-in on the way. The next try goes out with that one.
+        if (e.answered && (e.status !== 401 || unknown)) throw e
+        unknown = !!e.answered
       }
       await new Promise((resolve) => setTimeout(resolve, 500))
       if (sending !== own) return null

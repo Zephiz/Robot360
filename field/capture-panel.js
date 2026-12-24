@@ -241,7 +241,7 @@ export function liveRun(openRoute, kept = null) {
     function show() {
       const { pose, run: now } = info
       warn(now)
-      const key = JSON.stringify([now, info.unsaved, poseSummary(pose)])
+      const key = JSON.stringify([now, info.unsaved, info.stray, poseSummary(pose)])
       if (key !== shown) {
         shown = key
         statusHost.replaceChildren(

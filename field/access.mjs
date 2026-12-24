@@ -49,6 +49,8 @@ export function createTries({ now = steadyNow, each = 5, all = 20 } = {}) {
 export function createAccess({ now = steadyNow, keep = null } = {}) {
   const saved = keep?.read() || {}
   let devices = Array.isArray(saved.devices) ? saved.devices : []
+  // The clock may have been ahead when this was saved
+  for (const d of devices) d.until = Math.min(d.until, now() + LASTS)
   let controller = devices.find((d) => d.hash === saved.controller) || null
   let since = saved.since || 0
   // Changes with every new controller, so a screen can only take control from the device it showed
@@ -76,20 +78,32 @@ export function createAccess({ now = steadyNow, keep = null } = {}) {
   }
 
   const signedIn = (d) => !d.ended && now() < d.until
-  // The clock can be set back while Field is off, so the time alone does not end a sign-in for good
-  const end = (d) => Object.assign(d, { ended: true, until: Math.min(d.until, now()) })
+  // The clock can be set back while Field is off, so the time alone does not end a sign-in
+  // for good. The latest one to end comes last, whatever the clock said.
+  function end(d) {
+    Object.assign(d, { ended: true, until: Math.min(d.until, now()) })
+    devices = [...devices.filter((other) => other !== d), d]
+    if (controller !== d) return
+    controller = null
+    id++
+  }
   function known(token) {
     const hash = typeof token === 'string' && digest(token)
     const device = hash && devices.find((d) => same(hash, d.hash))
-    return device && now() < device.until + STOPS ? device : null
+    if (!device || now() >= device.until + STOPS) return null
+    if (!device.ended && !signedIn(device)) {
+      end(device)
+      save()
+    }
+    return device
   }
   // Keeps the devices that are signed in and the latest ones that were. Those that only came to watch go first.
   function tidy() {
+    for (const d of devices) if (!d.ended && !signedIn(d)) end(d)
     const former = devices
-      .filter((d) => !signedIn(d) && now() < d.until + STOPS)
-      .sort((a, b) => !!a.viewer - !!b.viewer || b.until - a.until)
-      .slice(0, FORMER)
-    devices = [...devices.filter(signedIn), ...former]
+      .filter((d) => d.ended && now() < d.until + STOPS)
+      .sort((a, b) => !!b.viewer - !!a.viewer)
+    devices = [...devices.filter(signedIn), ...former.slice(-FORMER)]
   }
 
   return {
@@ -129,30 +143,24 @@ export function createAccess({ now = steadyNow, keep = null } = {}) {
       devices.push(device)
       tidy()
       if (!watch && !viewer && !current()) give(device)
-      save()
-      return { token, device }
+      return { token, device, kept: save() }
     },
     // Returns false when the robot could not save it
     signOut(device) {
       end(device)
       tidy()
-      if (controller === device) {
-        controller = null
-        id++
-      }
       return save()
     },
     controls: (device) => !!device && device === current(),
-    // Returns false when control changed hands after the person looked.
+    // Returns false when control changed hands after the person looked
     take(device, seenId) {
       if (device.viewer || seenId !== id) return false
       const before = current()
-      if (before === device) return true
+      if (before === device) return { kept: true }
       if (before) before.lostAt = now()
       delete device.lostAt
       give(device)
-      save()
-      return true
+      return { kept: save() }
     },
     watchCode: () => watchCode,
     opensWatching: (text) => !!watchCode && same(plain(text), watchCode),

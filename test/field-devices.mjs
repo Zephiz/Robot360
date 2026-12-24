@@ -460,6 +460,22 @@ try {
   await phone.stop('header').waitFor({ state: 'hidden' })
   assert.equal(routes.statusSnapshot().run.status, 'stopped')
 
+  // A new sign-in can arrive while a stop with the earlier one is on its way
+  await routes.settled()
+  await leave(watcher)
+  await begin(watcher)
+  await phone.stop('header').waitFor()
+  let refusals = 0
+  await phone.page.route('**/routes', (request) =>
+    refusals++
+      ? request.continue()
+      : request.fulfill({ status: 401, json: { error: 'Pair this device to continue.' } }),
+  )
+  await phone.stop('header').tap()
+  await phone.stop('header').waitFor({ state: 'hidden' })
+  assert.deepEqual([refusals, routes.statusSnapshot().run.status], [2, 'stopped'])
+  await phone.page.unrouteAll({ behavior: 'ignoreErrors' })
+
   // A stop that was meant for an earlier run says so beside Stop until somebody taps again
   await routes.settled()
   await leave(watcher)
@@ -476,6 +492,14 @@ try {
   const refused = (screen) => phone.page.locator(screen + ' .not-stopped')
   await refused('.content').waitFor()
   await phone.snap('late-stop')
+  // It is still true when Stop gets another name
+  await phone.page.route('**/status', async (request) => {
+    const answer = await request.fetch()
+    await request.fulfill({ response: answer, json: { ...(await answer.json()), stop: 'robot' } })
+  })
+  await phone.stop('header').and(phone.page.getByText('Stop robot')).waitFor()
+  assert.match(await refused('.content').innerText(), /Tap Stop again to stop it/)
+  await phone.page.unrouteAll({ behavior: 'ignoreErrors' })
   await phone.page.locator('#routesButton').tap()
   await delay(3000)
   assert.match(await refused('#panel').innerText(), /Tap Stop again to stop it/)
@@ -511,14 +535,29 @@ try {
   await watcher.page.locator('.route-card.unconfirmed').waitFor()
   assert.equal(await watcher.stop().innerText(), 'Stop robot')
   await watcher.snap('unconfirmed')
-  await watcher.tap('End run')
-  await watcher.page.getByRole('button', { name: 'I checked: the robot stands still' }).waitFor()
+  // When the run is out of sight, the line at the top says it
+  const strip = watcher.page.locator('#panel .not-stopped')
+  const scroll = (to) => watcher.page.locator('#panel').evaluate((p, y) => (p.scrollTop = y), to)
+  await scroll(5000)
+  await strip.waitFor()
+  await watcher.snap('unconfirmed-scrolled')
+  await scroll(0)
+  await strip.waitFor({ state: 'hidden' })
+  const end = watcher.page.getByRole('button', { name: 'End run', exact: true })
+  await end.scrollIntoViewIfNeeded()
+  const place = await end.boundingBox()
+  for (let i = 0; i < 2; i++) {
+    await watcher.page.touchscreen.tap(place.x + place.width / 2, place.y + place.height / 2)
+    await delay(200)
+  }
+  const checked = watcher.page.getByRole('button', { name: 'I checked: the robot stands still' })
+  await checked.and(watcher.page.locator(':enabled')).waitFor()
+  assert.match(routes.statusSnapshot().run.unconfirmed, /may still be walking/)
   await watcher.snap('unconfirmed-end')
   await watcher.page.locator('#panel #dismiss').tap()
   await watcher.page.locator('#current.alarm').waitFor()
   await watcher.snap('unconfirmed-home')
   // Every other screen says it too, but not twice
-  const strip = watcher.page.locator('#panel .not-stopped')
   const failed = watcher.page.locator('#panelError')
   await watcher.tap('Routes')
   await watcher.page.locator('.route-card.unconfirmed').waitFor()
@@ -531,6 +570,23 @@ try {
     await watcher.snap('unconfirmed-' + screen)
   }
   await leave(watcher)
+  // On a question, the message that no answer has come leaves Stop free
+  await watcher.page.route('**/routes', () => {})
+  await watcher.tap('Unpair')
+  await watcher.stop('#ask').tap()
+  await watcher.page.locator('#ask .stop-waiting p').waitFor()
+  const { x: left, y: above, ...size } = await watcher.stop('#ask').boundingBox()
+  assert.equal(
+    await watcher.page.evaluate(
+      (at) => document.elementFromPoint(...at).className,
+      [left + size.width / 2, above + size.height / 2],
+    ),
+    'stop-now',
+  )
+  await watcher.snap('question-no-answer')
+  await watcher.page.unrouteAll({ behavior: 'ignoreErrors' })
+  await watcher.page.locator('#ask .stop-waiting').waitFor({ state: 'hidden' })
+  await watcher.tap('Cancel')
   // The large map covers that, and the sign-in screen has no run, so both say it themselves
   const notStopped = [
     watcher.page.locator('#viewer .not-stopped'),
@@ -691,6 +747,74 @@ try {
   await phone.page.locator('#panel #dismiss').tap()
   console.log('marks without a connection arrive with their own time and place')
 
+  // Another program walks the robot while somebody records
+  const { overview, statusSnapshot } = routes
+  let walks = { stray: true }
+  routes.statusSnapshot = () => ({ ...statusSnapshot(), ...walks })
+  routes.overview = async () => ({ ...(await overview()), ...walks })
+  await phone.tap('Capture')
+  await phone.tap('Start recording')
+  await phone.stop().and(phone.page.getByText('Stop all')).waitFor()
+  await phone.page.locator('#panel .mark-button').waitFor()
+  await phone.snap('live-recording-only')
+  await phone.tap('Stop recording only')
+  await phone.stop().and(phone.page.getByText('Stop robot')).waitFor()
+  assert.equal(routes.active(), false)
+  await leave()
+  // Lying on its side, a phone has little room. At the top of the page, the red message must not lie over anything.
+  const wide = await device(844, 390)
+  const covered = () =>
+    wide.page.evaluate(() => {
+      const waiting = document.querySelector('.content > .stop-waiting').getBoundingClientRect()
+      return [...document.querySelectorAll('.content :is(p, button, label, input, h1, h2)')]
+        .filter((e) => e.offsetHeight && !e.closest('.stop-waiting'))
+        .filter((e) => {
+          const { top, bottom, left, right } = e.getBoundingClientRect()
+          return (
+            top < waiting.bottom - 1 &&
+            bottom > waiting.top + 1 &&
+            left < waiting.right &&
+            right > waiting.left
+          )
+        })
+        .map((e) => e.id || e.textContent)
+    })
+  await wide.signIn()
+  for (const screen of ['home', 'sign-in']) {
+    if (screen === 'sign-in') {
+      await wide.tap('Unpair')
+      await wide.page.locator('#ask #confirm').tap()
+      await wide.page.locator('#pair').waitFor()
+    }
+    await wide.page.route('**/routes', () => {})
+    await wide.stop('header').tap()
+    await wide.page.locator('.content .stop-waiting p').waitFor()
+    // Further down it stays in sight, over the form
+    await wide.page.evaluate(() => scrollTo(0, 0))
+    await wide.snap('no-answer-' + screen)
+    assert.deepEqual(await covered(), [])
+    await wide.page.unrouteAll({ behavior: 'ignoreErrors' })
+    await wide.page.locator('.content .stop-waiting').waitFor({ state: 'hidden' })
+  }
+  await wide.close()
+  // A stop without a run, and no answer from the robot: every device says it once, until the robot stands
+  nav.queryPose = () => Promise.reject(Error('No answer'))
+  nav.cancelTask = async () => ({ ok: false, timedOut: true })
+  await phone.stop('header').tap()
+  await phone.text(/did not confirm the stop/)
+  walks = {}
+  await phone.page.locator('#error').waitFor({ state: 'hidden' })
+  assert.match(await phone.page.locator('#stray').innerText(), /did not confirm the stop/)
+  assert.equal(await phone.stop('header').innerText(), 'Stop robot')
+  await phone.snap('open-stop')
+  Object.assign(nav, { queryPose, cancelTask })
+  await phone.page.locator('#stray').waitFor({ state: 'hidden' })
+  await phone.stop('header').waitFor({ state: 'hidden' })
+  Object.assign(routes, { overview, statusSnapshot })
+  console.log(
+    'a robot that walks for another program can be stopped, with or without the recording',
+  )
+
   // The watch code
   await phone.tap('Let someone watch')
   await phone.tap('Make a code')
@@ -710,6 +834,8 @@ try {
   await guest.page.locator('.route-card.running').waitFor()
   assert.equal(await guest.page.locator('#panelTake').isVisible(), false)
   await onlyWatches(guest.page)
+  // The run and Stop come with two requests
+  await guest.stop().waitFor()
   await guest.snap('guest-live')
   await stopped(guest, '#panel')
   await leave()

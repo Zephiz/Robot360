@@ -333,6 +333,7 @@ export function routeDetail(route, parent) {
           st.run,
           st.saving,
           st.unsaved,
+          st.stray,
           poseSummary(st.pose),
         ])
         place.update(st.pose)
