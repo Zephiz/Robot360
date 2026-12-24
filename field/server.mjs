@@ -25,6 +25,8 @@ const assets = new Map(
     ['/capture-panel.js', ['text/javascript', 'capture-panel.js']],
     ['/x5-panel.js', ['text/javascript', 'x5-panel.js']],
     ['/run-panel.js', ['text/javascript', 'run-panel.js']],
+    ['/watch-code.js', ['text/javascript', 'watch-code.js']],
+    ['/marks.js', ['text/javascript', 'marks.js']],
     ['/stop-button.js', ['text/javascript', 'stop-button.js']],
     ['/locate.js', ['text/javascript', 'locate.js']],
     ['/route-map.js', ['text/javascript', 'route-map.js']],
@@ -280,7 +282,9 @@ export function serveField({
       }
       if (
         req.method !== 'POST' ||
-        !['/pair', '/control', '/action', '/unpair', '/library', '/routes'].includes(req.url)
+        !['/pair', '/control', '/watch', '/action', '/unpair', '/library', '/routes'].includes(
+          req.url,
+        )
       )
         return fail(404, 'Unknown route.')
       if (
@@ -301,23 +305,30 @@ export function serveField({
       if (!body || typeof body !== 'object' || Array.isArray(body))
         return fail(400, 'Invalid request.')
       if (req.url === '/pair' && !practice) {
-        const who = known?.hash || req.socket.remoteAddress
-        if (tries.wait(who, known)) return fail(429, 'Wait a minute before trying again.')
-        if (signingIn.has(who) || (!known && signingIn.size >= 3))
+        // Only a device that came in with the password has its own tries
+        const own = !!known && !known.viewer
+        const who = own ? known.hash : req.socket.remoteAddress
+        if (tries.wait(who, own)) return fail(429, 'Wait a minute before trying again.')
+        if (signingIn.has(who) || (!own && signingIn.size >= 3))
           return fail(429, 'Another sign-in is being checked. Try again in a few seconds.')
         signingIn.add(who)
-        let ok
+        const viewer = access.opensWatching(body.code)
+        let ok = viewer
         try {
-          ok = login ? await login(body.code) : same(body.code, code)
+          if (!viewer) ok = login ? await login(body.code) : same(body.code, code)
         } finally {
           signingIn.delete(who)
         }
         if (!ok) {
-          tries.failed(who, known)
-          return signIn(login ? 'Check the robot account password.' : 'Check the pairing code.')
+          tries.failed(who, own)
+          return signIn(
+            login
+              ? 'Check the robot account password or the watch code.'
+              : 'Check the pairing code or the watch code.',
+          )
         }
-        tries.passed(who)
-        const added = access.signIn({ watch: body.watch === true, before: known })
+        if (!viewer) tries.passed(who)
+        const added = access.signIn({ watch: body.watch === true, viewer, before: known })
         res.setHeader(
           'Set-Cookie',
           '__Host-field=' +
@@ -353,6 +364,11 @@ export function serveField({
       if (req.url === '/control') {
         if (practice) return fail(404, 'Unknown route.')
         if (body.confirmed !== true) return fail(409, 'Confirm before taking control.')
+        if (device.viewer)
+          return fail(
+            403,
+            'This device came in with the watch code, so it can only watch. Unpair it and sign in to control the robot.',
+          )
         const before = access.view(device).id
         if (!access.take(device, body.id))
           return fail(
@@ -367,6 +383,12 @@ export function serveField({
           error: 'This device is only watching. Take control first.',
           watching: true,
         })
+      if (req.url === '/watch') {
+        if (practice) return fail(404, 'Unknown route.')
+        if (!['show', 'new', 'off'].includes(body.op)) return fail(400, 'Unknown request.')
+        const unsaved = body.op !== 'show' && !access.setWatchCode(body.op === 'new')
+        return send(200, { code: access.watchCode(), viewers: access.viewers(), unsaved })
+      }
       if (req.url === '/library' && api) {
         try {
           return send(200, await api.mutate(body, controls))
@@ -407,7 +429,7 @@ export function serveField({
           if (op === 'manual') return send(200, await routeService.startManual(body))
           if (op === 'wakeX5') return send(200, routeService.wakeX5())
           if (op === 'readX5') return send(200, routeService.readX5())
-          if (op === 'mark') return send(200, await routeService.mark())
+          if (op === 'mark') return send(200, await routeService.mark(body))
           if (op === 'describeMark')
             return send(200, routeService.describeMark(body.id, body.mark, body.note))
           if (op === 'removeMark') return send(200, routeService.removeMark(body.id, body.mark))
@@ -416,7 +438,9 @@ export function serveField({
           if (op === 'clear') return send(200, await routeService.clearHistory())
           return fail(400, 'Unknown route action.')
         } catch (e) {
-          return fail(409, e instanceof FieldError ? e.message : 'Check robot status and refresh.')
+          // 409 is a no. After 503 the same request can still work later, so a waiting mark is kept.
+          if (e instanceof FieldError) return fail(409, e.message)
+          return fail(503, 'Check robot status and refresh.')
         }
       }
       if (body.op === 'start' && (api?.blocked() || routeService?.active()))

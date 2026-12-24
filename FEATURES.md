@@ -69,10 +69,10 @@ Open [field.robot360.dev](https://field.robot360.dev/) online once to cache the 
 - **Sessions** — Divide a site into sections, add existing walks, rename or unlink sections and return later to fill a gap. Sessions preserve original map folders.
 - **Files** — Search, filter by date, preview plans and paths, browse map files and download PGM grids or clouds. Move eligible inactive items to Trash and restore them. Moving to Trash does not reclaim storage.
 - **Maps** — View the active plan separately from the last walk. Load eligible maps while stationary under operator supervision. Field blocks incomplete maps and flags tracking jumps. Confirm localization independently on the controller.
-- **Capture** — Record the X5, both robot cameras and the path together, with or without a route. An alert names a recorder that drops out. **X5 clips** lists the camera's card and the run each clip belongs to. Tap **Mark location** to save a spot with a description. The X5 has only been tested with a stand-in camera.
+- **Capture** — Record the X5, both robot cameras and the path together, with or without a route. An alert names a recorder that drops out. **X5 clips** lists the camera's card and the run each clip belongs to. Tap **Mark location** to save a spot with a description, also while the phone has no connection. The X5 has only been tested with a stand-in camera.
 - **Record** — Save front, rear or both robot cameras onboard. View periodic snapshots, preview completed clips and download originals. Stop recording separately from mapping. Clips recorded on the controller remain on that controller.
 - **Paths** — Log a localized path against an existing map or review poses saved during mapping. View older Wizard tracks with a map when a verified association exists.
-- **Recovery** — Reconnect to an interrupted session and check the result before retrying. A second device can sign in to watch. It shows the current run and can stop a route. Everything else needs **Take control** on it. The robot carries on, and the first device then only watches.
+- **Recovery** — Reconnect to an interrupted session and check the result before retrying. A second device can sign in to watch. It shows the current run and can stop a route. Everything else needs **Take control** on it. The robot carries on, and the first device then only watches. **Let someone watch** makes a code for people who may never take control.
 
 ### Autonomous routes
 

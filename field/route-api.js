@@ -23,7 +23,7 @@ export async function postRouteApi(payload, signal) {
   const data = await r.json()
   if (!r.ok) {
     const { error = 'Route action failed.', late } = data
-    throw Object.assign(Error(error), { answered: true, late })
+    throw Object.assign(Error(error), { answered: true, status: r.status, late })
   }
   if (data.rev !== undefined) window.dispatchEvent(new Event('field-run-changed'))
   return remember(data)

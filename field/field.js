@@ -2,6 +2,9 @@ import { createPanel } from './panel.js'
 import { STALE_S } from './route-api.js'
 import { error } from './panel-view.js'
 import { connectStop, showStop } from './stop-button.js'
+import { sendMarks, waitingMarks, watchMarks } from './marks.js'
+import { marksText } from './run-panel.js'
+import { watchCode } from './watch-code.js'
 
 const fieldPanel = createPanel(beginSection)
 const $ = (id) => document.getElementById(id)
@@ -191,7 +194,7 @@ function failed() {
   last = ''
   $('ask').close()
   $('offline').hidden = false
-  $('controls').hidden = $('pair').hidden = $('unpair').hidden = true
+  $('controls').hidden = $('pair').hidden = $('unpair').hidden = $('watchCode').hidden = true
   $('retry').hidden = false
   $('timer').hidden = true
   connection('Offline', true)
@@ -237,6 +240,7 @@ function pairing({ stop }) {
     $('retry').hidden =
     $('timer').hidden =
     $('unpair').hidden =
+    $('watchCode').hidden =
       true
   $('pair').hidden = false
   $('foot').textContent = 'One device controls the robot at a time.'
@@ -303,6 +307,7 @@ const ago = (ms) => (ms < 60000 ? `${Math.round(ms / 1000)} s` : `${Math.round(m
 function showWatching({ control }) {
   const watching = !control.mine
   document.body.classList.toggle('watching', watching)
+  document.body.classList.toggle('viewer', !!control.viewer)
   $('watching').hidden = $('panelWatching').hidden = !watching
   if (!watching) return
   const { other, lostAt, now } = control
@@ -320,7 +325,10 @@ function showWatching({ control }) {
         ? `The device in control has not answered for ${ago(now - other.seen)}.`
         : lost
           ? 'That did not stop anything on the robot.'
-          : 'Another device controls the robot.')
+          : 'Another device controls the robot.') +
+    (control.viewer
+      ? ' This device came in with the watch code. It can watch and stop a route. To control the robot, unpair it and sign in with the password.'
+      : '')
 }
 const isQuiet = ({ other, now }) => !!other && now - other.seen > 15000
 // Two taps in different places, and the second one says what is going on.
@@ -362,6 +370,9 @@ function render(s) {
   $('offline').hidden = $('retry').hidden = $('pair').hidden = true
   $('controls').hidden = false
   $('unpair').hidden = s.practice || s.busy
+  $('watchCode').hidden = s.practice || !s.control.mine
+  showMarks()
+  if (s.control.mine) void sendMarks()
   document.body.classList.toggle('practice', s.practice)
   connection(
     s.practice ? 'Practice' : s.control.mine ? 'In control' : 'Watching',
@@ -547,6 +558,21 @@ $('pair').onsubmit = (event) => {
   request('pair', { code, watch: $('watch').checked })
 }
 $('cancel').onclick = () => $('ask').close()
+$('watchCode').onclick = watchCode
+function showMarks() {
+  const { length } = waitingMarks()
+  $('marksWaiting').hidden = !length
+  $('marksWaiting').textContent = !length
+    ? ''
+    : marksText(length) +
+      (current && !current.control.mine ? ' Take control on this device to send them.' : '')
+}
+watchMarks(({ lost, reason } = {}) => {
+  showMarks()
+  if (!lost) return
+  const what = lost.note ? `“${lost.note}”` : new Date(lost.t).toLocaleTimeString()
+  showError(`The robot did not take the mark ${what}: ${reason}`)
+})
 connectStop((e) => {
   const { open } = $('panel')
   // The screen already says that the robot may still be walking

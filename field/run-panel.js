@@ -13,6 +13,7 @@ import {
   steady,
 } from './panel-view.js'
 import { drawMarks, drawRouteOverlay } from './route-map.js'
+import { changeWaiting, waitingMarks } from './marks.js'
 import { viewRun } from './run-view.js'
 import { showRefused } from './stop-button.js'
 import {
@@ -295,7 +296,10 @@ export function runBanner(info, { parent, onOpenRoute, onRefresh, onLive }) {
         if (busyText) b.textContent = busyText
         try {
           if (op === 'estop') await sendStop(op, { onSilence: again })
-          else await postRouteApi({ op })
+          else {
+            const answer = await postRouteApi({ op })
+            if (op === 'clear') return await sayClosed(run, answer, parent)
+          }
         } catch (e) {
           if (!showRefused(e)) error(e)
           again()
@@ -355,6 +359,25 @@ export function runBanner(info, { parent, onOpenRoute, onRefresh, onLive }) {
   }
   return card
 }
+
+// Tells the operator where the finished run went, and what is not right with it yet
+async function sayClosed(run, { unsaved }, next) {
+  const { runs } = await getRouteApi('runs').catch(() => ({ runs: [] }))
+  const open = runs.find((r) => r.runId === run.runId)?.unsaved || 0
+  const marks = waitingMarks(run.runId).length
+  if (unsaved) panel.alarm = 'This run could not be saved. Check the free space on the robot.'
+  else
+    panel.notice = [
+      `“${run.routeName}” is saved. You find it under Runs.`,
+      open && `${open} of its recordings ${open === 1 ? 'needs' : 'need'} checking there.`,
+      marks && marksText(marks),
+    ]
+      .filter(Boolean)
+      .join(' ')
+  next()
+}
+export const marksText = (n) =>
+  `${n === 1 ? 'One mark waits' : n + ' marks wait'} on this device and ${n === 1 ? 'is' : 'are'} sent when the robot answers.`
 
 // A new run never replaces an unfinished one, but two runs for one visit are easy to start by mistake.
 // The operator decides. The robot itself has not said that it dropped its last point.
@@ -525,6 +548,9 @@ export function markEditor(id, mark, parent) {
     note.placeholder = 'What did you see here?'
     note.setAttribute('aria-label', 'Description')
     const send = (command) => async () => {
+      const { op, note: text = null } = command()
+      // Without a connection the mark is still on this device, and so is what was typed
+      if (mark.waiting && changeWaiting(mark.id, op === 'removeMark' ? null : text)) return parent()
       try {
         await postRouteApi({ id, mark: mark.id, ...command() })
         parent()
@@ -533,7 +559,15 @@ export function markEditor(id, mark, parent) {
       }
     }
     body.append(
-      el('p', when(mark.t) + (mark.pose ? '' : ' · The position is not known.')),
+      el(
+        'p',
+        when(mark.t) +
+          (mark.pose
+            ? ''
+            : mark.waiting
+              ? ' · It waits on this device. The robot adds the position when it answers.'
+              : ' · The position is not known.'),
+      ),
       note,
       control(
         button(

@@ -347,6 +347,56 @@ const checks = [
     },
   },
   {
+    name: 'The watch code lets somebody watch and stop a route, and never control the robot',
+    needs: 'watchCode',
+    async run() {
+      const { code } = await p.ask('/watch', { op: 'new' })
+      const guest = phone(HOTSPOT)
+      const seen = await guest.ask('/pair', { code: code.toLowerCase() })
+      same(seen.control.viewer, true, 'Came in with the watch code')
+      await route()
+      await p.reached(1)
+      await refused(() => guest.takeControl(seen), 'can only watch')
+      for (const op of ['estop', 'start', 'continue', 'manual', 'localize', 'mark', 'clear'])
+        await refused(() => guest.routes(op, { confirmed: true }), 'only watching')
+      must(!(await still()), 'The robot stopped')
+      await guest.routes('stop')
+      must(await still(), 'The robot did not stop')
+      await p.ended()
+      await p.ask('/watch', { op: 'off' })
+      await refused(() => guest.ask('/status'), 'Pair this device')
+      await refused(() => phone(HOTSPOT).ask('/pair', { code }), 'Check the robot account password')
+    },
+  },
+  {
+    name: 'A mark that waited on a phone gets the place where the robot was at the tap, once',
+    needs: 'watchCode',
+    async run() {
+      await setRobot({ speed: 0.5 })
+      const { run } = await route()
+      await walks()
+      await delay(3000)
+      const then = await robot()
+      const tapped = Date.now()
+      // The phone has no connection for the rest of the walk
+      await delay(5000)
+      const now = await robot()
+      must(Math.hypot(now.x - then.x, now.y - then.y) > 1, 'The robot did not walk on')
+      await p.routes('stop')
+      await p.ended()
+      const mark = crypto.randomUUID()
+      const send = () =>
+        p.routes('mark', { id: run.runId, mark, ago: Date.now() - tapped, note: 'Leak' })
+      const saved = (await send()).mark
+      await send()
+      const off = saved.pose && Math.hypot(saved.pose.x - then.x, saved.pose.y - then.y)
+      must(off !== null && off < 0.5, `The mark is ${off} m from the place of the tap`)
+      const { marks } = (await p.ask('/routes?op=view&id=' + run.runId)).run
+      same(marks.length, 1, 'Marks')
+      return `${off.toFixed(2)} m from the place of the tap`
+    },
+  },
+  {
     name: 'The robot is moved or lost while the recordings start: it does not get its first point',
     needs: 'anyStop',
     async run() {
@@ -712,6 +762,7 @@ async function functions() {
     x5: !!recorders?.x5,
     details: !!recorders?.x5?.canRead,
     control: !!control,
+    watchCode: control?.viewer !== undefined,
   }
 }
 

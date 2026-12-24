@@ -97,6 +97,7 @@
             robot. Check the robot before continuing.
             <p id="lastKnown"></p>
           </div>
+          <p id="marksWaiting" role="status" hidden></p>
           <section id="watching" aria-label="Watching" hidden>
             <strong>Only watching</strong>
             <span id="watchText"></span>
@@ -118,7 +119,7 @@
               The first device to sign in controls the robot. Others only watch until someone taps
               <b>Take control</b> on them.
             </p>
-            <label for="code">Pairing code</label>
+            <label for="code">Pairing code or watch code</label>
             <input id="code" type="password" autocomplete="off" required maxlength="256" />
             <label class="tick"
               ><input id="watch" type="checkbox" /> Only watch on this device</label
@@ -169,6 +170,7 @@
       </nav>
       <footer>
         <span id="foot">Checking Field…</span
+        ><button class="link" id="watchCode" hidden>Let someone watch</button
         ><button class="link" id="unpair" hidden>Unpair</button>
       </footer>
     </main>
