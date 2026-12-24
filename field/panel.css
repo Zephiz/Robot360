@@ -203,14 +203,19 @@ main:has(#tools:not([hidden])) {
   color: #12493d;
 }
 #health {
+  top: 0;
+  z-index: 2;
   order: -1;
   margin-bottom: 12px;
+}
+/* Below the bar, so that it never covers Stop */
+#panel .recorder-alert {
+  top: 72px;
+  z-index: 0;
 }
 #health,
 #panel .recorder-alert {
   position: sticky;
-  top: 0;
-  z-index: 2;
   margin: 0 0 12px;
   padding: 14px 16px;
   border-radius: 10px;

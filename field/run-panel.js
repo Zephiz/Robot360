@@ -15,6 +15,7 @@ import {
 import { drawMarks, drawRouteOverlay } from './route-map.js'
 import { changeWaiting, waitingMarks } from './marks.js'
 import { viewRun } from './run-view.js'
+import { showRefused } from './stop-button.js'
 import {
   fmtElapsed,
   getRouteApi,
@@ -300,7 +301,7 @@ export function runBanner(info, { parent, onOpenRoute, onRefresh, onLive }) {
             if (op === 'clear') return await sayClosed(run, answer, parent)
           }
         } catch (e) {
-          error(e)
+          if (!showRefused(e)) error(e)
           again()
         }
         onRefresh()
@@ -313,6 +314,9 @@ export function runBanner(info, { parent, onOpenRoute, onRefresh, onLive }) {
   if (running) {
     // The normal stop is at the top of every screen. In a manual run the operator already holds the controls
     if (!isManual(run)) actions.append(act('Soft E-stop', 'estop', 'remove'))
+    // The robot walks for somebody else, and the Stop at the top would stop it too
+    else if (info.stray)
+      actions.append(act('Stop recording only', 'endRecording', undefined, 'Stopping…'))
     if (onLive) actions.append(button('Live view', onLive))
     if (onOpenRoute && run.routeId)
       actions.append(button('Live map', () => onOpenRoute(run.routeId)))

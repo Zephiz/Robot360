@@ -89,8 +89,9 @@ export function serveField({
     if (!r || (!r.active && !r.run.unconfirmed && !r.stray)) return ''
     if (!r.active) return 'robot'
     if ((r.launching || r.run.kind) !== 'manual') return 'route'
-    if (!practice && !access.controls(device)) return r.run.unconfirmed ? 'robot' : ''
-    return r.run.unconfirmed ? 'all' : 'recording'
+    const walks = r.run.unconfirmed || r.stray
+    if (!practice && !access.controls(device)) return walks ? 'robot' : ''
+    return walks ? 'all' : 'recording'
   }
   const status = async (device) => {
     const snapshot = field.state()
@@ -106,7 +107,7 @@ export function serveField({
       hasRoutes: !!routeService,
       routing: !!r?.active,
       stop: stopFor(device),
-      // The robot walks, and no run of Field is going on
+      // The robot walks, and not for a route of Field
       stray: !!r?.stray,
       routeStatus: r
         ? {
@@ -342,9 +343,10 @@ export function serveField({
         const inControl = controls()
         try {
           const info = await routeService.stopRoute({ inControl, age: Number(body.age) || 0 })
-          return send(200, paired() ? info : { stopped: !info.run.unconfirmed })
+          return send(200, paired() ? info : { stopped: !info.run.unconfirmed && !info.stray })
         } catch (e) {
-          return fail(409, e instanceof FieldError ? e.message : 'Check robot status and refresh.')
+          const error = e instanceof FieldError ? e.message : 'Check robot status and refresh.'
+          return send(409, { error, late: e.late })
         }
       }
       if (!paired()) return signIn()
@@ -432,6 +434,7 @@ export function serveField({
             return send(200, routeService.describeMark(body.id, body.mark, body.note))
           if (op === 'removeMark') return send(200, routeService.removeMark(body.id, body.mark))
           if (op === 'estop') return send(200, await routeService.emergencyStop())
+          if (op === 'endRecording') return send(200, await routeService.endRecording())
           if (op === 'clear') return send(200, await routeService.clearHistory())
           return fail(400, 'Unknown route action.')
         } catch (e) {

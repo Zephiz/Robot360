@@ -91,6 +91,7 @@
         </div>
         <div class="content">
           <div class="stop-waiting" role="alert" hidden><p></p></div>
+          <p class="not-stopped" role="alert" hidden></p>
           <div id="offline" role="alert" hidden>
             Connection lost. Mapping, a recording or an active route may still be running on the
             robot. Check the robot before continuing.
@@ -112,9 +113,6 @@
             The robot is walking, but not for a run in Field. Another program may be moving it.
           </p>
           <form id="pair" hidden>
-            <p class="not-stopped" role="alert" hidden>
-              The robot may still be walking. Use the controller or the physical E-stop.
-            </p>
             <p id="stopNote" role="status" hidden></p>
             <h2>Pair this device</h2>
             <p>
@@ -184,9 +182,7 @@
         <button class="secondary" id="dismiss">Done</button>
       </div>
       <div class="stop-waiting" role="alert" hidden><p></p></div>
-      <p class="not-stopped" role="alert" hidden>
-        The robot may still be walking. Use the controller or the physical E-stop.
-      </p>
+      <p class="not-stopped" role="alert" hidden></p>
       <div id="panelOffline" role="alert" hidden></div>
       <div id="panelWatching" hidden>
         <span id="panelWatchText">Only watching</span
@@ -202,9 +198,7 @@
         <button id="closePlan" autofocus>Done</button>
       </div>
       <div class="stop-waiting" role="alert" hidden><p></p></div>
-      <p class="not-stopped" role="alert" hidden>
-        The robot may still be walking. Use the controller or the physical E-stop.
-      </p>
+      <p class="not-stopped" role="alert" hidden></p>
       <div id="viewport" tabindex="0"></div>
       <div class="zoom">
         <button id="out" aria-label="Zoom out">−</button>
@@ -215,9 +209,7 @@
     <dialog id="ask" aria-labelledby="question" aria-describedby="warning">
       <div class="stop-waiting" role="alert" hidden><p></p></div>
       <button class="stop-now" hidden></button>
-      <p class="not-stopped" role="alert" hidden>
-        The robot may still be walking. Use the controller or the physical E-stop.
-      </p>
+      <p class="not-stopped" role="alert" hidden></p>
       <h2 id="question"></h2>
       <p id="warning"></p>
       <div class="choices">

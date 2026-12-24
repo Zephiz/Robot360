@@ -577,7 +577,7 @@ connectStop((e) => {
   const { open } = $('panel')
   // The screen already says that the robot may still be walking
   const says = '.not-stopped, .route-card.unconfirmed, .caution.unconfirmed'
-  const notes = (open ? $('panel') : $('pair')).querySelectorAll(says)
+  const notes = (open ? $('panel') : document.querySelector('.content')).querySelectorAll(says)
   if ([...notes].some((note) => note.offsetHeight)) return
   if (open) error(e)
   else showError(e.message)
