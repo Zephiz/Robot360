@@ -415,7 +415,7 @@ function placeMsCard(m) {
     cardEl.style.left = cardEl.style.top = '';
     if (cloudOn() && !m.apart) { const g = cardEl.getBoundingClientRect(), S = [P(m.a), P(m.b)].filter(Boolean); if (C.view === 'orbit' && S.some(s => s[0] > g.left && s[1] > g.top - 10)) C.flyTo(midOf(m)); }   // out from under the card
     if (cloudOn() || m.apart) return;
-    const top = document.body.classList.contains('phone-p') ? cardEl.getBoundingClientRect().top - 24 : H - 24;
+    const top = document.body.classList.contains('phone-p') ? cardEl.getBoundingClientRect().top - 13 : H - 24;
     const S = [P(m.a), P(m.b)].filter(Boolean), low = Math.max(...S.map(s => s[1]), 0);
     if (S.length && low > top) V.setView(V.viewLon(), st.pitch - (low - top) * st.fov / Math.max(W, 1) * 0.9, st.fov);
     return;
