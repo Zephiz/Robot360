@@ -129,6 +129,11 @@ test('a session folder is deleted only while its recordings stay on the card and
   assert.match((await sessionCopy(w.s, { card, robot: robot2, downloads: w.downloads })).why, /2026-12-14-09-15-00\.mp4: not in Downloads/)
   await w.put(join(w.downloads, '2026-12-14-09-15-00.mp4'), 'controller video')
   assert.equal((await sessionCopy(w.s, { card, robot: robot2, downloads: w.downloads })).ok, true)
+  // a file someone put next to the path recording is nowhere else; what SQLite leaves there is not
+  await w.put(join(w.s, 'robot', '2026-12-14_run', '2026-12-14_run_0.db3-shm'), '')
+  assert.equal((await sessionCopy(w.s, { card, robot: robot2, downloads: w.downloads })).ok, true)
+  await w.put(join(w.s, 'robot', '2026-12-14_run', 'stop 3 was blocked.txt'), 'pallet')
+  assert.match((await sessionCopy(w.s, { card, robot: robot2, downloads: w.downloads })).why, /no other copy of robot\/2026-12-14_run\/stop 3 was blocked\.txt/)
   // a session with no recordings (made, never recorded) can go
   const empty = join(w.sessions, '2026-12-14_empty')
   await w.put(join(empty, 'session.json'), '{}')
@@ -141,7 +146,7 @@ test('notes and other files without a copy keep a session', async (t) => {
   const s = join(w.sessions, '2026-12-14_noted'), only = async () => (await sessionExtras(s)).only
   const put = (file, body) => w.put(join(s, file), typeof body === 'string' ? body : JSON.stringify(body))
   // what every new session, Collect and Process make is not counted
-  for (const f of ['session.json', 'processing.json', 'README.txt', 'x5/WHERE FILES GO.txt', 'x5/README.txt', 'desktop.ini', 'robot/navstate.jsonl', 'robot/cams.json', 'viewer/index.html', 'export/stitched.mp4', 'qa/report.html', 'x5/clip.insv.part'])
+  for (const f of ['session.json', 'processing.json', 'owner.sqlite', 'README.txt', 'x5/WHERE FILES GO.txt', 'x5/README.txt', 'desktop.ini', 'robot/navstate.jsonl', 'robot/cams.json', 'viewer/index.html', 'export/stitched.mp4', 'qa/report.html', 'x5/clip.insv.part'])
     await put(f, 'made')
   await put('extras/notes.txt', 'Notes - 2026-12-14_noted\n')
   await put('extras/staged_changes.txt', '# what | where | nearest stop | photo\n')
@@ -214,14 +219,20 @@ test('a map keeps a session until the library, another session or the robot has 
   assert.equal((await check({}, onRobot())).state, 'only')
   for (const [f, body] of files) await w.put(join(there, f), body)
   assert.deepEqual((await check({}, onRobot())).places, ['the robot'])
+  // a copy that broke off, and a LAS file made from the map's point cloud: the robot still has all there is
+  await w.put(join(there, 'full_cloud.pcd'), 'cloud')
+  await w.put(join(s, 'robot', map, map + '.las'), 'made again any time')
+  assert.deepEqual((await check({}, onRobot())).places, ['the robot'])
+  assert.deepEqual((await check({ maps })).places, ['the map library'])
   await w.put(join(there, files[1][0]), '1 2 4')
-  assert.equal((await check({}, onRobot())).ok, false, 'other content on the robot')
+  assert.match((await check({}, onRobot())).why, /map office-l3-\S+ \(it differs from the one on the robot\)/)
   await rm(join(there, '.sessions'), { recursive: true })
   assert.equal((await check({}, onRobot())).ok, false, 'a file is missing on the robot')
 })
 
 test('the list names the real place of the sessions', () => {
   assert.equal(dataPlace('G:\\My Drive\\Sync_Workspace', true), 'Google Drive')
+  assert.equal(dataPlace('C:\\Users\\team\\My Drive (team@example.com)\\Sync_Workspace', true), 'Google Drive')
   assert.equal(dataPlace('H:\\.shortcut-targets-by-id\\1a2b\\Sync_Workspace', true), 'Google Drive')
   assert.equal(dataPlace('\\\\office-nas\\Sync_Workspace', true), 'Shared folder')
   assert.equal(dataPlace('C:\\Users\\team\\.robot360\\workshop', false), 'This PC')

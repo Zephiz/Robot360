@@ -1,7 +1,7 @@
 // Collect when a path typed into session.json is missing, and which map a mapping session saves (offline, synthetic).
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -62,6 +62,20 @@ test('Collect pauses on a missing typed path and can collect everything else', a
   const fixed = await collect()
   assert.equal(fixed.paused, undefined)
   assert.equal(fixed.status.ok, true)
+})
+
+test('correcting a site name keeps an unconfirmed map and waits for another computer', async () => {
+  const run = { mapping: { before: [] } }
+  const dir = await session('accent', [], { site: 'Zürich', route: 'l3-mapping', run })
+  const lock = join(dir, 'processing.json')
+  await writeFile(lock, JSON.stringify({ host: 'other-pc', started: new Date().toISOString() }))
+  const rename = () => actions.renameSite({ from: 'Zürich', to: 'Zurich' })
+  await assert.rejects(rename, /being processed on other-pc/)
+  await rm(lock)
+  assert.equal((await rename()).ok, true)
+  const saved = JSON.parse(await readFile(join(dir, 'session.json'), 'utf8'))
+  assert.equal(saved.site, 'Zurich')
+  assert.equal(saved.run.mapping.prefix, 'z-rich-l3', 'the name its map has on the robot')
 })
 
 test('a missing X5 path does not start an X5 search', async () => {

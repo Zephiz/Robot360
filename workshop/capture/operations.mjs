@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import { SESSIONS, DATA_ROOT, SITES, MAPS as MAPLIB, DATA_SOURCE, DATA_CANDIDATES, dataPlace, workDir, partDir, saveLocalSettings, driveOf, onDriveStream } from '../lib/paths.mjs';
 import { siteProblem } from '../../core/inspections.mjs';
-import { sessionExtras, mapsLeft, ROBOT_MAPS } from '../lib/freshguard.mjs';
+import { sessionExtras, mapsLeft, ROBOT_MAPS, ROBOT_ITEM } from '../lib/freshguard.mjs';
 import { run } from '../lib/util.mjs';
 import { previewName, sessionSources } from '../lib/session-inputs.mjs';
 import { findMapDir } from '../lib/map.mjs';
@@ -37,11 +37,17 @@ function sessionDir(name) {
   return d;
 }
 
+// Another computer is processing this session. After 3 hours it has stopped without cleaning up.
+function processedBy(dir) {
+  const lk = readJson(join(dir, 'processing.json'));
+  return lk && lk.host !== os.hostname() && Date.now() - Date.parse(lk.started) < 3 * 3600e3 ? lk : null;
+}
+
 // A mapping run (route "<floor>-mapping", Map a floor tab) records no path (the map has its own) and makes a new map
 const isMapping = dir => /-mapping$/.test((readJson(join(dir, 'session.json')) || {}).route || '');
 function mapPrefix(dir) {
-  const m = readJson(join(dir, 'session.json')) || {};
-  return (mapNamePart(m.site) || 'site') + '-' + (mapNamePart(m.floor) || 'floor');
+  const m = readJson(join(dir, 'session.json')) || {}, tried = m.run?.mapping;
+  return (!tried?.name && tried?.prefix) || (mapNamePart(m.site) || 'site') + '-' + (mapNamePart(m.floor) || 'floor');
 }
 // the map library for the page: per floor the map in use, its maps and alignments (no file lists); read at most every 10 s
 let LIB = { at: 0, floors: [] };
@@ -133,7 +139,7 @@ async function freshScan({ x5 = true, md5 = false } = {}) {
   library(true);
   const extras = new Map();
   for (const i of items) extras.set(i.name, await extrasOf(i.name, md5));
-  const sessionRobot = [...new Set(items.flatMap(i => [...sessionNeeds(join(SESSIONS, i.name)).robot, ...extras.get(i.name).maps.filter(m => !m.where).map(m => ROBOT_MAPS + m.name)]))];
+  const sessionRobot = [...new Set(items.flatMap(i => [...sessionNeeds(join(SESSIONS, i.name)).robot, ...extras.get(i.name).maps.filter(m => m.where !== 'the map library').map(m => ROBOT_MAPS + m.name).filter(p => ROBOT_ITEM.test(p))]))];   // a copy in another session can go in the same delete
   if (await reach()) {
     const [bs, cs] = await Promise.all([actions.bagStatus(), cams.status({ cams: 'front,rear' }).catch(() => ({ running: {} }))]);
     if (bs.running || cs.running?.front || cs.running?.rear) notes.push('The robot is recording right now: stop the run first. Nothing on the robot is listed while it records.');
@@ -218,6 +224,10 @@ const BAG_TOPICS = ['/LIO_ODOM', '/ODOM', '/fibo_fusion_pose_', '/LOCATION_STATU
   '/pose_in_apriltag_corrected', '/local_path', '/tf', '/tf_static'];
 // The recorder runs as root (sudo, same vendor password): as user "user" the topics are listed but no data arrives
 // (Fast DDS shared memory owned by root; tested 7 Dec: /ODOM 10 Hz as root, 0 messages as user).
+const BAG_DIR = /^\/home\/[A-Za-z0-9._-]+\/robot360_bags\/[A-Za-z0-9._-]+$/;
+// The other session that started a recording on the robot. Collecting a run later must not take the next run's files.
+const startedBy = (session, match) => allSessions().find(s => s.name !== session && match(readJson(join(s.dir, 'session.json'))?.run || {}))?.name;
+// session: the session to record into (start), or the recording to look for instead of the newest one (last)
 function bagScript(cmd, session = '') {
   const s = `B=~/robot360_bags; mkdir -p $B; source /opt/robot/scripts/setup_ros2.sh >/dev/null 2>&1
 ${device.elevate()}
@@ -242,7 +252,7 @@ stop)
   D=$(cat $B/current.dir); rm -f $B/current.pid; echo "STOPPED $D"; info
   SU bash -c "source /opt/robot/scripts/setup_ros2.sh >/dev/null 2>&1; timeout 30 ros2 bag info $D" 2>&1 | head -n 40 ;;
 last)
-  D=$(cat $B/current.dir 2>/dev/null); if alive; then echo "STILL RECORDING $D"; exit 1; fi
+  D=${session || '$(cat $B/current.dir 2>/dev/null)'}; if alive; then echo "STILL RECORDING $D"; exit 1; fi
   [ -d "$D" ] && echo "LAST $D $(find $D -type f | wc -l) $(find $D -type f -printf '%s\\n' | awk '{s+=$1} END {print s+0}')" ;;
 esac`;
   return `echo ${Buffer.from(s).toString('base64')} | base64 -d | bash`;
@@ -398,7 +408,7 @@ async function collect(dir, robot, progress, skipMissing = false) {
     if (camsMissing) {
       report('Checking robot camera recordings and copying available files…');
       // copies every closed recording, checks size + md5 + full decode, then deletes the robot copy (approved by team)
-      const r = await cams.copy(dir, { log: report }).catch(e => ({ ok: false, out: e.message }));
+      const r = await cams.copy(dir, { log: report, skip: t => startedBy(sess, r => r.camsT === t) }).catch(e => ({ ok: false, out: e.message }));
       if (r.files?.length) {
         for (const file of r.files) report(`${basename(file.file)}: ${file.ok ? 'copied and verified' : 'verification failed'}`);
       } else report(`Robot cameras: ${(r.out || '').split('\n').find(l => l.trim()) || 'not copied yet'}`);
@@ -576,10 +586,13 @@ export const actions = {
     if (!from || !siteProblem(from)) throw new Error('Change this site in Process and view, under Site, floor and route.');
     if (siteProblem(to)) throw new Error(siteProblem(to));
     const mine = listSessions().filter(s => s.site === from), out = [];
-    if (proc.proc && mine.some(s => s.name === proc.session)) throw new Error('One of these sessions is being processed: change the site once that has finished.');
+    const at = proc.proc && mine.some(s => s.name === proc.session) ? 'this computer' : mine.map(s => processedBy(s.dir)?.host).find(Boolean);
+    if (at) throw new Error(`One of these sessions is being processed on ${at}: change the site once that has finished.`);
+    if (mappingBusy()) throw new Error('Return to Map the floor and finish mapping first.');
     const { buildSite, writeJsonAtomic } = await import('../lib/site.mjs');
     for (const { dir } of mine) {
       const f = join(dir, 'session.json'), meta = readJson(f), was = { site: meta.site, floor: meta.floor || '', route: meta.route || '' };
+      if (meta.run?.mapping && !meta.run.mapping.name) meta.run.mapping.prefix = mapPrefix(dir);   // the robot still has it under the old name
       writeJsonAtomic(f, { ...meta, site: to, siteHistory: [...(meta.siteHistory || []), { at: new Date().toISOString(), from: was, to: { ...was, site: to } }] });
     }
     out.push(`${mine.length} session${mine.length === 1 ? '' : 's'} moved from ${from} to ${to}.`);
@@ -712,7 +725,7 @@ export const actions = {
     const stop = await actions.runStop({ session });
     if (!stop.parts?.cams || !(stop.parts?.bag || isMapping(dir))) return { ok: false, out: `Could not stop everything, so nothing was discarded.\n\n${stop.out}` };
     const r0 = (readJson(join(dir, 'session.json')) || {}).run || {};
-    const D = r0.bagDir && /^\/home\/[A-Za-z0-9._-]+\/robot360_bags\/[A-Za-z0-9._-]+$/.test(r0.bagDir) ? r0.bagDir : null;
+    const D = BAG_DIR.test(r0.bagDir || '') ? r0.bagDir : null;
     const T = /^\d{9,11}$/.test(r0.camsT || '') ? r0.camsT : null;
     if (!D && !T) return { ok: false, out: `Stopped, but this attempt's robot files are not known (no bag folder or camera time in session.json), so nothing was discarded.\n\n${stop.out}` };
     const C = cams.REMOTE, B = '~/robot360_bags';
@@ -782,8 +795,10 @@ export const actions = {
   },
   async bagCopy({ session }) {
     const dir = sessionDir(session), robot = join(dir, 'robot'); mkdirSync(robot, { recursive: true });
-    const st = await ssh(bagScript('last'), 40000);
-    const m = st.out.match(/^LAST (\S+) (\d+) (\d+)/m);
+    const mine = readJson(join(dir, 'session.json'))?.run?.bagDir;
+    const st = await ssh(bagScript('last', BAG_DIR.test(mine || '') ? mine : ''), 40000);
+    const m = st.out.match(/^LAST (\S+) (\d+) (\d+)/m), other = m && startedBy(session, r => r.bagDir === m[1]);
+    if (other) return { ok: false, out: `The last on-board recording was started in session ${other}.` };
     if (!m || !SAFE_NAME.test(basename(m[1]))) return { ok: false, out: 'No finished on-board recording found.\n' + st.out };
     const scp = await device.download(m[1], robot);
     const local = join(robot, basename(m[1])), [ln, lb] = existsSync(local) ? walk(local) : [0, 0];
@@ -844,8 +859,8 @@ export const actions = {
   async processStart({ session, redo, force, only }) {     // only: 'stitch' = the Stitch step's button
     const dir = sessionDir(session);
     if (proc.proc) throw new Error(`Already processing ${proc.session}.`);
-    const lk = readJson(join(dir, 'processing.json'));
-    if (!force && lk && lk.host !== os.hostname() && Date.now() - Date.parse(lk.started) < 3 * 3600e3)
+    const lk = !force && processedBy(dir);
+    if (lk)
       return { ok: false, otherHost: lk.host, error: `${lk.host} started processing this session at ${new Date(lk.started).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}. Two laptops on the same session would overwrite each other's results.` };
     writeFileSync(join(dir, 'processing.json'), JSON.stringify({ host: os.hostname(), started: new Date().toISOString() }));
     only = only === 'stitch' ? 'stitch' : null;

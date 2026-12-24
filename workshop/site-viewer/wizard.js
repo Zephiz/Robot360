@@ -29,9 +29,11 @@ const typedRun = () => describe({ ...S.run, site: siteId(S.run?.site) });
 function openRun() {
   const x = S.session && (ST.sessions || []).find(v => v.name === S.session);
   // a route that was only the floor's default stays empty, so it follows when another floor is typed
-  return x ? { site: x.site || '', floor: x.floor || '', route: isMap() || x.route === describe({ floor: x.floor }).route ? '' : x.route || '', staged: !!S.run?.staged } : null;
+  return x ? { site: x.site || '', floor: x.floor || '', route: isMap() || x.route === describe({ floor: x.floor }).route ? '' : x.route || '' } : null;
 }
-const P = () => { const r = openRun(); return r ? describe(r) : typedRun(); };
+// The Change-detection tick is the open session's (S.staged) as long as nothing else is typed. Next to other details it is the new run's.
+const stagedNow = () => !!(runDiffers() ? S.staged : S.run?.staged);
+const P = () => { const r = openRun(); return r ? describe({ ...r, staged: stagedNow() }) : typedRun(); };
 function runDiffers() {
   const r = openRun(); if (!r) return false;
   const a = describe({ ...r, site: siteId(r.site) }), b = typedRun();
@@ -48,7 +50,8 @@ if (!(S.v >= 4)) {
 }
 // Up to 23 Dec a tab kept the ticks and results, whichever session was open.
 if (S.v === 4) {
-  for (const t of Object.values(S.tabs || {})) if (t?.session && t.session !== S.session) S.kept[t.session] = { checks: t.checks, outputs: t.outputs, mapName: t.mapName };
+  for (const t of Object.values(S.tabs || {})) if (t?.session && t.session !== S.session) S.kept[t.session] = { checks: t.checks, outputs: t.outputs, mapName: t.mapName, staged: t.run?.staged };
+  S.staged = !!S.run?.staged;
   S.v = 5; save();
 }
 
@@ -96,34 +99,38 @@ const val = v => typeof v === 'function' ? v() : v;
 const steps = () => STEPS.filter(s => !s.when || s.when());
 // Two tabs: Route capture and Map a floor. Each keeps its own typed run, step and session.
 const TAB_KEYS = ['run', 'name', 'typed', 'step', 'session'];
-const inCurrentTab = session => /-mapping$/.test(session.route || '') === isMap();
+const isMapRoute = session => /-mapping$/.test(session.route || '');
+const inCurrentTab = session => isMapRoute(session) === isMap();
 // Ticks, results, the robot's map and an unsaved note belong to one session. The open session's are in S itself, the
 // others wait in S.kept, so another session never shows them as its own.
-const own = (k = {}) => ({ checks: k.checks || {}, outputs: k.outputs || {}, mapName: k.mapName || '', note: k.note || '', staged: !!k.staged });
+// sending: a note on its way to the session, kept until the server has it
+const own = (k = {}) => ({ checks: k.checks || {}, outputs: k.outputs || {}, mapName: k.mapName || '', note: k.note || '', sending: k.sending || '', staged: !!k.staged });
 const recordOf = session => session === S.session ? S : session ? (S.kept[session] ||= own()) : own();
 function keepSession() {
-  if (S.session) { delete S.kept[S.session]; S.kept[S.session] = own({ ...S, staged: S.run?.staged }); }
-  const old = Object.keys(S.kept).filter(n => !S.kept[n].note);
+  if (S.session) { delete S.kept[S.session]; S.kept[S.session] = own({ ...S, staged: stagedNow() }); }
+  const old = Object.keys(S.kept).filter(n => !S.kept[n].note && !S.kept[n].sending);
   for (const n of old.slice(0, Math.max(0, old.length - 20))) delete S.kept[n];
 }
 function useSession(session) {
-  const { staged, ...k } = own(S.kept[session]);
+  const k = own(S.kept[session]);
   delete S.kept[session];
   Object.assign(S, k, { session, folderHtml: '' }); EXPORT_FRAME = null;
-  return staged;
 }
 function openSession(session) {
   if (session === S.session) return;
-  sendNote(); keepSession();
-  const staged = useSession(session), r = openRun();
-  if (r) S.run = { ...r, staged };
+  sendNote(); const step = cur()?.id; keepSession();
+  useSession(session); const r = openRun();
+  if (r) S.run = { ...r, staged: S.staged };
   S.name = ''; S.typed = false;
+  // the other session can have one step more or less
+  const i = steps().findIndex(s => s.id === step); if (i >= 0) S.step = i;
 }
+const sameText = r => ['site', 'floor', 'route'].every(k => (S.run?.[k] || '') === r[k]);
 // Someone else can correct the site, floor or route of the open session. Follow it, unless other details are typed here.
 function followSession() {
   const r = openRun();
-  if (!r || S.typed || ['site', 'floor', 'route'].every(k => (S.run?.[k] || '') === r[k])) return;
-  S.run = r; save();
+  if (!r || S.typed || sameText(r)) return;
+  S.run = { ...r, staged: S.run?.staged }; save();
   if (cur()?.kind === 'start') render();
 }
 function checkSelection() {
@@ -151,8 +158,9 @@ function renderTabs() {
 const cur = () => steps()[S.step];
 
 // ---------- api ----------
-async function api(name, body) {
-  const r = await fetch('/api/capture/' + name, { method: 'POST', headers: { 'content-type': 'application/json', 'X-Robot360-Action':'capture' }, body: JSON.stringify(body || {}) });
+// leaving: the request goes on while the page closes
+async function api(name, body, leaving = false) {
+  const r = await fetch('/api/capture/' + name, { method: 'POST', keepalive: leaving, headers: { 'content-type': 'application/json', 'X-Robot360-Action':'capture' }, body: JSON.stringify(body || {}) });
   return r.json();
 }
 
@@ -171,7 +179,7 @@ async function refresh() {
     document.getElementById('deviceHint').textContent=ST.devices?'':'Devices offline'
   }catch(e){ ST.offline=true; document.getElementById('rootKind').textContent='Reopen Robot360.cmd' }
   finally{refreshing=false}
-  followSession();header();liveUpdate()
+  followSession();recount();header();liveUpdate()
 }
 document.getElementById('sessionList').onchange = e => chooseSession(e.target.value);
 setInterval(()=>{if(!document.hidden)refresh()},2500)
@@ -199,17 +207,31 @@ async function collectPass() {
   try { result = await api('collect', { session, skipMissing }); }
   catch (e) { result = { ok: false, error: e.message }; }
   finally { colBusy = null; }
-  if (COL_ON !== session) return;
+  const done = countLeft(session, result.status, result.job, skipMissing);
+  if (COL_ON !== session) return header();
   COL = result;
   collectHistory = collectHistory.concat(COL.log || []).slice(-32);
-  const need = COL.status?.rows.filter(r => r.need);
-  const left = need?.length ? need.filter(r => !r.ok && !(skipMissing && r.unresolved)).length : null;
-  if (left === 0 && COL.job?.state !== 'copying') { COL_DONE = session; delete COLLECTS[session]; }
-  else COLLECTS[session] = left ?? COLLECTS[session] ?? null;
-  keepCollects();
+  if (done) COL_DONE = session;
   drawCollect(); header();
 }
 setInterval(collectPass, 5000);
+// how many items a session still misses, for the header; true when it has everything
+function countLeft(session, status, job, skipMissing) {
+  if (!(session in COLLECTS)) return false;
+  const need = status?.rows?.filter(r => r.need);
+  const left = need?.length ? need.filter(r => !r.ok && !(skipMissing && r.unresolved)).length : null;
+  const done = left === 0 && job?.state !== 'copying';
+  if (done) delete COLLECTS[session]; else COLLECTS[session] = left ?? COLLECTS[session];
+  keepCollects();
+  return done;
+}
+// A copy goes on after its session was paused. Once it has ended, count again what that session misses.
+let copyingFor = null;
+async function recount() {
+  const was = copyingFor; copyingFor = ST.job?.state === 'copying' ? ST.job.session : null;
+  if (!was || was === copyingFor || !(was in COLLECTS) || (was === S.session && collectingNow())) return;
+  countLeft(was, await api('checkFolders', { session: was }).catch(() => null), ST.job); header();
+}
 
 // ---------- ui ----------
 // The Robot360 bar (nav.js, team): ‹ Back · Wizard · Site · 360 · Compare · Report, the same on every page.
@@ -259,11 +281,12 @@ function header() {
   const paused = (ST.sessions || []).filter(x => x.name in COLLECTS && !(x.name === S.session && collectingNow()));
   for (const { name } of paused) {
     const mj = copyJob(name), left = COLLECTS[name], busy = mj || colBusy === name; if (busy) running++;
-    J.push([busy ? `Collecting ${shortName(name)} · finishing this copy${mj?.total > 0 ? ` ${mj.pct}%` : ''}` : `Collecting paused: ${shortName(name)}${left ? `, ${left} still missing` : ''}. Resume`, null, name]);
+    J.push([busy ? `Collecting ${shortName(name)} · finishing this copy${mj?.total > 0 ? ` ${mj.pct}%` : ''}` : `Collecting paused: ${shortName(name)}${left ? `, ${left} still missing` : ''}. Resume`, null, name, !busy]);
   }
   jp.style.display = J.length && !ST.offline ? '' : 'none';
   jp.className = running ? 'pill on spin' : 'pill warn';
-  jp.innerHTML = J.map(([t, step, s]) => `<span style="cursor:pointer" data-session="${esc(s)}" onclick="${step ? `goStep('${step}')` : 'resumeCollect(this.dataset.session)'}" title="${esc(s)}: ${step ? 'runs on while other steps are open. Click to see it.' : 'only the open session is collected. Click to open it and go on.'}">${running ? '● ' : ''}${esc(t)}</span>`).join(' · ');
+  const chips = J.map(([t, step, s, stop]) => `<span style="cursor:pointer" data-session="${esc(s)}" onclick="${step ? `goStep('${step}')` : 'resumeCollect(this.dataset.session)'}" title="${esc(s)}: ${step ? 'runs on while other steps are open. Click to see it.' : 'only the open session is collected. Click to open it and go on.'}">${running ? '● ' : ''}${esc(t)}</span>${stop ? `<button class="drop" data-session="${esc(s)}" onclick="forgetCollect(this.dataset.session); header()" title="Stop collecting this run. What was copied stays." aria-label="Stop collecting ${esc(shortName(s))}">×</button>` : ''}`).join(' · ');
+  if (jp._raw !== chips) { jp.innerHTML = chips; jp._raw = chips; }
   const rp = document.getElementById('recPill');
   rp.style.display = S.rec ? '' : 'none'; if (S.rec) { rp.textContent = `Robot recording since ${S.rec}`; rp.className = 'pill on'; }
   const cp = document.getElementById('connPill'), C = ST.conn;
@@ -468,19 +491,33 @@ const goStep = id => {
   if (id === 'maprun' && ST.mapping?.session) { setTab('map'); pickSession(ST.mapping.session); }
   const i = steps().findIndex(s => s.id === id); if (i >= 0) go(i);
 };
-function go(i) { if (i !== S.step && document.getElementById('nNotes')) sendNote(); S.step = Math.max(0, Math.min(steps().length - 1, i)); save(); render(); window.scrollTo(0, 0); if ((cur() || {}).kind === 'collect' && COL_ON === S.session) collectPass(); }
+function go(i) {
+  if (i !== S.step && document.getElementById('nNotes')) sendNote();
+  if (S.session) S.staged = stagedNow();
+  S.step = Math.max(0, Math.min(steps().length - 1, i)); save(); render(); window.scrollTo(0, 0); if ((cur() || {}).kind === 'collect' && COL_ON === S.session) collectPass();
+}
 function continueCollect() { COL_SKIP = S.session; sessionStorage.setItem('r360CollectSkip', COL_SKIP); COL = null; drawCollect(); collectPass(); }
 // Leaving a session pauses its collect. Asked once, then the header brings it back.
 function leaveCollect(doing) {
   if (!collectingNow()) return true;
-  return confirm(`${shortName(S.session)} is still being collected. Pause it and ${doing}?${copyJob(S.session) ? '\n\nThe file being copied now is finished first.' : ''}\n\nPress Resume at the top of the page to go on with it.`);
+  return confirm(`${shortName(S.session)} is still being collected. Pause it and ${doing}?${copyJob(S.session) || colBusy === S.session ? '\n\nWhat is being copied now is finished first.' : ''}\n\nPress Resume at the top of the page to go on with it.`);
 }
 function resumeCollect(session) {
   const x = ST.sessions.find(v => v.name === session);
   if (!x || (session !== S.session && !leaveCollect('go on with ' + shortName(session)))) return;
-  setTab(/-mapping$/.test(x.route || '') ? 'map' : 'route'); pickSession(session);
+  if (S.rec && !confirm(`The robot is still recording${recording() ? ' ' + shortName(recording()) : ''}. Go on collecting ${shortName(session)} now?`)) return;
+  setTab(isMapRoute(x) ? 'map' : 'route'); pickSession(session);
   if (COL_ON !== session) startCollect();
   goStep('collect');
+}
+// The recording belongs to the session it was started in, also when another one is open by now. Stop goes to that one.
+const recording = () => S.rec && ST.sessions.some(x => x.name === S.recFor) ? S.recFor : null;
+function toRecording() {
+  const n = recording();
+  if (!n || n === S.session) return true;
+  if (!confirm(`The robot is recording ${shortName(n)}, not the open session. Open ${shortName(n)} and stop there?`)) return false;
+  setTab(isMapRoute(ST.sessions.find(x => x.name === n)) ? 'map' : 'route'); pickSession(n);
+  return true;
 }
 function forgetCollect(session) {
   delete COLLECTS[session]; keepCollects();
@@ -494,7 +531,7 @@ function copyText(t, btn) {
 }
 function outBox(id) {
   const o = S.outputs[id]; if (!o) return '';
-  const head = `<div class="verdict ${o.cls}"><button class="clr" onclick="clearOut('${id}')" title="Empties this result on the page (and stops waiting for a check still running for it)">Clear</button>${esc(o.verdict)}</div>`
+  const head = `<div class="verdict ${o.cls}"><button type="button" class="clr" onclick="clearOut('${id}')" title="Empties this result on the page (and stops waiting for a check still running for it)">Clear</button>${esc(o.verdict)}</div>`
     + (o.cls === 'bad' || o.cls === 'warn' ? fixHtml(`${o.verdict}\n${o.out || ''}`, id) : '');
   return head + (!o.out ? '' : o.cls === 'bad' ? `<details class="err"><summary>Details</summary><pre class="out">${esc(o.out)}</pre></details>` : `<pre class="out">${esc(o.out)}</pre>`);
 }
@@ -549,7 +586,10 @@ function render() {
   // an answer that arrives while someone types redraws the same step: they go on typing where they were
   const card = document.getElementById('card'), at = document.activeElement, place = [S.tab, S.session, s.id].join('/');
   const typing = card.dataset.place === place && card.contains(at) && at.id && /^(INPUT|TEXTAREA)$/.test(at.tagName) ? { id: at.id, from: at.selectionStart, to: at.selectionEnd } : null;
+  // so does a site, floor or route being corrected on the Process step
+  const edits = card.dataset.place === place ? [...card.querySelectorAll('#editSite input')].map(e => [e.id, e.defaultValue, e.value]) : [];
   card.innerHTML = h; card.dataset.place = place;
+  for (const [id, was, value] of edits) { const el = document.getElementById(id); if (el?.defaultValue === was) el.value = value; }
   drawRun(); drawNotes();
   if (typing) { const el = document.getElementById(typing.id); el?.focus({ preventScroll: true }); if (typing.from != null) el?.setSelectionRange(typing.from, typing.to); }
   showRunning(); liveUpdate(); drawCollect();
@@ -680,7 +720,10 @@ function pickSession(n) {
   undoRun();
 }
 function chooseSession(n) {
-  if (n !== S.session && !leaveCollect('open ' + shortName(n))) return renderSessions();
+  if (n !== S.session && !leaveCollect('open ' + shortName(n))) {
+    const list = document.getElementById('sessList'); if (list) list.dataset.n = '';      // its radio button was ticked
+    return renderSessions();
+  }
   pickSession(n);
 }
 // Where the sessions go on this computer. Not found or found more than once: a one-time setup (saved for this computer).
@@ -702,8 +745,8 @@ async function setDataRoot() {
   if (!p) return; const r = await api('setDataRoot', { path: p }); alert(r.ok ? r.out : r.error);
 }
 // Typing only updates what follows from it. Redrawing the whole card here lost the next click and the Tab key.
-function setRun(k, v) { (S.run ||= {})[k] = v; S.typed = runDiffers(); save(); drawRun(); }
-function undoRun() { S.run = openRun() || S.run; S.typed = false; save(); render(); }
+function setRun(k, v) { (S.run ||= {})[k] = v; const r = openRun(); S.typed = !!r && !sameText(r); save(); drawRun(); }
+function undoRun() { const r = openRun(); if (r) S.run = { ...r, staged: S.staged }; S.name = ''; S.typed = false; save(); render(); }
 function drawRun() {
   const el = id => document.getElementById(id), p = typedRun(); if (!el('runForm')) return;
   const put = (id, html) => { const e = el(id); if (e && e._raw !== html) { e.innerHTML = html; e._raw = html; } };
@@ -719,15 +762,17 @@ function drawRun() {
   el('sName').placeholder = p.name; if (!S.name && document.activeElement !== el('sName')) el('sName').value = p.name;
   const next = el('nextStep'); next.disabled = differs; next.classList.toggle('primary', !!S.session && !differs);
   next.title = differs ? 'Press Start this run or Undo first' : '';
+  next.textContent = `Next: ${val(steps()[S.step + 1].title)} →`;
   header(); renderNav();
 }
 // Site names from before they were checked. Robot360 can't open such a site.
 function badSitesHtml() {
   return [...new Set((ST.sessions || []).map(x => x.site).filter(v => v && !siteOk(v)))].map(v => `<div class="warnbox">Site can't open visits of <b>${esc(v)}</b>, because of the characters in the name.
-    ${siteId(v) ? `<button class="b" data-site="${esc(v)}" onclick="renameSite(this)">Change it to ${esc(siteId(v))}</button>` : 'Change it in Process and view.'}</div>`).join('');
+    <button class="b" data-site="${esc(v)}" onclick="renameSite(this)">Change it${siteId(v) ? ' to ' + esc(siteId(v)) : ''}</button></div>`).join('');
 }
 async function renameSite(b) {
-  const from = b.dataset.site, to = siteId(from), n = ST.sessions.filter(x => x.site === from).length;
+  const from = b.dataset.site, to = siteId(from) || siteId(prompt(`New name for ${from}, with letters A to Z or digits:`, '')), n = ST.sessions.filter(x => x.site === from).length;
+  if (!to) return;
   if (!confirm(`Change the site of ${n} session${n === 1 ? '' : 's'} from ${from} to ${to}?`)) return;
   await busy(b, 'Changing…', async (op) => { const r = await api('renameSite', { from, to });
     if (r.ok) for (const [k, map] of Object.entries(S.floorMaps)) if (k.startsWith(from + '/')) S.floorMaps[to + k.slice(from.length)] ||= map;
@@ -862,8 +907,8 @@ async function doNew(b) {
   await busy(b, 'Creating…', async () => {
     const r = await api('newSession', { name: (S.name || '').trim() || p.name, site: p.site, floor: p.floor, route: p.route });
     if (r.session) {
-      openSession(r.session); Object.assign(S, own());       // nothing is kept from an earlier session of this name
-      S.run = { ...typed, site: p.site }; S.rec = null; save();
+      openSession(r.session); Object.assign(S, own({ staged: typed.staged }));       // nothing is kept from an earlier session of this name
+      S.run = { ...typed, site: p.site }; S.rec = null; NOTES.session = null; save();
     }
     await refresh();
     setOut('session', r.session ? `Session ${r.session}` : (r.error || 'Failed'), r.session ? 'ok' : 'bad', r.out || r.error);
@@ -963,7 +1008,7 @@ let NOTES = { session: null, list: [] };
 function notesHtml() {
   return !S.session ? '' : `<div class="label"><label for="nNotes">Notes for this run (optional)</label></div>
     <textarea id="nNotes" placeholder="Stops missed or skipped, anything odd" oninput="S.note = this.value; save()">${esc(S.note)}</textarea>
-    <div class="row"><button class="b" onclick="doNotes(this)">Save notes</button><span class="note">Also saved when you leave this step.</span></div>${outBox('notes')}<div id="savedNotes"></div>`;
+    <div class="row"><button class="b" onclick="doNotes(this)">Save notes</button><span class="note">Also saved when you leave this step or the page.</span></div>${outBox('notes')}<div id="savedNotes"></div>`;
 }
 function drawNotes() {
   const box = document.getElementById('savedNotes'), session = S.session; if (!box) return;
@@ -975,12 +1020,13 @@ async function loadNotes(session) {
   const r = await api('readNotes', { session }).catch(() => null);
   if (r?.ok && NOTES.session === session) { NOTES.list = r.notes; drawNotes(); }
 }
-async function sendNote() {
-  const session = S.session, text = (S.note || '').trim();
+async function sendNote(leaving) {
+  const session = S.session, text = (S.note || '').trim(), box = document.getElementById('nNotes');
   if (!session || !text || !ST.sessions.some(x => x.name === session)) return;
   const fields = { 'Run': P().label, 'Map': S.mapName, 'Notes': text };
-  S.note = ''; save();
-  const r = await api('saveNotes', { session, fields }).catch(e => ({ error: e.message })), k = recordOf(session);
+  S.note = ''; S.sending = text; if (box) box.value = ''; save();
+  const r = await api('saveNotes', { session, fields }, leaving).catch(e => ({ error: e.message })), k = recordOf(session);
+  k.sending = '';
   if (r.ok) { delete k.outputs.notes; if (NOTES.session === session) await loadNotes(session); }
   else { k.note = [text, k.note].filter(Boolean).join('\n'); k.outputs.notes = { verdict: 'Not saved', cls: 'bad', out: r.error, at: Date.now() }; }
   save();
@@ -988,9 +1034,20 @@ async function sendNote() {
   if (here) render();
   else if (!r.ok) alert(`Your note for ${shortName(session)} is not saved: ${r.error}\n\nIt is still in the notes box of that run.`);
 }
+// The page was left while a note was on its way. If it did not arrive, it goes back into the notes box.
+async function checkNotes() {
+  for (const session of [S.session, ...Object.keys(S.kept)]) {
+    const text = session && recordOf(session).sending; if (!text) continue;
+    const r = await api('readNotes', { session }).catch(() => null), k = recordOf(session);
+    if (!r?.ok) continue;
+    if (!r.notes.some(n => n.text === text)) k.note = [text, k.note].filter(Boolean).join('\n');
+    k.sending = ''; save(); if (session === S.session) render();
+  }
+}
+addEventListener('pagehide', () => { sendNote(true); });
 async function doNotes(b) {
   if (!(S.note || '').trim()) return document.getElementById('nNotes').focus();
-  await busy(b, 'Saving…', sendNote);
+  await busy(b, 'Saving…', () => sendNote());
 }
 let EXPORT_FRAME = null;
 // Stitch step: the button runs process-session --only stitch on this computer; progress and the result come from its log
@@ -1057,18 +1114,21 @@ async function openRes(what,btn) {
 async function doExport(b) { if (!S.session) return alert('Pick the session first.'); await busy(b, 'Checking… (up to a minute)', checkExport); }
 async function doBag(b, action, box) {
   if (action === 'bagStart' && !S.session) return alert('Pick the session first.');
+  if (action === 'bagStop' && !toRecording()) return;
   await busy(b, 'Talking to the robot… (up to 30 s)', async (op) => {
     const r = await api(action, { session: S.session });
     const first = (r.out || r.error || '').split('\n').find(l => l.trim()) || '';
     const good = action === 'bagStatus' ? r.running : r.ok;
-    if (action === 'bagStart' && r.ok) S.rec = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+    if (action === 'bagStart' && r.ok) startedRec(op.session);
     if (action === 'bagStop' && r.ok) S.rec = null;
     setOut(box, r.error ? r.error : first.startsWith('ssh:') ? 'Robot not reachable: is the laptop on the robot Wi-Fi?' : first, good ? 'ok' : 'bad', r.out || r.error, op);
   }, { box, readOnly: action === 'bagStatus' });
 }
 // One button for everything: pose recording + robot front/rear cameras + X5 (the X5 part over Bluetooth, or a Wi-Fi hop if that fails).
+const startedRec = session => { S.rec = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); S.recFor = session; };
 async function doRun(b, action, box) {
   if (!S.session) return alert('Pick the session first.');
+  if (action === 'runStop' && !toRecording()) return;
   const p = P();
   if (action === 'runStart') {
     const warn = [], day = t => new Date(t).toLocaleDateString('en-CA'), sess = (ST.sessions || []).find(x => x.name === S.session);
@@ -1095,7 +1155,7 @@ async function doRun(b, action, box) {
       head = r.ok ? (action === 'runStart' ? 'All recording' : 'All stopped')
         : action === 'runStart' && (p.bag || isMap()) && p.cams && p.x5 === false ? 'The robot is recording, but the X5 did NOT start: press its record button, or Start on the X5 row below'
         : `Failed: ${bad.join(', ')} (details below; use "One part at a time")`; }
-    if (action === 'runStart' && (r.parts?.bag || (isMap() && r.parts?.cams))) { S.rec = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); const map = recordOf(op.session).mapName; if (p.onboard && map && p.site && p.floor) S.floorMaps[`${p.site}/${p.floor}`] = map; }
+    if (action === 'runStart' && (r.parts?.bag || (isMap() && r.parts?.cams))) { startedRec(op.session); const map = recordOf(op.session).mapName; if (p.onboard && map && p.site && p.floor) S.floorMaps[`${p.site}/${p.floor}`] = map; }
     if (action === 'runStop' && (r.parts?.bag || (isMap() && r.parts?.cams))) S.rec = null;
     const good = action === 'runStatus' ? !!(r.running && (r.running.bag || isMap()) && r.running.front && r.running.rear && r.running.x5 !== false) : r.ok;
     setOut(box, head, good ? 'ok' : 'bad', r.out || r.error, op);
@@ -1165,13 +1225,15 @@ function freshHtml() {
   if (L) {
     h += (L.notes || []).map(n => '<div class="warnbox">' + esc(n) + '</div>').join('');
     if (!L.items.length) h += '<div class="verdict ok">Nothing from today (' + esc(L.day) + ') found.</div>';
-    else h += '<table class="st">' + L.items.map((i, k) => '<tr><td><input type="checkbox" class="frTick" data-k="' + k + '"' + (i.copy && i.copy.ok ? ' checked' : '') + '></td><td>' + esc(i.where) + '</td><td>' + esc(i.name) + (i.detail ? ' <span class="note">(' + esc(i.detail) + ')</span>' : '') +
-      '<br><span class="note">' + esc(freshCopy(i.copy || {})) + '</span></td><td>' + mb(i.size) + '</td></tr>').join('') + '</table>' +
+    else h += '<table class="st">' + L.items.map((i, k) => '<tr><td><input type="checkbox" class="frTick" data-k="' + k + '"' + (i.copy && i.copy.ok && !unsaved(i) ? ' checked' : '') + '></td><td>' + esc(i.where) + '</td><td>' + esc(i.name) + (i.detail ? ' <span class="note">(' + esc(i.detail) + ')</span>' : '') +
+      '<br><span class="note">' + esc(unsaved(i) ? 'Kept: a note for this run is not saved yet' : freshCopy(i.copy || {})) + '</span></td><td>' + mb(i.size) + '</td></tr>').join('') + '</table>' +
       '<div class="row"><button class="b danger" onclick="freshDelete(this)">Delete the ticked files</button></div>';
   }
   if (F.result) h += '<div class="verdict ' + (F.result.ok ? 'ok' : 'bad') + '">' + (F.result.ok ? 'Deleted' : 'Not everything was deleted') + '</div><pre class="out">' + esc(F.result.out || F.result.error || '') + '</pre>';
   return '<details ' + (S.freshOpen ? 'open' : '') + ' ontoggle="S.freshOpen = this.open; save()"><summary class="note">Start today fresh (delete today\'s runs)</summary>' + h + '</details>';
 }
+// a note the server does not have (yet)
+const unsaved = i => { const k = i.name === S.session ? S : S.kept[i.name]; return i.id.startsWith('session:') && !!(k?.note || k?.sending); };
 // what was really checked for one line of the list
 function freshCopy(c) {
   if (c.ok && c.copy) return 'copy: ' + c.copy;
@@ -1204,7 +1266,7 @@ async function freshDelete(b) {
     for (const t of Object.values(S.tabs || {})) if (t && gone.has(t.session)) t.session = null;
     if (!S.session || gone.has(S.session)) useSession(null);
     for (const n of gone) { delete S.kept[n]; forgetCollect(n); }
-    S.rec = null; save(); await refresh(); render();
+    S.rec = null; NOTES.session = null; save(); await refresh(); render();
   });
 }
 // One part at a time: Start / Stop / Is it recording? for each part. only = some parts, shown open (the mapping steps use the X5 row).
@@ -1223,6 +1285,7 @@ async function x5PillCheck(el) {
 }
 async function doCams(b, action, box) {
   if (!S.session) return alert('Pick the session first.');
+  if (action === 'camsStop' && !toRecording()) return;
   await busy(b, 'Talking to the robot… (up to 30 s)', async (op) => {
     const r = await api(action, { session: S.session }), g = r.running || {};
     const head = r.error || (action === 'camsStatus' ? `front ${g.front ? 'recording' : 'off'} · rear ${g.rear ? 'recording' : 'off'}`
@@ -1231,6 +1294,7 @@ async function doCams(b, action, box) {
   }, { box, readOnly: action === 'camsStatus' });
 }
 async function doX5(b, op, box = 'x5start') {
+  if (op === 'stop' && !toRecording()) return;
   await busy(b, 'Talking to the X5… (seconds over Bluetooth, up to a minute over its Wi-Fi)', async (job) => {
     const r = await api('x5', { op, session: S.session });
     // warn: the X5 answered over Bluetooth but its Wi-Fi was not reached, so battery and card are unknown (amber, f2f0)
@@ -1244,6 +1308,7 @@ const clearNoteHtml = () => CLEAR_NOTE ? `<div class="note">${esc(CLEAR_NOTE)}</
 // Redo the whole run: the operator chooses delete or keep (set aside on the robot) each time; asked twice for delete.
 async function discardRun(b, del) {
   if (!S.session) return alert('Pick the session first.');
+  if (!toRecording()) return;
   const a = await api('runAttempt', { session: S.session }).catch(() => ({}));
   const list = [a.bagDir ? `• robot path recording: ${a.bagDir.split('/').pop()}` : null,
     a.camsT ? `• robot front and rear camera files started ${new Date(a.camsUtc).toLocaleTimeString('en-GB')} (robot clock)` : null,
@@ -1277,13 +1342,14 @@ function nextRun() {
   openSession(null); Object.assign(S, { step: 0, rec: null, run: { site, floor } }); COL = null; PRE = null; save(); render();
 }
 
-refresh().then(() => { checkSelection(); render(); });
+refresh().then(() => { checkSelection(); render(); checkNotes(); });
 // Update & restart: git pull on the server, the server starts again, this page reloads and says what changed
 async function restartWizard(el) {
   if (el.dataset.busy) return;
   if (!confirm('Get the latest code (git pull) and restart the wizard? It takes about 5 s. Recordings on the robot and the X5 are not touched.')) return;
   const label = el.textContent; el.dataset.busy = '1'; el.textContent = 'Updating…'; el.classList.add('spin');
   const undo = () => { delete el.dataset.busy; el.textContent = label; el.classList.remove('spin'); };
+  await sendNote();
   let r; try { r = await api('restart'); } catch (e) { r = { ok: false, error: 'The wizard window is not answering: ' + e.message }; }
   if (!r.ok) { undo(); return alert(r.error + fixText(r.error, 'alert')); }
   el.textContent = 'Restarting…';
@@ -1299,7 +1365,7 @@ async function restartWizard(el) {
 async function quitWizard(el) {
   if (el.dataset.busy) return;
   if (!confirm('Quit the capture wizard? Recordings on the robot and the X5 are not touched. Start it again with Robot360.cmd.')) return;
-  el.dataset.busy = '1';
+  el.dataset.busy = '1'; await sendNote();
   let r; try { r = await api('quit'); } catch (e) { r = { ok: false, error: 'The wizard is not answering (it may have stopped already): ' + e.message }; }
   delete el.dataset.busy;
   if (!r.ok) return alert(r.error + fixText(r.error, 'alert'));

@@ -132,7 +132,7 @@ export const sessionNeeds = dir => {
 
 // ---------- session folder -> what else it holds that nobody can make again ----------
 // Made by the Wizard or Process, or part of every new session.
-const MADE = [/^(session|processing|stops|\.source|\.inspection)\.json$/, /^(viewer|export|qa|work|stop-stills)\//, /^robot\/(navstate\.jsonl|nos_info\.txt|cams\.json)$/, /\.part$/i];
+const MADE = [/^(session|processing|stops|\.source|\.inspection)\.json$/, /^owner\.sqlite(-journal|-wal|-shm)?$/, /^(viewer|export|qa|work|stop-stills)\//, /^robot\/(navstate\.jsonl|nos_info\.txt|cams\.json)$/, /\.part$/i];
 const read = f => { try { return readFileSync(f, 'utf8'); } catch { return ''; } };
 const saved = f => { const text = read(f); try { return JSON.parse(text) || {}; } catch { return text ? { items: [text] } : {}; } };   // unreadable: still somebody's work
 const items = d => [d, ...[].concat(d?.earlier || [])].some(x => x?.items?.length);                                          // earlier: made on a map before this one
@@ -146,6 +146,8 @@ const IN_VIEWER = [
   ['bim/align.json', 'design model placement', d => Object.keys(d).length], ['bim/measurements.json', 'design measurements', items],
 ];
 const isMapDir = d => ['occ_grid.yaml', 'full_cloud.pcd', '.sessions'].some(f => existsSync(join(d, f)));
+// a map's own files: the LAS file is made from its point cloud (pcd-to-las.mjs)
+const mapFiles = d => filesUnder(d).filter(f => !AROUND.test(f.rel) && f.rel !== basename(d) + '.las');
 // maps: name -> [{ dir, where }], folders that may hold the same map (the map library, the sessions that stay).
 // -> { only: what has no copy, such as ['notes', '2 other files (extras/photo.jpg, ...)'], maps: [{ name, where }] }.
 // where: the place with a copy of that map, or null. mapsLeft then looks for it on the robot.
@@ -157,7 +159,7 @@ export async function sessionExtras(dir, { maps = /** @type {(name: string) => {
   for (const e of entries(join(dir, 'robot'))) {
     const d = join(dir, 'robot', e.name); if (!e.isDirectory() || !isMapDir(d)) continue;
     mine.push('robot/' + e.name);
-    const files = filesUnder(d), same = async (a, f) => sizeOf(a) === f.size && (!needMd5 || (await md5(a)) === (await md5(join(d, ...f.rel.split('/')))));
+    const files = mapFiles(d), same = async (a, f) => sizeOf(a) === f.size && (!needMd5 || (await md5(a)) === (await md5(join(d, ...f.rel.split('/')))));
     let where = null;
     for (const c of maps(e.name)) {
       let ok = files.length > 0;
@@ -170,16 +172,18 @@ export async function sessionExtras(dir, { maps = /** @type {(name: string) => {
   if (rest.length) only.push(`${rest.length} other file${rest.length === 1 ? '' : 's'} (${rest.slice(0, 3).map(f => f.rel).join(', ')}${rest.length > 3 ? ', …' : ''})`);
   return { only, maps: held };
 }
-// The robot keeps its own maps, so a map without another copy may still be there.
+// The robot keeps its own maps, so a map without another copy may still be there. A copy that broke off holds fewer files
+// than the robot: nothing is lost with it.
 export const ROBOT_MAPS = '/var/opt/robot/data/maps/';
 export async function mapsLeft(dir, maps, robot, opt) {
   const left = { lost: [], unread: false, places: new Set() };
   for (const m of maps) {
-    const p = !m.where && robot?.get(ROBOT_MAPS + m.name);
+    const p = !m.where && robot?.get(ROBOT_MAPS + m.name), rels = new Set(mapFiles(join(dir, 'robot', m.name)).map(f => f.rel));
     if (m.where) left.places.add(m.where);
     else if (!robot) left.unread = true;
-    else if (p?.files.length === filesUnder(join(dir, 'robot', m.name)).length && (await robotCopy(p, [{ name: basename(dir), dir }], opt)).ok) left.places.add('the robot');
-    else left.lost.push('map ' + m.name);
+    else if (!p?.kind) left.lost.push('map ' + m.name);
+    else if (rels.size && [...rels].every(rel => p.files.some(f => f.rel === rel)) && (await robotCopy({ ...p, files: p.files.filter(f => rels.has(f.rel)) }, [{ name: basename(dir), dir }], opt)).ok) left.places.add('the robot');
+    else left.lost.push(`map ${m.name} (it differs from the one on the robot)`);
   }
   return left;
 }
@@ -205,7 +209,9 @@ export async function sessionCopy(dir, { card = null, robot = null, going = new 
       const p = robot.get(o.remote);
       if (!p || !p.kind) { missing.push(`${o.rel}: not on the robot any more`); continue; }
       const r = await robotCopy(p, [{ name: basename(dir), dir }], { md5, needMd5 });
+      const added = p.kind === 'dir' ? filesUnder(join(dir, o.rel)).filter(f => !AROUND.test(f.rel) && !/\.db3-(wal|shm|journal)$/i.test(f.rel) && !p.files.some(x => x.rel === f.rel)) : [];
       if (!r.ok) missing.push(`${o.rel}: ${r.why.replace(/^the copy does not match: /, 'differs from the robot: ')}`);
+      else if (added.length) missing.push(`no other copy of ${o.rel}/${added[0].rel}${added.length > 1 ? ` and ${added.length - 1} more` : ''}`);
       else places.add('the robot');
     } else {
       const src = downloads && join(downloads, o.name);

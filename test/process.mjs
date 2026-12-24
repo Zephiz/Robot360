@@ -20,6 +20,7 @@ import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import assert from 'node:assert/strict'
 import { processFixture } from './process-fixture.mjs'
+import { sessionExtras } from '../workshop/lib/freshguard.mjs'
 
 const root = mkdtempSync(join(tmpdir(), 'robot360-process-'))
 const sessions = join(root, 'sessions')
@@ -107,6 +108,7 @@ try {
   near(tour.rows.at(-4), -400, 3, 'end x')
   near(tour.rows.at(-3), -260, 8, 'end y')
   assert.deepEqual(readdirSync(parts), [], 'the temp folder is empty afterwards')
+  assert.deepEqual((await sessionExtras(visit)).only, [], 'Start today fresh can still clear this visit')
   console.log('Route, timing, camera height and floor match the made-up visit')
 
   // The X5 starts a new file every 30 minutes. The same visit in two files must give the same answers.

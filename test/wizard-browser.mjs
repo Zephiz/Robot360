@@ -24,7 +24,10 @@ const shot = (page, name) =>
 const browser = await launchBrowser()
 const failed = [],
   errors = []
+// node test/wizard-browser.mjs "notes": only the checks with that word in their name
+const only = process.argv[2] || ''
 async function check(name, url, run) {
+  if (!name.includes(only)) return
   const context = await browser.newContext({
     viewport: { width: 1280, height: 860 },
     deviceScaleFactor: process.env.R360_SHOTS ? 2 : 1,
@@ -37,6 +40,7 @@ async function check(name, url, run) {
     page,
     dialogs: [],
     answer: true,
+    typed: '',
     calls: [],
     press: (label) => page.getByRole('button', { name: label, exact: true }).first().click({ delay: 80 }),
     step: (title) => page.locator('#nav button', { hasText: title }).click({ delay: 80 }),
@@ -62,7 +66,7 @@ async function check(name, url, run) {
   }
   page.on('dialog', async (d) => {
     w.dialogs.push(d.message())
-    await (w.answer ? d.accept() : d.dismiss())
+    await (w.answer ? d.accept(d.type() === 'prompt' ? w.typed : undefined) : d.dismiss())
   })
   page.on('request', (r) => {
     const action = /\/api\/capture\/(\w+)$/.exec(r.url())?.[1]
@@ -115,6 +119,31 @@ try {
       await w.page.waitForFunction(() => /_demo_l4_route$/.test(document.querySelector('#sessPill').textContent))
       assert.equal(w.calls.filter((c) => c.action === 'newSession').length, 1)
       assert.match(w.page.url(), /wizard\.html$/, 'the form does not reload the page')
+      // also with a result and its Clear button above Start this run
+      await robotAnswers(w.page)
+      await w.page.getByRole('tab', { name: 'Map a floor' }).click()
+      await w.type('demo', 'L4')
+      await w.press('Maps on the robot')
+      await w.page.getByText('1 maps on the robot').waitFor()
+      await w.field('Floor').press('Enter')
+      await w.page.waitForFunction(() => /_demo_l4_mapping$/.test(document.querySelector('#sessPill').textContent))
+    })
+    await check('text that means the same as the open session is not taken back', url, async (w) => {
+      const { page } = w
+      await w.start('demo', 'L6', '')
+      await w.step('Which run?')
+      for (const [label, begin, rest, all] of [['Site', ' ', 'Tower', 'demo Tower'], ['Route', 'l6-route', '-b', 'l6-route-b']]) {
+        await w.field(label).focus()
+        await page.keyboard.press('End')
+        await page.keyboard.type(begin)
+        await page.waitForTimeout(2800) // the page asks the server for news every 2.5 s
+        await page.keyboard.type(rest)
+        assert.equal(await w.field(label).inputValue(), all)
+      }
+      // Undo also forgets the name typed for that run
+      await page.locator('#sName').fill('Tower evening')
+      await w.press('Undo')
+      assert.equal(await page.locator('#sName').inputValue(), 'demo L6 route')
     })
     await check('a session name you typed is kept when the floor changes', url, async (w) => {
       await w.type('demo', 'L1')
@@ -128,6 +157,50 @@ try {
       await w.page.locator('#card label', { hasText: 'Change-detection run' }).click()
       await w.page.locator('#nav button', { hasText: 'Stage the changes' }).waitFor()
       assert.equal(await w.page.locator('#sName').inputValue(), 'demo L1 route changes')
+    })
+    await check('a change-detection run does not mark the session that was open', url, async (w) => {
+      const { page } = w
+      const box = page.locator('#card label', { hasText: 'Change-detection run' }).locator('input')
+      const next = page.locator('#nextStep'), header = () => page.locator('#presetPill').innerText()
+      const plain = await w.start('staged', 'L1', 'loop')
+      await w.step('Which run?')
+      await box.check()
+      assert.match(await next.innerText(), /Next: Stage the changes/)
+      await box.uncheck()
+      assert.match(await next.innerText(), /Next: Record the run/)
+      await w.type('staged', 'L2')
+      await box.check()
+      assert.doesNotMatch(await header(), /staged changes/)
+      const changes = await w.start('staged', 'L2')
+      assert.equal(await w.title(), '2. Stage the changes')
+      await w.step('Record the run')
+      await w.pick(plain)
+      assert.doesNotMatch(await header(), /staged changes/)
+      assert.equal(await w.title(), '2. Record the run', 'the same step, although this run has one step less')
+      await w.pick(changes)
+      assert.match(await header(), /staged changes/)
+      assert.equal(await w.title(), '3. Record the run')
+      // ticked for the open session itself, and used from the next step on
+      await w.pick(plain)
+      await w.step('Which run?')
+      await box.check()
+      await next.click({ delay: 80 })
+      assert.equal(await w.title(), '2. Stage the changes')
+    })
+    await check('correcting a site on the Process step survives a check that finishes', url, async (w) => {
+      const { page } = w
+      await w.start('correct', 'L1', 'loop')
+      await page.route('**/api/capture/checkFiles', async (r) => {
+        await new Promise((done) => setTimeout(done, 1500))
+        await r.continue()
+      })
+      await w.step('Process and view')
+      await page.locator('#editSite summary').click()
+      await page.locator('#esFloor').fill('Ground 3')
+      await page.locator('#esRoute').fill('east')
+      await page.waitForFunction(() => document.querySelector('#card .verdict.bad'))
+      await page.keyboard.type(' wing')
+      assert.deepEqual([await page.locator('#esFloor').inputValue(), await page.locator('#esRoute').inputValue()], ['Ground 3', 'east wing'])
     })
 
     // ---- ticks and results belong to one session ----
@@ -216,12 +289,8 @@ try {
       assert.match(await readFile(file, 'utf8'), /Run: notes L1[^\n]*\nNotes: Stop 2 skipped\nby the operator\n/)
       await note.fill('Stop 3 was blocked by a pallet')
       await page.reload()
-      await note.waitFor()
-      assert.equal(await note.inputValue(), 'Stop 3 was blocked by a pallet', 'an unsaved note survives a reload')
-      await w.press('Next: Stitch the 360 video →')
-      await w.press('← Back')
       await page.locator('#card', { hasText: 'Stop 3 was blocked by a pallet' }).waitFor()
-      assert.equal(await note.inputValue(), '')
+      assert.equal(await note.inputValue(), '', 'leaving the page saves it too')
       await shot(page, 'notes')
       // nothing new was typed, so nothing more is written
       await w.step('Record the run')
@@ -242,6 +311,31 @@ try {
       await w.step('Record the run')
       assert.equal(await page.locator('#nNotes').inputValue(), 'Door 4 was locked')
       assert.ok(w.dialogs.some((d) => /Drive is away/.test(d)))
+      // the page is left while it is being saved, and it never arrives: the note is back in its box
+      await page.locator('#nNotes').fill('Door 5 was locked')
+      await page.unroute('**/api/capture/saveNotes')
+      await page.route('**/api/capture/saveNotes', () => {})
+      await w.step('Collect the files')
+      await page.goto('about:blank')
+      await page.goto(url + '/wizard.html')
+      await page.waitForFunction(() => document.querySelector('#nNotes')?.value === 'Door 5 was locked')
+      // Start today fresh does not count such a session as empty
+      await w.step('Which run?')
+      await page.getByText('Start today fresh', { exact: false }).first().click()
+      await w.press('List today\'s files')
+      const row = page.locator('table.st tr', { hasText: '_notes_l9_route' })
+      await row.waitFor({ timeout: 90000 })
+      assert.match(await row.innerText(), /a note for this run is not saved yet/)
+      assert.equal(await row.locator('input').isChecked(), false)
+    })
+    await check('Quit saves the note first', url, async (w) => {
+      const { page } = w
+      const name = await w.start('notes', 'L8', 'loop')
+      await page.route('**/api/capture/quit', (r) => r.fulfill({ json: { ok: false, error: 'made up: still busy' } }))
+      await page.locator('#nNotes').fill('Lift was out of order')
+      await w.press('Quit')
+      await page.locator('#card', { hasText: 'Lift was out of order' }).waitFor()
+      assert.match(await readFile(join(sessions, name, 'extras', 'notes.txt'), 'utf8'), /Lift was out of order/)
     })
     await check('typing a note is not interrupted by an answer from the robot', url, async (w) => {
       const { page } = w
@@ -293,6 +387,56 @@ try {
       await page.locator('#collectBox table.st').waitFor()
       assert.ok(w.calls.some((c) => c.action === 'collect' && c.body.session === first))
       assert.match(await chip.innerText(), /paused: collect L2/)
+      await page.getByRole('button', { name: 'Stop collecting collect L2' }).click()
+      assert.doesNotMatch(await chip.innerText(), /collect L2/)
+    })
+    await check('a paused run is complete once its last copy has ended', url, async (w) => {
+      const { page } = w
+      let copying = true
+      const row = (ok) => ({ name: 'X5 original', need: true, ok, detail: '' })
+      const first = await w.start('copying', 'L1', 'loop')
+      const job = () => ({ state: copying ? 'copying' : 'done', session: first, pct: 50, total: 100, files: ['VID.insv'], secs: 1 })
+      await page.route('**/api/capture/status', async (r) => {
+        const answer = await r.fetch()
+        await r.fulfill({ json: { ...(await answer.json()), job: job() } })
+      })
+      const window = { from: Date.now(), to: Date.now(), known: false }
+      await page.route('**/api/capture/collect', (r) => r.fulfill({ json: { ok: true, window, log: [], status: { rows: [row(false)] }, job: job() } }))
+      await page.route('**/api/capture/checkFolders', (r) => r.fulfill({ json: { rows: [row(true)] } }))
+      await w.step('Collect the files')
+      await w.press('Collect the files')
+      await page.getByText('Collecting · copying 50%').waitFor()
+      await w.start('copying', 'L2', 'loop')
+      assert.match(w.dialogs.at(-1), /is finished first/)
+      await page.getByText(/Collecting copying L1 · finishing this copy/).waitFor()
+      copying = false
+      await page.waitForFunction(() => !/copying L1/.test(document.querySelector('#jobPill').textContent))
+    })
+    await check('Stop goes to the run that is being recorded', url, async (w) => {
+      const { page } = w
+      await robotAnswers(page)
+      for (const action of ['runStart', 'runStop'])
+        await page.route('**/api/capture/' + action, (r) => r.fulfill({ json: { ok: true, parts: { bag: true, cams: true, x5: true }, out: 'made up' } }))
+      const other = await w.start('record', 'L1', 'loop')
+      await w.step('Collect the files')
+      await w.press('Collect the files')
+      await page.locator('#collectBox table.st').waitFor()
+      const recorded = await w.start('record', 'L2', 'loop')
+      await w.press('Start all recording')
+      await page.locator('.verdict', { hasText: 'All recording' }).waitFor()
+      // Resume asks first, because the robot is still on its way
+      w.answer = false
+      await page.getByText('Collecting paused: record L1').click()
+      assert.match(w.dialogs.at(-1), /still recording record L2/)
+      assert.equal(await w.open(), recorded)
+      w.answer = true
+      await w.pick(other)
+      await w.step('Record the run')
+      await w.press('Stop all recording')
+      await page.locator('.verdict', { hasText: 'All stopped' }).waitFor()
+      assert.match(w.dialogs.at(-1), /recording record L2, not the open session/)
+      assert.equal(w.calls.find((c) => c.action === 'runStop').body.session, recorded)
+      assert.equal(await w.open(), recorded)
     })
 
     // ---- Start today fresh ----
@@ -362,6 +506,7 @@ try {
   const older = join(root, 'older')
   for (const [name, route] of [['2026-12-02_a', 'loop'], ['2026-12-02_b', 'l1-mapping']])
     await put(join(older, 'sessions', name, 'session.json'), JSON.stringify({ name, site: 'Warehouse A', floor: 'L1', route, created: '2026-12-02T09:00:00Z' }))
+  await put(join(older, 'sessions/2026-12-02_c/session.json'), JSON.stringify({ name: '2026-12-02_c', site: '办公室', floor: 'L1', route: 'l1-mapping', created: '2026-12-02T09:00:00Z' }))
   try {
     await withServer({ root: older, home: join(older, 'home') }, 'app.mjs', [], (url) =>
       check('a workspace with an unusable site name opens and can be corrected', url, async (w) => {
@@ -370,7 +515,12 @@ try {
         await shot(page, 'site-name-old')
         await page.evaluate(() => { S.floorMaps['Warehouse A/L1'] = 'map-20261220-090000' })
         await w.press('Change it to Warehouse_A')
+        await page.waitForFunction(() => document.querySelectorAll('#card .warnbox').length === 1)
+        // no letter or digit to keep: asks for a name
+        w.typed = 'office two'
+        await w.press('Change it')
         await page.waitForFunction(() => !document.querySelector('#card .warnbox'))
+        assert.equal(JSON.parse(await readFile(join(older, 'sessions/2026-12-02_c/session.json'), 'utf8')).site, 'office_two')
         for (const name of ['2026-12-02_a', '2026-12-02_b']) {
           const saved = JSON.parse(await readFile(join(older, 'sessions', name, 'session.json'), 'utf8'))
           assert.equal(saved.site, 'Warehouse_A', name)

@@ -164,7 +164,7 @@ function fixesFor(text, box) {
 // the "Try this" block under a failed result (cls bad or warn)
 function fixHtml(text, box) {
   const m = fixesFor(text, box);
-  const rows = m.length ? m.map((f, i) => `<div>${f.try}${f.fix ? ` <button class="b" onclick="${f.fix[1].replace(/"/g, '&quot;')}">${f.fix[0]}</button>` : ''}</div>`).join('') : `<div>${FIX_UNKNOWN}</div>`;
+  const rows = m.length ? m.map((f, i) => `<div>${f.try}${f.fix ? ` <button type="button" class="b" onclick="${f.fix[1].replace(/"/g, '&quot;')}">${f.fix[0]}</button>` : ''}</div>`).join('') : `<div>${FIX_UNKNOWN}</div>`;
   return `<div class="fix"><b>Try this</b>${rows}</div>`;
 }
 // plain text for alert() boxes

@@ -28,6 +28,7 @@
   .status .pill.bad { border-color:#f1c6c2; background:#fdf3f2 !important; color:var(--bad) !important }
   .status .pill.warn { border-color:#f0d9a8; background:#fdf6e7 !important }
   .status .pill.spin::before { margin-right:0 }
+  .pill .drop { margin:0 -4px 0 0; padding:0 5px; border:0; border-radius:4px; background:none; color:inherit; font:15px/22px system-ui; cursor:pointer } .pill .drop:hover { background:#0001 }
   @media (max-width:1100px) { .hbtn.news .lab { display:none } .hbtn.news { padding:0 8px } }
   @media (max-width:760px) {
     .hdr-app { padding:6px 10px; gap:8px; min-height:0 } .hdr-task .in { padding:6px 10px }

@@ -26,8 +26,9 @@
 - **Process** now keeps notes, issues and measurements on the picture they were made on when a visit is cut again. The QA report names any that fall outside the new cut or whose place on the map changed. Close the visit's viewer first.
 - **Wizard** keeps ticks, results and notes with the session they belong to. Opening another session or starting a new run no longer shows the previous run's.
 - **Which run?** no longer loses the click or Tab after you type, and Enter starts the run. If what you typed doesn't match the open session, the page says so. Recording and every later step use the open session.
-- **Notes for this run** are saved when you leave the step, and saved notes are listed under the box.
-- **Collect** pauses when you open another session. The top of the page names the paused run and how much is missing. Choose **Resume** there to go on.
+- **Notes for this run** are saved when you leave the step or the page, and saved notes are listed under the box.
+- **Collect** pauses when you open another session. The top of the page names the paused run and how much is missing. Choose **Resume** there to go on, or × to stop collecting it. A run collected later gets only its own recordings from the robot, not those of the run after it.
+- **Stop all recording** goes to the run that is being recorded. If another session is open, the page asks first and opens the right one.
 - **Start today fresh** ticks a session only after checking its recordings on the X5 card and the robot. It keeps a session whose notes, measurements, map or other files exist nowhere else.
 - **Site names** with spaces or special characters are saved in a form Robot360 can open, such as Warehouse_A for "Warehouse A". An older session with such a name no longer stops Robot360 from opening. Step 1 of the Wizard offers to correct it.
 - **Site** counts the first and last stop as reached when a visit's video is cut exactly to the route. They were shown as missed. Choose **Refresh runs** to update the index.
