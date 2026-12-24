@@ -31,8 +31,9 @@ function button(text, fn, cls = 'secondary') {
   return b
 }
 const HOLD_MS = 1000
-// For a button that moves the robot. It stays off for a moment after it appeared, moved, changed its words or was off.
-// So a tap that was meant for something else never moves the robot. Returns the switch for it.
+// For a button that moves the robot or answers for it. It stays off for a moment after it appeared, moved, changed its
+// words or was off, and after a tap in that time. So a tap that was meant for something else never moves the robot.
+// Returns the switch for it.
 function steady(b) {
   let blocked = true
   let before = ''
@@ -54,7 +55,17 @@ function steady(b) {
     },
     true,
   )
-  const timer = setInterval(() => (b.isConnected ? look() : clearInterval(timer)), 100)
+  // A button that is off gets no tap itself
+  const touched = ({ clientX: x, clientY: y }) => {
+    const { left, right, top, bottom } = b.getBoundingClientRect()
+    if (b.disabled && x >= left && x <= right && y >= top && y <= bottom) since = performance.now()
+  }
+  dialog.addEventListener('pointerdown', touched, true)
+  const timer = setInterval(() => {
+    if (b.isConnected) return look()
+    clearInterval(timer)
+    dialog.removeEventListener('pointerdown', touched, true)
+  }, 100)
   return (off) => {
     blocked = off
     look()
