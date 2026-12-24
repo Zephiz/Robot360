@@ -18,6 +18,14 @@
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
 		A84E07643FDFFA04930AA09B /* RobotDevice.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEC3E720F52A91645F0EB2F8 /* RobotDevice.swift */; };
+		361995C6B95BBE6D087BC91F /* X5Kit.m in Sources */ = {isa = PBXBuildFile; fileRef = AE948C3B5F4D47C6881445EA /* X5Kit.m */; };
+		6F1D8B89E4805B547EB86119 /* ClipFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A61283AA7CFCB464A815A8C /* ClipFiles.swift */; };
+		FA13F539D39131B98D41F5F1 /* ClipName.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A58F77F686E2FB988DE4C51 /* ClipName.swift */; };
+		30568941628B013DB5853CBD /* ClipReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FA922BF92731194C361752B /* ClipReport.swift */; };
+		48A78C8140E0133C4ADE6820 /* ClipsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4ADDF63F5BEE7FD2B0DE5616 /* ClipsModel.swift */; };
+		FCCB243D282D5B53DEFF4B6F /* ClipsScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82F720B250C597DAFFCC7C6C /* ClipsScreen.swift */; };
+		008B2E00DB8CF0DBBD7FE41E /* ExportedVideo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13FAD0775541F3CED7C2E37D /* ExportedVideo.swift */; };
+		1C6102CEC61588D72EA00CE9 /* ClipsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80CC7AF92EF89ED4080AA537 /* ClipsTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -63,6 +71,15 @@
 		97C147021CF9000F007C117D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		9D4FC87C204D3BCF9971628A /* RobotWifi.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RobotWifi.swift; sourceTree = "<group>"; };
 		AEC3E720F52A91645F0EB2F8 /* RobotDevice.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RobotDevice.swift; sourceTree = "<group>"; };
+		8A4CCEE68628A786567CDEBA /* X5Kit.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = X5Kit.h; sourceTree = "<group>"; };
+		AE948C3B5F4D47C6881445EA /* X5Kit.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = X5Kit.m; sourceTree = "<group>"; };
+		9A61283AA7CFCB464A815A8C /* ClipFiles.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ClipFiles.swift; sourceTree = "<group>"; };
+		3A58F77F686E2FB988DE4C51 /* ClipName.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ClipName.swift; sourceTree = "<group>"; };
+		5FA922BF92731194C361752B /* ClipReport.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ClipReport.swift; sourceTree = "<group>"; };
+		4ADDF63F5BEE7FD2B0DE5616 /* ClipsModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ClipsModel.swift; sourceTree = "<group>"; };
+		82F720B250C597DAFFCC7C6C /* ClipsScreen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ClipsScreen.swift; sourceTree = "<group>"; };
+		13FAD0775541F3CED7C2E37D /* ExportedVideo.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ExportedVideo.swift; sourceTree = "<group>"; };
+		80CC7AF92EF89ED4080AA537 /* ClipsTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ClipsTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -81,6 +98,7 @@
 			isa = PBXGroup;
 			children = (
 				331C807B294A618700263BE5 /* RunnerTests.swift */,
+				80CC7AF92EF89ED4080AA537 /* ClipsTests.swift */,
 			);
 			path = RunnerTests;
 			sourceTree = "<group>";
@@ -130,8 +148,24 @@
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 				AEC3E720F52A91645F0EB2F8 /* RobotDevice.swift */,
 				9D4FC87C204D3BCF9971628A /* RobotWifi.swift */,
+				D270D9ED9EB6CB23024FA9D3 /* X5 */,
 			);
 			path = Runner;
+			sourceTree = "<group>";
+		};
+		D270D9ED9EB6CB23024FA9D3 /* X5 */ = {
+			isa = PBXGroup;
+			children = (
+				8A4CCEE68628A786567CDEBA /* X5Kit.h */,
+				AE948C3B5F4D47C6881445EA /* X5Kit.m */,
+				9A61283AA7CFCB464A815A8C /* ClipFiles.swift */,
+				3A58F77F686E2FB988DE4C51 /* ClipName.swift */,
+				5FA922BF92731194C361752B /* ClipReport.swift */,
+				4ADDF63F5BEE7FD2B0DE5616 /* ClipsModel.swift */,
+				82F720B250C597DAFFCC7C6C /* ClipsScreen.swift */,
+				13FAD0775541F3CED7C2E37D /* ExportedVideo.swift */,
+			);
+			path = X5;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -280,6 +314,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				331C808B294A63AB00263BE5 /* RunnerTests.swift in Sources */,
+				1C6102CEC61588D72EA00CE9 /* ClipsTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -292,6 +327,13 @@
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 				A84E07643FDFFA04930AA09B /* RobotDevice.swift in Sources */,
 				7FB7DE9BD052AE14A86BE640 /* RobotWifi.swift in Sources */,
+				361995C6B95BBE6D087BC91F /* X5Kit.m in Sources */,
+				6F1D8B89E4805B547EB86119 /* ClipFiles.swift in Sources */,
+				FA13F539D39131B98D41F5F1 /* ClipName.swift in Sources */,
+				30568941628B013DB5853CBD /* ClipReport.swift in Sources */,
+				48A78C8140E0133C4ADE6820 /* ClipsModel.swift in Sources */,
+				FCCB243D282D5B53DEFF4B6F /* ClipsScreen.swift in Sources */,
+				008B2E00DB8CF0DBBD7FE41E /* ExportedVideo.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

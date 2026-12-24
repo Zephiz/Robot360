@@ -45,8 +45,11 @@ final class RobotDevice: NSObject, FlutterPlugin, UIDocumentPickerDelegate {
     case "pickCertificate":
       pickCertificate(result)
     case "canOpenClips":
-      // The Insta360 kit for iPhone is not part of this app yet.
-      result(false)
+      result(X5Kit.isInside)
+    case "openClips":
+      let names = (call.arguments as? [String: Any])?["names"] as? [String] ?? []
+      registrar.viewController?.present(ClipsController(names: names), animated: true)
+      result(nil)
     default:
       result(FlutterMethodNotImplemented)
     }

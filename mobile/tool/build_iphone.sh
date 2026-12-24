@@ -9,7 +9,7 @@ mkdir "$work/Payload"
 cp -R build/ios/iphoneos/Runner.app "$work/Payload/"
 
 # The app has to be free of licensed files, certificates and keys, because it is built in public.
-if find "$work/Payload" | grep -Ei 'insta|arashi|\.(pem|cer|crt|der|key|p12|mobileprovision|insv|pcd)$'; then
+if find "$work/Payload" | grep -Ei 'insta|inscore|sszip|arashi|\.(pem|cer|crt|der|key|p12|mobileprovision|insv|pcd)$'; then
   echo "These files do not belong in the app." >&2
   exit 1
 fi

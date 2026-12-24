@@ -7,8 +7,10 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from 'node:fs'
 import { cpus, loadavg, networkInterfaces, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -109,42 +111,104 @@ if (failed) problems.push('The test on the simulated iPhone failed.')
 if (changes.join() !== 'POST /pair,POST /unpair')
   problems.push('The robot got other requests than reading, signing in and signing out.')
 
-// The parts written in Swift. The test above left the project set up for itself.
+// The parts written in Swift. The clip screen needs Insta360's kit, which is licensed and runs on a real iPhone
+// only, so a pretend one takes its place. The test above left the project set up for itself.
+const app = 'dev.robot360.field'
+const pretend = resolve('build/pretend-kit/INSCoreMedia.framework')
+const products = resolve('build/swift-tests')
+const wishes = mkdtempSync(join(tmpdir(), 'robot360-pictures-'))
 try {
   prepare()
-  run(
-    8,
-    ...['xcodebuild', 'test', '-workspace', 'ios/Runner.xcworkspace', '-scheme', 'Runner'],
-    ...['-only-testing:RunnerTests', '-parallel-testing-enabled', 'NO'],
+  const swift = [
+    ...['-workspace', 'ios/Runner.xcworkspace', '-scheme', 'Runner', '-derivedDataPath', products],
     ...['-destination', `id=${phone.udid}`],
+  ]
+  run(8, 'xcodebuild', 'build-for-testing', ...swift)
+  const built = join(products, 'Build/Products/Debug-iphonesimulator/Runner.app')
+  mkdirSync(pretend, { recursive: true })
+  run(
+    ...[2, 'xcrun', '--sdk', 'iphonesimulator', 'clang', '-dynamiclib', '-fobjc-arc', '-fmodules'],
+    ...['-target', `${process.arch}-apple-ios15.0-simulator`, 'ios/PretendKit/PretendKit.m'],
+    ...['-install_name', '@rpath/INSCoreMedia.framework/INSCoreMedia'],
+    ...['-o', join(pretend, 'INSCoreMedia')],
   )
-  console.log('The Swift tests passed.')
+  const about = {
+    CFBundleExecutable: 'INSCoreMedia',
+    CFBundleIdentifier: 'dev.robot360.pretend-kit',
+    CFBundlePackageType: 'FMWK',
+    CFBundleShortVersionString: 'pretend',
+    CFBundleVersion: '1',
+  }
+  writeFileSync(join(pretend, 'Info.plist'), JSON.stringify(about))
+  run(1, 'plutil', '-convert', 'xml1', join(pretend, 'Info.plist'))
+  run(1, 'cp', '-R', pretend, join(built, 'Frameworks/'))
+  simctl(2, 'install', phone.udid, built)
+  simctl(1, 'privacy', phone.udid, 'grant', 'photos-add', app)
+  const tests = spawn(
+    'xcodebuild',
+    [
+      'test-without-building',
+      ...swift,
+      '-only-testing:RunnerTests',
+      '-parallel-testing-enabled',
+      'NO',
+    ],
+    {
+      stdio: ['ignore', 'pipe', 'inherit'],
+      // Xcode gives this to the tests as PICTURES.
+      env: { ...process.env, TEST_RUNNER_PICTURES: wishes },
+    },
+  )
+  const slow = setTimeout(() => tests.kill('SIGKILL'), 12 * 60_000)
+  const lines = []
+  createInterface({ input: tests.stdout }).on('line', (line) => lines.push(line))
+  const code = await new Promise((done) => {
+    tests.on('exit', done)
+    // A test puts an empty file here when it wants a picture of the screen, and waits until the file is gone.
+    const look = setInterval(() => {
+      for (const wish of readdirSync(wishes)) {
+        const picture = join(pictures, wish.replace(/wanted$/, 'png'))
+        simctl(1, 'io', phone.udid, 'screenshot', picture)
+        rmSync(join(wishes, wish))
+      }
+    }, 500)
+    tests.on('exit', () => clearInterval(look))
+  })
+  clearTimeout(slow)
+  console.log(lines.filter((line) => /\bTest |error:/.test(line)).join('\n'))
+  if (code !== 0) {
+    console.log(lines.slice(-80).join('\n'))
+    throw new Error('failed')
+  }
+  if (!existsSync(join(pictures, '12-clip-exported.png')))
+    throw new Error('the clip screen was not tested')
 } catch (e) {
   problems.push(`The Swift tests: ${e.message}`)
 }
 
-// The team's certificate goes into the finished app, after GitHub built it. Do the same with the app that the
-// Swift tests left on the phone, and start it. Look at the picture to know that the app found the certificate.
+// The team's certificate and Insta360's kit go into the finished app, after GitHub built it. Do the same with the
+// app that the Swift tests left on the phone, and start it. Look at the picture to know that the app found both.
 try {
-  const app = 'dev.robot360.field'
   const work = mkdtempSync(join(tmpdir(), 'robot360-finished-app-'))
-  const [before, after] = ['before.ipa', 'after.ipa'].map((name) => join(work, name))
+  const [before, certified, after] = ['1.ipa', '2.ipa', '3.ipa'].map((name) => join(work, name))
   mkdirSync(join(work, 'Payload'))
   const installed = simctl(1, 'get_app_container', phone.udid, app, 'app').trim()
   run(1, 'cp', '-R', installed, join(work, 'Payload/Runner.app'))
   const inside = `Payload/Runner.app/Frameworks/App.framework/flutter_assets/${builtIn}`
   if (existsSync(join(work, inside))) throw new Error('This app already had a certificate.')
-  run(2, 'sh', '-c', 'cd "$1" && zip -qry before.ipa Payload && rm -r Payload', 'sh', work)
-  run(2, 'tool/add_certificate.sh', robot.certificate, before, after)
+  rmSync(join(work, 'Payload/Runner.app/Frameworks/INSCoreMedia.framework'), { recursive: true })
+  run(2, 'sh', '-c', 'cd "$1" && zip -qry 1.ipa Payload && rm -r Payload', 'sh', work)
+  run(2, 'tool/add_certificate.sh', robot.certificate, before, certified)
+  run(2, 'tool/add_x5_kit.sh', certified, after, pretend)
   run(2, 'unzip', '-q', after, '-d', work)
   simctl(1, 'uninstall', phone.udid, app)
   simctl(2, 'install', phone.udid, join(work, 'Payload/Runner.app'))
   simctl(1, 'launch', phone.udid, app)
   await delay(30_000)
-  simctl(1, 'io', phone.udid, 'screenshot', join(pictures, '9-certificate-added-later.png'))
-  console.log('The finished app started with a certificate that was added later.')
+  simctl(1, 'io', phone.udid, 'screenshot', join(pictures, '9-finished-app.png'))
+  console.log('The finished app started with a certificate and a kit that were added later.')
 } catch (e) {
-  problems.push(`Adding the certificate to the finished app: ${e.message}`)
+  problems.push(`Adding the certificate and the kit to the finished app: ${e.message}`)
 }
 await Promise.all([robot.close(), other.close()])
 
