@@ -313,8 +313,6 @@ static void *kit;
   X5Clip *_clip;
   id<KitPlayer> _player;
   UIView<KitRenderView> *_picture;
-  double _start;
-  BOOL _startPlaying;
 }
 
 - (instancetype)initWithClip:(X5Clip *)clip size:(CGSize)size seamFix:(BOOL)seamFix steady:(BOOL)steady {
@@ -343,6 +341,7 @@ static void *kit;
               reverseVideoTrackOrder:clip->_reversed];
   _player = [NSClassFromString(@"INSPreviewer3") new];
   [_player setDelegate:self];
+  [_player setAutoPlay:NO];  // The screen itself carries on after a visit to another app.
   [_player setDisplayDelegate:_picture];
   [_player setVideoSource:@[ source ] bgmSource:nil videoSilent:NO];
   // Without this, the player reads the colours of a 10-bit clip wrongly.
@@ -359,9 +358,7 @@ static void *kit;
 - (double)smoothness { return [_player getPlayingFluencyInLastNSeconds:3]; }
 
 - (void)openAt:(double)positionMs playing:(BOOL)playing {
-  _start = positionMs;
-  _startPlaying = playing;
-  [_player setAutoPlay:playing];
+  // Shows the picture at this place, also when it does not play.
   [_player prepareAsync:positionMs];
   [_picture playVideoWithOffset:_clip->_lenses];
   if (playing) [_player play];
@@ -400,11 +397,7 @@ static void *kit;
 
 - (void)previewerPrepare:(id)player error:(NSError *)error {
   if (error) return [self previewer:player error:error];
-  [self tell:^(id<X5PlayerDelegate> delegate) {
-    // A player that does not start playing shows its first picture after a jump.
-    if (!self->_startPlaying) [self seekTo:self->_start];
-    [delegate playerIsReady];
-  }];
+  [self tell:^(id<X5PlayerDelegate> delegate) { [delegate playerIsReady]; }];
 }
 
 - (void)previewerComplete:(id)player {

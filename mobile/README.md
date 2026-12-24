@@ -1,6 +1,6 @@
 # Robot360 Field on a phone
 
-An app for Android and iPhone that shows the robot, its maps and its runs. The Android app also opens X5 clips in 360. It talks to [Field](../field/README.md) on the robot and adds no rules of its own. Field in the browser keeps working as before.
+An app for Android and iPhone that shows the robot, its maps and its runs, and opens X5 clips in 360. It talks to [Field](../field/README.md) on the robot and adds no rules of its own. Field in the browser keeps working as before.
 
 **It only reads.** The app cannot start, stop, move or delete anything on the robot. The only two requests that change something are signing in and signing out. A test checks this against the real Field server. Keep the controller in hand: there is no stop button.
 
@@ -11,7 +11,7 @@ This is a test version. It has opened and stitched two short X5 clips on a real 
 - **Robot:** the active map with the robot's position, the run or mapping going on, the recorders and the X5 as Field last saw it.
 - **Maps:** the saved maps with floor plan, walked path and Field's warnings.
 - **Runs:** each run with its route, walked path, recordings and marked locations. Needs a Field version that keeps runs.
-- **X5 clips:** pick an `.insv` file from the card or the phone, also one that Android renamed while downloading, look around in 360, stitch it and save it in `Movies/Robot360`. A timeline under the picture lets you drag through the clip, play and pause, and shows the time, the file name and the camera's date, so you can check that it is the right clip. The camera's clock can be wrong. This works without the robot. It needs Android and the [x5 build](#build).
+- **X5 clips:** pick an `.insv` file from the card or the phone, also one that Android renamed while downloading, look around in 360, stitch it and save it in `Movies/Robot360`, or in Photos on an iPhone. A timeline under the picture lets you drag through the clip, play and pause, and shows the time, the file name and the camera's date, so you can check that it is the right clip. The camera's clock can be wrong. This works without the robot. It needs Insta360's licensed kit, which is in the team's own builds: the [x5 build](#build) for Android, and an iPhone app to which the kit was [added](#x5-clips-on-the-iphone). On an iPhone, keep the app open while it stitches, because iOS stops it when you leave.
 - **Sample data:** every robot screen with made-up data and no connection.
 
 When the robot stops answering, the app says how old the last answer is and hides the position. It never shows an old state as the present one.
@@ -68,9 +68,21 @@ Test builds are signed with the debug key of the computer that made them. Androi
 
 ### iPhone
 
-On a Mac with Xcode, `tool/build_iphone.sh build/Robot360-Field.ipa` builds the app without a signature. Without a Mac, take the file from the **iPhone app** check of a pull request on GitHub, where it stays for one day. Never build there with the Insta360 SDK or the robot's certificate, because everyone can download that file.
+On a Mac with Xcode, `tool/build_iphone.sh build/Robot360-Field.ipa` builds the app without a signature. Without a Mac, take the file from the **iPhone app** check of a pull request on GitHub, where it stays for one day. Never build there with Insta360's kit or the robot's certificate, because everyone can download that file.
 
 Then add the certificate on a private computer with `openssl`, `zip` and `unzip`: `tool/add_certificate.sh robot.cer Robot360-Field.ipa Robot360-Field-with-certificate.ipa`. The finished file holds the office address, so keep it away from GitHub and open links.
+
+### X5 clips on the iPhone
+
+The app is built without Insta360's kit and looks it up while it runs. If the kit is not inside, the app hides X5 clips. The kit is the iOS SDK that Insta360 gives after approving an application. Version 1.11.3 fits. Add it on a private computer to the finished file:
+
+```sh
+tool/add_x5_kit.sh Robot360-Field.ipa Robot360-Field-with-X5.ipa \
+  <kit>/INSCoreMedia.xcframework/ios-arm64/INSCoreMedia.framework \
+  <kit>/SSZipArchive.xcframework/ios-arm64/SSZipArchive.framework
+```
+
+This makes the file about 55 MB bigger. Sideloadly signs the kit along with the app, so a free Apple account is still enough. Keep the kit and the finished file away from GitHub and open links. When the app starts the kit, it first compares every call it makes with it. A kit version that does not fit is named on the clip screen and not used.
 
 ## Test
 
@@ -83,7 +95,7 @@ The tests start the real Field server with made-up data, through [tool/test_robo
 
 With the SDK login in place, `./gradlew :app:testX5DebugUnitTest` in `android` checks how clip names, dates and times are read.
 
-On a Mac, `node tool/check_iphone.mjs` starts a simulated iPhone, signs in to the pretend robot with a built-in certificate, opens every screen and takes pictures. It also adds a certificate to the finished app, as the team does, and starts that. GitHub runs it for each change here, together with the tests above. When GitHub has no free Mac, that check fails after 15 minutes without starting. Run it again then. A Mac checks certificates the same way as an iPhone and differently from Android.
+On a Mac, `node tool/check_iphone.mjs` starts a simulated iPhone, signs in to the pretend robot with a built-in certificate, opens every screen and takes pictures. It tests the X5 clip screen with a [pretend kit](ios/PretendKit/PretendKit.m), because Insta360's own runs only on a real iPhone. It also adds a certificate and that kit to the finished app, as the team does, and starts it. GitHub runs it for each change here, together with the tests above. When GitHub has no free Mac, that check fails after 15 minutes without starting. Run it again then. A Mac checks certificates the same way as an iPhone and differently from Android.
 
 `node tool/record_sample.mjs <field folder>` saves the sample data again from a Field version that keeps runs.
 
@@ -95,6 +107,7 @@ On a Mac, `node tool/check_iphone.mjs` starts a simulated iPhone, signs in to th
 | `lib/screens`, `lib/widgets` | The screens |
 | `lib/theme.dart` | All colours and shapes. The look stays plain until the Field design is approved |
 | `ios/Runner` | The iPhone's part: the local network question, noticing lost Wi-Fi, choosing the certificate |
+| `ios/Runner/X5` | The X5 clip screen on the iPhone. `X5Kit.m` is the only file that talks to Insta360's kit |
 | `android/app/src/main` | Staying on the robot's Wi-Fi, choosing the certificate |
 | `android/app/src/x5` | The X5 clip screen. It runs in its own process, so a crash there leaves the robot view open |
 
