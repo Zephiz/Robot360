@@ -8,9 +8,10 @@
 - **Field** says when the robot does not answer and how old its position is. The arrow on the map then turns grey.
 - **Field → Localize robot** is now **Change position**. It shows where the robot will be placed and asks before it sends the position.
 - **Field: a start or recording that fails shows in red** with the reason. **Stop not confirmed** is red too, and ending such a run asks whether the robot stands still.
-- **Field: Stop robot** also appears when the robot walks without a run in Field, for example after a crash or for another program. Every screen says it when the robot may still be walking after a stop.
+- **Field: Stop robot** also appears when the robot walks without a run in Field, for example after a crash or for another program. Every screen says it when the robot may still be walking after a stop. While you record, it says **Stop all**, and **Stop recording only** on the run lets the robot walk on.
 - **Field → Continue** shows its warnings at once and does not wait for the map. A button that moves the robot works one second after it appeared or moved, so a quick second tap on something else never starts the robot.
-- **Field: a stop tapped without a connection** no longer ends a run that somebody else started later. Tap **Stop** again to stop that one.
+- **Field: a stop tapped without a connection** no longer ends a run that somebody else started later. Tap **Stop** again to stop that one. The message stays beside Stop until you do. A stop tapped right after a slow start always counts.
+- **Field → Live view**: the red alert about a recorder no longer covers Stop when you scroll.
 - **Field: signing in again** works while somebody else on the same Wi-Fi types a wrong password. A new device may have to wait a minute.
 
 ## 23 Dec 2026
