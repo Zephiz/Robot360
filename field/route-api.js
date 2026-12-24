@@ -21,7 +21,10 @@ export async function postRouteApi(payload, signal) {
     body: JSON.stringify({ rev, ...payload }),
   })
   const data = await r.json()
-  if (!r.ok) throw Object.assign(Error(data.error || 'Route action failed.'), { answered: true })
+  if (!r.ok) {
+    const { error = 'Route action failed.', late } = data
+    throw Object.assign(Error(error), { answered: true, late })
+  }
   if (data.rev !== undefined) window.dispatchEvent(new Event('field-run-changed'))
   return remember(data)
 }
@@ -54,7 +57,11 @@ let sending = null
 // after a few seconds it goes on as a normal stop. Returns null when a newer stop took over.
 export async function sendStop(op, { mayWalk = true, onSilence } = {}) {
   const own = (sending = {})
-  const began = Date.now()
+  // The time of day can jump while the stop waits, and the other clock can stand still while the phone sleeps. Too
+  // small an age only stops the robot. Too small a time for the Soft E-stop could drop it, so that takes the longer one.
+  const began = performance.now()
+  const beganAt = Date.now()
+  const age = () => Math.round(performance.now() - began)
   const silence = setTimeout(() => {
     if (sending !== own) return
     stopWaiting(
@@ -65,9 +72,10 @@ export async function sendStop(op, { mayWalk = true, onSilence } = {}) {
   }, 3000)
   try {
     for (;;) {
-      const now = Date.now() - began < SOFT_MS ? op : 'stop'
+      const now = Math.max(age(), Date.now() - beganAt) < SOFT_MS ? op : 'stop'
       try {
-        return await within(RESEND_MS, (signal) => postRouteApi({ op: now }, signal))
+        const payload = { op: now, age: age() }
+        return await within(RESEND_MS, (signal) => postRouteApi(payload, signal))
       } catch (e) {
         if (sending !== own) return null
         if (e.answered) throw e
@@ -95,7 +103,7 @@ export async function startMotion(payload, cancelled) {
     throw Error(
       cancelled.aborted
         ? 'Cancelled. The robot was not started.'
-        : 'No answer from the robot, so it was not started. Check the connection and try again.',
+        : 'No answer from the robot. Check the connection and try again.',
       { cause: e },
     )
   }
@@ -139,8 +147,13 @@ export async function loadRouteGrid(mapName, run) {
   if (run !== panel.generation) return null
   return routeGrid(r.headers, gridImage(r, data))
 }
+// The robot says where it is twice a second. Without an answer for longer than this, the position is old.
+export const STALE_S = 5
+const span = (s) => (s < 120 ? `${s} s` : `${Math.round(s / 60)} min`)
 export function poseSummary(pose) {
   if (!pose) return { ok: false, text: 'Waiting for robot pose…' }
+  if (pose.age > STALE_S)
+    return { ok: false, silent: true, text: `No answer from the robot for ${span(pose.age)}` }
   if (pose.reloc === 0) return { ok: false, text: 'Relocalizing on map…' }
   if (pose.loc === 0) {
     const pct = Number.isFinite(pose.conf) ? ` · ${Math.round(pose.conf * 100)}%` : ''

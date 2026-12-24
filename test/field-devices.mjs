@@ -30,13 +30,15 @@ const field = createField({
   connect: practiceDriver,
   store: { read: () => null, write: () => {} },
 })
+const nav = practiceNavClient({ speedMps: 1.2, tickMs: 60 })
 const routes = createRouteRunner({
   practice: true,
-  nav: practiceNavClient({ speedMps: 1.2, tickMs: 60 }),
+  nav,
   field,
   capture: practiceCapture({ x5: x5Camera(practiceX5(), { staleMs: 300, settleMs: 50 }) }),
   pollMs: 120,
   watchMs: 300,
+  lateStopMs: 1000,
 })
 const code = 'test-only'
 const server = serveField({
@@ -85,6 +87,8 @@ async function device(width, height) {
     page,
     offline: (off) => context.setOffline(off),
     tap: (name) => page.getByRole('button', { name, exact: true }).tap(),
+    // The Stop at the top of the screen that is open
+    stop: (screen = '#panel') => page.locator(screen + ' .stop-now'),
     text: (text) => page.getByText(text).first().waitFor(),
     async signIn() {
       await page.locator('#code').fill(code)
@@ -111,6 +115,7 @@ try {
         .getByLabel('Route', { exact: true })
         .selectOption({ label: 'Route: Example Patrol Loop' })
       await controller.tap('Review route')
+      await nav.initLocation({ x: -1.8, y: -1.2 })
       await controller.tap('Start route')
       await controller.tap('Start route now')
       await controller.page.locator('.route-card.running').waitFor()
@@ -146,11 +151,12 @@ try {
     assert.equal(await phone.page.locator('#setup').isVisible(), false)
     await phone.snap(withRoute ? 'route-running' : 'running')
     const { page } = phone
-    const stop = page.getByRole('button', { name: withRoute ? 'Stop route' : 'Stop recording' })
+    const stop = phone.stop()
     await phone.tap('Open')
     await page.locator('.route-card.running').waitFor()
     await onlyWatches(page)
-    assert.equal(await stop.isVisible(), false)
+    // It can stop the robot without taking control, but not a recording that somebody makes while driving
+    assert.equal(await stop.isVisible(), withRoute)
     await phone.snap(withRoute ? 'route-watching' : 'watching')
 
     // Taking control needs a second tap, and Cancel changes nothing
@@ -163,6 +169,7 @@ try {
     await page.locator('#ask #confirm').tap()
     await page.locator('#panelWatching').waitFor({ state: 'hidden' })
     assert.equal(routes.active(), true)
+    assert.equal(await stop.innerText(), withRoute ? 'Stop route' : 'Stop recording')
     await stop.tap()
     await phone.page.locator('button:enabled').getByText('Continue', { exact: true }).waitFor()
 
@@ -198,7 +205,7 @@ try {
     await phone.page.locator('.route-card.running').waitFor()
     if (withRoute) await phone.text('Completed')
     else {
-      await phone.tap('Stop recording')
+      await phone.stop().tap()
       await phone.page.locator('button:enabled').getByText('Finish', { exact: true }).tap()
       await phone.page.locator('.route-card').waitFor({ state: 'detached' })
     }
@@ -218,7 +225,7 @@ try {
   }
 
   // The network fails right as someone starts a route. `hold` decides what happens to each step of the start.
-  routes.saveRoute({
+  const { id: longWalk } = routes.saveRoute({
     name: 'Long walk',
     map: PRACTICE_MAP,
     points: Array.from({ length: 12 }, (_, i) => ({ x: i % 2 ? 3 : -3, y: 1 })),
@@ -235,16 +242,20 @@ try {
     await done
   })
   const never = new Promise(() => {})
+  const begin = async ({ page, tap } = phone) => {
+    await nav.initLocation({ x: -3, y: 1 })
+    await tap('Routes')
+    await page.locator('.item', { hasText: 'Long walk' }).tap()
+    await tap('Start route')
+    await tap('Start route now')
+  }
   const start = async () => {
     held = null
-    await phone.tap('Routes')
-    await phone.page.locator('.item', { hasText: 'Long walk' }).tap()
-    await phone.tap('Start route')
-    await phone.tap('Start route now')
+    await begin()
     await phone.text('Starting on robot…')
     while (!held) await delay(20)
   }
-  const leave = () => phone.page.locator('#panel #dismiss').tap()
+  const leave = ({ page } = phone) => page.locator('#panel #dismiss').tap()
 
   // Nothing was sent yet, so Cancel is the end of it
   hold = (op) => (op === 'ready' ? never : null)
@@ -298,19 +309,19 @@ try {
     ['Stop route', false],
     ['Soft E-stop', true],
   ]) {
-    await phone.tap('Routes')
-    await phone.page.locator('.item', { hasText: 'Long walk' }).tap()
-    await phone.tap('Start route')
-    await phone.tap('Start route now')
+    await begin()
     await phone.page.locator('.route-card.running').waitFor()
     await phone.offline(true)
-    await phone.tap(button)
     const waiting = phone.page.locator('#panel .stop-waiting')
-    const stop = phone.page.getByRole('button', { name: button, exact: true })
+    const stop = phone.page.locator('#panel').getByRole('button', { name: button, exact: true })
+    await stop.tap()
     const { y } = await stop.boundingBox()
     await waiting.locator('p').waitFor()
     assert.ok((await stop.boundingBox()).y <= y, 'The message must not push the stop buttons down')
-    await phone.page.getByRole('button', { name: button, exact: true, disabled: false }).waitFor()
+    await phone.page
+      .locator('#panel')
+      .getByRole('button', { name: button, exact: true, disabled: false })
+      .waitFor()
     await phone.snap(back ? 'estop-waiting' : 'stop-waiting')
     if (back) {
       await leave()
@@ -331,8 +342,278 @@ try {
     if (!back) await leave()
   }
   await phone.page.unrouteAll({ behavior: 'ignoreErrors' })
-  await phone.close()
   console.log('a start that the network holds back does not move the robot later')
+
+  // Stop is on every screen of every device, whatever is open
+  const watcher = await device(320, 568)
+  await watcher.signIn()
+  const running = async () => {
+    await routes.settled()
+    await begin()
+    await phone.page.locator('.route-card.running').waitFor()
+  }
+  const stopped = async (from, screen) => {
+    const before = await from.stop(screen).boundingBox()
+    // A question lies in the middle of the screen, with Stop at its own top
+    if (screen !== '#ask') assert.ok(before.y >= 0 && before.y + before.height < 90, screen)
+    await from.stop(screen).tap()
+    await from.stop(screen).waitFor({ state: 'hidden' })
+    assert.equal(routes.statusSnapshot().run.status, 'stopped')
+    assert.equal(routes.statusSnapshot().run.unconfirmed, '')
+  }
+  await running()
+  await watcher.stop('header').waitFor()
+  await watcher.snap('watcher-home')
+  await stopped(watcher, 'header')
+  await phone.text('Stop requested on a device that was not in control.')
+  await phone.snap('stopped-elsewhere')
+  await leave()
+  for (const open of [
+    ...['Runs', 'Capture', 'alert', '+ New route'],
+    ...['description', 'details', 'map', 'question'],
+  ]) {
+    await running()
+    await leave()
+    const { page } = phone
+    let screen = '#panel'
+    if (open === 'alert')
+      await page.route('**/routes?op=status', async (request) => {
+        const response = await request.fetch()
+        const json = await response.json()
+        json.run.live = [{ id: 'front', ok: false, text: 'Not recording.' }]
+        await request.fulfill({ response, json })
+      })
+    if (['Capture', 'alert', 'description'].includes(open))
+      await page.locator('#captureButton').tap()
+    else if (open === 'map') {
+      // This robot has no map to expand, so the screen opens empty
+      await page.evaluate(() => document.getElementById('viewer').showModal())
+      screen = '#viewer'
+    } else if (open === 'question') {
+      await phone.tap('Unpair')
+      screen = '#ask'
+    } else {
+      await page.locator('#routesButton').tap()
+      await phone.tap(open === 'details' ? 'Runs' : open)
+      if (open === 'details') await page.locator('#body .item').first().tap()
+    }
+    if (open === 'description') {
+      await phone.tap('Mark location')
+      await phone.tap('Add a description')
+      await page.getByLabel('Description').fill('Water on the floor')
+    }
+    await page.locator(screen).waitFor()
+    if (open === 'alert') {
+      // It stays in sight below the bar, where it cannot take the tap
+      await page.locator('.recorder-alert').waitFor()
+      await page.setViewportSize({ width: 390, height: 500 })
+      const scrolled = await page.locator('#panel').evaluate((panel) => (panel.scrollTop = 200))
+      assert.ok(scrolled > 0 && (await page.locator('.recorder-alert').isVisible()))
+      const { x, y, width, height } = await phone.stop().boundingBox()
+      const top = await page.evaluate(
+        (at) => document.elementFromPoint(...at).className,
+        [x + width / 2, y + height / 2],
+      )
+      assert.equal(top, 'stop-now')
+    }
+    await phone.snap('stop-' + open.replace(/\W/g, ''))
+    await stopped(phone, screen)
+    if (open === 'alert') {
+      await page.setViewportSize({ width: 390, height: 844 })
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
+    }
+    if (open === 'question') await phone.tap('Cancel')
+    else if (screen === '#viewer') await phone.tap('Done')
+    else await leave()
+  }
+
+  // Unpairing during a route: Stop stays on the sign-in screen and needs no password
+  await running()
+  await leave()
+  await phone.tap('Unpair')
+  await phone.text(/Stop route stays on this screen/)
+  await phone.page.locator('#ask #confirm').tap()
+  await phone.page.locator('#pair').waitFor()
+  await phone.text('You can stop the robot here without signing in.')
+  await phone.snap('unpaired')
+  await stopped(phone, 'header')
+  await phone.page.locator('#stopNote').waitFor({ state: 'hidden' })
+
+  // The time of day on a phone can jump while its stop waits for the connection
+  await phone.signIn()
+  await watcher.text('Another device controls the robot.')
+  await watcher.page.locator('#takeControl').tap()
+  await watcher.page.locator('#ask #confirm').tap()
+  await watcher.page.locator('#watching').waitFor({ state: 'hidden' })
+  await routes.settled()
+  await begin(watcher)
+  await phone.stop('header').waitFor()
+  await phone.offline(true)
+  await phone.stop('header').tap()
+  await phone.page.evaluate(() => {
+    const { now } = Date
+    Date.now = () => now() + 3600000
+  })
+  await delay(500)
+  await phone.offline(false)
+  await phone.stop('header').waitFor({ state: 'hidden' })
+  assert.equal(routes.statusSnapshot().run.status, 'stopped')
+
+  // A stop that was meant for an earlier run says so beside Stop until somebody taps again
+  await routes.settled()
+  await leave(watcher)
+  await begin(watcher)
+  await phone.stop('header').waitFor()
+  await phone.offline(true)
+  await phone.stop('header').tap()
+  await delay(1500)
+  await routes.stopRoute()
+  await routes.settled()
+  await nav.initLocation({ x: -3, y: 1 })
+  await routes.startRoute(longWalk, { confirmed: true })
+  await phone.offline(false)
+  const refused = (screen) => phone.page.locator(screen + ' .not-stopped')
+  await refused('.content').waitFor()
+  await phone.snap('late-stop')
+  await phone.page.locator('#routesButton').tap()
+  await delay(3000)
+  assert.match(await refused('#panel').innerText(), /Tap Stop again to stop it/)
+  await phone.snap('late-stop-routes')
+  assert.equal(routes.active(), true)
+  await phone.stop().tap()
+  await phone.stop().waitFor({ state: 'hidden' })
+  assert.equal(await refused('#panel').isVisible(), false)
+  await leave()
+  await leave(watcher)
+  await phone.tap('Unpair')
+  await phone.page.locator('#ask #confirm').tap()
+  await phone.page.locator('#pair').waitFor()
+
+  // The robot goes silent: the screen says so, and a stop that it does not confirm looks like an alarm
+  await routes.settled()
+  const { queryPose, cancelTask, issuePoint } = nav
+  // This point takes longer than the test
+  const walking = new Promise((sent) => {
+    nav.issuePoint = (point, value, { signal }) =>
+      new Promise((resolve, reject) => {
+        signal.addEventListener('abort', () => reject(Error()))
+        sent()
+      })
+  })
+  await begin(watcher)
+  await walking
+  nav.queryPose = () => Promise.reject(Error('No answer'))
+  await watcher.text(/No answer from the robot for \d+ s\. It was last at/)
+  await watcher.snap('silent')
+  nav.cancelTask = async () => ({ ok: false, timedOut: true })
+  await watcher.stop().tap()
+  await watcher.page.locator('.route-card.unconfirmed').waitFor()
+  assert.equal(await watcher.stop().innerText(), 'Stop robot')
+  await watcher.snap('unconfirmed')
+  await watcher.tap('End run')
+  await watcher.page.getByRole('button', { name: 'I checked: the robot stands still' }).waitFor()
+  await watcher.snap('unconfirmed-end')
+  await watcher.page.locator('#panel #dismiss').tap()
+  await watcher.page.locator('#current.alarm').waitFor()
+  await watcher.snap('unconfirmed-home')
+  // Every other screen says it too, but not twice
+  const strip = watcher.page.locator('#panel .not-stopped')
+  const failed = watcher.page.locator('#panelError')
+  await watcher.tap('Routes')
+  await watcher.page.locator('.route-card.unconfirmed').waitFor()
+  for (const screen of ['routes', 'runs']) {
+    if (screen === 'runs') await watcher.tap('Runs')
+    assert.equal(await strip.isVisible(), screen === 'runs')
+    await watcher.stop().tap()
+    await watcher.page.locator('#panel .stop-now:enabled').waitFor()
+    assert.equal(await failed.isVisible(), false)
+    await watcher.snap('unconfirmed-' + screen)
+  }
+  await leave(watcher)
+  // The large map covers that, and the sign-in screen has no run, so both say it themselves
+  const notStopped = [
+    watcher.page.locator('#viewer .not-stopped'),
+    phone.page.locator('.content .not-stopped'),
+  ]
+  await watcher.page.evaluate(() => document.getElementById('viewer').showModal())
+  await phone.stop('header').tap()
+  await phone.page.locator('#stopNote').waitFor()
+  await delay(4000)
+  for (const note of notStopped) assert.ok(await note.isVisible())
+  await watcher.snap('unconfirmed-map')
+  await phone.snap('unconfirmed-sign-in')
+  Object.assign(nav, { queryPose, cancelTask, issuePoint })
+  for (const note of notStopped) await note.waitFor({ state: 'hidden' })
+  await watcher.tap('Done')
+  await watcher.stop('header').waitFor({ state: 'hidden' })
+
+  // Continue: the map takes long, so the warning must not wait for it. A tap right after the button came does nothing.
+  await routes.settled()
+  await nav.initLocation({ x: -3, y: 3.5 })
+  let showMap
+  await watcher.page.route('**/routes?op=grid**', async (request) => {
+    await new Promise((resolve) => (showMap = resolve))
+    await request.continue()
+  })
+  await watcher.page.locator('#openCurrent').tap()
+  await watcher.tap('Continue')
+  const go = watcher.page.getByRole('button', { name: 'Continue anyway' })
+  await go.waitFor()
+  await watcher.text(/The robot is 2\.5 m from the unfinished part of the route/)
+  await watcher.snap('continue-warning')
+  await go.scrollIntoViewIfNeeded()
+  const { x, y, width, height } = await go.boundingBox()
+  await watcher.page.touchscreen.tap(x + width / 2, y + height / 2)
+  await delay(300)
+  assert.equal(await go.isVisible(), true)
+  await go.and(watcher.page.locator(':enabled')).waitFor()
+  assert.equal(routes.active(), false)
+  // Another program sends the robot somewhere. Two quick taps on Stop only stop it.
+  const { queryNavState } = nav
+  let stops = 0
+  nav.queryNavState = async () => ({ status: stops ? 0 : 3 })
+  nav.cancelTask = async () => ({ ok: !!++stops })
+  await watcher.page.route('**/status', async (request) => {
+    const answer = await request.fetch()
+    const moving = stops ? {} : { stray: true, stop: 'robot' }
+    await request.fulfill({ response: answer, json: { ...(await answer.json()), ...moving } })
+  })
+  await watcher.text(/still moving to a point/)
+  await watcher.stop().waitFor()
+  await watcher.snap('continue-moving')
+  const top = await watcher.stop().boundingBox()
+  for (let i = 0; i < 2; i++) {
+    await watcher.page.touchscreen.tap(top.x + top.width / 2, top.y + top.height / 2)
+    await delay(150)
+  }
+  await watcher.stop().waitFor({ state: 'hidden' })
+  assert.ok(stops > 0)
+  showMap()
+  await go.and(watcher.page.locator(':enabled')).waitFor()
+  assert.equal(routes.active(), false)
+  stops = 0
+  await leave(watcher)
+  await watcher.text('The robot is walking, but not for a run in Field.')
+  await watcher.snap('stray')
+  Object.assign(nav, { queryNavState, cancelTask })
+  await watcher.page.unrouteAll({ behavior: 'ignoreErrors' })
+  await watcher.page.locator('#stray').waitFor({ state: 'hidden' })
+
+  // Field has forgotten this device, so its Stop would do nothing
+  await begin(watcher)
+  await phone.stop('header').waitFor()
+  await phone.page.route('**/status', (request) =>
+    request.fulfill({ status: 401, json: { error: 'Pair this device to continue.' } }),
+  )
+  await phone.stop('header').waitFor({ state: 'hidden' })
+  await phone.text(/This device cannot stop the robot any more/)
+  await phone.snap('forgotten')
+  await watcher.stop().tap()
+  await watcher.stop().waitFor({ state: 'hidden' })
+  await phone.page.unrouteAll({ behavior: 'ignoreErrors' })
+  await watcher.close()
+  await phone.close()
+  console.log('Stop works from every screen, on a watching device and after unpairing')
   assert.deepEqual(errors, [])
 } finally {
   await browser.close()

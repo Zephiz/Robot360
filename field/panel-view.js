@@ -13,6 +13,10 @@ const panel = {
   here: null,
   back: null,
   notice: '',
+  // The notice is about a run that goes on. It goes away with the run.
+  noticeRun: false,
+  // What went wrong, for the next screen
+  alarm: '',
   broken: false,
 }
 function el(tag, text = '', cls = '') {
@@ -25,6 +29,36 @@ function button(text, fn, cls = 'secondary') {
   const b = el('button', text, cls)
   b.onclick = fn
   return b
+}
+const HOLD_MS = 1000
+// For a button that moves the robot. It stays off for a moment after it appeared, moved, changed its words or was off.
+// So a tap that was meant for something else never moves the robot. Returns the switch for it.
+function steady(b) {
+  let blocked = true
+  let before = ''
+  let since = performance.now()
+  const look = () => {
+    if (panel.pending) return
+    const place = Math.round(b.getBoundingClientRect().top + dialog.scrollTop)
+    const now = [place, b.textContent, blocked].join('|')
+    if (now !== before) since = performance.now()
+    before = now
+    b.disabled = blocked || performance.now() - since < HOLD_MS
+  }
+  b.disabled = true
+  b.addEventListener(
+    'click',
+    (e) => {
+      look()
+      if (b.disabled) e.stopImmediatePropagation()
+    },
+    true,
+  )
+  const timer = setInterval(() => (b.isConnected ? look() : clearInterval(timer)), 100)
+  return (off) => {
+    blocked = off
+    look()
+  }
 }
 // Marks what only the device in control may use. CSS hides it on a device that watches, and the robot refuses it too.
 function control(node) {
@@ -42,6 +76,8 @@ function error(e) {
   if (e.name === 'AbortError') return
   // The browser's own words for a lost connection. The connection warning says it better.
   const lost = e instanceof TypeError && /fetch|network|load failed/i.test(e.message)
+  // What the operator has not read yet is worth more than a lost connection
+  if (lost && !problem.hidden && problem.textContent !== NO_ANSWER) return
   problem.hidden = lost && !byId('panelOffline').hidden
   problem.textContent = lost ? NO_ANSWER : e.message
 }
@@ -70,9 +106,15 @@ function view(title, parent, render) {
   if (!dialog.open) dialog.showModal()
   dialog.scrollTop = 0
   if (panel.notice) {
-    body.append(el('div', panel.notice, 'notice'))
-    panel.notice = ''
+    const note = el('div', panel.notice, 'notice')
+    if (panel.noticeRun) note.dataset.run = ''
+    body.append(note)
   }
+  panel.notice = ''
+  panel.noticeRun = false
+  problem.textContent = panel.alarm
+  problem.hidden = !panel.alarm
+  panel.alarm = ''
   const loading = el('p', 'Loading…')
   body.append(loading)
   Promise.resolve()
@@ -90,6 +132,15 @@ dialog.oncancel = (e) => {
   if (panel.pending) e.preventDefault()
 }
 dialog.onclose = clean
+// Some phones lay the keyboard over the page. The screen then shrinks to what is left, so its top stays in sight.
+const seen = window.visualViewport
+const fit = () => {
+  const cut = seen.scale === 1 && window.innerHeight - seen.height > 80
+  dialog.style.setProperty('--seen-height', cut ? seen.height + 'px' : '100%')
+  dialog.style.setProperty('--seen-top', cut ? seen.offsetTop + 'px' : '0px')
+}
+seen?.addEventListener('resize', fit)
+seen?.addEventListener('scroll', fit)
 function zoomable(canvas, host = body) {
   const frame = el('div', '', 'imagebox')
   frame.append(canvas)
@@ -138,6 +189,7 @@ export {
   line,
   gridImage,
   zoomable,
+  steady,
   problem,
   NO_ANSWER,
   error,

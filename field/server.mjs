@@ -1,6 +1,6 @@
 import { runRecord } from './run-record.mjs'
 import { readFileSync } from 'node:fs'
-import { createAccess, same } from './access.mjs'
+import { createAccess, createTries, same } from './access.mjs'
 import { examplePlan, readGrid, readPlan } from './plan.mjs'
 import { library, gridReply } from './api.mjs'
 import { activeMap, FieldError, location, mapTrace, roots } from './storage.mjs'
@@ -25,6 +25,8 @@ const assets = new Map(
     ['/capture-panel.js', ['text/javascript', 'capture-panel.js']],
     ['/x5-panel.js', ['text/javascript', 'x5-panel.js']],
     ['/run-panel.js', ['text/javascript', 'run-panel.js']],
+    ['/stop-button.js', ['text/javascript', 'stop-button.js']],
+    ['/locate.js', ['text/javascript', 'locate.js']],
     ['/route-map.js', ['text/javascript', 'route-map.js']],
     ['/panel.js', ['text/javascript', 'panel.js']],
     ['/field.js', ['text/javascript', 'field.js']],
@@ -65,13 +67,12 @@ export function serveField({
       ? library({ field, recording, sessions, routes: routeService, dirs: mapDirs, command })
       : null
   const clips = clipPlayer({ dirs: mapDirs })
-  let loggingIn = false
   if (!practice && (!tls?.cert || !tls?.key || (!code && !login)))
     throw new Error('Live mode requires TLS and pairing.')
   if (practice && host !== '127.0.0.1') throw new Error('Practice is local only.')
   const access = createAccess({ keep: signIns })
-  let failures = 0,
-    retry = 0
+  const tries = createTries()
+  const signingIn = new Set()
   // Several screens can ask at once. The robot is asked once for all of them.
   let reading = null
   const overview = () =>
@@ -80,6 +81,16 @@ export function serveField({
     }))
   const currentMap = (s) =>
     !practice && ['idle', 'connected', 'finished'].includes(s.phase) ? activeMap(mapDirs) : null
+  // The stop that the screen offers this device now. One that is not in control cannot end a recording.
+  const stopFor = (device) => {
+    const r = routeService?.statusSnapshot()
+    if (!r || (!r.active && !r.run.unconfirmed && !r.stray)) return ''
+    if (!r.active) return 'robot'
+    if ((r.launching || r.run.kind) !== 'manual') return 'route'
+    const walks = r.run.unconfirmed || r.stray
+    if (!practice && !access.controls(device)) return walks ? 'robot' : ''
+    return walks ? 'all' : 'recording'
+  }
   const status = async (device) => {
     const snapshot = field.state()
     const active = await currentMap(snapshot)
@@ -93,6 +104,9 @@ export function serveField({
       hasSessions: !!(api && sessions),
       hasRoutes: !!routeService,
       routing: !!r?.active,
+      stop: stopFor(device),
+      // The robot walks, and not for a route of Field
+      stray: !!r?.stray,
       routeStatus: r
         ? {
             status: r.run.status,
@@ -106,6 +120,8 @@ export function serveField({
             currentIndex: r.run.currentIndex,
             total: r.run.total,
             pointStatus: r.run.pointStatus,
+            // Seconds since the robot last said where it is
+            silent: r.active ? (r.pose?.age ?? 0) : 0,
           }
         : null,
     }
@@ -150,9 +166,12 @@ export function serveField({
       }
       const cookie = /(?:^|; *)__Host-field=([a-f0-9]+)(?:;|$)/.exec(req.headers.cookie || '')?.[1]
       const device = practice ? null : access.find(cookie)
+      const known = practice ? null : access.known(cookie)
       const paired = () => practice || !!access.find(cookie)
       const controls = () => practice || access.controls(access.find(cookie))
-      const signIn = () => fail(401, 'Pair this device to continue.')
+      // A device whose sign-in ended still learns whether there is something to stop
+      const signIn = (error = 'Pair this device to continue.') =>
+        send(401, { error, ...(known ? { stop: stopFor(null) } : {}) })
       if (api && req.method === 'GET' && req.url.startsWith('/library?')) {
         if (!paired()) return signIn()
         try {
@@ -172,13 +191,15 @@ export function serveField({
         (req.url === '/routes' || req.url.startsWith('/routes?'))
       ) {
         if (!paired()) return signIn()
+        // The sign-in can end while the answer is being prepared
+        const answer = (data) => (paired() ? send(200, data) : signIn())
         try {
           const query = new URL(req.url, 'https://field.invalid').searchParams
           const op = query.get('op') || 'overview'
-          if (op === 'overview') return send(200, await overview())
+          if (op === 'overview') return answer(await overview())
           if (op === 'status') {
             const info = await overview()
-            return send(200, {
+            return answer({
               rev: info.rev,
               activeMap: info.activeMap,
               mapWarning: info.mapWarning,
@@ -190,24 +211,25 @@ export function serveField({
               recorders: info.recorders,
             })
           }
+          if (op === 'start') return answer(await routeService.previewStart(query.get('id')))
           if (op === 'recorders')
-            return send(200, { recorders: await routeService.recorders(controls()) })
-          if (op === 'x5clips') return send(200, await routeService.x5Clips(controls()))
+            return answer({ recorders: await routeService.recorders(controls()) })
+          if (op === 'x5clips') return answer(await routeService.x5Clips(controls()))
           if (op === 'runs')
-            return send(200, { runs: routeService.listRuns(), rev: routeService.revision() })
+            return answer({ runs: routeService.listRuns(), rev: routeService.revision() })
           if (op === 'record')
-            return send(200, runRecord((await routeService.runDetail(query.get('id'))).run))
-          if (op === 'view') return send(200, await routeService.viewRun(query.get('id')))
+            return answer(runRecord((await routeService.runDetail(query.get('id'))).run))
+          if (op === 'view') return answer(await routeService.viewRun(query.get('id')))
           if (op === 'clip')
-            return send(200, await clips.prepare(query.get('id'), query.get('format')))
+            return answer(await clips.prepare(query.get('id'), query.get('format')))
           if (op === 'video')
             return await clips.send(query.get('id'), query.get('format'), req, res)
-          if (op === 'run') return send(200, await routeService.runDetail(query.get('id')))
+          if (op === 'run') return answer(await routeService.runDetail(query.get('id')))
           if (op === 'resume')
-            return send(200, await routeService.previewContinue(query.get('id'), controls()))
+            return answer(await routeService.previewContinue(query.get('id'), controls()))
           if (op === 'sources') {
             const mapName = query.get('map') || ''
-            return send(200, { sources: await routeService.importSources(mapName) })
+            return answer({ sources: await routeService.importSources(mapName) })
           }
           if (op === 'grid') {
             if (practice) {
@@ -279,50 +301,65 @@ export function serveField({
       if (!body || typeof body !== 'object' || Array.isArray(body))
         return fail(400, 'Invalid request.')
       if (req.url === '/pair' && !practice) {
-        if (loggingIn || Date.now() < retry) return fail(429, 'Wait a minute before trying again.')
-        loggingIn = true
+        const who = known?.hash || req.socket.remoteAddress
+        if (tries.wait(who, known)) return fail(429, 'Wait a minute before trying again.')
+        if (signingIn.has(who) || (!known && signingIn.size >= 3))
+          return fail(429, 'Another sign-in is being checked. Try again in a few seconds.')
+        signingIn.add(who)
         let ok
         try {
           ok = login ? await login(body.code) : same(body.code, code)
         } finally {
-          loggingIn = false
+          signingIn.delete(who)
         }
         if (!ok) {
-          if (++failures >= 5) {
-            retry = Date.now() + 60000
-            failures = 0
-          }
-          return fail(401, login ? 'Check the robot account password.' : 'Check the pairing code.')
+          tries.failed(who, known)
+          return signIn(login ? 'Check the robot account password.' : 'Check the pairing code.')
         }
-        failures = 0
-        // The same device again, with its earlier sign-in
-        if (device) access.signOut(device)
-        const added = access.signIn(body.watch === true)
+        tries.passed(who)
+        const added = access.signIn({ watch: body.watch === true, before: known })
         res.setHeader(
           'Set-Cookie',
           '__Host-field=' +
             added.token +
-            '; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=43200',
+            '; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=129600',
         )
         return send(200, await status(added.device))
       }
+      // Every device that is or was signed in can stop the robot. The others lose nothing by it, and nobody has to
+      // take control or type a password first.
+      if (req.url === '/routes' && routeService && body.op === 'stop' && (practice || known)) {
+        const inControl = controls()
+        try {
+          const info = await routeService.stopRoute({ inControl, age: Number(body.age) || 0 })
+          return send(200, paired() ? info : { stopped: !info.run.unconfirmed && !info.stray })
+        } catch (e) {
+          const error = e instanceof FieldError ? e.message : 'Check robot status and refresh.'
+          return send(409, { error, late: e.late })
+        }
+      }
       if (!paired()) return signIn()
       if (req.url === '/unpair') {
-        if (device) access.signOut(device)
-        res.setHeader(
-          'Set-Cookie',
-          '__Host-field=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0',
-        )
-        return send(200, {})
+        // The browser keeps the cookie. It is only good for a stop now.
+        const kept = !device || access.signOut(device)
+        return send(200, {
+          stop: stopFor(null),
+          ...(!kept && {
+            error:
+              'This device is signed out, but the robot could not save that. If the robot restarts now, this device is signed in again.',
+          }),
+        })
       }
       if (req.url === '/control') {
         if (practice) return fail(404, 'Unknown route.')
         if (body.confirmed !== true) return fail(409, 'Confirm before taking control.')
+        const before = access.view(device).id
         if (!access.take(device, body.id))
           return fail(
             409,
             'Another device took control in the meantime. Check the screen and try again.',
           )
+        if (access.view(device).id !== before) routeService?.note('Another device took control.')
         return send(200, await status(device))
       }
       if (!controls())
@@ -374,8 +411,8 @@ export function serveField({
           if (op === 'describeMark')
             return send(200, routeService.describeMark(body.id, body.mark, body.note))
           if (op === 'removeMark') return send(200, routeService.removeMark(body.id, body.mark))
-          if (op === 'stop') return send(200, await routeService.stopRoute())
           if (op === 'estop') return send(200, await routeService.emergencyStop())
+          if (op === 'endRecording') return send(200, await routeService.endRecording())
           if (op === 'clear') return send(200, await routeService.clearHistory())
           return fail(400, 'Unknown route action.')
         } catch (e) {

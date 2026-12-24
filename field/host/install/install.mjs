@@ -16,7 +16,7 @@ const WORK = join(homedir(), 'robot360-field-install') // the login key stays he
 const KEY = join(WORK, 'm20_key')
 const CONFIG = join(WORK, 'config')
 // The new Field is on this branch until it is merged. After that main has the X5 helper and is used instead.
-const PREVIEW = 'claude/field-watch'
+const PREVIEW = 'claude/field-batch-a'
 const HELPER = 'field/host/robot360-x5'
 const copyOnly = process.argv.includes('--copy-only')
 // name, SHA-256 and address of the Bluetooth libraries for Python 3.8 on ARM64

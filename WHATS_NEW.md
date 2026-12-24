@@ -1,5 +1,19 @@
 # What's new in Robot360
 
+## 24 Dec 2026
+
+- **Field: Stop route is at the top of every screen** while the robot walks, also on Runs, New route, a mark's description, the large map and a question. During a recording without a route it says **Stop recording**. Tested in simulation only, like the other changes of today. They need a Field update on the robot.
+- **Field: every signed-in device can stop a route** with one tap, without taking control. Stop also keeps working for a day after you unpair or your 12 hours end, without the password.
+- **Field → Start route** shows the map and warns when the robot is more than 1.5 m from point 1 or does not say that it stands still. Field looks at the robot again right before each point. If it was moved, lost its position or the map changed, it does not get the point and the screen says why.
+- **Field** says when the robot does not answer and how old its position is. The arrow on the map then turns grey.
+- **Field → Localize robot** is now **Change position**. It shows where the robot will be placed and asks before it sends the position.
+- **Field: a start or recording that fails shows in red** with the reason. **Stop not confirmed** is red too, and ending such a run asks whether the robot stands still.
+- **Field: Stop robot** also appears when the robot walks without a run in Field, for example after a crash or for another program. Every screen says it when the robot may still be walking after a stop. While you record, it says **Stop all**, and **Stop recording only** on the run lets the robot walk on.
+- **Field → Continue** shows its warnings at once and does not wait for the map. A button that moves the robot works one second after it appeared or moved, so a quick second tap on something else never starts the robot.
+- **Field: a stop tapped without a connection** no longer ends a run that somebody else started later. Tap **Stop** again to stop that one. The message stays beside Stop until you do. A stop tapped right after a slow start always counts.
+- **Field → Live view**: the red alert about a recorder no longer covers Stop when you scroll.
+- **Field: signing in again** works while somebody else on the same Wi-Fi types a wrong password. A new device may have to wait a minute.
+
 ## 23 Dec 2026
 
 - **Process** joins a walk that the X5 saved in several files. The camera starts a new file about every 30 minutes. Copy all of them into the visit's `x5` folder. The view keeps facing the same way from one file to the next, and a stopped run continues with the files it had already stitched.

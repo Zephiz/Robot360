@@ -2,6 +2,11 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 
 const LASTS = 12 * 3600000
 const MOST = 8
+// A device whose sign-in ended can still stop the robot for this long
+const STOPS = 24 * 3600000
+const FORMER = 16
+const WAIT = 60000
+const SAVE_AGAIN_MS = 30000
 
 export function same(a, b) {
   if (typeof a !== 'string' || !b) return false
@@ -9,61 +14,115 @@ export function same(a, b) {
   return bytes.length === Buffer.byteLength(b) && timingSafeEqual(bytes, Buffer.from(b))
 }
 
+// The robot's clock can jump when it gets the right time. That must not sign anybody out during a route.
+const steadyNow = () => performance.timeOrigin + performance.now()
+
 const digest = (token) => createHash('sha256').update(token).digest('hex')
+
+// Slows down guessing. Each device has its own tries, so one that types it wrong does not lock out the others. Devices
+// can share one address behind the robot's hotspot, so a device that was signed in before is known by its sign-in.
+export function createTries({ now = steadyNow, each = 5, all = 20 } = {}) {
+  const wrong = new Map()
+  const recent = (key) => (wrong.get(key) || []).filter((t) => now() - t < WAIT)
+  return {
+    wait: (key, known) => recent(key).length >= each || (!known && recent('').length >= all),
+    failed(key, known) {
+      for (const [k, times] of wrong) if (now() - times.at(-1) >= WAIT) wrong.delete(k)
+      for (const k of known ? [key] : [key, '']) wrong.set(k, [...recent(k), now()])
+    },
+    passed: (key) => void wrong.delete(key),
+  }
+}
 
 // Who is signed in. One device controls. The others only watch, until someone takes control on one of them.
 // `keep` saves this without the tokens, so nobody needs a password to stop the robot after Field restarts.
-export function createAccess({ now = Date.now, keep = null } = {}) {
+export function createAccess({ now = steadyNow, keep = null } = {}) {
   const saved = keep?.read() || {}
   let devices = Array.isArray(saved.devices) ? saved.devices : []
   let controller = devices.find((d) => d.hash === saved.controller) || null
   let since = saved.since || 0
   // Changes with every new controller, so a screen can only take control from the device it showed
   let id = saved.id || 0
+  let again = null
+  // Everything works without this. It only does not outlive a restart. Returns false when it could not be saved.
   function save() {
+    clearTimeout(again)
     try {
       keep?.write({ devices, controller: controller?.hash || null, since, id })
+      return true
     } catch {
-      // Everything still works. It only does not outlive a restart.
+      again = setTimeout(save, SAVE_AGAIN_MS).unref()
+      return false
     }
   }
 
-  const current = () => (controller && now() < controller.until ? controller : null)
+  const current = () => (controller && signedIn(controller) ? controller : null)
   function give(device) {
     controller = device
     since = now()
     id++
   }
 
+  const signedIn = (d) => !d.ended && now() < d.until
+  // The clock can be set back while Field is off, so the time alone does not end a sign-in for good
+  const end = (d) => Object.assign(d, { ended: true, until: Math.min(d.until, now()) })
+  function known(token) {
+    const hash = typeof token === 'string' && digest(token)
+    const device = hash && devices.find((d) => same(hash, d.hash))
+    return device && now() < device.until + STOPS ? device : null
+  }
+  // Keeps the devices that are signed in and the latest ones that were
+  function tidy() {
+    const former = devices
+      .filter((d) => !signedIn(d) && now() < d.until + STOPS)
+      .sort((a, b) => b.until - a.until)
+      .slice(0, FORMER)
+    devices = [...devices.filter(signedIn), ...former]
+  }
+
   return {
+    // Also finds a device whose sign-in ended. It may only stop the robot.
+    known,
     find(token) {
-      const hash = typeof token === 'string' && digest(token)
-      const device = hash && devices.find((d) => same(hash, d.hash))
-      if (!device || now() >= device.until) return null
+      const device = known(token)
+      if (!device || !signedIn(device)) return null
       device.seen = now()
+      if (device.before) {
+        devices = devices.filter((d) => d.hash !== device.before)
+        delete device.before
+        save()
+      }
       return device
     },
     // The first device controls. Signing in never takes control away. Only the device itself gets to know its token.
-    signIn(watch = false) {
+    // `before` is its earlier sign-in. That one can still stop the robot until the new token has reached the device.
+    signIn({ watch = false, before = null } = {}) {
       const token = randomBytes(32).toString('hex')
       const device = { hash: digest(token), until: now() + LASTS, seen: now() }
-      devices = devices.filter((d) => now() < d.until)
-      if (devices.length >= MOST) {
-        const idle = devices.filter((d) => d !== current()).sort((a, b) => a.seen - b.seen)[0]
-        devices = devices.filter((d) => d !== idle)
+      if (before) {
+        // The answer to an earlier try can get lost, and then nobody has that sign-in
+        for (const lost of devices.filter((d) => d.before === before.hash)) this.signOut(lost)
+        this.signOut(before)
+        device.before = before.hash
       }
+      const others = devices.filter(signedIn)
+      if (others.length >= MOST)
+        end(others.filter((d) => d !== current()).sort((a, b) => a.seen - b.seen)[0])
       devices.push(device)
+      tidy()
       if (!watch && !current()) give(device)
       save()
       return { token, device }
     },
+    // Returns false when the robot could not save it
     signOut(device) {
-      devices = devices.filter((d) => d !== device)
+      end(device)
+      tidy()
       if (controller === device) {
         controller = null
         id++
       }
-      save()
+      return save()
     },
     controls: (device) => !!device && device === current(),
     // Returns false when control changed hands after the person looked.

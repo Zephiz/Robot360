@@ -72,6 +72,20 @@ main:has(#tools:not([hidden])) {
   padding: 0 10px;
   width: auto;
 }
+#panel .bar .stop-now {
+  min-width: 104px;
+  min-height: 48px;
+  padding: 6px 14px;
+  background: #b5382a;
+}
+/* A long title makes room for Stop. It is on the screen below as well. */
+.can-stop #panel h2 {
+  min-width: 0;
+  max-height: none;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 #panel button,
 #panel select {
   min-height: 46px;
@@ -189,14 +203,19 @@ main:has(#tools:not([hidden])) {
   color: #12493d;
 }
 #health {
+  top: 0;
+  z-index: 2;
   order: -1;
   margin-bottom: 12px;
+}
+/* Below the bar, so that it never covers Stop */
+#panel .recorder-alert {
+  top: 72px;
+  z-index: 0;
 }
 #health,
 #panel .recorder-alert {
   position: sticky;
-  top: 0;
-  z-index: 2;
   margin: 0 0 12px;
   padding: 14px 16px;
   border-radius: 10px;
@@ -261,6 +280,14 @@ main:has(#tools:not([hidden])) {
 #panel .route-card.interrupted {
   border-color: #d97a66;
   background: #fdf3f1;
+}
+#panel .route-card.unconfirmed {
+  border: 2px solid #b5382a;
+  background: #fdf3f1;
+}
+#panel .route-card.unconfirmed .route-pill {
+  background: #b5382a;
+  color: white;
 }
 #panel .route-pill {
   display: inline-block;
@@ -376,44 +403,34 @@ main:has(#tools:not([hidden])) {
 }
 #panel .loc-bar button {
   margin: 0;
-  min-height: 36px;
+  min-height: 48px;
   width: auto;
   flex: 0 0 auto;
-  padding: 4px 12px;
-  font-size: 13px;
+  padding: 4px 16px;
+  font-size: 15px;
 }
 #panel .loc-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
 }
-#panel .mode-bar {
-  display: flex;
-  gap: 8px;
-  margin-top: 10px;
-}
-#panel .mode-bar button {
-  margin: 0;
-  flex: 1;
-  min-height: 40px;
-  padding: 6px 10px;
-  font-size: 14px;
-  background: #e6eff6;
-  color: #173b59;
-}
-#panel .mode-bar button.active {
-  background: #0d72b8;
-  color: #ffffff;
+#panel .small-map .imagebox {
+  height: 26vh;
 }
 @media (max-width: 680px), (max-height: 560px) {
   #panel {
     width: 100%;
-    height: 100%;
-    max-height: 100%;
+    height: var(--seen-height, 100%);
+    max-height: var(--seen-height, 100%);
+    margin-top: var(--seen-top, 0);
     border-radius: 0;
   }
   #panel .bar {
     padding-top: max(10px, env(safe-area-inset-top));
+  }
+  .can-stop #panel .bar {
+    gap: 8px;
+    padding-inline: 10px;
   }
 }
 #panel .record-choice {
@@ -562,8 +579,9 @@ main:has(#tools:not([hidden])) {
 #panel .mark-button {
   min-height: 64px;
   font-size: 19px;
-  background: #c2185b;
-  color: white;
+  background: white;
+  color: #c2185b;
+  border: 2px solid #c2185b;
 }
 #panel .mark-last {
   flex: 1;
@@ -601,8 +619,33 @@ main:has(#tools:not([hidden])) {
   z-index: 2;
   height: 0;
 }
+/* The large map and a question have no room for it, so it lies at the top or bottom edge of the screen */
+#viewer .stop-waiting:not([hidden]),
+#ask .stop-waiting:not([hidden]) {
+  position: fixed;
+  z-index: 2;
+  right: 0;
+  left: 0;
+}
+#viewer .stop-waiting {
+  bottom: 0;
+}
+#ask .stop-waiting {
+  top: 0;
+}
 /* The red message already says that there is no answer */
-#panel .stop-waiting:not([hidden]) + #panelOffline {
+#panel .stop-waiting:not([hidden]) ~ #panelOffline {
+  display: none;
+}
+#panel .not-stopped:not([hidden]) {
+  position: sticky;
+  top: 72px;
+  z-index: 1;
+  margin: 0;
+  border-radius: 0;
+}
+/* The run itself says it */
+#panel:has(.route-card.unconfirmed, .caution.unconfirmed) .not-stopped {
   display: none;
 }
 .stop-waiting p {

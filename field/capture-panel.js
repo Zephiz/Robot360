@@ -107,7 +107,9 @@ export function captureHome(openRoute) {
       try {
         await postRouteApi({ op: 'manual', name: name.value, record: record.value() })
       } catch (e) {
-        panel.notice = e.message
+        panel.alarm = e.answered
+          ? 'Not recording. ' + e.message
+          : 'No answer from the robot. Check on this screen whether it is recording.'
       } finally {
         panel.pending = false
         byId('dismiss').disabled = byId('up').disabled = false
@@ -218,7 +220,7 @@ export function liveRun(openRoute) {
     function show() {
       const { pose, run: now } = info
       warn(now)
-      const key = JSON.stringify([now, info.unsaved, pose?.loc])
+      const key = JSON.stringify([now, info.unsaved, poseSummary(pose)])
       if (key !== shown) {
         shown = key
         statusHost.replaceChildren(

@@ -150,6 +150,8 @@ try {
         })
     }
     const click = (name) => page.getByRole('button', { name, exact: true }).click()
+    const stopNow = (name) =>
+      page.locator('#panel').getByRole('button', { name, exact: true }).click()
     await page.goto(url)
     await page.locator('#routesButton').waitFor({ state: 'visible' })
     await page.click('#routesButton')
@@ -170,15 +172,24 @@ try {
       await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.5)
       assert.equal(await page.locator('.wp-row').count(), beforePts + 1)
       // Two-tap Localize robot right inside New route editor
-      await click('Localize robot')
+      await click('Change position')
+      await click('Show on the map')
       await page.mouse.click(box.x + box.width * 0.35, box.y + box.height * 0.5)
       await page.mouse.click(box.x + box.width * 0.55, box.y + box.height * 0.5)
+      await page.getByText(/Is the robot at the orange arrow/).waitFor()
+      await snap('position')
+      await click('Yes, set position')
       await page.locator('.loc-bar.ok').waitFor()
+      assert.equal(await page.locator('.wp-row').count(), beforePts + 1)
       await snap('editor')
       await click('Save route')
       await page.getByText('Start route', { exact: true }).waitFor()
-      // Also verify Localize at #1 right on Start route detail screen
-      await click('Localize at #1')
+      // The route screen asks before it sets the position to point 1
+      await click('Change position')
+      await click('Set position to point 1')
+      await page.getByText(/Is the robot at point 1, facing the way/).waitFor()
+      await snap('position-point-1')
+      await click('Yes, set position')
       await page.locator('.loc-bar.ok').waitFor()
       await snap('detail')
 
@@ -202,7 +213,7 @@ try {
     } else {
       // A tracking jump warns on both screens and leaves the choice to the operator
       const warning = 'Tracking jump of 34.0 m between saved poses.'
-      const warned = (u) => u.pathname === '/routes' && u.searchParams.get('op') === 'status'
+      const warned = (u) => u.pathname === '/routes' && ['status', 'start'].includes(u.searchParams.get('op'))
       await page.route(warned, async (r) => {
         const response = await r.fetch()
         await r.fulfill({ response, json: { ...(await response.json()), mapWarning: warning } })
@@ -217,10 +228,15 @@ try {
       await click('Cancel')
 
       // Desktop: start the sample route, verify live progress and one-tap Stop route
+      await nav.initLocation({ x: 0, y: 1 })
       await click('Start route')
+      await page.getByText(/is 2\.8 m from point 1 and walks there first/).waitFor()
+      await page.locator('.small-map canvas').waitFor()
+      await snap('far')
+      await nav.initLocation({ x: -1.8, y: -1.2 })
       await click('Start route now')
       await page.getByText('Running onboard', { exact: true }).waitFor()
-      await click('Stop route')
+      await stopNow('Stop route')
       await page.getByText('Stopped', { exact: true }).waitFor()
       await snap('stopped')
       await click('‹ Back')
@@ -235,7 +251,7 @@ try {
     await page.getByLabel('Rear camera').uncheck()
     await click('Start route now')
     await page.getByText('Point 2 of 4 ·').waitFor()
-    await click('Stop route')
+    await stopNow('Stop route')
     await page.getByText('Stopped', { exact: true }).waitFor()
     await snap('halfway')
     await nav.initLocation({ x: 0, y: 1 })
@@ -294,6 +310,8 @@ try {
         })
     }
     const click = (name) => page.getByRole('button', { name, exact: true }).click()
+    const stopNow = (name) =>
+      page.locator('#panel').getByRole('button', { name, exact: true }).click()
     await page.goto(url)
     x5Link.set({ asleep: true })
     await page.locator('#captureButton').click()
@@ -344,7 +362,7 @@ try {
       .locator('.recorders .on')
       .getByText(/^Recording · \d\d:\d\d$/)
       .waitFor()
-    await click('Stop recording')
+    await stopNow('Stop recording')
     await page.getByText('Stopped', { exact: true }).waitFor()
     // The screen follows until the recordings are closed
     await page.locator('button:enabled').getByText('Finish', { exact: true }).waitFor()
@@ -356,7 +374,7 @@ try {
       .locator('.recorders .on')
       .getByText(/^Recording · \d\d:\d\d$/)
       .waitFor()
-    await click('Stop recording')
+    await stopNow('Stop recording')
     await page.getByText('Stopped', { exact: true }).waitFor()
     await click('Run details')
     await page.getByText('1. Water on the floor').waitFor()

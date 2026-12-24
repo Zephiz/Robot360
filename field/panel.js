@@ -61,10 +61,11 @@ export function createPanel(beginSection) {
             })
             const data = await r.json()
             if (run !== panel.generation) return
-            panel.notice = data.message || data.error
+            if (data.error) panel.alarm = data.error
+            else panel.notice = data.message
             if (command.op === 'apply') window.dispatchEvent(new Event('field-map-changed'))
           } catch {
-            panel.notice = 'Could not confirm the result. Check robot status before retrying.'
+            panel.alarm = 'Could not confirm the result. Check robot status before retrying.'
           } finally {
             panel.pending = false
             byId('dismiss').disabled = byId('up').disabled = false
@@ -772,7 +773,7 @@ export function createPanel(beginSection) {
     update(s) {
       if (!byId('panelOffline').hidden) {
         byId('panelOffline').hidden = true
-        problem.hidden = true
+        if (panel.broken || problem.textContent === NO_ANSWER) problem.hidden = true
         // A screen that never loaded has nothing to keep
         if (dialog.open && panel.broken) panel.here()
       }
@@ -783,6 +784,7 @@ export function createPanel(beginSection) {
         healthKey = null
         byId('health').hidden = true
       }
+      if (!s.routing) body.querySelector('.notice[data-run]')?.remove()
       const gained = panel.state?.control.mine === false && s.control.mine
       panel.state = s
       // Shows what this device may do now. Losing control keeps the screen, so nothing typed is lost.
@@ -815,7 +817,7 @@ export function createPanel(beginSection) {
       panel.state = null
       healthKey = null
       byId('health').hidden = true
-      panel.notice = ''
+      panel.notice = panel.alarm = ''
       byId('tools').hidden = true
     },
   }

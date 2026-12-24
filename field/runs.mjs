@@ -147,7 +147,13 @@ export function canContinue(run) {
   return isManual(run) ? !run.closed : !!run.route && run.done < run.total
 }
 
-const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
+export const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
+
+// How far the robot has to walk by itself before it is on the route
+export function planStart(route, pose) {
+  const away = distance(pose, route.points[0])
+  return { away: +away.toFixed(2), offRoute: away > REJOIN_WARN_M }
+}
 
 // Where the robot returns to the route. Only the unfinished leg counts. The nearest point of the
 // whole route could skip part of the inspection where the route passes close to itself.

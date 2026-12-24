@@ -9,8 +9,10 @@ import {
   zoomable,
   problem,
   error,
+  steady,
 } from './panel-view.js'
-import { drawRouteOverlay, startPointPose, mapClickWorld } from './route-map.js'
+import { drawRouteOverlay, mapClickWorld } from './route-map.js'
+import { locator } from './locate.js'
 import {
   getRouteApi,
   kindLabel,
@@ -20,6 +22,8 @@ import {
   routeLengthM,
 } from './route-api.js'
 import {
+  caution,
+  notStill,
   notStopped,
   recordChoice,
   runBanner,
@@ -34,6 +38,7 @@ export function routesHome() {
     const host = el('div')
     body.append(host)
     let layoutKey = ''
+    let failed = false
     const refresh = async () => {
       if (runToken !== panel.generation) return
       try {
@@ -45,7 +50,7 @@ export function routesHome() {
           info.run,
           info.saving,
           info.unsaved,
-          info.pose?.loc,
+          poseSummary(info.pose),
           info.pose ? [Math.round(info.pose.x * 10), Math.round(info.pose.y * 10)] : null,
           info.routes.map((r) => [r.id, r.updated, r.points.length]),
         ])
@@ -70,7 +75,7 @@ export function routesHome() {
           }
           const metaText = info.activeMap
             ? `Active map · ${info.activeMap}` +
-              (info.pose ? (info.pose.loc === 0 ? ' · Localized' : ' · Localization lost') : '')
+              (info.pose ? ' · ' + poseSummary(info.pose).text : '')
             : 'No active map on robot. Load a map in Files first.'
           frag.append(el('div', metaText, 'notice'))
           frag.append(
@@ -123,10 +128,12 @@ export function routesHome() {
           }
           frag.append(rows)
           host.replaceChildren(frag)
-          problem.hidden = true
         }
+        if (failed) problem.hidden = true
+        failed = false
       } catch (e) {
         if (runToken === panel.generation) error(e)
+        failed = true
       }
       if (runToken === panel.generation) panel.timer = setTimeout(refresh, 1500)
     }
@@ -134,71 +141,107 @@ export function routesHome() {
   })
 }
 
-function confirmRouteStart(route, { activeMap, mapWarning, pose, recorders, run }, parent) {
-  view('Start route', parent, () => {
-    const record = recordChoice(recorders)
-    const go = button(
-      mapWarning || run?.unconfirmed ? 'Start route anyway' : 'Start route now',
-      () =>
-        sendStart(
-          {
-            op: 'start',
-            id: route.id,
-            confirmed: true,
-            acceptWarning: !!mapWarning,
-            acceptUnconfirmed: !!run?.unconfirmed,
-            record: record.value(),
-            version: panel.state?.version,
-          },
-          {
-            go,
-            cancel,
-            name: route.name,
-            busyText: 'Starting on robot…',
-            notice: `Route "${route.name}" started onboard. The robot will continue even if this device disconnects.`,
-            next: () => routeDetail(route, routesHome),
-          },
-        ),
-      '',
-    )
+function confirmRouteStart(route, parent) {
+  view('Start route', parent, async (token) => {
+    let info = await getRouteApi('start', { id: route.id })
+    if (token !== panel.generation) return
+    const status = el('div')
+    const mapHost = el('div', '', 'small-map')
+    const record = recordChoice(info.recorders)
+    const go = button('Start route now', start, '')
+    const block = steady(go)
     const cancel = button('Cancel', parent)
-    const ps = poseSummary(pose)
     body.append(
-      el('div', ps.text, 'loc-bar ' + (ps.ok ? 'ok' : 'lost')),
-      el(
-        'p',
-        `Start autonomous route “${route.name}” (${route.points.length} waypoints, ${Math.round(routeLengthM(route.points))} m) on active map “${activeMap}”?`,
-      ),
-      el(
-        'p',
-        'Confirm the path is clear and robot position matches the map. Keep the physical E-stop ready. Once started, the robot keeps executing onboard even if this browser disconnects.',
-        'caution',
-      ),
-      ...(run?.unconfirmed ? [el('p', notStopped, 'caution')] : []),
-      ...(mapWarning
-        ? [
-            el(
-              'p',
-              mapWarning +
-                ' The robot will move by itself on this map and could leave the planned path.',
-              'caution',
-            ),
-          ]
-        : []),
-      ...unfinished(run, parent),
+      status,
+      ...unfinished(info.run, parent),
+      mapHost,
       control(record.box),
       control(go),
       cancel,
     )
-    // The X5 takes a few seconds to answer
-    const token = panel.generation
-    const tick = async () => {
-      const now = await getRouteApi('recorders').catch(() => null)
-      if (token !== panel.generation) return
-      if (now) record.update(now.recorders)
-      panel.timer = setTimeout(tick, 3000)
+    let grid = null
+    draw()
+    panel.timer = setTimeout(tick, 1500)
+    grid = await loadRouteGrid(route.map, token).catch(() => null)
+    if (token !== panel.generation || !grid) return
+    const frame = el('div', '', 'imagebox')
+    frame.append(grid.canvas)
+    mapHost.append(frame)
+    draw()
+
+    function start() {
+      const { plan, mapWarning, run, task } = info
+      const payload = {
+        op: 'start',
+        id: route.id,
+        confirmed: true,
+        acceptWarning: !!mapWarning,
+        acceptUnconfirmed: !!run.unconfirmed || !!notStill(task),
+        acceptOffRoute: !!plan?.offRoute,
+        record: record.value(),
+        version: panel.state?.version,
+      }
+      return sendStart(payload, {
+        ...{ go, cancel, name: route.name, busyText: 'Starting on robot…' },
+        notice: `Route “${route.name}” started. The robot keeps going if this device disconnects.`,
+        next: () => routeDetail(route, routesHome),
+      })
     }
-    tick()
+
+    function draw() {
+      const { plan, pose, mapWarning, run, task } = info
+      const ps = poseSummary(pose)
+      const blocked = info.active
+        ? 'Another run is active.'
+        : info.saving
+          ? 'Saving the last recordings.'
+          : info.activeMap !== route.map
+            ? `Load map “${route.map}” in Files first (active: ${info.activeMap || 'none'}).`
+            : !ps.ok
+              ? ps.silent
+                ? 'The robot does not answer.'
+                : 'Set the robot’s position on the route’s screen first.'
+              : task === 'moving'
+                ? 'The robot is still moving to a point. Wait for it to arrive or stop it.'
+                : ''
+      const warnings = [
+        plan?.offRoute &&
+          `The robot is ${plan.away.toFixed(1)} m from point 1 and walks there first, without following the route. Check that way too, or drive it closer with the controller.`,
+        run.unconfirmed ? notStopped : notStill(task),
+        mapWarning &&
+          mapWarning +
+            ' The robot will move by itself on this map and could leave the planned path.',
+      ].filter(Boolean)
+      status.replaceChildren(
+        el('div', ps.text, 'loc-bar ' + (ps.ok ? 'ok' : 'lost')),
+        el('h3', route.name),
+        el(
+          'p',
+          `${route.points.length} points, ${Math.round(routeLengthM(route.points))} m. Check that the way is clear and that the arrow on the map is where the robot stands. Keep the physical E-stop ready.`,
+        ),
+        ...[blocked, ...warnings].filter(Boolean).map(caution),
+      )
+      go.textContent = warnings.length ? 'Start route anyway' : 'Start route now'
+      block(!!blocked)
+      record.update(info.recorders)
+      if (grid)
+        drawRouteOverlay(grid, route.points, { pose, back: plan?.offRoute && route.points[0] })
+    }
+
+    async function tick() {
+      if (token !== panel.generation) return
+      if (!panel.pending) {
+        try {
+          const now = await getRouteApi('start', { id: route.id })
+          if (token !== panel.generation || panel.pending) return
+          info = now
+          draw()
+        } catch (e) {
+          if (token === panel.generation) error(e)
+        }
+      }
+      if (token === panel.generation) panel.timer = setTimeout(tick, 1500)
+    }
   })
 }
 
@@ -221,114 +264,33 @@ export function routeDetail(route, parent) {
     }
     if (runToken !== panel.generation) return
 
-    let locMode = false
-    let locPin = null
-    let locBusy = false
-    let locNote = ''
     let latestSt = info0
 
     const redrawMap = () => {
       if (!gridData) return
-      gridData.canvas.classList.toggle('pickable', locMode)
+      gridData.canvas.classList.toggle('pickable', place.taps())
       drawRouteOverlay(gridData, fresh.points, {
         pose: latestSt.pose,
         currentIndex: latestSt.run.currentIndex,
         running: latestSt.active && latestSt.run.routeId === fresh.id,
-        locPin,
+        locPin: place.pin(),
       })
     }
-
-    const sendLocalize = async (target) => {
-      if (locBusy) return
-      locBusy = true
-      locNote = 'Sending localization to robot…'
-      renderLocBar()
-      try {
-        problem.hidden = true
-        await postRouteApi({ op: 'localize', ...target })
-        locMode = false
-        locPin = null
-        locNote = 'Localization sent — waiting for robot lock…'
-      } catch (e) {
-        locNote = ''
-        error(e)
-      } finally {
-        locBusy = false
-        lastRender = ''
-        renderLocBar()
-        redrawMap()
-      }
-    }
-
-    const renderLocBar = () => {
-      const st = latestSt
-      const isThisRunning = st.active && st.run.routeId === fresh.id
-      const ps = poseSummary(st.pose)
-      if (ps.ok && locNote) locNote = ''
-      const bar = el('div', '', 'loc-bar ' + (ps.ok ? 'ok' : 'lost'))
-      const msg = locMode
-        ? locPin
-          ? 'Tap the direction the robot is facing'
-          : 'Tap where the robot is standing on the map'
-        : locNote || ps.text
-      bar.append(el('strong', msg))
-      const canLoc =
-        !st.active &&
-        !isThisRunning &&
-        st.activeMap === fresh.map &&
-        ['idle', 'connected', 'finished'].includes(panel.state?.phase || 'idle')
-      if (canLoc && !locBusy) {
-        const actions = control(el('div', '', 'loc-actions'))
-        if (locMode) {
-          if (locPin) {
-            actions.append(
-              button('Apply (0°)', () => sendLocalize({ x: locPin.x, y: locPin.y, yaw: 0 })),
-            )
-          }
-          actions.append(
-            button('Cancel', () => {
-              locMode = false
-              locPin = null
-              renderLocBar()
-              redrawMap()
-            }),
-          )
-        } else {
-          if (gridData) {
-            actions.append(
-              button('Localize robot', () => {
-                locMode = true
-                locPin = null
-                locNote = ''
-                renderLocBar()
-                redrawMap()
-              }),
-            )
-          }
-          const sp = startPointPose(fresh.points)
-          if (sp) {
-            actions.append(button('Localize at #1', () => sendLocalize(sp)))
-          }
-        }
-        bar.append(actions)
-      }
-      locHost.replaceChildren(bar)
-    }
+    const place = locator({
+      host: locHost,
+      points: () => fresh.points,
+      hasMap: () => !!gridData,
+      allowed: () =>
+        !latestSt.active &&
+        latestSt.activeMap === fresh.map &&
+        ['idle', 'connected', 'finished'].includes(panel.state?.phase || 'idle'),
+      redraw: redrawMap,
+    })
 
     if (gridData) {
       gridData.canvas.addEventListener('click', (ev) => {
-        if (!locMode || locBusy) return
-        const w = mapClickWorld(ev, gridData)
-        if (!w) return
-        const [wx, wy] = w
-        if (!locPin) {
-          locPin = { x: +wx.toFixed(3), y: +wy.toFixed(3) }
-          renderLocBar()
-          redrawMap()
-        } else {
-          const yaw = Math.atan2(wy - locPin.y, wx - locPin.x)
-          sendLocalize({ x: locPin.x, y: locPin.y, yaw: +yaw.toFixed(4) })
-        }
+        const at = place.taps() && mapClickWorld(ev, gridData)
+        if (at) place.tap(at)
       })
       redrawMap()
       zoomable(gridData.canvas, mapHost)
@@ -371,13 +333,11 @@ export function routeDetail(route, parent) {
           st.run,
           st.saving,
           st.unsaved,
-          st.pose?.loc,
-          st.pose?.reloc,
-          st.pose?.conf ? Math.round(st.pose.conf * 100) : null,
+          poseSummary(st.pose),
         ])
+        place.update(st.pose)
         if (sig !== lastRender) {
           lastRender = sig
-          renderLocBar()
           statusHost.replaceChildren()
           const banner = runBanner(st, {
             parent: () => routeDetail(fresh, parent),
@@ -390,7 +350,8 @@ export function routeDetail(route, parent) {
           if (banner) statusHost.append(banner)
 
           controlsHost.replaceChildren()
-          const locOk = !st.pose || st.pose.loc === 0
+          const ps = poseSummary(st.pose)
+          const locOk = !st.pose || ps.ok
           const canStart =
             !st.active &&
             !st.saving &&
@@ -400,7 +361,7 @@ export function routeDetail(route, parent) {
           if (!isThisRunning) {
             const startBtn = button(
               'Start route',
-              () => confirmRouteStart(fresh, st, () => routeDetail(fresh, parent)),
+              () => confirmRouteStart(fresh, () => routeDetail(fresh, parent)),
               '',
             )
             startBtn.disabled = !canStart
@@ -415,7 +376,9 @@ export function routeDetail(route, parent) {
                   : st.activeMap !== fresh.map
                     ? `Load map “${fresh.map}” in Files first (active: ${st.activeMap || 'none'}).`
                     : !locOk
-                      ? 'Localization lost — tap Localize robot or Localize at #1 above first.'
+                      ? ps.silent
+                        ? 'The robot does not answer.'
+                        : 'The robot does not know where it is on the map. Set its position above first.'
                       : 'Finish mapping first.'
               controlsHost.append(control(el('p', reason, 'caution')))
             }
@@ -541,7 +504,6 @@ function routeEditor(existing, info, parent) {
     )
 
     const locHost = el('div')
-    const modeHost = el('div', '', 'mode-bar')
     const importHost = el('div')
     const mapHost = el('div')
     const wpHost = el('div', '', 'wp-list')
@@ -549,102 +511,21 @@ function routeEditor(existing, info, parent) {
 
     let gridData = null
     let livePose = info.pose || null
-    let mapMode = 'waypoint' // 'waypoint' | 'localize'
-    let locPin = null
-    let locBusy = false
-    let locNote = ''
-
-    const renderLocBar = () => {
-      const ps = poseSummary(livePose)
-      if (ps.ok && locNote) locNote = ''
-      const bar = el('div', '', 'loc-bar ' + (ps.ok ? 'ok' : 'lost'))
-      const msg =
-        mapMode === 'localize'
-          ? locPin
-            ? 'Tap the direction the robot is facing'
-            : 'Tap where the robot is standing on the map'
-          : locNote || ps.text
-      bar.append(el('strong', msg))
-      if (!locBusy) {
-        const actions = control(el('div', '', 'loc-actions'))
-        if (mapMode === 'localize') {
-          if (locPin) {
-            actions.append(
-              button('Apply (0°)', () => sendLocalize({ x: locPin.x, y: locPin.y, yaw: 0 })),
-            )
-          }
-          actions.append(
-            button('Cancel', () => {
-              mapMode = 'waypoint'
-              locPin = null
-              redraw()
-            }),
-          )
-        } else {
-          const sp = startPointPose(points)
-          if (sp) actions.append(button('Localize at #1', () => sendLocalize(sp)))
-        }
-        if (actions.childNodes.length) bar.append(actions)
-      }
-      locHost.replaceChildren(bar)
-    }
-
-    const sendLocalize = async (target) => {
-      if (locBusy) return
-      locBusy = true
-      locNote = 'Sending localization to robot…'
-      renderLocBar()
-      try {
-        problem.hidden = true
-        const res = await postRouteApi({ op: 'localize', ...target })
-        if (res?.pose) livePose = res.pose
-        mapMode = 'waypoint'
-        locPin = null
-        locNote = 'Localization sent — waiting for robot lock…'
-      } catch (e) {
-        locNote = ''
-        error(e)
-      } finally {
-        locBusy = false
-        redraw()
-      }
-    }
-
-    const renderModeBar = () => {
-      const wpBtn = button(
-        'Add waypoints',
-        () => {
-          mapMode = 'waypoint'
-          locPin = null
-          redraw()
-        },
-        mapMode === 'waypoint' ? 'active' : '',
-      )
-      const lcBtn = button(
-        'Localize robot',
-        () => {
-          mapMode = 'localize'
-          locPin = null
-          locNote = ''
-          redraw()
-        },
-        mapMode === 'localize' ? 'active' : '',
-      )
-      modeHost.replaceChildren(wpBtn, lcBtn)
-    }
+    const place = locator({
+      host: locHost,
+      points: () => points,
+      hasMap: () => !!gridData,
+      allowed: () => !panel.state?.routing,
+      redraw: () => redraw(),
+      onPose: (pose) => (livePose = pose),
+    })
 
     const redraw = () => {
-      renderLocBar()
-      renderModeBar()
-      if (gridData) drawRouteOverlay(gridData, points, { pose: livePose, locPin })
-      summaryEl.textContent =
-        mapMode === 'localize'
-          ? locPin
-            ? 'Localize step 2: tap the direction the robot is facing (or tap Apply above).'
-            : 'Localize step 1: tap where the robot is currently standing on the floor plan.'
-          : points.length
-            ? `${points.length} waypoints · ${Math.round(routeLengthM(points))} m · Tap map to add more`
-            : 'Tap the floor plan below to place waypoints in order, or import from a recorded walk.'
+      place.update(livePose)
+      if (gridData) drawRouteOverlay(gridData, points, { pose: livePose, locPin: place.pin() })
+      summaryEl.textContent = points.length
+        ? `${points.length} waypoints · ${Math.round(routeLengthM(points))} m · Tap map to add more`
+        : 'Tap the floor plan below to place waypoints in order, or import from a recorded walk.'
       wpHost.replaceChildren()
       points.forEach((pt, idx) => {
         const row = el('div', '', 'wp-row')
@@ -708,7 +589,6 @@ function routeEditor(existing, info, parent) {
       nameInput,
       gridRow,
       importHost,
-      modeHost,
       summaryEl,
       mapHost,
       line(
@@ -737,18 +617,8 @@ function routeEditor(existing, info, parent) {
       gridData.canvas.addEventListener('click', (ev) => {
         const w = mapClickWorld(ev, gridData)
         if (!w) return
+        if (place.taps()) return place.tap(w)
         const [wx, wy] = w
-        if (mapMode === 'localize') {
-          if (locBusy) return
-          if (!locPin) {
-            locPin = { x: +wx.toFixed(3), y: +wy.toFixed(3) }
-            redraw()
-          } else {
-            const yaw = Math.atan2(wy - locPin.y, wx - locPin.x)
-            sendLocalize({ x: locPin.x, y: locPin.y, yaw: +yaw.toFixed(4) })
-          }
-          return
-        }
         points.push({
           x: +wx.toFixed(3),
           y: +wy.toFixed(3),
@@ -794,8 +664,8 @@ function routeEditor(existing, info, parent) {
         const st = await getRouteApi('status')
         if (runToken !== panel.generation) return
         livePose = st.pose
-        renderLocBar()
-        if (gridData) drawRouteOverlay(gridData, points, { pose: livePose, locPin })
+        place.update(livePose)
+        if (gridData) drawRouteOverlay(gridData, points, { pose: livePose, locPin: place.pin() })
       } catch {
         /* ignore transient poll error */
       }

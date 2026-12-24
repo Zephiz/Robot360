@@ -72,11 +72,11 @@ Open [field.robot360.dev](https://field.robot360.dev/) online once to cache the 
 - **Capture** — Record the X5, both robot cameras and the path together, with or without a route. An alert names a recorder that drops out. **X5 clips** lists the camera's card and the run each clip belongs to. Tap **Mark location** to save a spot with a description. The X5 has only been tested with a stand-in camera.
 - **Record** — Save front, rear or both robot cameras onboard. View periodic snapshots, preview completed clips and download originals. Stop recording separately from mapping. Clips recorded on the controller remain on that controller.
 - **Paths** — Log a localized path against an existing map or review poses saved during mapping. View older Wizard tracks with a map when a verified association exists.
-- **Recovery** — Reconnect to an interrupted session and check the result before retrying. A second device can sign in to watch. It shows the current run and can change nothing until someone confirms **Take control** on it. The robot carries on, and the first device then only watches.
+- **Recovery** — Reconnect to an interrupted session and check the result before retrying. A second device can sign in to watch. It shows the current run and can stop a route. Everything else needs **Take control** on it. The robot carries on, and the first device then only watches.
 
 ### Autonomous routes
 
-Field includes waypoint editing, path import, position and heading initialization, localization status, route progress, **Stop route** and **Soft E-stop**. Waypoints include pass, stop, timed stops and charge. The runner checks the active map, tracking warnings, mapping state and localization. A route can record the path and robot cameras as it runs. Each run is saved with the points reached and its files, and a stopped run can **Continue** from where it left off.
+Field includes waypoint editing, path import, position and heading initialization, localization status, route progress, **Soft E-stop** and a **Stop route** button at the top of every screen. Waypoints include pass, stop, timed stops and charge. The runner checks the active map, tracking warnings, mapping state and localization. A route can record the path and robot cameras as it runs. Each run is saved with the points reached and its files, and a stopped run can **Continue** from where it left off.
 
 **A route can continue when the browser disconnects.** If Field itself restarts or crashes, it stops the robot and does not start it again. Simulation and communication tests have passed. Physical route execution and charging still require supervised validation. Keep the physical controller available. [Route details](field/README.md#autonomous-onboard-routes)
 
