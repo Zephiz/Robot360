@@ -2,7 +2,7 @@
 
 ## 23 Dec 2026
 
-- **Phone app for iPhone**: the same robot, maps and runs screens as on Android, without X5 clips for now. The team's file carries the robot's certificate, so there is none to choose. It installs from a computer with a free Apple account and has to be installed again every 7 days. It has not been used on a real iPhone or with a real robot yet. See [the guide](mobile/README.md#put-it-on-an-iphone).
+- **Phone app for iPhone**: the same robot, maps, runs and X5 clip screens as on Android. The team's file carries the robot's certificate, so there is none to choose. It installs from a computer with a free Apple account and has to be installed again every 7 days. It runs on a real iPhone. X5 clips have not been tried there yet. See [the guide](mobile/README.md#put-it-on-an-iphone).
 - **Phone app** accepts the certificate that the robot really has. The first Android test versions would have refused it, because it is limited to the robot's own addresses.
 - **Process** joins a walk that the X5 saved in several files. The camera starts a new file about every 30 minutes. Copy all of them into the visit's `x5` folder. The view keeps facing the same way from one file to the next, and a stopped run continues with the files it had already stitched.
 - **Process** shows a route that was stopped and continued as one run. The timeline marks each stop and how long it was, such as "Stopped for 5 min 6 s, then part 2". It needs the list of parts that Collect writes for such a route. A part without its robot path or X5 video is left out, and the QA report says so.

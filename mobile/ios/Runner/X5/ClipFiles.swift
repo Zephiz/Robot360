@@ -12,6 +12,8 @@ struct ClipFiles: Sendable {
   let recording: [URL]
   /// The small preview that the camera saves next to it.
   let preview: [URL]
+  /// Clips that were picked at the same time and not opened.
+  let others: [String]
 
   /// The name to show and to compare with the run.
   var name: String { recording[0].lastPathComponent }
@@ -39,9 +41,11 @@ struct ClipFiles: Sendable {
       try copy(file, to: target)
       if ClipName.isPreview(name) { preview.append(target) } else { recording.append(target) }
     }
+    let others = clips.map { $0.key }.filter { ClipName.shot($0) != ClipName.shot(main.key) }
     // A preview holds the same two pictures and lens data, so on its own it opens as the recording.
     return recording.isEmpty
-      ? ClipFiles(recording: preview, preview: []) : ClipFiles(recording: recording, preview: preview)
+      ? ClipFiles(recording: preview, preview: [], others: others)
+      : ClipFiles(recording: recording, preview: preview, others: others)
   }
 
   static func clear() { try? FileManager.default.removeItem(at: folder) }

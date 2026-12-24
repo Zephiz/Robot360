@@ -108,7 +108,7 @@ The office link and direct X5 transfer share one GOS Wi-Fi adapter. Switching th
 
 The longer-term goal is **schedule → navigate → capture → transfer → process → compare → inspect → report**. Operators still coordinate these steps.
 
-1. **Mobile companion.** Try the [first Android version](mobile/README.md) against the robot, including a hotspot with no internet and mobile data enabled. It only reads. Field in the browser stays the way to operate the robot. The [iPhone version](mobile/README.md#put-it-on-an-iphone) has the same robot screens and no X5 clips yet.
+1. **Mobile companion.** Try the [first Android version](mobile/README.md) against the robot, including a hotspot with no internet and mobile data enabled. It only reads. Field in the browser stays the way to operate the robot. The [iPhone version](mobile/README.md#put-it-on-an-iphone) has the same screens. X5 clips still have to be tried on a real iPhone.
 2. **Field validation.** Verify cold startup, reconnection, moving recordings, full X5 transfers and supervised navigation before relying on unattended operation.
 3. **Mapping and inspection.** Bring the add a section step into Field or the Wizard, and explore scheduled capture and automated change detection. AI defect detection, automated BIM comparison and a hosted production workspace remain ideas.
 

@@ -15,6 +15,8 @@ final class ClipsModel: NSObject, ObservableObject {
   @Published private(set) var preview: X5Clip?
   @Published private(set) var player: X5Player?
   @Published private(set) var middle: UIImage?
+  /// A finished video that Photos did not take.
+  @Published private(set) var unsaved: URL?
   @Published private(set) var results: [(name: String, value: String)] = []
   @Published private(set) var widths: [Int] = []
   /// True once the open player shows a picture, so it can jump and pause.
@@ -42,7 +44,10 @@ final class ClipsModel: NSObject, ObservableObject {
   private var opened = Date()
   private var pictureSeen = false
   private var dragging = false
-  private var isOther = false
+  /// What to know about the clip that is open, such as that it is not the clip from the run.
+  private var note = ""
+  /// Whether the open player really holds the picture steady.
+  private var isSteady = false
   private var measureAt = Date.distantFuture
 
   /// The names are the clips of a run. Another clip still opens, but it should not be mistaken for the run's.
@@ -55,7 +60,8 @@ final class ClipsModel: NSObject, ObservableObject {
       ClipReport.line("ERROR \(problem)")
       status = "\(problem) Tap Share report."
     } else if !names.isEmpty {
-      status = "Pick \(names.joined(separator: ", ")) from the X5 card."
+      let one = names.count == 1 ? names[0] : "one of these at a time: \(names.joined(separator: ", "))"
+      status = "Pick \(one) from the X5 card."
     }
     UIApplication.shared.isIdleTimerDisabled = true
     let news = NotificationCenter.default
@@ -84,10 +90,13 @@ final class ClipsModel: NSObject, ObservableObject {
     (positionMs, playing, opening) = (0, true, true)
     results = []
     status = "Copying the clip into the app… A long clip from a card can take minutes."
+    // Closing the screen changes the turn. Nothing may open or be written down after that.
+    let mine = turn
     Task {
       do {
         let start = Date()
         let copy = try await Task.detached { try ClipFiles.copy(files) }.value
+        guard turn == mine else { return }
         record("Copy into the app", "\(seconds(since: start)) (not part of opening)")
         status = "Reading the clip…"
         let (clip, preview) = try await Task.detached { () -> (X5Clip, X5Clip?) in
@@ -95,16 +104,19 @@ final class ClipsModel: NSObject, ObservableObject {
           // Without the small preview, the recording itself still opens.
           return (clip, copy.preview.isEmpty ? nil : try? X5Clip(files: copy.preview))
         }.value
+        guard turn == mine else { return }
         opening = false
-        show(clip, preview, copy.name)
+        show(clip, preview, copy)
       } catch {
+        guard turn == mine else { return }
         opening = false
         fail("Could not open the clip", error)
       }
     }
   }
 
-  private func show(_ clip: X5Clip, _ preview: X5Clip?, _ name: String) {
+  private func show(_ clip: X5Clip, _ preview: X5Clip?, _ files: ClipFiles) {
+    let name = files.name
     let length = String(format: "%.1f", clip.durationMs / 1000)
     record("Clip", "\(clip.width)×\(clip.width / 2), \(length) s, \(clip.bytes / 1_000_000) MB")
     ClipReport.line("Camera \(clip.camera), \(clip.frameRate) pictures per second")
@@ -112,10 +124,18 @@ final class ClipsModel: NSObject, ObservableObject {
     self.preview = preview
     let date = ClipName.recordedAt(name).map { "\nCamera date: \($0) (its clock can be wrong)" } ?? ""
     self.name = name + date
-    isOther = !wanted.isEmpty && !wanted.contains { $0.caseInsensitiveCompare(name) == .orderedSame }
-    let all = [1440, 1920, 2880, 3840, 5760, 7680].filter { $0 <= clip.width }
+    note = ""
+    if !wanted.isEmpty, !wanted.contains(where: { ClipName.shot($0) == ClipName.shot(name) }) {
+      note += " This is not the clip from the run, which is \(wanted.joined(separator: ", "))."
+    }
+    if !files.others.isEmpty {
+      note += " Only \(name) is open. Pick \(files.others.joined(separator: ", ")) on its own."
+      ClipReport.line("Not opened: \(files.others.joined(separator: ", "))")
+    }
+    // The kit saves H.264, which goes no wider on an iPhone.
+    let all = [1440, 1920, 2880, 3840].filter { $0 <= clip.width }
     widths = all.isEmpty ? [1440] : all
-    width = widths.last { $0 <= 3840 } ?? widths[0]
+    width = widths[widths.count - 1]
     if preview == nil, usePreview { usePreview = false } else { play() }
   }
 
@@ -137,8 +157,17 @@ final class ClipsModel: NSObject, ObservableObject {
       let steadied = steady ? await Task.detached { source.readMovement() }.value : false
       guard turn == mine, !exporting else { return }
       if steady {
-        record("Read the camera’s movement", steadied ? seconds(since: start) : "not possible for this clip")
+        record(
+          "Read the camera’s movement",
+          steadied ? seconds(since: start) : "not possible, because the clip has none or the iPhone’s memory is full")
       }
+      // iOS stops an app that draws while it is not on the screen.
+      guard UIApplication.shared.applicationState != .background else {
+        playing = false
+        status = "Tap play to open the clip."
+        return
+      }
+      isSteady = steadied
       let player = X5Player(clip: source, size: size, seamFix: seamFix, steady: steadied)
       player.delegate = self
       self.player = player
@@ -156,9 +185,8 @@ final class ClipsModel: NSObject, ObservableObject {
       let small = preview == nil ? "" : ", small preview \(onOff(usePreview))"
       record(
         "Tap to first 360 picture",
-        "\(seconds(since: opened)), seam fix \(onOff(seamFix)), steady \(onOff(steady))\(small)")
-      status = "Drag to look around, pinch to zoom."
-      if isOther { status += " This is not the clip from the run, which is \(wanted.joined(separator: ", "))." }
+        "\(seconds(since: opened)), seam fix \(onOff(seamFix)), steady \(onOff(isSteady))\(small)")
+      status = "Drag to look around, pinch to zoom.\(note)"
     }
     guard ready, !dragging, !player.isSeeking else { return }
     if playing { positionMs = min(max(player.positionMs, 0), lengthMs) }
@@ -200,6 +228,7 @@ final class ClipsModel: NSObject, ObservableObject {
     ticks = nil
     player?.close()
     player = nil
+    unsaved = nil
     (ready, dragging, pictureSeen, measureAt) = (false, false, false, .distantFuture)
   }
 
@@ -224,22 +253,25 @@ final class ClipsModel: NSObject, ObservableObject {
     // Playing and exporting together can be too much for the video chip.
     closePlayer()
     (playing, middle) = (false, nil)
-    status = "Stitching on the iPhone… keep the app open."
+    let seam = seamFix ? "" : " An export always has the seam fix."
+    status = "Stitching on the iPhone… Keep the app open.\(seam)"
     let width = self.width
     let start = Date()
     let heat = self.heat()
-    let bitrate = width <= 1920 ? 16_000_000 : width <= 3840 ? 60_000_000 : 100_000_000
+    let bitrate = width <= 1920 ? 16_000_000 : 60_000_000
     let folder = ClipFiles.folder.appendingPathComponent("export", isDirectory: true)
     let target = folder.appendingPathComponent("x5-\(width)-\(Int(start.timeIntervalSince1970)).mp4")
     try? FileManager.default.removeItem(at: folder)
     try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    ClipReport.line("Export started: \(size(width)), \(bitrate) bit/s, steady \(onOff(steady)), heat \(heat)")
+    ClipReport.line(
+      "Export started: \(size(width)), \(bitrate) bit/s, seam fix on, steady \(onOff(steady)), heat \(heat)")
     let export = X5Export(clip: clip, target: target, width: Int32(width), bitrate: bitrate, steady: steady)
     self.export = export
     export.start(
       progress: { [weak self] share in
         guard let self, self.export === export else { return }
-        status = "Stitching on the iPhone… \(Int(share * 100))% after \(seconds(since: start)). Keep the app open."
+        status =
+          "Stitching on the iPhone… \(Int(share * 100))% after \(seconds(since: start)). Keep the app open.\(seam)"
       },
       finished: { [weak self] error in
         guard let self, self.export === export else { return }
@@ -271,19 +303,29 @@ final class ClipsModel: NSObject, ObservableObject {
         return fail("The exported video could not be read back", error)
       }
       let bytes = (try? target.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-      record("Exported video", "\(video.width)×\(video.height), \(bytes / 1_000_000) MB")
+      record(
+        "Exported video",
+        "\(video.width)×\(video.height), \(String(format: "%.1f", video.seconds)) s, \(bytes / 1_000_000) MB, "
+          + (video.hasSound ? "with sound" : "no sound"))
       middle = video.middle
       do {
         try await ExportedVideo.saveToPhotos(target)
       } catch {
-        fail("Photos did not take the video. Save it somewhere else", error)
-        sharing = Shared(file: target)
+        ClipReport.line("ERROR Photos did not take the video: \(error)")
+        status =
+          "Photos did not take the video. \(error.localizedDescription) Tap the picture to save it somewhere else."
+        (unsaved, sharing) = (target, Shared(file: target))
         return
       }
       try? FileManager.default.removeItem(at: target)
       status = "Saved in Photos. This is its middle picture. Tap it to look around again."
       if video.width != width { status += " It came out as \(video.width)×\(video.height), not \(size(width))." }
     }
+  }
+
+  /// The picture of a finished export leads back to the clip, or to the file while it is not saved yet.
+  func leaveExport() {
+    if let unsaved { sharing = Shared(file: unsaved) } else { play() }
   }
 
   private func stopExport(_ message: String) {
@@ -314,7 +356,8 @@ final class ClipsModel: NSObject, ObservableObject {
 
   @objc private func back() {
     player?.setDrawing(true)
-    if ready, playing, !dragging { player?.play() }
+    // The kit also takes this before its first picture. It does not start by itself after a visit to another app.
+    if playing, !dragging { player?.play() }
   }
 
   func close() {

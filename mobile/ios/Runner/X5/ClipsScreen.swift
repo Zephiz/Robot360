@@ -73,14 +73,16 @@ struct ClipsScreen: View {
   private var picture: some View {
     ZStack {
       Color.black
-      if let player = model.player { PlayerPicture(picture: player.view).id(ObjectIdentifier(player)) }
+      if let player = model.player { PlayerPicture(picture: player.view).id(ObjectIdentifier(player.view)) }
       if let middle = model.middle {
         Button {
-          model.play()
+          model.leaveExport()
         } label: {
           Image(uiImage: middle).resizable().scaledToFit()
         }
-        .accessibilityLabel("Middle picture of the exported video. Look around again")
+        .accessibilityLabel(
+          "Middle picture of the exported video. \(model.unsaved == nil ? "Look around again" : "Save it somewhere else")"
+        )
         .disabled(model.exporting)
       }
     }

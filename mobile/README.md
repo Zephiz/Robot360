@@ -82,7 +82,7 @@ tool/add_x5_kit.sh Robot360-Field.ipa Robot360-Field-with-X5.ipa \
   <kit>/SSZipArchive.xcframework/ios-arm64/SSZipArchive.framework
 ```
 
-This makes the file about 55 MB bigger. Sideloadly signs the kit along with the app, so a free Apple account is still enough. Keep the kit and the finished file away from GitHub and open links. When the app starts the kit, it first compares every call it makes with it. A kit version that does not fit is named on the clip screen and not used.
+This makes the file about 55 MB bigger. Sideloadly signs the kit along with the app, so a free Apple account is still enough. Keep the kit and the finished file away from GitHub and open links. When the app starts the kit, it first compares every call it makes with it. A kit version that does not fit is named on the clip screen and not used. The iPhone saves videos up to 3840×1920. The export always has the seam fix, because this kit has no switch for it.
 
 ## Test
 

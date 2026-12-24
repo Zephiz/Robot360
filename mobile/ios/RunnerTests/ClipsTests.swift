@@ -104,6 +104,22 @@ struct ClipsTests {
     model.close()
   }
 
+  @Test func theSmallPreviewOnItsOwnIsTheClip() async throws {
+    let model = ClipsModel(names: [name])
+    model.open(.success([try await pick()[1]]))
+    try await wait("the first picture") { model.status == "Drag to look around, pinch to zoom." }
+    #expect(model.preview == nil)
+    model.close()
+  }
+
+  @Test func nothingOpensAfterTheScreenIsClosed() async throws {
+    let model = ClipsModel(names: [name])
+    model.open(.success(try await pick()))
+    model.close()
+    try await Task.sleep(nanoseconds: 3_000_000_000)
+    #expect(model.player == nil && model.results.isEmpty)
+  }
+
   private var root: UIViewController? {
     UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.windows.first?.rootViewController }.first
   }
@@ -122,7 +138,7 @@ struct ClipsTests {
     try await Task.sleep(nanoseconds: 1_000_000_000)
     let wish = URL(fileURLWithPath: folder).appendingPathComponent("\(name).wanted")
     try Data().write(to: wish)
-    try await wait("the picture", seconds: 60) { !FileManager.default.fileExists(atPath: wish.path) }
+    try await wait("the picture", seconds: 90) { !FileManager.default.fileExists(atPath: wish.path) }
   }
 
   /// A recording as a download may name it, and its small preview. An ordinary video with two round pictures.

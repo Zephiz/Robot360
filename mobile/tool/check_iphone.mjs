@@ -168,7 +168,11 @@ try {
     const look = setInterval(() => {
       for (const wish of readdirSync(wishes)) {
         const picture = join(pictures, wish.replace(/wanted$/, 'png'))
-        simctl(1, 'io', phone.udid, 'screenshot', picture)
+        try {
+          simctl(1, 'io', phone.udid, 'screenshot', picture)
+        } catch (e) {
+          problems.push(`The picture ${wish}: ${e.message}`)
+        }
         rmSync(join(wishes, wish))
       }
     }, 500)

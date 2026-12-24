@@ -413,6 +413,17 @@ static void *kit;
 
 @end
 
+/// The kit prepares an export before it answers, which takes longer for a longer clip, so that is not done on the
+/// main thread. All exports share this one line, because a stop does nothing before the start has answered.
+static dispatch_queue_t ExportLine(void) {
+  static dispatch_queue_t line;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    line = dispatch_queue_create("dev.robot360.field.export", DISPATCH_QUEUE_SERIAL);
+  });
+  return line;
+}
+
 @implementation X5Export {
   id<KitExport> _export;
   void (^_progress)(double);
@@ -440,14 +451,24 @@ static void *kit;
 - (void)startWithProgress:(void (^)(double))progress finished:(void (^)(NSError *))finished {
   _progress = progress;
   _finished = finished;
-  [_export setExportManagedelegate:self];
-  NSError *refused = [_export start];
-  if (refused) [self end:Problem(Because(@"The kit did not start", refused), refused)];
+  id<KitExport> export = _export;
+  [export setExportManagedelegate:self];
+  dispatch_async(ExportLine(), ^{
+    NSError *refused = [export start];
+    if (!refused) return;
+    NSError *problem = Problem(Because(@"The kit did not start", refused), refused);
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (self->_export) [self end:problem];
+    });
+  });
 }
 
 - (void)stop {
   _finished = nil;
-  [_export cancel];
+  id<KitExport> export = _export;
+  dispatch_async(ExportLine(), ^{
+    [export cancel];
+  });
   [self end:nil];
 }
 
@@ -458,9 +479,14 @@ static void *kit;
   _export = nil;
   _progress = nil;
   _finished = nil;
-  [export setExportManagedelegate:nil];
-  [export shutDown];
-  if (finished) finished(error);
+  dispatch_async(ExportLine(), ^{
+    [export setExportManagedelegate:nil];
+    [export shutDown];
+    if (!finished) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      finished(error);
+    });
+  });
 }
 
 // ---- What the kit's export calls, on a thread of its own ----
