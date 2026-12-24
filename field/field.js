@@ -481,6 +481,7 @@ async function request(path = 'status', body) {
         $('section').value = ''
       }
       render(data)
+      if (body && data.error) showError(data.error)
     }
   } catch {
     if (id === flight) failed()
@@ -582,6 +583,21 @@ connectStop((e) => {
   if (open) error(e)
   else showError(e.message)
 })
+// On an open screen, a line under the bar says it too, but not twice. It goes while the run itself says it in sight.
+const sheet = $('panel')
+function look() {
+  const [bar, line] = ['.bar', '.not-stopped'].map((name) => sheet.querySelector(name))
+  const edge = (line.offsetHeight ? line : bar).getBoundingClientRect().bottom
+  const says = [...sheet.querySelectorAll('.route-card.unconfirmed, .caution.unconfirmed')]
+  const inSight = says.some((note) => {
+    const { top } = note.getBoundingClientRect()
+    return top >= edge - 8 && top + 40 < window.innerHeight
+  })
+  sheet.classList.toggle('says-it', inSight)
+}
+sheet.addEventListener('scroll', look, { passive: true })
+window.addEventListener('resize', look)
+new MutationObserver(look).observe($('body'), { childList: true, subtree: true })
 $('unpair').onclick = () => choose('unpair')
 $('retry').onclick = () => request()
 window.addEventListener('field-map-changed', () => request())

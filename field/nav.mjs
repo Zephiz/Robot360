@@ -364,8 +364,8 @@ export function createNavClient({
     }
   }
 
-  async function cancelTask(timeoutMs = 2500) {
-    const send = () =>
+  async function cancelTask(timeoutMs = 2500, afterSoftStop = false) {
+    const send = (lateMs) =>
       sendRequest(
         1004,
         1,
@@ -375,20 +375,19 @@ export function createNavClient({
           acceptCallStatus: true,
           allowTimeout: true,
           want: (it) => it && 'ErrorCode' in it,
-          lateMs: stuckMs,
+          lateMs,
         },
       )
-    const r = await send().catch(again(send))
+    // The second one stays on its connection, so that a robot whose program hung for a while still finds it
+    const r = await send(stuckMs).catch(async (e) => {
+      if (!e.dropped) throw e
+      if (afterSoftStop) await new Promise(setImmediate)
+      return send(0)
+    })
     if (r.timedOut) return { ok: false, timedOut: true }
     if (r.statusError) return { ok: false, errorCode: r.code }
     const code = num(r.msg?.items?.ErrorCode ?? r.callStatus?.ErrorCode ?? 0)
     return { ok: code === 0, errorCode: code }
-  }
-
-  // Sends a stop once more when its connection was given up
-  const again = (send) => (e) => {
-    if (e.dropped) return send()
-    throw e
   }
 
   // The Soft E-stop goes first and waits for nothing. The cancel follows, so that the robot does not walk on to its
@@ -406,9 +405,9 @@ export function createNavClient({
       )
     }
     const sent = send()
-      .catch(again(send))
+      .catch((e) => (e.dropped ? send() : Promise.reject(e)))
       .catch(() => ({ timedOut: true }))
-    const cancel = cancelTask(timeoutMs).catch(() => ({ ok: false }))
+    const cancel = cancelTask(timeoutMs, true).catch(() => ({ ok: false }))
     const [r, { ok: cancelled }] = await Promise.all([sent, cancel])
     return { ok: !r.timedOut && !r.statusError, cancelled }
   }

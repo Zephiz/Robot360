@@ -335,7 +335,13 @@ export function serveField({
             added.token +
             '; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=129600',
         )
-        return send(200, await status(added.device))
+        return send(200, {
+          ...(await status(added.device)),
+          ...(!added.kept && {
+            error:
+              'You are signed in, but the robot could not save that. Free some space on it. If Field restarts before that, this device cannot stop the robot until you sign in again.',
+          }),
+        })
       }
       // Every device that is or was signed in can stop the robot. The others lose nothing by it, and nobody has to
       // take control or type a password first.
@@ -370,13 +376,20 @@ export function serveField({
             'This device came in with the watch code, so it can only watch. Unpair it and sign in to control the robot.',
           )
         const before = access.view(device).id
-        if (!access.take(device, body.id))
+        const taken = access.take(device, body.id)
+        if (!taken)
           return fail(
             409,
             'Another device took control in the meantime. Check the screen and try again.',
           )
         if (access.view(device).id !== before) routeService?.note('Another device took control.')
-        return send(200, await status(device))
+        return send(200, {
+          ...(await status(device)),
+          ...(!taken.kept && {
+            error:
+              'You have control, but the robot could not save that. Free some space on it. If Field restarts before that, the other device has control again.',
+          }),
+        })
       }
       if (!controls())
         return send(403, {

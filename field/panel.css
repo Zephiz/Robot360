@@ -635,11 +635,13 @@ main:has(#tools:not([hidden])) {
   right: 0;
   left: 0;
 }
-#viewer .stop-waiting {
+#viewer .stop-waiting,
+#ask .stop-waiting {
   bottom: 0;
 }
-#ask .stop-waiting {
-  top: 0;
+/* On a small screen, both together would push Stop away */
+#ask .stop-waiting:not([hidden]) ~ .not-stopped {
+  display: none;
 }
 /* The red message already says that there is no answer */
 #panel .stop-waiting:not([hidden]) ~ #panelOffline {
@@ -652,8 +654,8 @@ main:has(#tools:not([hidden])) {
   margin: 0;
   border-radius: 0;
 }
-/* The run itself says it */
-#panel:has(.route-card.unconfirmed, .caution.unconfirmed) .not-stopped {
+/* The run itself says it, and is in sight */
+#panel.says-it .not-stopped {
   display: none;
 }
 .stop-waiting p {

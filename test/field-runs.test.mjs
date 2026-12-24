@@ -600,6 +600,95 @@ test('a point that the robot takes after its connection was given up is stopped'
   await until(() => !now().unconfirmed, 'the robot to confirm')
 })
 
+test('a point that the robot takes late is stopped, whatever is open by then', async (t) => {
+  const e = env(t, { points: line })
+  const runner = e.open({ stopAgainMs: 10 })
+  const now = () => runner.statusSnapshot()
+  const { robot, end } = stubborn(e)
+  t.after(end)
+  const { issuePoint } = e.nav
+  let point
+  e.nav.issuePoint = (to, value, options) => issuePoint(to, (point = value), options)
+  e.nav.queryNavState = async () => ({ status: robot.stands ? 0 : 3, point })
+  // Stop works, on a connection that works. The robot had not set off yet.
+  const stopOnTheWay = async () => {
+    robot.stands = true
+    const sent = robot.numbers.length
+    await runner.startRoute(e.route.id, { ...yes, acceptOffRoute: true })
+    await until(() => robot.numbers.length > sent, 'the point to go out')
+    await runner.stopRoute()
+    await runner.settled()
+    assert.deepEqual([now().active, now().run.unconfirmed], [false, ''])
+  }
+  const setsOff = async () => {
+    robot.cancels = 0
+    robot.stands = false
+    await until(() => robot.cancels, 'the cancel')
+    robot.stands = true
+    await until(() => !now().stray && !now().run.unconfirmed, 'the robot to stand')
+  }
+  await stopOnTheWay()
+  await setsOff()
+  await stopOnTheWay()
+  await runner.clearHistory()
+  await setsOff()
+  assert.equal(now().run.status, 'idle')
+  await stopOnTheWay()
+  await runner.startManual({ record: {} })
+  await setsOff()
+  assert.equal(now().run.status, 'running')
+  // A robot that walks to a point of another program is not stopped without a tap
+  point = 900
+  robot.cancels = 0
+  robot.stands = false
+  await until(() => now().stray, 'the walking robot')
+  await delay(50)
+  assert.equal(robot.cancels, 0)
+  robot.stands = true
+  await runner.stopRoute()
+})
+
+test('a robot that did not hear the cancel gets it again as soon as it answers', async (t) => {
+  const e = env(t, { points: line })
+  const runner = e.open({ stopAgainMs: 60000, restMs: 400 })
+  const { robot, end } = stubborn(e)
+  t.after(end)
+  robot.stands = true
+  await runner.startRoute(e.route.id, yes)
+  await until(() => robot.numbers.length, 'the point to go out')
+  robot.stands = false
+  let asked = 0
+  e.nav.cancelTask = async () => (asked++ ? { ok: (robot.stands = true) } : { timedOut: true })
+  const { run } = await runner.stopRoute()
+  assert.deepEqual([asked, run.status, run.unconfirmed], [2, 'stopped', ''])
+})
+
+test('a Soft E-stop during a start says when the robot did not answer it', async (t) => {
+  const e = env(t, { points: line })
+  const { queryPose } = e.nav
+  e.nav.queryPose = async () => (await delay(200), queryPose())
+  e.nav.softStop = async () => ({ ok: false, cancelled: false })
+  const starting = assert.rejects(e.runner.startRoute(e.route.id, yes), /Stopped before the robot/)
+  await delay(20)
+  await assert.rejects(e.runner.emergencyStop(), /did not confirm the Soft E-stop/)
+  await starting
+  assert.deepEqual(e.sent, [])
+})
+
+test('after a fault in Field, nothing new starts before the robot was checked', async (t) => {
+  const capture = { ...practiceCapture(), start: () => Promise.reject(Error('a fault')) }
+  const e = env(t, { points: line, capture })
+  const { robot, end } = stubborn(e)
+  t.after(end)
+  robot.stands = true
+  const record = { path: true }
+  await e.runner.startRoute(e.route.id, { ...yes, record })
+  await until(() => robot.cancels, 'the cancel')
+  await assert.rejects(e.runner.startRoute(e.route.id, yes), /already running/)
+  await e.runner.settled()
+  assert.match(e.runner.statusSnapshot().run.lastError, /Field had a problem.*a fault/)
+})
+
 test('Stop during a start leaves the robot alone, and an open stop stays until a point goes out', async (t) => {
   let ready = () => {}
   const capture = { ...practiceCapture(), start: async () => (await ready(), []) }
