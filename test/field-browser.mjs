@@ -186,8 +186,13 @@ try {
       await page.getByText('Start route', { exact: true }).waitFor()
       // The route screen asks before it sets the position to point 1
       await click('Change position')
-      await click('Set position to point 1')
-      await page.getByText(/Is the robot at point 1, facing the way/).waitFor()
+      // The second tap of a double tap is no answer to the question that comes up in its place
+      const set = page.getByRole('button', { name: 'Set position to point 1', exact: true })
+      const at = await set.boundingBox()
+      await set.click()
+      await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2)
+      await page.waitForTimeout(300)
+      assert.ok(await page.getByText(/Is the robot at point 1, facing the way/).isVisible())
       await snap('position-point-1')
       await click('Yes, set position')
       await page.locator('.loc-bar.ok').waitFor()
@@ -213,7 +218,8 @@ try {
     } else {
       // A tracking jump warns on both screens and leaves the choice to the operator
       const warning = 'Tracking jump of 34.0 m between saved poses.'
-      const warned = (u) => u.pathname === '/routes' && ['status', 'start'].includes(u.searchParams.get('op'))
+      const warned = (u) =>
+        u.pathname === '/routes' && ['status', 'start'].includes(u.searchParams.get('op'))
       await page.route(warned, async (r) => {
         const response = await r.fetch()
         await r.fulfill({ response, json: { ...(await response.json()), mapWarning: warning } })

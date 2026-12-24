@@ -459,6 +459,22 @@ try {
   await phone.stop('header').waitFor({ state: 'hidden' })
   assert.equal(routes.statusSnapshot().run.status, 'stopped')
 
+  // A new sign-in can arrive while a stop with the earlier one is on its way
+  await routes.settled()
+  await leave(watcher)
+  await begin(watcher)
+  await phone.stop('header').waitFor()
+  let refusals = 0
+  await phone.page.route('**/routes', (request) =>
+    refusals++
+      ? request.continue()
+      : request.fulfill({ status: 401, json: { error: 'Pair this device to continue.' } }),
+  )
+  await phone.stop('header').tap()
+  await phone.stop('header').waitFor({ state: 'hidden' })
+  assert.deepEqual([refusals, routes.statusSnapshot().run.status], [2, 'stopped'])
+  await phone.page.unrouteAll({ behavior: 'ignoreErrors' })
+
   // A stop that was meant for an earlier run says so beside Stop until somebody taps again
   await routes.settled()
   await leave(watcher)
@@ -510,14 +526,29 @@ try {
   await watcher.page.locator('.route-card.unconfirmed').waitFor()
   assert.equal(await watcher.stop().innerText(), 'Stop robot')
   await watcher.snap('unconfirmed')
-  await watcher.tap('End run')
-  await watcher.page.getByRole('button', { name: 'I checked: the robot stands still' }).waitFor()
+  // When the run is out of sight, the line at the top says it
+  const strip = watcher.page.locator('#panel .not-stopped')
+  const scroll = (to) => watcher.page.locator('#panel').evaluate((p, y) => (p.scrollTop = y), to)
+  await scroll(5000)
+  await strip.waitFor()
+  await watcher.snap('unconfirmed-scrolled')
+  await scroll(0)
+  await strip.waitFor({ state: 'hidden' })
+  const end = watcher.page.getByRole('button', { name: 'End run', exact: true })
+  await end.scrollIntoViewIfNeeded()
+  const place = await end.boundingBox()
+  for (let i = 0; i < 2; i++) {
+    await watcher.page.touchscreen.tap(place.x + place.width / 2, place.y + place.height / 2)
+    await delay(200)
+  }
+  const checked = watcher.page.getByRole('button', { name: 'I checked: the robot stands still' })
+  await checked.and(watcher.page.locator(':enabled')).waitFor()
+  assert.match(routes.statusSnapshot().run.unconfirmed, /may still be walking/)
   await watcher.snap('unconfirmed-end')
   await watcher.page.locator('#panel #dismiss').tap()
   await watcher.page.locator('#current.alarm').waitFor()
   await watcher.snap('unconfirmed-home')
   // Every other screen says it too, but not twice
-  const strip = watcher.page.locator('#panel .not-stopped')
   const failed = watcher.page.locator('#panelError')
   await watcher.tap('Routes')
   await watcher.page.locator('.route-card.unconfirmed').waitFor()
@@ -530,6 +561,23 @@ try {
     await watcher.snap('unconfirmed-' + screen)
   }
   await leave(watcher)
+  // On a question, the message that no answer has come leaves Stop free
+  await watcher.page.route('**/routes', () => {})
+  await watcher.tap('Unpair')
+  await watcher.stop('#ask').tap()
+  await watcher.page.locator('#ask .stop-waiting p').waitFor()
+  const { x: left, y: above, ...size } = await watcher.stop('#ask').boundingBox()
+  assert.equal(
+    await watcher.page.evaluate(
+      (at) => document.elementFromPoint(...at).className,
+      [left + size.width / 2, above + size.height / 2],
+    ),
+    'stop-now',
+  )
+  await watcher.snap('question-no-answer')
+  await watcher.page.unrouteAll({ behavior: 'ignoreErrors' })
+  await watcher.page.locator('#ask .stop-waiting').waitFor({ state: 'hidden' })
+  await watcher.tap('Cancel')
   // The large map covers that, and the sign-in screen has no run, so both say it themselves
   const notStopped = [
     watcher.page.locator('#viewer .not-stopped'),
