@@ -5,7 +5,7 @@
 # Run: tool/add_certificate.sh robot.cer Robot360-Field.ipa Robot360-Field-with-certificate.ipa
 set -eu
 certificate="$1" ipa="$2" out="$3"
-place="Payload/Runner.app/Frameworks/App.framework/flutter_assets/assets/robot/robot360-field.cer"
+place="Payload/Runner.app/Frameworks/App.framework/flutter_assets/assets/robot/robot.cer"
 
 if grep -qa 'PRIVATE KEY' "$certificate"; then
   echo "This file holds a private key. Only the public certificate may go into the app." >&2

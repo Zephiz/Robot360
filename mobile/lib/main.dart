@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -15,7 +16,10 @@ Future<void> main() async {
   final device = Device();
   runApp(
     FieldApp(
-      settings: Settings(await SharedPreferences.getInstance()),
+      settings: Settings(
+        await SharedPreferences.getInstance(),
+        builtIn: await loadBuiltInCertificate(rootBundle),
+      ),
       device: device,
       canOpenClips: await device.canOpenClips(),
     ),

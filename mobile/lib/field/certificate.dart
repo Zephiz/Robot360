@@ -45,6 +45,9 @@ class RobotCertificate {
   /// Whether the robot's certificate may be used for this address at all.
   bool covers(String address) => _limits?.allow(address) ?? true;
 
+  /// The robot's addresses that the certificate names one by one. Empty when it has no such list.
+  List<String> get addresses => _limits?.single ?? const [];
+
   SecurityContext context() =>
       SecurityContext(withTrustedRoots: false)
         ..setTrustedCertificatesBytes(ascii.encode(_limits == null ? pem : _pem(_limits.without)));
@@ -71,6 +74,11 @@ class AddressLimits {
   /// Pairs of an address and its mask, four bytes each.
   final List<Uint8List> _allowed;
   final Uint8List without;
+
+  List<String> get single => [
+    for (final a in _allowed)
+      if (a.skip(4).every((mask) => mask == 255)) a.take(4).join('.'),
+  ];
 
   bool allow(String address) {
     final ip = InternetAddress.tryParse(address)?.rawAddress;

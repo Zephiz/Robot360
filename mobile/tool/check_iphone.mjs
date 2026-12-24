@@ -1,8 +1,16 @@
 // Runs the app on a simulated iPhone against the pretend robot. Needs a Mac with Xcode, Flutter and Node.js.
 // It never connects to a robot. Run in the mobile folder: node tool/check_iphone.mjs [folder for the pictures]
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdirSync, readFileSync } from 'node:fs'
-import { cpus, loadavg, networkInterfaces } from 'node:os'
+import {
+  constants,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+} from 'node:fs'
+import { cpus, loadavg, networkInterfaces, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -61,6 +69,12 @@ robot.server.prependListener('request', (req) =>
 )
 other.server.prependListener('request', () => asked.push('a request to the other robot'))
 
+// This build carries the pretend robot's certificate, as the team's builds carry the real one.
+const builtIn = 'assets/robot/robot.cer'
+if (existsSync(builtIn)) throw new Error(`Move ${builtIn} away first. This check needs that place.`)
+process.on('exit', () => rmSync(builtIn, { force: true }))
+copyFileSync(robot.certificate, builtIn, constants.COPYFILE_EXCL)
+
 const define = {
   ADDRESS: address,
   CERTIFICATE: readFileSync(robot.certificate).toString('base64'),
@@ -88,7 +102,7 @@ createInterface({ input: test.stdout }).on('line', (line) => {
 })
 const failed = await new Promise((done) => test.on('exit', (code) => done(code !== 0)))
 clearTimeout(late)
-await Promise.all([robot.close(), other.close()])
+rmSync(builtIn)
 const changes = [...new Set(asked.filter((r) => !r.startsWith('GET ')))].sort()
 console.log(`The robot got ${asked.length} requests. Not only reading: ${changes.join(', ')}`)
 if (failed) problems.push('The test on the simulated iPhone failed.')
@@ -108,6 +122,31 @@ try {
 } catch (e) {
   problems.push(`The Swift tests: ${e.message}`)
 }
+
+// The team's certificate goes into the finished app, after GitHub built it. Do the same with the app that the
+// Swift tests left on the phone, and start it. Look at the picture to know that the app found the certificate.
+try {
+  const app = 'dev.robot360.field'
+  const work = mkdtempSync(join(tmpdir(), 'robot360-finished-app-'))
+  const [before, after] = ['before.ipa', 'after.ipa'].map((name) => join(work, name))
+  mkdirSync(join(work, 'Payload'))
+  const installed = simctl(1, 'get_app_container', phone.udid, app, 'app').trim()
+  run(1, 'cp', '-R', installed, join(work, 'Payload/Runner.app'))
+  const inside = `Payload/Runner.app/Frameworks/App.framework/flutter_assets/${builtIn}`
+  if (existsSync(join(work, inside))) throw new Error('This app already had a certificate.')
+  run(2, 'sh', '-c', 'cd "$1" && zip -qry before.ipa Payload && rm -r Payload', 'sh', work)
+  run(2, 'tool/add_certificate.sh', robot.certificate, before, after)
+  run(2, 'unzip', '-q', after, '-d', work)
+  simctl(1, 'uninstall', phone.udid, app)
+  simctl(2, 'install', phone.udid, join(work, 'Payload/Runner.app'))
+  simctl(1, 'launch', phone.udid, app)
+  await delay(30_000)
+  simctl(1, 'io', phone.udid, 'screenshot', join(pictures, '9-certificate-added-later.png'))
+  console.log('The finished app started with a certificate that was added later.')
+} catch (e) {
+  problems.push(`Adding the certificate to the finished app: ${e.message}`)
+}
+await Promise.all([robot.close(), other.close()])
 
 for (const problem of problems) console.error(problem)
 process.exit(problems.length ? 1 : 0)

@@ -18,14 +18,14 @@ When the robot stops answering, the app says how old the last answer is and hide
 
 ## Connect to the robot
 
-1. Copy the robot's public certificate, `local-ca.pem` or the same certificate as a `.cer` file, to the phone. Never copy `key.pem`.
-2. Join the office Wi-Fi or the robot hotspot in the phone's settings. Mobile data can stay on. The app uses only the Wi-Fi.
-3. Enter the robot's address or paste Field's link, choose the certificate and compare its fingerprint with the one in the team's private notes.
+1. Join the office Wi-Fi or the robot hotspot in the phone's settings. Mobile data can stay on.
+2. Tap **Office Wi-Fi** or **Robot hotspot**, or enter the robot's address or Field's link. The office address comes from the certificate.
+3. The team's own builds have the robot's certificate [built in](#the-robots-certificate). If the app asks for one, copy `local-ca.pem`, or the same certificate as a `.cer` file, to the phone. Choose it and compare its fingerprint with the one in the team's private notes. Never copy `key.pem`.
 4. Enter the robot account password. The app does not save it.
 
 **Signing in signs out the device that used Field before**, such as the G20, when Field accepts one device at a time. A run or recording on the robot carries on. Newer versions of Field let several devices watch. The app asks them for watching only, so the device in control stays signed in and keeps control.
 
-The app trusts only the chosen certificate for the robot and never skips the check. It keeps the address and the certificate on the phone.
+The app trusts only this one certificate for the robot and never skips the check. It keeps the address and a chosen certificate on the phone. **Replace** takes a renewed certificate. A later build that carries a different certificate uses its own again.
 
 An iPhone asks once whether the app may find devices on the local network. Choose **Allow**, because the robot is one of those devices. To change it later, open Settings > Privacy & Security > Local Network. If the app is still blocked after that, restart the iPhone.
 
@@ -60,11 +60,17 @@ insta360.password=…
 
 Then run `flutter build apk --release --flavor x5 --target-platform android-arm64`. Keep that login and the finished x5 app out of this repository, because the app contains Insta360's licensed files. X5 clips need Android 10 or newer.
 
+### The robot's certificate
+
+Put the robot's public certificate in `assets/robot/robot.cer` before a build, as text or in binary form, and the app uses it without asking. Without that file the app asks for one. Git ignores it, because it holds the office address. Keep every app that carries it out of this repository and its public builds.
+
 Test builds are signed with the debug key of the computer that made them. Android refuses an update signed with another key, so uninstall the old one first or build with the same key.
 
 ### iPhone
 
-On a Mac with Xcode, `tool/build_iphone.sh build/Robot360-Field.ipa` builds the app without a signature. Without a Mac, take the file from the **iPhone app** check of a pull request on GitHub, where it stays for one day. Never build there with the Insta360 SDK, because everyone can download that file.
+On a Mac with Xcode, `tool/build_iphone.sh build/Robot360-Field.ipa` builds the app without a signature. Without a Mac, take the file from the **iPhone app** check of a pull request on GitHub, where it stays for one day. Never build there with the Insta360 SDK or the robot's certificate, because everyone can download that file.
+
+Then add the certificate on a private computer with `openssl`, `zip` and `unzip`: `tool/add_certificate.sh robot.cer Robot360-Field.ipa Robot360-Field-with-certificate.ipa`. The finished file holds the office address, so keep it away from GitHub and open links.
 
 ## Test
 
@@ -77,7 +83,7 @@ The tests start the real Field server with made-up data, through [tool/test_robo
 
 With the SDK login in place, `./gradlew :app:testX5DebugUnitTest` in `android` checks how clip names, dates and times are read.
 
-On a Mac, `node tool/check_iphone.mjs` starts a simulated iPhone, signs in to the pretend robot, opens every screen and takes pictures. GitHub runs it for each change here, together with the tests above. When GitHub has no free Mac, that check fails after 15 minutes without starting. Run it again then. A Mac checks certificates the same way as an iPhone and differently from Android.
+On a Mac, `node tool/check_iphone.mjs` starts a simulated iPhone, signs in to the pretend robot with a built-in certificate, opens every screen and takes pictures. It also adds a certificate to the finished app, as the team does, and starts that. GitHub runs it for each change here, together with the tests above. When GitHub has no free Mac, that check fails after 15 minutes without starting. Run it again then. A Mac checks certificates the same way as an iPhone and differently from Android.
 
 `node tool/record_sample.mjs <field folder>` saves the sample data again from a Field version that keeps runs.
 
@@ -99,7 +105,7 @@ On a Mac, `node tool/check_iphone.mjs` starts a simulated iPhone, signs in to th
 | Checked | How |
 | --- | --- |
 | Reading from Field, sign-in, a wrong password, a wrong certificate, another device taking over, only watching, a robot out of reach | 12 tests against the real Field server with made-up data. The first 11 also ran for Field on `main` and pull requests 42, 49 and 64 |
-| All robot screens, a small phone, dark mode, the G20's landscape size, an old answer, a stop the robot did not confirm | 10 screen tests, most with sample data |
+| All robot screens, a small phone, dark mode, the G20's landscape size, an old answer, a stop the robot did not confirm, a built-in certificate, a slow sign-out | 12 screen tests, most with sample data |
 | The installed app on a simulated Android 11 phone with Wi-Fi and mobile data on | Signed in to the real Field server with made-up data. It refused to sign in without Wi-Fi. When Wi-Fi dropped, it said so, hid the position and sent nothing over mobile data. It carried on when Wi-Fi came back |
 | The `plain` build | From a clean clone with no SDK login |
 | The `x5` build | The installed app opened on a simulated Android 12 phone. A certificate chosen from its files showed the right fingerprint. The X5 clip screen opened and the Insta360 SDK loaded |
@@ -107,4 +113,4 @@ On a Mac, `node tool/check_iphone.mjs` starts a simulated iPhone, signs in to th
 | X5 clips on a real phone, 23 December 2026, version 0.1.0 | Two clips on a OnePlus with Android 17, each stitched and saved at 3840×1920 with no heat warning. A 1.8-second 7680×3840 clip took 2.0 s. A 60-second 3840×1920 clip (409 MB) took 16.8 s, and the SDK wrote all 1,430 frames. Playback was scored smooth, but was only watched for a few seconds |
 | The iPhone app, 23 December 2026, version 0.1.3 | The tests above also passed on a Mac. On a simulated iPhone 17 with iOS 26.5, the app signed in to the real Field server with made-up data, opened every screen and signed out. The server got nothing except reads, sign-in and sign-out. The app sent nothing to a robot with another certificate, or without Wi-Fi |
 
-**Not checked yet:** a real iPhone, with its local network question, choosing the certificate, losing Wi-Fi and mobile data on. A real robot, on office Wi-Fi and on the hotspot. Versions before 0.1.3 refuse the real robot's certificate, so use 0.1.3 or newer. The timeline has not been used on a real phone. X5 clips over a minute have not been tried, and Hafiz decided that this is not needed.
+**Not checked yet:** a real iPhone, with its local network question, choosing the certificate, losing Wi-Fi and mobile data on. A real robot, on office Wi-Fi and on the hotspot. Versions before 0.1.3 refuse the real robot's certificate, so use 0.1.3 or newer. The timeline and the built-in certificate have not been used on a real phone. X5 clips over a minute have not been tried, and Hafiz decided that this is not needed.

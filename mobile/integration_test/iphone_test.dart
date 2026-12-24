@@ -7,8 +7,6 @@ import 'package:robot360_field/field/certificate.dart';
 import 'package:robot360_field/field/client.dart';
 import 'package:robot360_field/field/source.dart';
 import 'package:robot360_field/main.dart' as app;
-import 'package:robot360_field/settings.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 // The app on a simulated iPhone, with the pretend robot running on the Mac. Start it with tool/check_iphone.mjs.
 const _address = String.fromEnvironment('ADDRESS');
@@ -52,11 +50,13 @@ void main() {
   }, timeout: const Timeout(Duration(minutes: 2)));
 
   testWidgets('signs in, reads the robot and signs out', (tester) async {
-    await Settings(await SharedPreferences.getInstance()).saveCertificate(robot);
     await app.main();
     await _see(tester, find.text('Connect to the robot'));
+    // tool/check_iphone.mjs put the pretend robot's certificate into this build.
+    expect(find.text('Robot certificate is built in'), findsOneWidget);
     expect(find.text('Open an X5 clip'), findsNothing);
-    await tester.enterText(find.byType(TextField).first, _address);
+    await tester.tap(find.text('Office Wi-Fi'));
+    expect(find.widgetWithText(TextField, _address), findsOneWidget);
     await tester.enterText(find.byType(TextField).last, _password);
     FocusManager.instance.primaryFocus?.unfocus();
     await _shot(tester, '1-sign-in');

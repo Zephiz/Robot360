@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:robot360_field/device.dart';
+import 'package:robot360_field/field/certificate.dart';
 import 'package:robot360_field/field/models.dart';
 import 'package:robot360_field/field/sample.dart';
 import 'package:robot360_field/field/source.dart';
@@ -55,6 +56,27 @@ class Fake extends SampleField {
   Completer<void>? leaving;
 }
 
+/// A made-up certificate that names the robot's own addresses and one office address.
+Uint8List _madeUpCertificate() {
+  final made = Process.runSync('openssl', [
+    ...['req', '-new', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes'],
+    ...['-keyout', '/dev/null', '-subj', '/CN=Example', '-days', '2', '-outform', 'DER', '-addext'],
+    'nameConstraints=critical,${['10.0.0.2', '10.21.41.1', '10.21.31.106'].map((ip) => 'permitted;IP:$ip/255.255.255.255').join(',')}',
+  ], stdoutEncoding: null);
+  return Uint8List.fromList(made.stdout as List<int>);
+}
+
+/// The app's files, with the robot's certificate among them or not.
+class _Files extends CachingAssetBundle {
+  _Files(this.certificate);
+  final Uint8List? certificate;
+
+  @override
+  Future<ByteData> load(String key) async => key == 'assets/robot/robot.cer' && certificate != null
+      ? ByteData.sublistView(certificate!)
+      : throw FlutterError('No such file: $key');
+}
+
 Future<void> _open(
   WidgetTester tester, {
   FieldSource? source,
@@ -62,6 +84,7 @@ Future<void> _open(
   Size size = const Size(411, 915),
   Device? device,
   Map<String, Object> saved = const {},
+  RobotCertificate? builtIn,
 }) async {
   tester.view.physicalSize = size * 2;
   tester.view.devicePixelRatio = 2;
@@ -69,7 +92,7 @@ Future<void> _open(
   addTearDown(tester.view.reset);
   addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
   SharedPreferences.setMockInitialValues(saved);
-  final settings = Settings(await SharedPreferences.getInstance());
+  final settings = Settings(await SharedPreferences.getInstance(), builtIn: builtIn);
   await tester.pumpWidget(
     RepaintBoundary(
       key: const Key('shot'),
@@ -101,6 +124,7 @@ void main() {
   final clips = <List<Object?>>[];
   var released = 0;
   Object? wifi;
+  Uint8List? picked;
   setUpAll(() async {
     final fonts = '${Platform.environment['FLUTTER_ROOT']}/bin/cache/artifacts/material_fonts';
     for (final (family, files) in [
@@ -126,6 +150,7 @@ void main() {
         if (call.method == 'openClips') clips.add((call.arguments as Map)['names'] as List<Object?>);
         if (call.method == 'releaseWifi') released++;
         if (call.method == 'useWifi') return wifi;
+        if (call.method == 'pickCertificate') return picked;
         return null;
       },
     );
@@ -161,6 +186,49 @@ void main() {
       expect(find.textContaining(says), findsOneWidget);
     }
     expect(released, 2);
+  });
+
+  testWidgets('a built-in certificate needs no file, and can be replaced and brought back', (tester) async {
+    final builtIn = RobotCertificate.read(_madeUpCertificate());
+    await _open(tester, builtIn: builtIn);
+    expect(find.text('Robot certificate is built in'), findsOneWidget);
+    expect(find.text('Use the built-in certificate'), findsNothing);
+    await _shot(tester, '1-connect-built-in');
+    await tester.tap(find.text('Office Wi-Fi'));
+    expect(find.text('10.0.0.2'), findsOneWidget);
+    await tester.tap(find.text('Sign in'));
+    await tester.pump();
+    expect(find.text('Enter the robot account password.'), findsOneWidget);
+
+    picked = _madeUpCertificate();
+    await tester.tap(find.text('Replace'));
+    await _settle(tester);
+    await tester.tap(find.text('It matches'));
+    await _settle(tester);
+    expect(find.text('Robot certificate is built in'), findsNothing);
+    await tester.tap(find.text('Use the built-in certificate'));
+    await _settle(tester);
+    expect(find.text('Robot certificate is built in'), findsOneWidget);
+  });
+
+  test('the certificate comes from this build, unless another was chosen for this same build', () async {
+    expect(await loadBuiltInCertificate(_Files(null)), isNull);
+    expect(await loadBuiltInCertificate(_Files(Uint8List.fromList([1, 2, 3]))), isNull);
+    final first = await loadBuiltInCertificate(_Files(_madeUpCertificate()));
+    final renewed = await loadBuiltInCertificate(_Files(_madeUpCertificate()));
+    final chosen = RobotCertificate.read(_madeUpCertificate());
+
+    // Version 0.1.3 and older kept only the chosen certificate.
+    SharedPreferences.setMockInitialValues({'certificate': chosen.pem});
+    final store = await SharedPreferences.getInstance();
+    String? used(RobotCertificate? builtIn) => Settings(store, builtIn: builtIn).certificate?.fingerprint;
+    expect(used(null), chosen.fingerprint);
+    expect(used(first), first!.fingerprint);
+
+    await Settings(store, builtIn: first).saveCertificate(chosen);
+    expect(used(first), chosen.fingerprint);
+    expect(used(renewed), renewed!.fingerprint);
+    expect(used(null), chosen.fingerprint);
   });
 
   testWidgets('a slow sign-out does not take the Wi-Fi from the next sign-in', (tester) async {

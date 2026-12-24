@@ -2,7 +2,7 @@
 
 ## 23 Dec 2026
 
-- **Phone app for iPhone**: the same robot, maps and runs screens as on Android, without X5 clips for now. It installs from a computer with a free Apple account and has to be installed again every 7 days. It has not been used on a real iPhone or with a real robot yet. See [the guide](mobile/README.md#put-it-on-an-iphone).
+- **Phone app for iPhone**: the same robot, maps and runs screens as on Android, without X5 clips for now. The team's file carries the robot's certificate, so there is none to choose. It installs from a computer with a free Apple account and has to be installed again every 7 days. It has not been used on a real iPhone or with a real robot yet. See [the guide](mobile/README.md#put-it-on-an-iphone).
 - **Phone app** accepts the certificate that the robot really has. The first Android test versions would have refused it, because it is limited to the robot's own addresses.
 - **Process** joins a walk that the X5 saved in several files. The camera starts a new file about every 30 minutes. Copy all of them into the visit's `x5` folder. The view keeps facing the same way from one file to the next, and a stopped run continues with the files it had already stitched.
 - **Process** shows a route that was stopped and continued as one run. The timeline marks each stop and how long it was, such as "Stopped for 5 min 6 s, then part 2". It needs the list of parts that Collect writes for such a route. A part without its robot path or X5 video is left out, and the QA report says so.
@@ -24,7 +24,7 @@
 
 ## 22 Dec 2026
 
-- **Phone app**: a first Android test version shows the robot, its maps and its runs, and opens X5 clips in 360 to stitch and save on the phone. A timeline helps you check that it is the right clip. It cannot start, stop or move anything. It has not been used with a real robot yet. See [the guide](mobile/README.md).
+- **Phone app**: a first Android test version shows the robot, its maps and its runs, and opens X5 clips in 360 to stitch and save on the phone. A timeline helps you check that it is the right clip. The team's builds carry the robot's certificate, so there is no file to choose. It cannot start, stop or move anything. It has not been used with a real robot yet. See [the guide](mobile/README.md).
 - **Offline report** now includes every comment and larger pictures, and marks each finding with the visit and video time it came from. A picture saved with an earlier visit is found again. If one is missing, the page names the issue instead of showing an error code.
 - **Share** says that a link opens the whole site, not only the current view, and tells you when the other link is still on. Reopen it after changing Wi-Fi to get a link that works on the new network.
 - **Outside this network** opens the exact moment after the password page, and always uses the access and password you chose last. People with edit access can add comments in the 360 view.
