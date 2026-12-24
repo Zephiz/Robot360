@@ -602,6 +602,16 @@ dialog::backdrop {
   color: #852b0e;
   font-size: 15px;
 }
+/* The home screen says in its own way that the robot may still be walking */
+.content:has(#pair[hidden]) > .not-stopped:not(.late) {
+  display: none;
+}
+.content > .stop-waiting:not([hidden]),
+.content > .not-stopped:not([hidden]) {
+  position: sticky;
+  top: 82px;
+  z-index: 2;
+}
 #viewer .not-stopped {
   margin: 0;
   border-radius: 0;

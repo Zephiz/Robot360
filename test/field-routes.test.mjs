@@ -650,6 +650,15 @@ test('HTTPS /routes API enforces pairing, origin, body limit and autonomous run 
   assert.equal(notYours.status, 409)
   assert.match(notYours.json.error, /Only the device in control can end a recording/)
   assert.equal((await send('/routes?op=status', null, cookie)).json.active, true)
+  // Until the robot walks, which every device may stop
+  const { queryNavState } = nav
+  nav.queryNavState = async () => ({ status: 3 })
+  const offers = async (who) => (await send('/status', null, who)).json.stop
+  while (!(await offers(watcher))) await delay(50)
+  assert.deepEqual([await offers(cookie), await offers(watcher)], ['all', 'robot'])
+  nav.queryNavState = queryNavState
+  assert.equal((await send('/routes', { op: 'stop' }, watcher)).status, 200)
+  assert.deepEqual([await offers(cookie), await offers(watcher)], ['recording', ''])
 
   // Control changes only on purpose, and only from the device that the screen showed.
   const { id } = phone.json.control
