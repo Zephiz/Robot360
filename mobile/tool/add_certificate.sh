@@ -14,7 +14,9 @@ fi
 work="$(mktemp -d)"
 mkdir -p "$work/$(dirname "$place")"
 # Reads both forms of a certificate, writes the binary one, and stops for anything else.
-openssl x509 -in "$certificate" -outform DER -out "$work/$place"
+form=DER
+if grep -qa 'BEGIN CERTIFICATE' "$certificate"; then form=PEM; fi
+openssl x509 -in "$certificate" -inform "$form" -outform DER -out "$work/$place"
 openssl x509 -in "$work/$place" -inform DER -noout -enddate -fingerprint -sha256
 
 cp "$ipa" "$work/app.ipa"

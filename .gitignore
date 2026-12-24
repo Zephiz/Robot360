@@ -18,6 +18,11 @@ Robot360-Handoff*.md
 *.ifc
 *.pem
 *.key
+*.cer
+*.crt
+*.der
+*.ipa
+*.apk
 coverage/
 test-results/
 .DS_Store
