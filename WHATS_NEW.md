@@ -15,6 +15,9 @@
 - **Field → Continue** shows its warnings at once and does not wait for the map. A button that moves the robot works one second after it appeared or moved, so a quick second tap on something else never starts the robot.
 - **Field: a stop tapped without a connection** no longer ends a run that somebody else started later. Tap **Stop** again to stop that one. The message stays beside Stop until you do. A stop tapped right after a slow start always counts.
 - **Field → Live view**: the red alert about a recorder no longer covers Stop when you scroll.
+- **Field stops the robot by itself** when it sets off to a point after that point was already cancelled. A robot that missed a stop gets it again as soon as it answers.
+- **Field: a double tap** no longer answers the question that comes up under your finger. **I checked: the robot stands still** and **Yes, set position** work after one second.
+- **Field** says so when a full disk keeps the robot from saving who is signed in or who has control.
 - **Field: signing in again** works while somebody else on the same Wi-Fi types a wrong password. A new device may have to wait a minute.
 
 ## 23 Dec 2026
