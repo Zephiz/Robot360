@@ -18,7 +18,7 @@ Robot360 turns a robot walk into a site inspection you can revisit. Follow the r
 | [Demo and feedback](#sharing-and-feedback) | Public website or private workspace | Guided demonstrations and separate visitor and team feedback |
 | [Map stitching](#partial-map-stitching) | Offline command line tool | Add a new walk to an accepted map without moving it, with revisions and rollback. Review only |
 | [Wireless integration](#wireless-connections) | M20 onboard computers | Office access deployed. Direct X5 transfer tested with partial files |
-| [Mobile companion](VISION.md#should-we-build-a-flutter-app) | Proposed Flutter app | No native app is included yet |
+| [Mobile companion](VISION.md#should-we-build-a-flutter-app) | Android 7 or newer; X5 clips need Android 10 | [First test version](mobile/README.md): robot status, maps and runs, read only, plus X5 clips in 360. Not yet used with a real robot |
 
 Wizard, Site, Viewer, Compare and Report share the desktop installation. Field runs on the M20. The public websites serve different purposes. The connection page opens the private robot address. The demo hosts selected inspection data independently of the robot.
 
@@ -108,7 +108,7 @@ The office link and direct X5 transfer share one GOS Wi-Fi adapter. Switching th
 
 The longer-term goal is **schedule → navigate → capture → transfer → process → compare → inspect → report**. Operators still coordinate these steps.
 
-1. **Proposed mobile companion.** Prove an Android phone and G20 can reach the existing Field UI through a Flutter WebView, including a hotspot with no internet and mobile data enabled. Keep a manual fallback. Evaluate iPhone support later.
+1. **Mobile companion.** Try the [first Android version](mobile/README.md) against the robot, including a hotspot with no internet and mobile data enabled. It only reads. Field in the browser stays the way to operate the robot. Evaluate iPhone support later.
 2. **Field validation.** Verify cold startup, reconnection, moving recordings, full X5 transfers and supervised navigation before relying on unattended operation.
 3. **Mapping and inspection.** Bring the add a section step into Field or the Wizard, and explore scheduled capture and automated change detection. AI defect detection, automated BIM comparison and a hosted production workspace remain ideas.
 
