@@ -157,7 +157,9 @@ class FieldClient implements FieldSource {
       throw ArgumentError('Not allowed: $method $path');
     }
     if (!_certificate.covers(address)) {
-      throw FieldProblem('The chosen certificate is not for $address. Check the address and the certificate.');
+      throw FieldProblem(
+        'The chosen certificate is not for $address. Check the address and the certificate.',
+      );
     }
     final uri = Uri.https('$address:$port', path, query.isEmpty ? null : query);
     HttpClientRequest? request;

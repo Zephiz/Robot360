@@ -12,7 +12,14 @@ class Device {
   VoidCallback? onWifiLost;
 
   /// Keeps this app's traffic on Wi-Fi. False when the phone has no Wi-Fi connection.
-  Future<bool> useWifi() async => await _call<bool>('useWifi') ?? false;
+  Future<bool> useWifi() async {
+    wifiUses++;
+    return await _call<bool>('useWifi') ?? false;
+  }
+
+  /// How often [useWifi] was called. Signing out can take a while, and a new sign-in may start meanwhile.
+  /// The old one must then not release the Wi-Fi.
+  int wifiUses = 0;
   Future<void> releaseWifi() => _call<void>('releaseWifi');
 
   /// The bytes of the file the person chose, or null when they went back.

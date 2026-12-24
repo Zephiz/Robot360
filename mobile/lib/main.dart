@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -15,7 +16,10 @@ Future<void> main() async {
   final device = Device();
   runApp(
     FieldApp(
-      settings: Settings(await SharedPreferences.getInstance()),
+      settings: Settings(
+        await SharedPreferences.getInstance(),
+        builtIn: await loadBuiltInCertificate(rootBundle),
+      ),
       device: device,
       canOpenClips: await device.canOpenClips(),
     ),
@@ -56,10 +60,11 @@ class _FieldAppState extends State<FieldApp> {
   Future<void> _leave() async {
     final session = _session;
     if (session == null) return;
+    final use = widget.device.wifiUses;
     setState(() => _session = null);
     await session.source.signOut();
     session.dispose();
-    await widget.device.releaseWifi();
+    if (widget.device.wifiUses == use) await widget.device.releaseWifi();
   }
 
   @override

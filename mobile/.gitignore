@@ -46,3 +46,7 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# The robot's certificate holds a private address
+/assets/robot/*
+!/assets/robot/README.md

@@ -89,6 +89,15 @@ class _ConnectScreenState extends State<ConnectScreen> {
     }
   }
 
+  Future<void> _useBuiltIn() async {
+    await widget.settings.useBuiltIn();
+    if (!mounted) return;
+    setState(() {
+      _certificate = widget.settings.certificate;
+      _problem = null;
+    });
+  }
+
   Future<void> _signIn() async {
     final address = plainAddress(_address.text);
     final certificate = _certificate;
@@ -132,6 +141,10 @@ class _ConnectScreenState extends State<ConnectScreen> {
   @override
   Widget build(BuildContext context) {
     final certificate = _certificate;
+    final builtIn = widget.settings.builtIn;
+    final usesBuiltIn = certificate != null && certificate.fingerprint == builtIn?.fingerprint;
+    // The office address is different at every site, so it comes from the certificate.
+    final offices = [...?certificate?.addresses]..removeWhere(const [_hotspot, _direct].contains);
     return Scaffold(
       appBar: AppBar(title: const Text('Robot360 Field')),
       body: SafeArea(
@@ -155,7 +168,8 @@ class _ConnectScreenState extends State<ConnectScreen> {
                     Wrap(
                       spacing: 8,
                       children: [
-                        for (final (name, address) in const [
+                        for (final (name, address) in [
+                          for (final a in offices) (offices.length == 1 ? 'Office Wi-Fi' : a, a),
                           ('Robot hotspot', _hotspot),
                           ('Direct', _direct),
                         ])
@@ -176,6 +190,8 @@ class _ConnectScreenState extends State<ConnectScreen> {
                           child: Text(
                             certificate == null
                                 ? 'Robot certificate needed (a .cer or .pem file)'
+                                : usesBuiltIn
+                                ? 'Robot certificate is built in'
                                 : 'Certificate ${certificate.fingerprint.substring(0, 11)}…',
                           ),
                         ),
@@ -185,6 +201,11 @@ class _ConnectScreenState extends State<ConnectScreen> {
                         ),
                       ],
                     ),
+                    if (builtIn != null && !usesBuiltIn)
+                      TextButton(
+                        onPressed: _busy ? null : _useBuiltIn,
+                        child: const Text('Use the built-in certificate'),
+                      ),
                     TextField(
                       controller: _password,
                       enabled: !_busy,
