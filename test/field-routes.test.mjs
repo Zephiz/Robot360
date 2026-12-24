@@ -746,11 +746,13 @@ test('HTTPS /routes API enforces pairing, origin, body limit and autonomous run 
 
   // Five wrong codes make this device wait. The one that was signed in before still has its own tries.
   const guess = (who, given = 'wrong') => at('/pair', { code: given }, who)
-  // One wrong code was already counted above. Signing in to watch does not set the count back.
+  // One wrong code was already counted above. A device that came in to watch counts as a new one.
   for (let i = 0; i < 3; i++) assert.equal((await guess()).status, 401)
   const { code: later } = (await watch('new', renewed)).json
-  assert.equal((await guess(undefined, later)).status, 200)
-  assert.equal((await guess()).status, 401)
+  const seat = await guess(undefined, later)
+  assert.equal(seat.status, 200)
+  assert.equal((await guess(seat.cookie)).status, 401)
+  assert.equal((await guess(seat.cookie, code)).status, 429)
   assert.equal((await guess(undefined, code)).status, 429)
   assert.equal((await guess(renewed)).status, 401)
   assert.equal((await guess(renewed, code)).json.control.mine, true)

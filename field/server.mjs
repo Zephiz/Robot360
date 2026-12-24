@@ -304,9 +304,11 @@ export function serveField({
       if (!body || typeof body !== 'object' || Array.isArray(body))
         return fail(400, 'Invalid request.')
       if (req.url === '/pair' && !practice) {
-        const who = known?.hash || req.socket.remoteAddress
-        if (tries.wait(who, known)) return fail(429, 'Wait a minute before trying again.')
-        if (signingIn.has(who) || (!known && signingIn.size >= 3))
+        // Only a device that came in with the password has its own tries
+        const own = !!known && !known.viewer
+        const who = own ? known.hash : req.socket.remoteAddress
+        if (tries.wait(who, own)) return fail(429, 'Wait a minute before trying again.')
+        if (signingIn.has(who) || (!own && signingIn.size >= 3))
           return fail(429, 'Another sign-in is being checked. Try again in a few seconds.')
         signingIn.add(who)
         const viewer = access.opensWatching(body.code)
@@ -317,7 +319,7 @@ export function serveField({
           signingIn.delete(who)
         }
         if (!ok) {
-          tries.failed(who, known)
+          tries.failed(who, own)
           return signIn(
             login
               ? 'Check the robot account password or the watch code.'
