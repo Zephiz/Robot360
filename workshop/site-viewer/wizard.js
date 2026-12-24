@@ -217,11 +217,11 @@ async function collectPass() {
 setInterval(collectPass, 5000);
 // how many items a session still misses, for the header; true when it has everything
 function countLeft(session, status, job, skipMissing) {
-  if (!(session in COLLECTS)) return false;
   const need = status?.rows?.filter(r => r.need);
   const left = need?.length ? need.filter(r => !r.ok && !(skipMissing && r.unresolved)).length : null;
   const done = left === 0 && job?.state !== 'copying';
-  if (done) delete COLLECTS[session]; else COLLECTS[session] = left ?? COLLECTS[session];
+  if (done) delete COLLECTS[session];
+  else if (session in COLLECTS || COL_ON === session) COLLECTS[session] = left ?? COLLECTS[session] ?? null;
   keepCollects();
   return done;
 }
@@ -288,7 +288,7 @@ function header() {
   const chips = J.map(([t, step, s, stop]) => `<span style="cursor:pointer" data-session="${esc(s)}" onclick="${step ? `goStep('${step}')` : 'resumeCollect(this.dataset.session)'}" title="${esc(s)}: ${step ? 'runs on while other steps are open. Click to see it.' : 'only the open session is collected. Click to open it and go on.'}">${running ? '● ' : ''}${esc(t)}</span>${stop ? `<button class="drop" data-session="${esc(s)}" onclick="forgetCollect(this.dataset.session); header()" title="Stop collecting this run. What was copied stays." aria-label="Stop collecting ${esc(shortName(s))}">×</button>` : ''}`).join(' · ');
   if (jp._raw !== chips) { jp.innerHTML = chips; jp._raw = chips; }
   const rp = document.getElementById('recPill');
-  rp.style.display = S.rec ? '' : 'none'; if (S.rec) { rp.textContent = `Robot recording since ${S.rec}`; rp.className = 'pill on'; }
+  rp.style.display = S.rec ? '' : 'none'; if (S.rec) { const n = recording(); rp.textContent = `Robot recording ${n && n !== S.session ? shortName(n) + ' ' : ''}since ${S.rec}`; rp.className = 'pill on'; }
   const cp = document.getElementById('connPill'), C = ST.conn;
   cp.style.display = C && !ST.offline && C.checked ? '' : 'none';
   if(!ST.offline && ST.devices && !C?.checked) { cp.style.display='';cp.textContent='Checking robot…' }
@@ -908,7 +908,7 @@ async function doNew(b) {
     const r = await api('newSession', { name: (S.name || '').trim() || p.name, site: p.site, floor: p.floor, route: p.route });
     if (r.session) {
       openSession(r.session); Object.assign(S, own({ staged: typed.staged }));       // nothing is kept from an earlier session of this name
-      S.run = { ...typed, site: p.site }; S.rec = null; NOTES.session = null; save();
+      S.run = { ...typed, site: p.site }; NOTES.session = null; save();
     }
     await refresh();
     setOut('session', r.session ? `Session ${r.session}` : (r.error || 'Failed'), r.session ? 'ok' : 'bad', r.out || r.error);
@@ -1157,6 +1157,7 @@ async function doRun(b, action, box) {
         : `Failed: ${bad.join(', ')} (details below; use "One part at a time")`; }
     if (action === 'runStart' && (r.parts?.bag || (isMap() && r.parts?.cams))) { startedRec(op.session); const map = recordOf(op.session).mapName; if (p.onboard && map && p.site && p.floor) S.floorMaps[`${p.site}/${p.floor}`] = map; }
     if (action === 'runStop' && (r.parts?.bag || (isMap() && r.parts?.cams))) S.rec = null;
+    if (action === 'runStatus' && r.ok && !r.running.bag && !r.running.front && !r.running.rear) S.rec = null;      // stopped from another laptop
     const good = action === 'runStatus' ? !!(r.running && (r.running.bag || isMap()) && r.running.front && r.running.rear && r.running.x5 !== false) : r.ok;
     setOut(box, head, good ? 'ok' : 'bad', r.out || r.error, op);
   }, { box, readOnly: action === 'runStatus' });
@@ -1249,8 +1250,9 @@ async function freshList(b) {
 }
 async function freshDelete(b) {
   const L = FRESH && FRESH.list; if (!L) return;
-  const pick = [...document.querySelectorAll('.frTick')].filter(c => c.checked).map(c => L.items[Number(c.dataset.k)]);
-  if (!pick.length) return alert('Nothing ticked.');
+  const ticks = [...document.querySelectorAll('.frTick')].filter(c => c.checked).map(c => L.items[Number(c.dataset.k)]), pick = ticks.filter(i => !unsaved(i));
+  const noted = ticks.filter(unsaved).map(i => `NOT deleted: session ${i.name} has a note that is not saved yet`);
+  if (!pick.length) return alert(noted.join('\n') || 'Nothing ticked.');
   const where = [...new Set(pick.map(i => i.where))].join(', '), size = pick.reduce((s, i) => s + i.size, 0);
   const ticked = new Set(pick.map(i => i.name)), isSession = i => i.id.startsWith('session:'), both = pick.filter(i => !isSession(i) && i.copyIn && ticked.has(i.copyIn));
   const noTrash = [...new Set(pick.map(i => i.where).filter(w => w !== 'Google Drive'))].map(w => ({ Robot: 'the robot', 'X5 card': 'the X5 card', 'Shared folder': 'the shared folder', 'This PC': 'this PC' })[w] || w);
@@ -1260,13 +1262,14 @@ async function freshDelete(b) {
     (pick.some(i => i.where === 'Google Drive') ? '\n\nGoogle Drive keeps deleted files in its trash for 30 days.' : ''))) return;
   await busy(b, 'Deleting… (up to a minute)', async () => {
     const r = await api('freshDelete', { ids: pick.map(i => i.id) });
-    FRESH = { result: r };
+    FRESH = { result: noted.length ? { ok: false, out: [r.out || r.error, ...noted].join('\n') } : r };
     // the wizard forgets today's runs too: no session picked, results and ticks cleared on both tabs
     const gone = new Set([...String(r.out || '').matchAll(/^deleted: session (\S+)/gm)].map(m => m[1]));
     for (const t of Object.values(S.tabs || {})) if (t && gone.has(t.session)) t.session = null;
     if (!S.session || gone.has(S.session)) useSession(null);
     for (const n of gone) { delete S.kept[n]; forgetCollect(n); }
-    S.rec = null; NOTES.session = null; save(); await refresh(); render();
+    if (gone.has(S.recFor)) S.rec = null;
+    NOTES.session = null; save(); await refresh(); render();
   });
 }
 // One part at a time: Start / Stop / Is it recording? for each part. only = some parts, shown open (the mapping steps use the X5 row).
@@ -1339,7 +1342,7 @@ async function openF(what, btn) {
 function nextRun() {
   if (collectingNow() ? !leaveCollect('start another run') : !confirm(`Start another run? ${S.session || 'This run'} stays under Continue.`)) return;
   const { site, floor } = P();
-  openSession(null); Object.assign(S, { step: 0, rec: null, run: { site, floor } }); COL = null; PRE = null; save(); render();
+  openSession(null); Object.assign(S, { step: 0, run: { site, floor } }); COL = null; PRE = null; save(); render();
 }
 
 refresh().then(() => { checkSelection(); render(); checkNotes(); });

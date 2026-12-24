@@ -62,6 +62,8 @@ const FIXES = [
     fix: ['Go to Collect', "goStep('collect')"] },
 
   // ---- recording parts ----
+  { g: 'parts', test: /is still recording session/i,
+    try: 'Open that session under <b>Continue</b> and press <b>Stop all recording</b> there. Then start this run.' },
   { g: 'parts', test: /Could not stop everything, so nothing was discarded/i,
     try: 'Press <b>Is it recording?</b> to see which part still runs, stop that part on its row (One part at a time), then try again.',
     fix: ['Is it recording?', "doRun(this,'runStatus','run')"] },

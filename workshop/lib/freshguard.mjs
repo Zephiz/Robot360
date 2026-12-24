@@ -10,7 +10,8 @@
 //   - a session folder is deleted only while every recording in it (X5 original and preview, robot path recording,
 //     robot camera parts, controller front camera video) is still in the place it was copied from, with the same size
 //     (robot files also the same MD5), and that original is not being deleted in the same go. A session that holds typed
-//     notes, a map or other files without a copy elsewhere is kept too. What the laptop made itself (navigation log,
+//     notes, a map or other files without a copy elsewhere is kept too, and so is a run that is not collected yet: its
+//     session.json says which files on the robot are its own. What the laptop made itself (navigation log,
 //     processed viewer, export) goes with the session.
 // Device files are decided first, against the sessions that stay; sessions then count only device files that stay.
 // So when both copies are ticked, the device copy is kept and the session goes: one copy always remains.
@@ -146,10 +147,21 @@ const IN_VIEWER = [
   ['bim/align.json', 'design model placement', d => Object.keys(d).length], ['bim/measurements.json', 'design measurements', items],
 ];
 const isMapDir = d => ['occ_grid.yaml', 'full_cloud.pcd', '.sessions'].some(f => existsSync(join(d, f)));
+// Recorded, but not in the session yet. Its session.json is then the only thing that says which run those files are of.
+function notCollected(dir) {
+  const run = saved(join(dir, 'session.json')).run || {}, names = sub => entries(join(dir, sub)).map(e => e.name);
+  const bags = [run.bagDir, ...(run.bagDirs || [])].filter(Boolean), times = [run.camsT, ...(run.camsTs || [])].filter(Boolean), videos = [...names('frontcam'), ...names('rearcam')];
+  return [
+    bags.length && !bags.some(d => names('robot').includes(basename(d))) && 'the path recording',
+    times.some(t => !videos.some(n => n.includes(`_t${t}_p`))) && 'the robot cameras',
+    (run.x5File || run.x5Started) && !names('x5').some(n => /\.(insv|mp4)$/i.test(n)) && 'the X5 video',
+  ].filter(Boolean);
+}
 // a map's own files: the LAS file is made from its point cloud (pcd-to-las.mjs)
 const mapFiles = d => filesUnder(d).filter(f => !AROUND.test(f.rel) && f.rel !== basename(d) + '.las');
 // maps: name -> [{ dir, where }], folders that may hold the same map (the map library, the sessions that stay).
-// -> { only: what has no copy, such as ['notes', '2 other files (extras/photo.jpg, ...)'], maps: [{ name, where }] }.
+// -> { only: what has no copy, such as ['notes', '2 other files (extras/photo.jpg, ...)'], maps: [{ name, where }],
+//      waiting: recordings that are not in the session yet }.
 // where: the place with a copy of that map, or null. mapsLeft then looks for it on the robot.
 export async function sessionExtras(dir, { maps = /** @type {(name: string) => { dir: string, where: string }[]} */ (() => []), md5 = md5File, needMd5 = true } = {}) {
   const only = [], held = [], mine = sessionOriginals(dir).map(o => o.rel), all = filesUnder(dir);
@@ -170,7 +182,7 @@ export async function sessionExtras(dir, { maps = /** @type {(name: string) => {
   }
   const rest = all.filter(f => !TYPED[f.rel] && !AROUND.test(f.rel) && !MADE.some(re => re.test(f.rel)) && !mine.some(m => f.rel === m || f.rel.startsWith(m + '/')));
   if (rest.length) only.push(`${rest.length} other file${rest.length === 1 ? '' : 's'} (${rest.slice(0, 3).map(f => f.rel).join(', ')}${rest.length > 3 ? ', …' : ''})`);
-  return { only, maps: held };
+  return { only, maps: held, waiting: notCollected(dir) };
 }
 // The robot keeps its own maps, so a map without another copy may still be there. A copy that broke off holds fewer files
 // than the robot: nothing is lost with it.
@@ -194,7 +206,7 @@ export async function mapsLeft(dir, maps, robot, opt) {
 // downloads: the folder the controller's front camera videos come from. extras: from sessionExtras.
 // -> { ok, state, count (recordings), maps, places, why }. state: 'safe' (every recording was found where it came from, nothing else is
 // lost), 'unchecked' (a place could not be read) or 'only' (something in it has no copy). Only 'safe' is ok.
-export async function sessionCopy(dir, { card = null, robot = null, going = new Set(), downloads = null, extras = { only: [], maps: [] }, md5 = md5File, needMd5 = true } = {}) {
+export async function sessionCopy(dir, { card = null, robot = null, going = new Set(), downloads = null, extras = /** @type {{ only: string[], maps: any[], waiting?: string[] }} */ ({ only: [], maps: [] }), md5 = md5File, needMd5 = true } = {}) {
   const missing = [], unread = new Set(), places = new Set(), all = sessionOriginals(dir);
   for (const o of all) {
     if (o.kind === 'x5') {
@@ -222,7 +234,8 @@ export async function sessionCopy(dir, { card = null, robot = null, going = new 
   const left = await mapsLeft(dir, extras.maps, robot, { md5, needMd5 }), only = [...extras.only, ...left.lost];
   for (const p of left.places) places.add(p);
   if (left.unread) unread.add('the robot was not reached');
-  const state = missing.length || only.length ? 'only' : unread.size ? 'unchecked' : 'safe';
-  const why = [only.length ? 'no other copy of ' + only.join(', ') : '', missing.join('; '), unread.size ? 'not checked: ' + [...unread].join(', ') : ''].filter(Boolean).join('; ');
+  const waiting = extras.waiting || [];
+  const state = missing.length || only.length || waiting.length ? 'only' : unread.size ? 'unchecked' : 'safe';
+  const why = [waiting.length ? 'not collected yet: ' + waiting.join(', ') : '', only.length ? 'no other copy of ' + only.join(', ') : '', missing.join('; '), unread.size ? 'not checked: ' + [...unread].join(', ') : ''].filter(Boolean).join('; ');
   return { ok: state === 'safe', state, count: all.length, maps: extras.maps.length, places: [...places], ...(why && { why }) };
 }

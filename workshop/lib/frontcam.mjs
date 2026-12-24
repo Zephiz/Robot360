@@ -123,7 +123,7 @@ function framePts(file) {           // all frame times (s since the first frame)
 
 // Copies every closed recording (.mkv) from the robot into the session, checks it, writes robot\cams.json, and deletes
 // the robot copy of each file that passed (unless keepRobotCopy). A recording still running is left alone.
-// skip(start time in the file name): the session that recorded it, if that is another one
+// skip(start time in the file name): who recorded it ('session b'), if this session did not
 export async function copy(sessionDir, { keepRobotCopy = false, log = () => {}, skip = (_t) => '' } = {}) {
   if (!sessionDir || !existsSync(sessionDir)) throw new Error(`No such session folder: ${sessionDir}`);
   const list = await ssh(`B=${REMOTE}; cd $B 2>/dev/null || exit 0; for f in *_t*_p*.mkv; do [ -f "$f" ] || continue; P=\${f%.mkv}; ` +
@@ -133,7 +133,7 @@ export async function copy(sessionDir, { keepRobotCopy = false, log = () => {}, 
   const all = [...list.out.matchAll(/^FILE (\S+) (\d+) ([0-9a-f]{32}) (\S+) (\S+) (\S*)$/gm)]
     .map(m => ({ name: m[1], bytes: +m[2], md5: m[3], launch: +m[4] || null, end: +m[5] || null, first: +m[6] || null }));
   const owners = new Set(), items = all.filter(it => { const s = skip(/_t(\d+)_p/.exec(it.name)?.[1]); if (s) owners.add(s); return !s; });
-  if (!items.length) return { ok: true, files: [], out: owners.size ? `The camera recordings on the robot were started in session ${[...owners].join(', ')}.` : 'No finished camera recordings on the robot.' };
+  if (!items.length) return { ok: true, files: [], out: owners.size ? `The camera recordings on the robot were started in ${[...owners].join(', ')}.` : 'No finished camera recordings on the robot.' };
 
   const camsJson = join(sessionDir, 'robot', 'cams.json');
   const index = existsSync(camsJson) ? JSON.parse(readFileSync(camsJson, 'utf8')) : { note: '', files: [] };

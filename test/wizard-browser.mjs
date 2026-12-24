@@ -327,6 +327,10 @@ try {
       await row.waitFor({ timeout: 90000 })
       assert.match(await row.innerText(), /a note for this run is not saved yet/)
       assert.equal(await row.locator('input').isChecked(), false)
+      for (const box of await page.locator('.frTick').all()) await box.uncheck()
+      await row.locator('input').check()
+      await w.press('Delete the ticked files')
+      assert.match(w.dialogs.at(-1), /NOT deleted: session .*_notes_l9_route has a note that is not saved yet/)
     })
     await check('Quit saves the note first', url, async (w) => {
       const { page } = w
@@ -411,6 +415,15 @@ try {
       await page.getByText(/Collecting copying L1 · finishing this copy/).waitFor()
       copying = false
       await page.waitForFunction(() => !/copying L1/.test(document.querySelector('#jobPill').textContent))
+      // opened again, and after a reload: it says that everything is in
+      await page.unroute('**/api/capture/collect')
+      await page.route('**/api/capture/collect', (r) => r.fulfill({ json: { ok: true, window, log: [], status: { rows: [row(true)] }, job: job() } }))
+      const complete = () => page.locator('#collectBox .verdict.ok', { hasText: 'All files of the run are in the session' }).waitFor({ timeout: 12000 })
+      await w.pick(first)
+      await w.step('Collect the files')
+      await complete()
+      await page.reload()
+      await complete()
     })
     await check('Stop goes to the run that is being recorded', url, async (w) => {
       const { page } = w
@@ -437,6 +450,25 @@ try {
       assert.match(w.dialogs.at(-1), /recording record L2, not the open session/)
       assert.equal(w.calls.find((c) => c.action === 'runStop').body.session, recorded)
       assert.equal(await w.open(), recorded)
+      // the same when a new run is made while the robot still records
+      await w.press('Start all recording')
+      await page.locator('.verdict', { hasText: 'All recording' }).waitFor()
+      const next = await w.start('record', 'L3', 'loop')
+      assert.match(await page.locator('#recPill').innerText(), /Robot recording record L2 since/)
+      const error = `The robot is still recording session ${recorded}. Nothing was started.`
+      await page.unroute('**/api/capture/runStart')
+      await page.route('**/api/capture/runStart', (r) => r.fulfill({ json: { ok: false, parts: {}, error } }))
+      await w.press('Start all recording')
+      await page.locator('#card .fix', { hasText: 'Open that session under Continue' }).waitFor()
+      w.answer = false
+      await w.press('Stop all recording')
+      assert.match(w.dialogs.at(-1), /recording record L2, not the open session/)
+      assert.equal(await w.open(), next)
+      // stopped from another laptop
+      await page.route('**/api/capture/runStatus', (r) => r.fulfill({ json: { ok: true, reachable: true, running: { bag: false, front: false, rear: false, x5: null }, out: '' } }))
+      await w.press('Is it recording?')
+      await page.locator('.verdict', { hasText: 'path off' }).waitFor()
+      assert.equal(await page.locator('#recPill').isVisible(), false)
     })
 
     // ---- Start today fresh ----
