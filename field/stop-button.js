@@ -11,7 +11,7 @@ const NAMES = {
 const MAY_WALK = 'The robot may still be walking. Use the controller or the physical E-stop.'
 // What there is to stop now, as the robot last said it. An empty text hides the button.
 let what = ''
-// Why the last tap stopped nothing. It stays beside Stop until the next tap or until there is something else to stop.
+// Why the last tap stopped nothing. It stays beside Stop until the next tap or until nothing is left to stop.
 let refused = ''
 let current = null
 let report = () => {}
@@ -34,7 +34,7 @@ function draw() {
 export function showStop(kind) {
   if (kind === what) return
   what = kind
-  refused = ''
+  if (!what) refused = ''
   draw()
 }
 
@@ -51,7 +51,7 @@ async function stop() {
     // Without an answer the button works again, so the operator can go on tapping it
     const info = await sendStop('stop', { mayWalk: what !== 'recording', onSilence: free })
     if (info && !info.active) {
-      const walks = info.run?.unconfirmed || info.stray || info.stopped === false
+      const walks = info.run?.unconfirmed || info.stray || info.openStop || info.stopped === false
       what = walks ? 'robot' : ''
     }
   } catch (e) {

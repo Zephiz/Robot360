@@ -86,10 +86,10 @@ export function serveField({
   // The stop that the screen offers this device now. One that is not in control cannot end a recording.
   const stopFor = (device) => {
     const r = routeService?.statusSnapshot()
-    if (!r || (!r.active && !r.run.unconfirmed && !r.stray)) return ''
+    if (!r || (!r.active && !r.run.unconfirmed && !r.stray && !r.openStop)) return ''
     if (!r.active) return 'robot'
     if ((r.launching || r.run.kind) !== 'manual') return 'route'
-    const walks = r.run.unconfirmed || r.stray
+    const walks = r.run.unconfirmed || r.stray || r.openStop
     if (!practice && !access.controls(device)) return walks ? 'robot' : ''
     return walks ? 'all' : 'recording'
   }
@@ -109,6 +109,7 @@ export function serveField({
       stop: stopFor(device),
       // The robot walks, and not for a route of Field
       stray: !!r?.stray,
+      openStop: !!r?.openStop,
       routeStatus: r
         ? {
             status: r.run.status,
@@ -210,6 +211,7 @@ export function serveField({
               active: info.active,
               saving: info.saving,
               unsaved: info.unsaved,
+              stray: info.stray,
               recorders: info.recorders,
             })
           }
@@ -349,7 +351,10 @@ export function serveField({
         const inControl = controls()
         try {
           const info = await routeService.stopRoute({ inControl, age: Number(body.age) || 0 })
-          return send(200, paired() ? info : { stopped: !info.run.unconfirmed && !info.stray })
+          return send(
+            200,
+            paired() ? info : { stopped: !info.run.unconfirmed && !info.stray && !info.openStop },
+          )
         } catch (e) {
           const error = e instanceof FieldError ? e.message : 'Check robot status and refresh.'
           return send(409, { error, late: e.late })

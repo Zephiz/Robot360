@@ -655,7 +655,7 @@ main:has(#tools:not([hidden])) {
   border-radius: 0;
 }
 /* The run itself says it, and is in sight */
-#panel.says-it .not-stopped {
+#panel.says-it .not-stopped:not(.late) {
   display: none;
 }
 .stop-waiting p {

@@ -74,6 +74,8 @@ function connection(text, warn) {
   $('connection').textContent = text
   $('connection').classList.toggle('warn', warn)
 }
+// Why the last Stop did not work, while the home screen shows it
+let stopProblem = ''
 let planRequest,
   zoom = 1
 function sizePlan(scale = 1) {
@@ -365,7 +367,13 @@ function render(s) {
   seenAt = Date.now()
   showStop(s.stop)
   showCurrent(s)
-  $('stray').hidden = !s.stray || !!s.routeStatus.unconfirmed
+  $('stray').hidden = !(s.stray || s.openStop) || !!s.routeStatus.unconfirmed
+  $('stray').textContent = s.stray
+    ? 'The robot is walking, but not for a run in Field. Another program may be moving it.'
+    : 'The robot did not confirm the stop. It may still be walking. Stop it with the controller or the physical E-stop.'
+  // From here on, the lines above say whether the robot may still be walking
+  if (stopProblem && $('error').textContent === stopProblem) showError('')
+  stopProblem = ''
   showWatching(s)
   $('offline').hidden = $('retry').hidden = $('pair').hidden = true
   $('controls').hidden = false
@@ -580,8 +588,9 @@ connectStop((e) => {
   const says = '.not-stopped, .route-card.unconfirmed, .caution.unconfirmed'
   const notes = (open ? $('panel') : document.querySelector('.content')).querySelectorAll(says)
   if ([...notes].some((note) => note.offsetHeight)) return
-  if (open) error(e)
-  else showError(e.message)
+  if (open) return error(e)
+  showError(e.message)
+  if (/may still be walking/.test(e.message)) stopProblem = e.message
 })
 // On an open screen, a line under the bar says it too, but not twice. It goes while the run itself says it in sight.
 const sheet = $('panel')

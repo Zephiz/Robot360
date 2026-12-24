@@ -76,7 +76,9 @@ main {
   display: grid;
   grid-template-columns: 42% 58%;
   border-radius: 22px;
+  /* With hidden, the messages about a stop would stick to this box and lie over each other. Old browsers only know that. */
   overflow: hidden;
+  overflow: clip;
   background: white;
   box-shadow:
     0 12px 40px #142d4310,
@@ -604,6 +606,10 @@ dialog::backdrop {
 }
 /* The home screen says in its own way that the robot may still be walking */
 .content:has(#pair[hidden]) > .not-stopped:not(.late) {
+  display: none;
+}
+/* "No answer yet" says it already */
+.content > .stop-waiting:not([hidden]) ~ .not-stopped {
   display: none;
 }
 .content > .stop-waiting:not([hidden]),
