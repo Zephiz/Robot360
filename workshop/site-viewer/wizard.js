@@ -729,7 +729,9 @@ function badSitesHtml() {
 async function renameSite(b) {
   const from = b.dataset.site, to = siteId(from), n = ST.sessions.filter(x => x.site === from).length;
   if (!confirm(`Change the site of ${n} session${n === 1 ? '' : 's'} from ${from} to ${to}?`)) return;
-  await busy(b, 'Changing…', async (op) => { const r = await api('renameSite', { from, to }); await refresh(); setOut('session', r.ok ? r.out.split('\n')[0] : 'Not changed', r.ok ? 'ok' : 'bad', r.ok ? r.out.split('\n').slice(1).join('\n') : r.error, op); render(); });
+  await busy(b, 'Changing…', async (op) => { const r = await api('renameSite', { from, to });
+    if (r.ok) for (const [k, map] of Object.entries(S.floorMaps)) if (k.startsWith(from + '/')) S.floorMaps[to + k.slice(from.length)] ||= map;
+    await refresh(); setOut('session', r.ok ? r.out.split('\n')[0] : 'Not changed', r.ok ? 'ok' : 'bad', r.ok ? r.out.split('\n').slice(1).join('\n') : r.error, op); render(); });
 }
 
 // ---------- maps (Map a floor) ----------
@@ -1173,7 +1175,8 @@ function freshHtml() {
 // what was really checked for one line of the list
 function freshCopy(c) {
   if (c.ok && c.copy) return 'copy: ' + c.copy;
-  if (c.ok) return c.count ? `Checked: ${c.count} recording${c.count === 1 ? ' is' : 's are'} also on ${c.places.join(' and ')}` : 'No recordings, notes or maps in it';
+  const has = [[c.count, 'recording'], [c.maps, 'map']].filter(([n]) => n).map(([n, what]) => `${n} ${what}${n === 1 ? '' : 's'}`).join(' and ');
+  if (c.ok) return has ? `Checked: ${has}. Other copies: ${c.places.join(', ')}` : 'No recordings, notes or maps in it';
   const why = c.why || 'not checked';
   return c.state === 'unchecked' ? why[0].toUpperCase() + why.slice(1) : (c.state ? 'Kept: ' : 'Kept, no verified copy: ') + why;
 }

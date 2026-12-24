@@ -107,7 +107,7 @@ test('a session folder is deleted only while its recordings stay on the card and
   assert.deepEqual(need.x5.sort(), ['LRV_20261214_091500_01_007.lrv', 'VID_20261214_091500_00_007.insv'])
   const robot = prints(w.robot, need.robot)
   const card = new Map([['VID_20261214_091500_00_007.insv', 1000], ['LRV_20261214_091500_01_007.lrv', 100]])
-  assert.deepEqual(await sessionCopy(w.s, { card, robot }), { ok: true, state: 'safe', count: 4, places: ['the X5 card', 'the robot'] })
+  assert.deepEqual(await sessionCopy(w.s, { card, robot }), { ok: true, state: 'safe', count: 4, maps: 0, places: ['the X5 card', 'the robot'] })
   // the card was not listed, or the robot not reached: refused
   assert.match((await sessionCopy(w.s, { card: null, robot })).why, /X5 card was not listed/)
   assert.match((await sessionCopy(w.s, { card, robot: null })).why, /robot was not reached/)
@@ -132,49 +132,92 @@ test('a session folder is deleted only while its recordings stay on the card and
   // a session with no recordings (made, never recorded) can go
   const empty = join(w.sessions, '2026-12-14_empty')
   await w.put(join(empty, 'session.json'), '{}')
-  assert.deepEqual(await sessionCopy(empty, {}), { ok: true, state: 'safe', count: 0, places: [] })
+  assert.deepEqual(await sessionCopy(empty, {}), { ok: true, state: 'safe', count: 0, maps: 0, places: [] })
   assert.equal(await readFile(join(w.s, 'x5', 'VID_20261214_091500_00_007.insv'), 'utf8'), 'x'.repeat(1000))
 })
 
-test('notes, maps and other files without a copy keep a session', async (t) => {
+test('notes and other files without a copy keep a session', async (t) => {
   const w = await world(t)
-  const s = join(w.sessions, '2026-12-14_noted'), extras = (o) => sessionExtras(s, o)
+  const s = join(w.sessions, '2026-12-14_noted'), only = async () => (await sessionExtras(s)).only
+  const put = (file, body) => w.put(join(s, file), typeof body === 'string' ? body : JSON.stringify(body))
   // what every new session, Collect and Process make is not counted
-  for (const f of ['session.json', 'processing.json', 'README.txt', 'x5/WHERE FILES GO.txt', 'desktop.ini', 'robot/navstate.jsonl', 'robot/cams.json', 'viewer/index.html', 'export/stitched.mp4', 'qa/report.html', 'x5/clip.insv.part'])
-    await w.put(join(s, f), 'made')
-  await w.put(join(s, 'extras', 'notes.txt'), 'Notes - 2026-12-14_noted\n')
-  await w.put(join(s, 'extras', 'staged_changes.txt'), '# what | where | nearest stop | photo\n')
-  await w.put(join(s, 'viewer', 'data', 'annotations.json'), '{"items":[]}')
-  assert.deepEqual(await extras(), [])
+  for (const f of ['session.json', 'processing.json', 'README.txt', 'x5/WHERE FILES GO.txt', 'x5/README.txt', 'desktop.ini', 'robot/navstate.jsonl', 'robot/cams.json', 'viewer/index.html', 'export/stitched.mp4', 'qa/report.html', 'x5/clip.insv.part'])
+    await put(f, 'made')
+  await put('extras/notes.txt', 'Notes - 2026-12-14_noted\n')
+  await put('extras/staged_changes.txt', '# what | where | nearest stop | photo\n')
+  await put('viewer/data/annotations.json', { items: [] })
+  await put('viewer/data/measurements.json', { items: [], earlier: [] })
+  assert.deepEqual(await only(), [])
+  assert.deepEqual(sessionNeeds(s).x5, [], 'a README in x5 is not a recording')
   // its own recordings are checked by sessionCopy, not here
-  await w.put(join(s, 'robot', '2026-12-14_noted', 'run_0.db3'), 'pose')
-  await w.put(join(s, 'x5', 'VID_20261214_091500_00_007.insv'), 'x')
-  assert.deepEqual(await extras(), [])
+  await put('robot/2026-12-14_noted/run_0.db3', 'pose')
+  await put('x5/VID_20261214_091500_00_007.insv', 'x')
+  assert.deepEqual(await only(), [])
 
-  await w.put(join(s, 'extras', 'notes.txt'), 'Notes - 2026-12-14_noted\n\nStop 3 blocked\n')
-  await w.put(join(s, 'extras', 'door.jpg'), 'photo')
-  await w.put(join(s, 'viewer', 'data', 'measurements.json'), '{"items":[{"num":1}]}')
-  assert.deepEqual(await extras(), ['notes', 'measurements', '1 other file (extras/door.jpg)'])
-  const kept = await sessionCopy(s, { extras: await extras(), card: new Map([['VID_20261214_091500_00_007.insv', 1]]) })
+  // started over without a reason: the Wizard wrote these lines, nobody typed anything
+  const again = '\n--- 14/12/2026, 09:20:00 (capture wizard) ---\nRun redone at: 09:20:00\n'
+  await put('extras/notes.txt', again + 'Interrupted attempt: deleted\n')
+  assert.deepEqual(await only(), [])
+  for (const typed of [again + 'Reason: door closed\nInterrupted attempt: deleted\n', '\n--- 14/12/2026, 09:30:00 (capture wizard) ---\nRun: demo L1\nMap: m\nNotes: Stop 3 blocked\n', 'Stop 3 blocked\n']) {
+    await put('extras/notes.txt', typed)
+    assert.deepEqual(await only(), ['notes'])
+  }
+  await put('extras/door.jpg', 'photo')
+  // measured on the map before this one
+  await put('viewer/data/measurements.json', { items: [], earlier: [{ map: 'a', items: [{ num: 1 }] }] })
+  assert.deepEqual(await only(), ['notes', 'measurements', '1 other file (extras/door.jpg)'])
+  const kept = await sessionCopy(s, { extras: await sessionExtras(s), card: new Map([['VID_20261214_091500_00_007.insv', 1]]) })
   assert.equal(kept.ok, false)
   assert.equal(kept.state, 'only')
   assert.match(kept.why, /no other copy of notes, measurements/)
 
-  // a map counts as copied only when every file of it is there with the same content
-  const map = 'office-l3-20261214-080000', library = join(w.root, 'maps', 'office', 'L3', map), maps = () => [library]
   await rm(join(s, 'extras'), { recursive: true })
-  await rm(join(s, 'viewer'), { recursive: true })
-  for (const [f, body] of [['occ_grid.yaml', 'grid'], ['.sessions/session_0/poses.txt', '1 2 3']]) await w.put(join(s, 'robot', map, f), body)
-  assert.deepEqual(await extras(), ['map ' + map])
-  assert.deepEqual(await extras({ maps }), ['map ' + map])
+  await put('viewer/data/measurements.json', { items: [] })
+  for (const [file, body, what] of [
+    ['camera.json', { height_m: 1.1 }, 'camera height set by hand'],
+    ['bim/align.json', { points: [] }, 'design model placement'],
+    ['bim/measurements.json', { items: [{}] }, 'design measurements'],
+    ['rooms.json', '{"items":[{"na', 'rooms'],
+  ]) {
+    await put('viewer/data/' + file, body)
+    assert.deepEqual(await only(), [what])
+    await rm(join(s, 'viewer/data', file))
+  }
+})
+
+test('a map keeps a session until the library, another session or the robot has all of it', { skip: !hasBash }, async (t) => {
+  const w = await world(t)
+  const map = 'office-l3-20261214-080000', s = join(w.sessions, '2026-12-14_mapped'), library = join(w.root, 'maps', 'office', 'L3', map)
+  const files = [['occ_grid.yaml', 'grid'], ['.sessions/session_0/poses.txt', '1 2 3']]
+  const maps = () => [{ dir: library, where: 'the map library' }]
+  const check = async (o = {}, robot = null) => sessionCopy(s, { robot, extras: await sessionExtras(s, o), ...o })
+  for (const [f, body] of files) await w.put(join(s, 'robot', map, f), body)
+  assert.equal((await check()).state, 'unchecked')
+  assert.match((await check()).why, /not checked: the robot was not reached/)
+  assert.match((await check({}, new Map())).why, /no other copy of map office-l3/)
+  // the library copy counts only when every file is there with the same content
   await w.put(join(library, 'occ_grid.yaml'), 'grid')
-  assert.deepEqual(await extras({ maps }), ['map ' + map], 'its path is missing in the copy')
+  assert.equal((await check({ maps })).ok, false, 'its path is missing in the copy')
   await w.put(join(library, '.sessions/session_0/poses.txt'), '1 2 4')
-  assert.deepEqual(await extras({ maps }), ['map ' + map], 'same size, other content')
-  assert.deepEqual(await extras({ maps, needMd5: false }), [], 'the quick list compares sizes')
+  assert.equal((await check({ maps })).ok, false, 'same size, other content')
+  assert.equal((await check({ maps, needMd5: false })).ok, true, 'the quick list compares sizes')
   await w.put(join(library, '.sessions/session_0/poses.txt'), '1 2 3')
   await w.put(join(library, 'map.json'), '{}')
-  assert.deepEqual(await extras({ maps }), [])
+  assert.deepEqual(await check({ maps }), { ok: true, state: 'safe', count: 0, maps: 1, places: ['the map library'] })
+  // the robot's own map folder, through the real script
+  const there = join(w.robot, 'maps', map), id = '/var/opt/robot/data/maps/' + map
+  const onRobot = () => {
+    const r = robotBash(robotPrintScript([id]).replaceAll(`q="${id}"`, `q="${there}"`))
+    assert.equal(r.status, 0, r.stderr)
+    return parseRobotPrints(r.stdout)
+  }
+  assert.equal((await check({}, onRobot())).state, 'only')
+  for (const [f, body] of files) await w.put(join(there, f), body)
+  assert.deepEqual((await check({}, onRobot())).places, ['the robot'])
+  await w.put(join(there, files[1][0]), '1 2 4')
+  assert.equal((await check({}, onRobot())).ok, false, 'other content on the robot')
+  await rm(join(there, '.sessions'), { recursive: true })
+  assert.equal((await check({}, onRobot())).ok, false, 'a file is missing on the robot')
 })
 
 test('the list names the real place of the sessions', () => {

@@ -1,4 +1,4 @@
-/* global document */
+/* global document, S, P */
 // The Wizard's first steps in a real browser, on a made-up workspace without a robot or an X5: typing a run, changing
 // session, notes, collecting, Start today fresh and a site name with a space. Every check runs, then the failures are listed.
 import { mkdtemp, mkdir, rm, readFile, readdir, writeFile } from 'node:fs/promises'
@@ -298,10 +298,14 @@ try {
     // ---- Start today fresh ----
     await check('Start today fresh ticks only what was checked', url, async (w) => {
       const { page } = w
-      const empty = `${today}_fresh_empty`, noted = `${today}_fresh_noted`, mapped = `${today}_fresh_mapped`, recorded = `${today}_fresh_recorded`
-      for (const name of [empty, noted, mapped, recorded]) await session(name, { site: 'fresh', floor: 'L1', route: 'r' })
+      const empty = `${today}_fresh_empty`, noted = `${today}_fresh_noted`, mapped = `${today}_fresh_mapped`, recorded = `${today}_fresh_recorded`, again = `${today}_fresh_again`, library = `${today}_fresh_library`
+      for (const name of [empty, noted, mapped, recorded, again, library]) await session(name, { site: 'fresh', floor: 'L1', route: 'r' })
       await put(join(sessions, noted, 'extras/notes.txt'), '\n--- 23/12/2026, 14:32:05 (capture wizard) ---\nNotes: Stop 3 blocked\n')
       await put(join(sessions, mapped, 'robot/fresh-l1-20261223-101010/occ_grid.yaml'), 'image: occ_grid.pgm')
+      const map = 'fresh-l1-20261222-101010', floor = join(root, 'maps/other/L9')      // filed under another floor
+      await put(join(floor, 'floor.json'), JSON.stringify({ site: 'other', floor: 'L9', inUse: map, maps: [{ name: map }] }))
+      for (const dir of [join(floor, map), join(sessions, library, 'robot', map)]) await put(join(dir, 'occ_grid.yaml'), 'image: occ_grid.pgm')
+      await put(join(sessions, again, 'extras/notes.txt'), '\n--- 23/12/2026, 14:32:05 (capture wizard) ---\nRun redone at: 14:32:05\nInterrupted attempt: deleted\n')
       await put(join(sessions, recorded, 'x5/VID_20261223_091500_00_007.insv'))
       await page.getByText('Start today fresh', { exact: false }).first().click()
       await w.press('List today\'s files')
@@ -313,7 +317,10 @@ try {
       assert.equal(await ticked(noted), false, 'a session with notes')
       assert.match(await row(noted).innerText(), /notes/i)
       assert.equal(await ticked(mapped), false, 'a session with a map')
-      assert.match(await row(mapped).innerText(), /fresh-l1-20261223-101010/)
+      assert.match(await row(mapped).innerText(), /Not checked: the robot was not reached/)
+      assert.equal(await ticked(library), true, 'its map is in the library')
+      assert.match(await row(library).innerText(), /1 map\. Other copies: the map library/)
+      assert.equal(await ticked(again), true, 'started over, nothing typed')
       assert.equal(await ticked(recorded), false)
       assert.match(await row(recorded).innerText(), /Not checked/)
       assert.equal(await ticked(empty), true, 'an empty session')
@@ -361,6 +368,7 @@ try {
         const { page } = w
         await page.getByText('Warehouse A', { exact: true }).first().waitFor()
         await shot(page, 'site-name-old')
+        await page.evaluate(() => { S.floorMaps['Warehouse A/L1'] = 'map-20261220-090000' })
         await w.press('Change it to Warehouse_A')
         await page.waitForFunction(() => !document.querySelector('#card .warnbox'))
         for (const name of ['2026-12-02_a', '2026-12-02_b']) {
@@ -368,6 +376,8 @@ try {
           assert.equal(saved.site, 'Warehouse_A', name)
           assert.equal(saved.siteHistory[0].from.site, 'Warehouse A')
         }
+        await w.pick('2026-12-02_a')
+        assert.equal(await page.evaluate(() => P().map), 'map-20261220-090000', 'the map this floor used is remembered')
       }),
     )
   } catch (e) {

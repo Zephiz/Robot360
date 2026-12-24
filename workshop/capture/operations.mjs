@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import { SESSIONS, DATA_ROOT, SITES, MAPS as MAPLIB, DATA_SOURCE, DATA_CANDIDATES, dataPlace, workDir, partDir, saveLocalSettings, driveOf, onDriveStream } from '../lib/paths.mjs';
 import { siteProblem } from '../../core/inspections.mjs';
-import { sessionExtras } from '../lib/freshguard.mjs';
+import { sessionExtras, mapsLeft, ROBOT_MAPS } from '../lib/freshguard.mjs';
 import { run } from '../lib/util.mjs';
 import { previewName, sessionSources } from '../lib/session-inputs.mjs';
 import { findMapDir } from '../lib/map.mjs';
@@ -116,11 +116,11 @@ async function robotPrints(paths, md5) {
   if (paths.some(p => !m.has(p))) throw new Error('the robot did not answer for every file' + (r.out ? ': ' + r.out.trim().split('\n').pop() : ''));
   return m;
 }
-// what a session holds that has no copy in the map library or in another session on disk
-const extrasOf = (name, needMd5) => {
-  const dir = join(SESSIONS, name), { site, floor } = readJson(join(dir, 'session.json')) || {}, others = allSessions().filter(s => s.name !== name);
-  return sessionExtras(dir, { needMd5, maps: map => [...(site && floor ? [join(MAPLIB, site, floor, map)] : []), ...others.map(s => join(s.dir, 'robot', map))].filter(d => existsSync(d)) });
-};
+// what a session holds besides its recordings, with the copies of its maps in the map library and in other sessions
+const extrasOf = (name, needMd5) => sessionExtras(join(SESSIONS, name), { needMd5, maps: map => [
+  ...library().floors.filter(F => F.maps.some(m => m.name === map)).map(F => ({ dir: join(MAPLIB, F.site, F.floor, map), where: 'the map library' })),
+  ...allSessions().filter(s => s.name !== name).map(s => ({ dir: join(s.dir, 'robot', map), where: 'session ' + s.name })),
+].filter(c => existsSync(c.dir)) });
 async function freshScan({ x5 = true, md5 = false } = {}) {
   const day = DAY(), d8 = day.replace(/-/g, ''), items = [], notes = [];
   for (const e of safeList(SESSIONS)) {
@@ -130,7 +130,10 @@ async function freshScan({ x5 = true, md5 = false } = {}) {
     if (made === day || (!made && e.name.startsWith(day))) { const [n, b] = walk(dir); items.push({ id: 'session:' + e.name, where: dataPlace(), name: e.name, size: b, detail: n + ' files' }); }
   }
   let robot = null, card = null;
-  const sessionRobot = [...new Set(items.flatMap(i => sessionNeeds(join(SESSIONS, i.name)).robot))];
+  library(true);
+  const extras = new Map();
+  for (const i of items) extras.set(i.name, await extrasOf(i.name, md5));
+  const sessionRobot = [...new Set(items.flatMap(i => [...sessionNeeds(join(SESSIONS, i.name)).robot, ...extras.get(i.name).maps.filter(m => !m.where).map(m => ROBOT_MAPS + m.name)]))];
   if (await reach()) {
     const [bs, cs] = await Promise.all([actions.bagStatus(), cams.status({ cams: 'front,rear' }).catch(() => ({ running: {} }))]);
     if (bs.running || cs.running?.front || cs.running?.rear) notes.push('The robot is recording right now: stop the run first. Nothing on the robot is listed while it records.');
@@ -162,11 +165,11 @@ async function freshScan({ x5 = true, md5 = false } = {}) {
     else {
       const dir = join(SESSIONS, i.name), need = sessionNeeds(dir);
       i.sources = need.sources;
-      i.copy = await sessionCopy(dir, { card, robot, downloads: DOWNLOADS, extras: await extrasOf(i.name, false), ...opt });
+      i.copy = await sessionCopy(dir, { card, robot, downloads: DOWNLOADS, extras: extras.get(i.name), ...opt });
     }
     if (i.copy.ok && i.copy.copy) i.copyIn = i.copy.copy.split('/')[0];
   }
-  return { ok: true, day, items, notes, total: items.reduce((s, i) => s + i.size, 0), card: !!card };
+  return { ok: true, day, items, notes, total: items.reduce((s, i) => s + i.size, 0), card: !!card, robot };
 }
 
 // ---------- after-run copies and folder checks ----------
@@ -607,7 +610,7 @@ export const actions = {
       if (attempt && !attempt.name) return { ok: false, out: 'Finish mapping and check the result in Map the floor first.' };
       const pre = mapPrefix(dir), l = await ssh(`ls -t ${MAPS}`);
       if (l.code !== 0) return { ok: false, out: 'robot not reachable\n' + l.out };
-      const name = l.out.split('\n').map(x => x.trim()).find(n => n.startsWith(pre + '-') && SAFE_NAME.test(n) && (!attempt || attempt.name === n));
+      const name = l.out.split('\n').map(x => x.trim()).find(n => SAFE_NAME.test(n) && (attempt ? attempt.name === n : n.startsWith(pre + '-')));
       if (!name) return { ok: false, out: `no map named ${pre}-<date>-<time> on the robot yet (mapping not started with -n ${pre}, or not stopped yet)` };
       const done = await ssh(MAP_FILES.map(file => 'test -s ' + MAPS + '/' + name + '/' + file).join(' && ') + ' && echo DONE');
       if (!/^DONE$/m.test(done.out)) return { ok: false, out: `${name} is not finished yet (no grid or point cloud): stop mapping first (sudo drmap stop_mapping)` };
@@ -904,7 +907,7 @@ export const actions = {
   },
   // Start today fresh: list (x5 false = skip the X5 card, no Wi-Fi hop), then delete exactly the ticked items that are
   // still today's and still there (listed again first)
-  async freshList({ x5 = true } = {}) { return freshScan({ x5 }); },
+  async freshList({ x5 = true } = {}) { const { robot, ...list } = await freshScan({ x5 }); return list; },
   async freshDelete({ ids }) {
     const want = new Set([].concat(ids || []));
     if (!want.size) return { ok: false, error: 'Nothing ticked.' };
@@ -929,8 +932,8 @@ export const actions = {
       if (lost.length) kept.push(`NOT deleted (no verified copy): session ${i.name}: its originals ${lost.map(s => s.replace(/^x5:/, '')).join(', ')} are being deleted from the ${lost.some(s => s.startsWith('x5:')) ? 'X5 card' : 'robot'}`);
       else {
         // looked at again just before: a session deleted a moment ago may have held the other copy of its map
-        const dir = join(SESSIONS, i.name), extras = await extrasOf(i.name, true);
-        if (extras.length) { kept.push(`NOT deleted (no verified copy): session ${i.name}: no other copy of ${extras.join(', ')}`); continue; }
+        const dir = join(SESSIONS, i.name), now = await extrasOf(i.name, true), left = [...now.only, ...(await mapsLeft(dir, now.maps, scan.robot || new Map(), { needMd5: true })).lost];
+        if (left.length) { kept.push(`NOT deleted (no verified copy): session ${i.name}: no other copy of ${left.join(', ')}`); continue; }
         rmSync(dir, { recursive: true, force: true });
         out.push((existsSync(dir) ? 'NOT deleted' : 'deleted') + ': session ' + i.name + ' (' + gb(i.size) + ')');
       }

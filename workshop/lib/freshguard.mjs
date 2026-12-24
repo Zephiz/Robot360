@@ -36,9 +36,10 @@ export function filesUnder(dir, pre = '') {
 }
 
 // ---------- the robot side: one bash script, read-only ----------
-// paths: absolute robot paths (/home/<user>/robot360_bags/NAME, .../discarded/NAME) or ~/robot360_(bags|cams)/NAME.
+// paths: absolute robot paths (/home/<user>/robot360_bags/NAME, .../discarded/NAME), ~/robot360_(bags|cams)/NAME, or a
+// map folder of the robot (ROBOT_MAPS + NAME).
 // Prints, per path, "P\t<path>\tD|F|-" and per file "H\t<path>\t<rel or ->\t<size>\t<md5 or ->". md5 false = sizes only.
-export const ROBOT_ITEM = /^(\/home\/[A-Za-z0-9._-]+|~)\/robot360_(bags|cams)(\/discarded)?\/[A-Za-z0-9._-]+$/;
+export const ROBOT_ITEM = /^((\/home\/[A-Za-z0-9._-]+|~)\/robot360_(bags|cams)(\/discarded)?|\/var\/opt\/robot\/data\/maps)\/[A-Za-z0-9._-]+$/;
 export function robotPrintScript(paths, { md5 = true } = {}) {
   const sum = md5 ? '$(md5sum < "$2" | cut -c1-32)' : '-';
   const lines = ['T="$(printf \'\\t\')"',
@@ -106,9 +107,10 @@ export async function robotCopy(print, kept, { md5 = md5File, needMd5 = true } =
 // ---------- session folder -> its recordings, each still at its source? ----------
 const X5_FILE = /^(VID|LRV)_\d{8}_\d{6}_\d{2}_\d{3}\.(insv|lrv|mp4)$/i;
 const CAM_PART = /^[A-Za-z]+_t\d{9,11}_p\d+\.(mkv|mp4)$/;
+const AROUND = /(^|\/)(README\.txt|WHERE FILES GO\.txt|desktop\.ini|Thumbs\.db|\.DS_Store)$/i;   // from the template, Windows or a Mac
 // [{ kind: 'x5' | 'robot' | 'front', name, rel (in the session), size?, remote? }]
 export function sessionOriginals(dir) {
-  const out = [], files = sub => entries(join(dir, sub)).filter(e => e.isFile() && !/\.part$/i.test(e.name));
+  const out = [], files = sub => entries(join(dir, sub)).filter(e => e.isFile() && !/\.part$/i.test(e.name) && !AROUND.test(e.name));
   for (const e of files('x5')) out.push({ kind: 'x5', name: e.name, rel: 'x5/' + e.name, size: statSync(join(dir, 'x5', e.name)).size, known: X5_FILE.test(e.name) });
   for (const e of entries(join(dir, 'robot')))
     if (e.isDirectory() && entries(join(dir, 'robot', e.name)).some(f => /\.db3$/i.test(f.name))) out.push({ kind: 'robot', name: e.name, rel: 'robot/' + e.name, remote: '~/robot360_bags/' + e.name });
@@ -130,49 +132,65 @@ export const sessionNeeds = dir => {
 
 // ---------- session folder -> what else it holds that nobody can make again ----------
 // Made by the Wizard or Process, or part of every new session.
-const MADE = [/^(session|processing|stops|\.source|\.inspection)\.json$/, /^(viewer|export|qa|work|stop-stills)\//, /^robot\/(navstate\.jsonl|nos_info\.txt|cams\.json)$/,
-  /(^|\/)(README\.txt|WHERE FILES GO\.txt|desktop\.ini|Thumbs\.db|\.DS_Store)$/i, /\.part$/i];
-const TYPED = { 'extras/notes.txt': 'notes', 'extras/staged_changes.txt': 'staged changes', 'extras/tape_measurements.txt': 'tape measurements' };
-const IN_VIEWER = { 'annotations.json': 'notes made in the 360 view', 'measurements.json': 'measurements', 'rooms.json': 'rooms' };
+const MADE = [/^(session|processing|stops|\.source|\.inspection)\.json$/, /^(viewer|export|qa|work|stop-stills)\//, /^robot\/(navstate\.jsonl|nos_info\.txt|cams\.json)$/, /\.part$/i];
 const read = f => { try { return readFileSync(f, 'utf8'); } catch { return ''; } };
+const saved = f => { const text = read(f); try { return JSON.parse(text) || {}; } catch { return text ? { items: [text] } : {}; } };   // unreadable: still somebody's work
+const items = d => [d, ...[].concat(d?.earlier || [])].some(x => x?.items?.length);                                          // earlier: made on a map before this one
+const TYPED = { 'extras/notes.txt': 'notes', 'extras/staged_changes.txt': 'staged changes', 'extras/tape_measurements.txt': 'tape measurements' };
+// lines the Wizard writes around a note, and the first lines of a new file
+const OWN_LINES = /^(#|Notes - |--- .+ \(capture wizard\) ---$|(Run|Map|Run redone at|Interrupted attempt): )/;
+/** @type {[string, string, (saved: any) => any][]} */
+const IN_VIEWER = [
+  ['annotations.json', 'notes made in the 360 view', items], ['measurements.json', 'measurements', items], ['rooms.json', 'rooms', items],
+  ['camera.json', 'camera height set by hand', d => d.height_m != null || items(d)],
+  ['bim/align.json', 'design model placement', d => Object.keys(d).length], ['bim/measurements.json', 'design measurements', items],
+];
 const isMapDir = d => ['occ_grid.yaml', 'full_cloud.pcd', '.sessions'].some(f => existsSync(join(d, f)));
-// maps: name -> folders that may hold the same map (the map library, the sessions that stay).
-// -> ['notes', 'map office-l3-...', '2 other files (extras/photo.jpg, ...)']; empty when nothing would be lost
-export async function sessionExtras(dir, { maps = () => [], md5 = md5File, needMd5 = true } = {}) {
-  const out = [], mine = sessionOriginals(dir).map(o => o.rel), all = filesUnder(dir);
+// maps: name -> [{ dir, where }], folders that may hold the same map (the map library, the sessions that stay).
+// -> { only: what has no copy, such as ['notes', '2 other files (extras/photo.jpg, ...)'], maps: [{ name, where }] }.
+// where: the place with a copy of that map, or null. mapsLeft then looks for it on the robot.
+export async function sessionExtras(dir, { maps = /** @type {(name: string) => { dir: string, where: string }[]} */ (() => []), md5 = md5File, needMd5 = true } = {}) {
+  const only = [], held = [], mine = sessionOriginals(dir).map(o => o.rel), all = filesUnder(dir);
   for (const [rel, what] of Object.entries(TYPED))
-    if (read(join(dir, rel)).split(/\r?\n/).some(l => l.trim() && !/^(#|Notes - )/.test(l))) out.push(what);
-  for (const [file, what] of Object.entries(IN_VIEWER)) {
-    const text = read(join(dir, 'viewer', 'data', file)); let items = null;
-    try { items = JSON.parse(text).items; } catch { }
-    if (text && (!Array.isArray(items) || items.length)) out.push(what);
-  }
+    if (read(join(dir, rel)).split(/\r?\n/).some(l => l.trim() && !OWN_LINES.test(l))) only.push(what);
+  for (const [file, what, has] of IN_VIEWER) if (has(saved(join(dir, 'viewer', 'data', file)))) only.push(what);
   for (const e of entries(join(dir, 'robot'))) {
     const d = join(dir, 'robot', e.name); if (!e.isDirectory() || !isMapDir(d)) continue;
     mine.push('robot/' + e.name);
-    const files = filesUnder(d); let copied = false;
+    const files = filesUnder(d), same = async (a, f) => sizeOf(a) === f.size && (!needMd5 || (await md5(a)) === (await md5(join(d, ...f.rel.split('/')))));
+    let where = null;
     for (const c of maps(e.name)) {
-      copied = files.length > 0;
-      for (const f of files) {
-        const there = join(c, ...f.rel.split('/'));
-        if (sizeOf(there) !== f.size || (needMd5 && (await md5(there)) !== (await md5(join(d, ...f.rel.split('/')))))) { copied = false; break; }
-      }
-      if (copied) break;
+      let ok = files.length > 0;
+      for (const f of files) if (!await same(join(c.dir, ...f.rel.split('/')), f)) { ok = false; break; }
+      if (ok) { where = c.where; break; }
     }
-    if (!copied) out.push('map ' + e.name);
+    held.push({ name: e.name, where });
   }
-  const rest = all.filter(f => !TYPED[f.rel] && !MADE.some(re => re.test(f.rel)) && !mine.some(m => f.rel === m || f.rel.startsWith(m + '/')));
-  if (rest.length) out.push(`${rest.length} other file${rest.length === 1 ? '' : 's'} (${rest.slice(0, 3).map(f => f.rel).join(', ')}${rest.length > 3 ? ', …' : ''})`);
-  return out;
+  const rest = all.filter(f => !TYPED[f.rel] && !AROUND.test(f.rel) && !MADE.some(re => re.test(f.rel)) && !mine.some(m => f.rel === m || f.rel.startsWith(m + '/')));
+  if (rest.length) only.push(`${rest.length} other file${rest.length === 1 ? '' : 's'} (${rest.slice(0, 3).map(f => f.rel).join(', ')}${rest.length > 3 ? ', …' : ''})`);
+  return { only, maps: held };
+}
+// The robot keeps its own maps, so a map without another copy may still be there.
+export const ROBOT_MAPS = '/var/opt/robot/data/maps/';
+export async function mapsLeft(dir, maps, robot, opt) {
+  const left = { lost: [], unread: false, places: new Set() };
+  for (const m of maps) {
+    const p = !m.where && robot?.get(ROBOT_MAPS + m.name);
+    if (m.where) left.places.add(m.where);
+    else if (!robot) left.unread = true;
+    else if (p?.files.length === filesUnder(join(dir, 'robot', m.name)).length && (await robotCopy(p, [{ name: basename(dir), dir }], opt)).ok) left.places.add('the robot');
+    else left.lost.push('map ' + m.name);
+  }
+  return left;
 }
 
 // card: Map name -> size of everything on the X5 card, or null when the card was not listed.
 // robot: Map from parseRobotPrints (keyed by the ~/ paths of sessionNeeds), or null when the robot was not reached.
 // going: Set of 'x5:<name>' and robot paths ('~/robot360_...' form) of device files being deleted in the same go.
 // downloads: the folder the controller's front camera videos come from. extras: from sessionExtras.
-// -> { ok, state, count, places, why }. state: 'safe' (every recording was found where it came from, nothing else is
+// -> { ok, state, count (recordings), maps, places, why }. state: 'safe' (every recording was found where it came from, nothing else is
 // lost), 'unchecked' (a place could not be read) or 'only' (something in it has no copy). Only 'safe' is ok.
-export async function sessionCopy(dir, { card = null, robot = null, going = new Set(), downloads = null, extras = [], md5 = md5File, needMd5 = true } = {}) {
+export async function sessionCopy(dir, { card = null, robot = null, going = new Set(), downloads = null, extras = { only: [], maps: [] }, md5 = md5File, needMd5 = true } = {}) {
   const missing = [], unread = new Set(), places = new Set(), all = sessionOriginals(dir);
   for (const o of all) {
     if (o.kind === 'x5') {
@@ -195,7 +213,10 @@ export async function sessionCopy(dir, { card = null, robot = null, going = new 
       else places.add('Downloads');
     }
   }
-  const state = missing.length || extras.length ? 'only' : unread.size ? 'unchecked' : 'safe';
-  const why = [extras.length ? 'no other copy of ' + extras.join(', ') : '', missing.join('; '), unread.size ? 'not checked: ' + [...unread].join(', ') : ''].filter(Boolean).join('; ');
-  return { ok: state === 'safe', state, count: all.length, places: [...places], ...(why && { why }) };
+  const left = await mapsLeft(dir, extras.maps, robot, { md5, needMd5 }), only = [...extras.only, ...left.lost];
+  for (const p of left.places) places.add(p);
+  if (left.unread) unread.add('the robot was not reached');
+  const state = missing.length || only.length ? 'only' : unread.size ? 'unchecked' : 'safe';
+  const why = [only.length ? 'no other copy of ' + only.join(', ') : '', missing.join('; '), unread.size ? 'not checked: ' + [...unread].join(', ') : ''].filter(Boolean).join('; ');
+  return { ok: state === 'safe', state, count: all.length, maps: extras.maps.length, places: [...places], ...(why && { why }) };
 }
