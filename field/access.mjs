@@ -83,11 +83,11 @@ export function createAccess({ now = steadyNow, keep = null } = {}) {
     const device = hash && devices.find((d) => same(hash, d.hash))
     return device && now() < device.until + STOPS ? device : null
   }
-  // Keeps the devices that are signed in and the latest ones that were
+  // Keeps the devices that are signed in and the latest ones that were. Those that only came to watch go first.
   function tidy() {
     const former = devices
       .filter((d) => !signedIn(d) && now() < d.until + STOPS)
-      .sort((a, b) => b.until - a.until)
+      .sort((a, b) => !!a.viewer - !!b.viewer || b.until - a.until)
       .slice(0, FORMER)
     devices = [...devices.filter(signedIn), ...former]
   }

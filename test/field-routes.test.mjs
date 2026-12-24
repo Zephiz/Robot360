@@ -830,6 +830,14 @@ test('a device can still stop the robot for a day after its sign-in ends', () =>
   assert.equal(createAccess({ now: () => time, keep }).find(next.token), null)
 })
 
+test('many devices that came to watch do not take Stop from one that was signed in', () => {
+  const access = createAccess()
+  const { token, device } = access.signIn()
+  access.signOut(device)
+  for (let i = 0; i < 40; i++) access.signIn({ viewer: true })
+  assert.equal(access.known(token), device)
+})
+
 test('a device that signs in again can stop the robot until its new sign-in arrives', () => {
   const access = createAccess()
   const others = Array.from({ length: 7 }, () => access.signIn())
