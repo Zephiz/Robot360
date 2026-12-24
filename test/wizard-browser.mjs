@@ -486,6 +486,24 @@ try {
     })
 
     // ---- Start today fresh ----
+    await check('a robot this PC does not recognise: what to do is next to the error', url, async (w) => {
+      const { page } = w
+      const error = 'Host key verification failed. This PC does not recognise the robot.'
+      await page.route('**/api/capture/status', async (r) => {
+        const res = await r.fetch()
+        await r.fulfill({ response: res, json: { ...(await res.json()), devices: true, offline: false, login: 'ssh user@192.0.2.7' } })
+      })
+      for (const a of ['robotMaps', 'camsStatus']) await page.route('**/api/capture/' + a, (r) => r.fulfill({ status: 400, json: { ok: false, error } }))
+      await page.reload()
+      await w.start('unknown', 'L1', 'loop')
+      await w.step('Record the run')
+      await page.getByRole('button', { name: 'Refresh maps' }).click()
+      const advice = page.locator('#card .fix', { hasText: 'No password was sent' }).first()
+      await advice.waitFor()
+      assert.match(await advice.innerText(), /ssh-keygen -R 192\.0\.2\.7, then ssh user@192\.0\.2\.7/)
+      await shot(page, 'unknown-robot')
+      assert.equal(await page.getByText('Not a known problem yet').count(), 0)
+    })
     await check('Start today fresh ticks only what was checked', url, async (w) => {
       const { page } = w
       const empty = `${today}_fresh_empty`, noted = `${today}_fresh_noted`, mapped = `${today}_fresh_mapped`, recorded = `${today}_fresh_recorded`, again = `${today}_fresh_again`, library = `${today}_fresh_library`

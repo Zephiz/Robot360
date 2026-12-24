@@ -141,8 +141,9 @@ async function freshScan({ x5 = true, md5 = false } = {}) {
   for (const i of items) extras.set(i.name, await extrasOf(i.name, md5));
   const sessionRobot = [...new Set(items.flatMap(i => [...sessionNeeds(join(SESSIONS, i.name)).robot, ...extras.get(i.name).maps.filter(m => m.where !== 'the map library').map(m => ROBOT_MAPS + m.name).filter(p => ROBOT_ITEM.test(p))]))];   // a copy in another session can go in the same delete
   if (await reach()) {
-    const [bs, cs] = await Promise.all([actions.bagStatus(), cams.status({ cams: 'front,rear' }).catch(() => ({ running: {} }))]);
-    if (bs.running || cs.running?.front || cs.running?.rear) notes.push('The robot is recording right now: stop the run first. Nothing on the robot is listed while it records.');
+    const [bs, cs] = await Promise.all([actions.bagStatus().catch(e => ({ error: e.message, running: false })), cams.status({ cams: 'front,rear' }).catch(() => ({ running: {} }))]);
+    if ('error' in bs) notes.push(bs.error + ' Its files are not listed.');
+    else if (bs.running || cs.running?.front || cs.running?.rear) notes.push('The robot is recording right now: stop the run first. Nothing on the robot is listed while it records.');
     else {
       const r = await ssh('for f in ~/robot360_bags/* ~/robot360_bags/discarded/* ~/robot360_cams/* ~/robot360_cams/discarded/*; do [ -e "$f" ] && echo "$(du -sk "$f" | cut -f1) $f"; done; true', 40000);
       for (const line of r.out.split('\n')) {
@@ -453,7 +454,7 @@ async function collect(dir, robot, progress, skipMissing = false) {
     lastRobotTry.set(sess, now);
     if (fromRobot.includes('map')) {
       report('Looking for the map on the robot and copying it if available…');
-      const r = await actions.copyMap({ session: sess });
+      const r = await actions.copyMap({ session: sess }).catch(e => ({ ok: false, name: '', out: e.message }));
       report(r.ok ? `Map ${r.name} copied, sizes match.` : `Map not copied: ${(r.out || '').split('\n')[0] || 'robot not reachable'}`);
     }
   }
@@ -468,7 +469,7 @@ async function collect(dir, robot, progress, skipMissing = false) {
   if (tryRobot) {
     if (!fs.has.bag && fromRobot.includes('bag')) {
       report('Looking for the on-board recording and copying it if available…');
-      const r = await actions.bagCopy({ session: sess });
+      const r = await actions.bagCopy({ session: sess }).catch(e => ({ ok: false, out: e.message }));
       report(r.ok ? 'On-board recording copied, sizes match.' : `On-board recording not copied: ${(r.out || '').split('\n')[0]}`);
     }
     if (camsMissing) {
@@ -765,6 +766,8 @@ export const actions = {
     // Stop only when the robot answers: stopping the X5 and then failing to reach the robot would leave the run half
     // stopped. Out of range nothing is lost, everything keeps recording.
     if (!await reach()) return { ok: false, unreachable: true, parts: {}, out: `Robot not reachable yet (${hostOf() || 'robot.local.json not configured'}), laptop Wi-Fi: ${await wlanSsid() || 'not connected'}. Nothing was stopped: the robot and the X5 keep recording.\nWait until the top bar shows "robot connected", then press Stop all recording again.` };
+    const up = await ssh('true', 20000);
+    if (up.code !== 0) return { ok: false, unreachable: true, parts: {}, out: `The robot did not answer. Nothing was stopped: the robot and the X5 keep recording.\n${up.out}` };
     const b = x5 ? await bleX5('stop') : null;
     if (b?.ok) {
       res.x5 = true; recording.setX5(false); if (b.file) setRun(dir, { x5File: basename(b.file) });
@@ -805,6 +808,7 @@ export const actions = {
     const dir = sessionDir(session);
     if (!await reach()) return { ok: false, unreachable: true, out: `Robot not reachable yet (${hostOf() || 'robot.local.json not configured'}). Nothing was stopped or discarded: the robot and the X5 keep recording.\nWhen the top bar shows "robot connected", press it again.` };
     const stop = await actions.runStop({ session });
+    if (stop.unreachable) return stop;
     if (!stop.parts?.cams || !(stop.parts?.bag || isMapping(dir))) return { ok: false, out: `Could not stop everything, so nothing was discarded.\n\n${stop.out}` };
     const r0 = (readJson(join(dir, 'session.json')) || {}).run || {};
     const D = BAG_DIR.test(r0.bagDir || '') ? r0.bagDir : null;

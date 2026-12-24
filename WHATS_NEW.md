@@ -10,6 +10,7 @@
 - **Stop all recording** goes to the run that is being recorded. If another session is open, the page asks first and opens the right one. **Start all recording** waits until the run before it is stopped. After a second start in the same session, **Start over** goes back to the recording before it.
 - **Start today fresh** ticks a session only after checking its recordings on the X5 card and the robot. It keeps a session whose notes, measurements, map or other files exist nowhere else, and one that is not collected yet.
 - **Site names** with spaces or special characters are saved in a form Robot360 can open, such as Warehouse_A for "Warehouse A". An older session with such a name no longer stops Robot360 from opening. Step 1 of the Wizard offers to correct it.
+- **Wizard** on a new PC recognises the team's robot from the workspace settings. Press **Check robot** once on a PC that has worked with the robot before. It saves the robot's key there for the others.
 
 ## 23 Dec 2026
 

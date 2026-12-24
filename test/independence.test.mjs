@@ -9,7 +9,8 @@ import { join, relative } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { checkWorkspace, findWorkspaces, LEGACY_MARK, WORKSPACE_MARK } from '../workshop/lib/paths.mjs'
-import { findSdk, x5Conf, robotConf, robotHost, robotProtocolHost, robotLogin, robotTarget, robotCameraUrl, robotConfMissing, robotSsh, elevateScript } from '../workshop/lib/setup.mjs'
+import { findSdk, x5Conf, robotConf, robotHost, robotProtocolHost, robotLogin, robotTarget, robotCameraUrl, robotConfMissing, robotSsh, rememberRobotKey, refused, elevateScript } from '../workshop/lib/setup.mjs'
+import { fs } from '../workshop/lib/safemove.mjs'
 import { keptRoot, appHome } from '../workshop/viewer-template/feedback-store.mjs'
 import { TOOL_DIR } from '../workshop/viewer-template/outside.mjs'
 
@@ -159,6 +160,80 @@ test('the robot settings, sudo password, X5 Wi-Fi file and SDK come from the wor
   await mkdir(bin, { recursive: true })
   await writeFile(join(bin, 'MediaSDKTest.exe'), '')
   assert.equal(findSdk(root), bin)
+})
+
+test('the robot is recognised before the password is sent, and its key goes to every PC', async (t) => {
+  const dir = await scratch(t)
+  const root = join(dir, 'Sync_Workspace')
+  const own = process.env.R360_HOME
+  process.env.R360_HOME = join(dir, 'home with space')
+  t.after(() => (own === undefined ? delete process.env.R360_HOME : (process.env.R360_HOME = own)))
+  await mkdir(join(root, 'Tools', 'Robot360'), { recursive: true })
+  const settings = { host: '198.51.100.10', user: 'operator', password: 'made-up', cameras: {} }
+  const put = (more) => writeFile(robotConf(root), JSON.stringify({ ...settings, ...more }))
+  const read = async () => JSON.parse(await readFile(robotConf(root), 'utf8'))
+  const lists = () => robotSsh(root).options.find((o) => o.startsWith('GlobalKnownHostsFile='))
+  await put()
+  // no key saved yet: only a robot that this PC already knows
+  assert.ok(robotSsh(root).options.includes('StrictHostKeyChecking=yes'))
+  assert.equal(lists(), undefined)
+  // a PC that knows the robot saves the key that works, not an old one from its list
+  const tried = [], good = 'ssh-ed25519 REVG'
+  const works = async (key) => (tried.push(key), key === good)
+  const list = '# Host found: line 1\n|1|x ssh-rsa QUJD\n@revoked x ssh-ed25519 WFla\n|1|x ssh-ed25519 T0xE\r\n|1|x ssh-ed25519 REVG comment\n'
+  assert.equal(await rememberRobotKey(root, works, () => ''), null)
+  assert.equal(await rememberRobotKey(root, async () => false, () => list), null)
+  assert.deepEqual(await read(), settings)
+  assert.equal(await rememberRobotKey(root, works, () => list), good)
+  assert.deepEqual(tried, ['ssh-rsa QUJD', 'ssh-ed25519 T0xE', good])
+  assert.deepEqual(await read(), { ...settings, hostKey: good })
+  // removing its line by hand leaves a readable file
+  const text = await readFile(robotConf(root), 'utf8')
+  assert.deepEqual(JSON.parse(text.split('\n').filter((l) => !l.includes('hostKey')).join('\n')), settings)
+  // the saved key comes next to this PC's own list, which ssh reads anyway, for whatever address the robot has
+  const file = join(process.env.R360_HOME, 'robot-known-hosts')
+  assert.equal(lists(), `GlobalKnownHostsFile="${file.replaceAll('\\', '/')}"`)
+  assert.ok(!robotSsh(root).options.some((o) => o.startsWith('UserKnownHostsFile')))
+  // a user folder such as C:\\Users\\Mu'az: ssh reads a single quote as the start of a quoted part
+  const home = process.env.R360_HOME
+  process.env.R360_HOME = join(dir, "Mu'az")
+  assert.match(lists(), /^GlobalKnownHostsFile=".*Mu'az\/robot-known-hosts"$/)
+  process.env.R360_HOME = home
+  const only = robotSsh(root, 'ssh-ed25519 T0xE').options
+  assert.ok(only.includes('UserKnownHostsFile=none'), 'a check of one key does not use the list')
+  assert.equal(await readFile(file, 'utf8'), '198.51.100.10 ssh-ed25519 REVG\n')
+  await put({ hostKey: good, host: '198.51.100.20' })
+  lists()
+  assert.equal(await readFile(file, 'utf8'), '198.51.100.20 ssh-ed25519 REVG\n')
+  assert.equal(await rememberRobotKey(root, works, () => assert.fail('the saved key works')), good)
+  // the robot was installed again: the key that works now replaces the saved one
+  await put({ hostKey: 'ssh-ed25519 T0xE' })
+  assert.equal(await rememberRobotKey(root, works, () => list), good)
+  assert.equal((await read()).hostKey, good)
+  // Drive holds the file for a moment
+  await put()
+  t.mock.method(fs, 'renameSync', () => { throw Object.assign(new Error('busy'), { code: 'EPERM' }) }, { times: 2 })
+  assert.equal(await rememberRobotKey(root, works, () => list), good)
+  // settings that changed or can't be read meanwhile are left alone
+  for (const other of ['{"host": "198.51', JSON.stringify({ ...settings, host: '198.51.100.30' })]) {
+    await put()
+    assert.equal(await rememberRobotKey(root, async () => (await writeFile(robotConf(root), other), true), () => list), null)
+    assert.equal(await readFile(robotConf(root), 'utf8'), other)
+  }
+  // anything but one key is not used
+  for (const hostKey of ['198.51.100.10 ssh-ed25519 REVG', 'ssh-ed25519 REVG\n* ssh-ed25519 WFla', 7]) {
+    await put({ hostKey })
+    assert.equal(lists(), undefined)
+  }
+  // a refused login says so, whatever was asked; every other answer goes through
+  assert.throws(() => refused({ code: 255, out: 'Host key verification failed.\r\n' }), /does not recognise the robot/)
+  assert.equal(refused({ code: 255, out: 'ssh: connect timed out' }).code, 255)
+  // an address or user that ssh could read as an option
+  for (const bad of [{ host: '-oProxyCommand=x' }, { user: '-oProxyCommand=x' }, { host: 'a b' }, { user: 'a@b' }]) {
+    await put(bad)
+    assert.throws(() => robotSsh(root), /not allowed/)
+    assert.equal(robotLogin(root), null)
+  }
 })
 
 test("per-PC files live in this app's own folder, not in the system temp or %LOCALAPPDATA%\\Robot360", () => {

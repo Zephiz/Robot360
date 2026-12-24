@@ -1,3 +1,4 @@
+/* global ST */
 // Known problems and what to do about them. Under every failed result the wizard shows a "Try this" line from here and,
 // where it is safe, a button that does the fix. The first entries that match the result text win (most specific first).
 // Fixed list, no guessing: it works offline on site, and each new problem we meet gets one entry here.
@@ -5,11 +6,13 @@
 //   test:  regular expression, matched against the result's headline and its details
 //   boxes: optional, only for these result boxes (ready, x5ready, run, bag, cams, x5start, discard, session, export, notes,
 //          copy, process, alert)
-//   try:   what to do, in plain words (HTML allowed)
+//   try:   what to do, in plain words (HTML allowed). A function gets the result text, for a refusal that says it itself
 //   fix:   optional [label, code] for a button; code runs in the page (this = the button). Fix buttons only check things,
 //          open a step or start a recording part: never robot motion, never a delete.
 const FIXES = [
   // ---- robot connection ----
+  { g: 'robot', test: /Host key verification failed|HOST IDENTIFICATION HAS CHANGED/i,
+    try: () => { const login = ST.login || 'ssh user@robot-address'; return 'No password was sent. Do one of these:<br> <b>With internet:</b> on a PC that works with this robot, press <b>Update & restart</b>, then <b>Check robot</b>. Let Drive sync, then try again here.<br> <b>Next to the robot, on its own Wi-Fi</b> (also when it is new or was installed again): in PowerShell run <code>ssh-keygen -R ' + login.split('@').pop() + '</code>, then <code>' + login + '</code>, and answer <code>yes</code>.'; } },
   { g: 'robot', test: /Robot not reachable yet: nothing stopped/i,
     try: 'Nothing is lost: the robot and the X5 keep recording. Wait until the top bar shows <b>robot connected</b> (walk to the robot if it stays away), then press <b>Stop all recording</b> again.' },
   { g: 'robot', test: /Robot not reachable|robot did not answer|Robot not reachable yet/i,
@@ -155,6 +158,7 @@ const FIXES = [
     try: 'Stitch the 360 video first (the Stitch step), then press it again.',
     fix: ['Go to Stitch', "goStep('stitch')"] },
 ];
+const tryText = (f, text) => typeof f.try === 'function' ? f.try(String(text || '')) : f.try;
 // shown for a failure that is not in the list
 const FIX_UNKNOWN = 'Not a known problem yet. Open Details and press it once more. If it fails again, copy the Details into the chat so it gets added here.';
 
@@ -166,8 +170,8 @@ function fixesFor(text, box) {
 // the "Try this" block under a failed result (cls bad or warn)
 function fixHtml(text, box) {
   const m = fixesFor(text, box);
-  const rows = m.length ? m.map((f, i) => `<div>${f.try}${f.fix ? ` <button type="button" class="b" onclick="${f.fix[1].replace(/"/g, '&quot;')}">${f.fix[0]}</button>` : ''}</div>`).join('') : `<div>${FIX_UNKNOWN}</div>`;
+  const rows = m.length ? m.map((f, i) => `<div>${tryText(f, text)}${f.fix ? ` <button type="button" class="b" onclick="${f.fix[1].replace(/"/g, '&quot;')}">${f.fix[0]}</button>` : ''}</div>`).join('') : `<div>${FIX_UNKNOWN}</div>`;
   return `<div class="fix"><b>Try this</b>${rows}</div>`;
 }
 // plain text for alert() boxes
-function fixText(text, box) { const m = fixesFor(text, box); return m.length ? '\n\nTry this: ' + m.map(f => f.try.replace(/<[^>]+>/g, '')).join('\n') : ''; }
+function fixText(text, box) { const m = fixesFor(text, box); return m.length ? '\n\nTry this: ' + m.map(f => tryText(f, text).replace(/<[^>]+>/g, '')).join('\n') : ''; }

@@ -27,6 +27,7 @@ const problems = (text, name) =>
             R360Outside: 'readonly',
             QR: 'readonly',
             R360Share: 'readonly',
+            fixesFor: 'readonly',
             fixHtml: 'readonly',
             fixText: 'readonly',
           },

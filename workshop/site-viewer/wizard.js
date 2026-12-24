@@ -447,6 +447,13 @@ function syncHtml(R) {
   ];
   return '<div class="label">How it lines up</div><table class="st">' + rows.map(([a, b]) => `<tr><td><b>${esc(a)}</b></td><td class="note">${esc(b)}</td></tr>`).join('') + '</table>';
 }
+// Collecting goes on without a robot this PC does not recognise. The advice stays until a file came from it. The robot is
+// asked once a minute, which is longer than the log is kept.
+let robotLine = '';
+function unknownRobot(lines) {
+  robotLine = lines.findLast(l => /Host key verification failed| copied, sizes match|copied and verified/.test(l)) || robotLine;
+  return /Host key/.test(robotLine) ? fixHtml(robotLine, 'collect') : '';
+}
 function statusTable(r) {
   return `<table class="st">` + r.rows.map(x => {
     const cls = x.ok ? 'yes' : x.active ? 'busy' : x.waiting ? 'opt' : x.need ? 'no' : 'opt';
@@ -472,7 +479,7 @@ function drawCollect() {
   if (!COL || COL.error) {
     const message = COL?.error && !live ? `<div class="warnbox">${esc(COL.error)}</div>`
       : `<div class="waiting spin">${esc(searching || pending)}</div>`;
-    setBox(el, message, text);
+    setBox(el, message + unknownRobot(lines), text);
     return;
   }
   const w = COL.window, f = t => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
@@ -480,10 +487,10 @@ function drawCollect() {
   const copying = mineJob?.state === 'copying';
   const done = COL_DONE === S.session;
   const issues = COL.status.issues;
-  const choice = !issues?.length ? '' : `<div class="warnbox">${issues.map(esc).join('<br>')}<br>${COL.paused
+  const choice = unknownRobot(lines) + (!issues?.length ? '' : `<div class="warnbox">${issues.map(esc).join('<br>')}<br>${COL.paused
     ? 'Collecting is paused. Put the file back or correct its path in session.json, then check again. You can also collect everything else now.'
     : 'Collecting everything else. Process still needs this file or a corrected path.'}
-    <div class="row"><button class="b" onclick="startCollect()">Check again</button>${COL.paused ? '<button class="b primary" onclick="continueCollect()">Collect everything else</button>' : ''}</div></div>`;
+    <div class="row"><button class="b" onclick="startCollect()">Check again</button>${COL.paused ? '<button class="b primary" onclick="continueCollect()">Collect everything else</button>' : ''}</div></div>`);
   const headline = searching || (COL.paused ? 'Your choice is needed' : done ? issues?.length ? 'Everything else is in the session' : (mapOnly ? 'Map collected and saved' : 'All files of the run are in the session')
     : copying && mineJob.stage ? mineJob.stage : 'Collecting… (checks every 5 s)');
   setBox(el, `${choice}<div class="verdict ${done && !issues?.length ? 'ok' : 'warn'}">${esc(headline)}</div>
@@ -533,7 +540,7 @@ function forgetCollect(session) {
   delete COLLECTS[session]; keepCollects();
   if (COL_ON === session) { COL_ON = null; sessionStorage.removeItem('r360Collect'); }
 }
-function startCollect() { COLLECTS[S.session] = null; keepCollects(); COL_SKIP = null; sessionStorage.removeItem('r360CollectSkip'); collectHistory = []; COL_ON = S.session; COL_DONE = null; sessionStorage.setItem('r360Collect', COL_ON); COL = null; drawCollect(); collectPass(); }
+function startCollect() { COLLECTS[S.session] = null; keepCollects(); COL_SKIP = null; sessionStorage.removeItem('r360CollectSkip'); collectHistory = []; robotLine = ''; COL_ON = S.session; COL_DONE = null; sessionStorage.setItem('r360Collect', COL_ON); COL = null; drawCollect(); collectPass(); }
 function copyText(t, btn) {
   const done = () => { const o = btn.textContent; btn.textContent = 'Copied'; setTimeout(() => btn.textContent = o, 1200); };
   if (navigator.clipboard) navigator.clipboard.writeText(t).then(done, () => fallback()); else fallback();
@@ -841,7 +848,7 @@ function mapSaveHtml() {
 }
 async function doRobotMaps(b) { await busy(b, 'Asking the robot… (read-only)', async (op) => {
   const r = await api('robotMaps'), inLib = new Set(((ST.library || {}).floors || []).flatMap(f => f.maps.map(m => m.name)));
-  setOut('robotmaps', r.ok ? `${r.names.length} maps on the robot · active: ${r.active || '?'}` : 'Robot not reachable: is the laptop on the robot Wi-Fi?', r.ok ? 'ok' : 'bad',
+  setOut('robotmaps', r.ok ? `${r.names.length} maps on the robot · active: ${r.active || '?'}` : r.error || 'Robot not reachable: is the laptop on the robot Wi-Fi?', r.ok ? 'ok' : 'bad',
     r.ok ? r.names.map(n => `${n === r.active ? '* ' : '  '}${n}${inLib.has(n) ? '   (in the library)' : ''}`).join('\n') + '\n\n* = active (used for localisation and navigation now)' : r.out, op); }); }
 async function doMapUse(b, name) { const p = P(); if (!confirm(`Route runs on ${p.site} ${p.floor} use ${name} from now on (on every laptop)?\n\nThe old map stays in the library and on the robot. Set and save the routes on the controller on this map.`)) return;
   await busy(b, 'Saving…', async (op) => { const r = await api('mapUse', { site: p.site, floor: p.floor, name }); if (r.library) ST.library = r.library; setOut('mapuse', r.ok ? r.out : r.error, r.ok ? 'ok' : 'bad', '', op); }); }
@@ -879,7 +886,7 @@ function drawMapping() {
     ${btn('start', 'Start mapping', phase === 'connected')}
     ${btn('stop', 'Stop mapping', phase === 'building' || uncertain)}
     ${uncertain ? btn('check', 'Check result', true) + btn('release', 'Disconnect', true) : ''}
-  </div><div role="status" class="${style}">${esc(message)}</div>`;
+  </div><div role="status" class="${style}">${esc(message)}</div>${mapError?.session === S.session && fixesFor(message, 'mapping').length ? fixHtml(message, 'mapping') : ''}`;
   if (box.dataset.content !== html) { box.dataset.content = html; box.innerHTML = html; }
   const next = document.querySelector('#card .foot .primary');
   if (next) next.disabled = busy || !!other || (!finished && (session?.mapping === 'unfinished' || ['starting','building','stopping','checking','uncertain'].includes(phase)));
@@ -961,7 +968,7 @@ function drawLoadMap() {
       <select id="loadMapSel" aria-label="Map on robot" onchange="S.loadMapPick=this.value; save(); drawLoadMap();" ${names.length && canQuery ? '' : 'disabled'}>${opts}</select>
       <button class="b primary" id="loadMapBtn" onclick="doLoadMap(this)" ${canLoad ? '' : 'disabled'} title="${esc(loadTitle)}">Load map</button>
     </div>
-    ${ROBOT_MAPS.error ? `<div class="warnbox">${esc(ROBOT_MAPS.error)}</div>` : ''}
+    ${ROBOT_MAPS.error ? `<div class="warnbox">${esc(ROBOT_MAPS.error)}</div>${/Host key/.test(ROBOT_MAPS.error) ? fixHtml(ROBOT_MAPS.error, 'loadmap') : ''}` : ''}
     ${missingExp ? `<div class="warnbox">Expected floor map <b>${esc(exp)}</b> was not found on the robot (<code>/var/opt/robot/data/maps</code>).</div>` : ''}
     <div class="note">${active ? `Active on robot: <b>${esc(active)}</b>.` : 'Check or refresh maps to see what is loaded on the robot.'}${exp ? ` Floor map: <b>${esc(exp)}</b>.` : ''} After loading a different map, restart the robot if localisation does not switch on its own, then press <b>Check robot</b> again.</div>
     <details><summary>Manual SSH fallback</summary>
@@ -1234,7 +1241,7 @@ function freshHtml() {
     '<div class="row"><button class="b" onclick="freshList(this)">List today\'s files</button></div>';
   if (F.busy) h += '<div class="waiting spin">' + esc(F.busy) + '</div>';
   if (L) {
-    h += (L.notes || []).map(n => '<div class="warnbox">' + esc(n) + '</div>').join('');
+    h += (L.notes || []).map(n => '<div class="warnbox">' + esc(n) + '</div>' + (/Host key/.test(n) ? fixHtml(n, 'fresh') : '')).join('');
     if (!L.items.length) h += '<div class="verdict ok">Nothing from today (' + esc(L.day) + ') found.</div>';
     else h += '<table class="st">' + L.items.map((i, k) => '<tr><td><input type="checkbox" class="frTick" data-k="' + k + '"' + (i.copy && i.copy.ok && !unsaved(i) ? ' checked' : '') + '></td><td>' + esc(i.where) + '</td><td>' + esc(i.name) + (i.detail ? ' <span class="note">(' + esc(i.detail) + ')</span>' : '') +
       '<br><span class="note">' + esc(unsaved(i) ? 'Kept: a note for this run is not saved yet' : freshCopy(i.copy || {})) + '</span></td><td>' + mb(i.size) + '</td></tr>').join('') + '</table>' +
@@ -1301,7 +1308,7 @@ async function doCams(b, action, box) {
   if (action === 'camsStop' && !toRecording()) return;
   await busy(b, 'Talking to the robot… (up to 30 s)', async (op) => {
     const r = await api(action, { session: S.session }), g = r.running || {};
-    const head = r.error || (action === 'camsStatus' ? `front ${g.front ? 'recording' : 'off'} · rear ${g.rear ? 'recording' : 'off'}`
+    const head = r.error || (action === 'camsStatus' && !r.ok ? 'The robot did not answer: details below' : action === 'camsStatus' ? `front ${g.front ? 'recording' : 'off'} · rear ${g.rear ? 'recording' : 'off'}`
       : r.ok ? (action === 'camsStart' ? 'Front and rear recording on the robot' : 'Front and rear stopped') : 'Failed: details below');
     setOut(box, head, (action === 'camsStatus' ? g.front && g.rear : r.ok) ? 'ok' : 'bad', r.out || r.error, op);
   }, { box, readOnly: action === 'camsStatus' });

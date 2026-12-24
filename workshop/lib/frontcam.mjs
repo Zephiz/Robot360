@@ -20,7 +20,7 @@ import { join, dirname, resolve } from 'node:path';
 import { md5File } from './freshguard.mjs';
 import { fileURLToPath } from 'node:url';
 import { DATA_ROOT } from './paths.mjs';
-import { robotSsh, robotCameraUrl, robotHost } from './setup.mjs';
+import { robotSsh, robotCameraUrl, robotHost, refused } from './setup.mjs';
 import { run, probe, FFMPEG, FFPROBE } from './util.mjs';
 
 export const REMOTE = '~/robot360_cams';
@@ -31,7 +31,7 @@ export const CAMS = {
 
 function ssh(cmd, opts) {
   const { target, options, env } = robotSsh(DATA_ROOT);
-  return run('ssh', [...options, target, cmd], { ...opts, env });
+  return run('ssh', [...options, '--', target, cmd], { ...opts, env }).then(refused);
 }
 
 // Recorder loop, runs on nos as user `user` (no root, no install: plain bash + the robot's own ffmpeg 4.2).
@@ -147,7 +147,7 @@ export async function copy(sessionDir, { keepRobotCopy = false, log = () => {}, 
     log(`copying ${it.name} (${(it.bytes / 1e6).toFixed(1)} MB)`);
     const t0 = Date.now();
     const { target, options, env } = robotSsh(DATA_ROOT);
-    const scp = await run('scp', [...options, '-q', `${target}:${REMOTE}/${it.name}`, '.'], { cwd: dest, env, timeoutMs: 1800000 });
+    const scp = await run('scp', [...options, '-q', '--', `${target}:${REMOTE}/${it.name}`, '.'], { cwd: dest, env, timeoutMs: 1800000 });
     const secs = (Date.now() - t0) / 1000;
     const lb = existsSync(local) ? statSync(local).size : -1, lm = lb === it.bytes ? await md5File(local) : '';
     const dec = lm === it.md5 ? await decodeCheck(local) : { ok: false, first: 'not checked (copy mismatch)' };
