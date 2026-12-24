@@ -11,7 +11,10 @@
 - **Field → Let someone watch** makes a code for somebody who should only look. They type it instead of the password. They can see the run, the map, the cameras and the files, and stop a route. They can never take control. A new code, or **Turn it off**, signs out everyone who used the old one.
 - **Field → Mark location** works without a connection. The mark waits on the phone, with its description, and is sent when the robot answers again. The robot adds the place where it was when you tapped, also when the run is already finished.
 - **Field → Finish** says that the run is saved and where to find it.
-- **Field: a wrong password** only makes the device that typed it wait. The others can still sign in.
+- **Field: Stop robot** also appears when the robot walks without a run in Field, for example after a crash or for another program. The sign-in screen and the large map say it too when the robot may still be walking.
+- **Field → Continue** shows its warnings at once and does not wait for the map. A button that moves the robot works one second after it appeared or moved, so a quick second tap on something else never starts the robot.
+- **Field: a stop tapped without a connection** no longer ends a run that somebody else started later. Tap **Stop** again to stop that one.
+- **Field: signing in again** works while somebody else on the same Wi-Fi types a wrong password. A new device may have to wait a minute.
 
 ## 23 Dec 2026
 

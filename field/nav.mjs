@@ -90,6 +90,8 @@ export function buildNavTaskItems(point, value) {
 
 // A connection on which the robot has been silent for this long is dead, even if nothing closed it
 const QUIET_MS = 15000
+// A stop does not wait that long. Without any reaction it goes out again on a new connection.
+const STUCK_MS = 2000
 // Nobody expects a Soft E-stop any more after this time. It could drop the robot while someone drives it.
 const SOFT_MS = 5000
 
@@ -98,6 +100,7 @@ export function createNavClient({
   port = DEFAULT_TCP_PORT,
   quietMs = QUIET_MS,
   softMs = SOFT_MS,
+  stuckMs = STUCK_MS,
 } = {}) {
   if (!net.isIPv4(host)) throw new Error('Robot navigation host must be an IPv4 address.')
   let sock = null
@@ -115,7 +118,8 @@ export function createNavClient({
   function drop(s, ms) {
     if (sock === s) sock = null
     s.resetAndDestroy()
-    failAll(new Error(`no answer from the robot for ${Math.round(ms / 1000)} seconds`), s)
+    const text = `no answer from the robot for ${Math.round(ms / 1000)} seconds`
+    failAll(Object.assign(new Error(text), { dropped: true }), s)
   }
 
   function handleFrame(m) {
@@ -160,7 +164,7 @@ export function createNavClient({
   async function ensureOpen(timeoutMs = 3000) {
     if (sock && !sock.destroyed) return sock
     if (connecting) return connecting
-    connecting = new Promise((resolve, reject) => {
+    const own = new Promise((resolve, reject) => {
       const df = new Deframer()
       const s = net.createConnection({ host, port })
       s.setNoDelay(true)
@@ -173,7 +177,7 @@ export function createNavClient({
       s.once('connect', () => {
         clearTimeout(to)
         sock = s
-        connecting = null
+        settled()
         resolve(s)
       })
       s.on('data', (chunk) => {
@@ -183,17 +187,21 @@ export function createNavClient({
       s.on('error', (err) => {
         clearTimeout(to)
         if (sock === s) sock = null
-        connecting = null
+        settled()
         failAll(err, s)
         reject(err)
       })
       s.on('close', () => {
         if (sock === s) sock = null
-        connecting = null
+        settled()
         failAll(new Error('Robot protocol connection closed.'), s)
       })
     })
-    return connecting
+    // An old connection can close late, while the next one is being made
+    const settled = () => {
+      if (connecting === own) connecting = null
+    }
+    return (connecting = own)
   }
 
   async function sendRequest(
@@ -211,7 +219,10 @@ export function createNavClient({
     } = {},
   ) {
     const s = await ensureOpen(Math.min(3000, timeoutMs))
-    const id = (nextId = (nextId + 1) & 0xffff)
+    // A long walk can outlast all 65536 numbers, and its own number must stay free for its answer
+    do nextId = (nextId + 1) & 0xffff
+    while (pending.has(nextId))
+    const id = nextId
     const frame = encode(type, command, id, items)
     return new Promise((resolve, reject) => {
       const done = (fn, val) => {
@@ -354,32 +365,49 @@ export function createNavClient({
   }
 
   async function cancelTask(timeoutMs = 2500) {
-    const r = await sendRequest(
-      1004,
-      1,
-      {},
-      {
-        timeoutMs,
-        acceptCallStatus: true,
-        allowTimeout: true,
-        want: (it) => it && 'ErrorCode' in it,
-      },
-    )
+    const send = () =>
+      sendRequest(
+        1004,
+        1,
+        {},
+        {
+          timeoutMs,
+          acceptCallStatus: true,
+          allowTimeout: true,
+          want: (it) => it && 'ErrorCode' in it,
+          lateMs: stuckMs,
+        },
+      )
+    const r = await send().catch(again(send))
     if (r.timedOut) return { ok: false, timedOut: true }
     if (r.statusError) return { ok: false, errorCode: r.code }
     const code = num(r.msg?.items?.ErrorCode ?? r.callStatus?.ErrorCode ?? 0)
     return { ok: code === 0, errorCode: code }
   }
 
+  // Sends a stop once more when its connection was given up
+  const again = (send) => (e) => {
+    if (e.dropped) return send()
+    throw e
+  }
+
   // The Soft E-stop goes first and waits for nothing. The cancel follows, so that the robot does not walk on to its
   // point once somebody stands it up.
-  async function softStop(timeoutMs = 2000) {
-    const sent = sendRequest(
-      2,
-      22,
-      { MotionParam: MOTION_PARAM.SOFT_ESTOP },
-      { timeoutMs, acceptCallStatus: true, allowTimeout: true, lateMs: softMs },
-    ).catch(() => ({ timedOut: true }))
+  async function softStop(timeoutMs = 2500) {
+    const until = performance.now() + softMs
+    const send = async () => {
+      const lateMs = until - performance.now()
+      if (lateMs <= 0) return { timedOut: true }
+      return sendRequest(
+        2,
+        22,
+        { MotionParam: MOTION_PARAM.SOFT_ESTOP },
+        { timeoutMs, acceptCallStatus: true, allowTimeout: true, lateMs },
+      )
+    }
+    const sent = send()
+      .catch(again(send))
+      .catch(() => ({ timedOut: true }))
     const cancel = cancelTask(timeoutMs).catch(() => ({ ok: false }))
     const [r, { ok: cancelled }] = await Promise.all([sent, cancel])
     return { ok: !r.timedOut && !r.statusError, cancelled }

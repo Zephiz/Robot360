@@ -28,7 +28,16 @@ const CONFIRMED = 'The robot confirmed the stop.'
 const KEEPS_ROUTE =
   'The robot took the Soft E-stop but did not confirm that it dropped the route. It may walk on when it stands up.'
 const NO_SOFT_STOP =
-  'The robot did not confirm the Soft E-stop. Use the controller or the physical E-stop.'
+  'The robot did not confirm the Soft E-stop. Use the controller or the physical E-stop. It may still lie down when it answers again.'
+// The robot can take a Soft E-stop out of its queue long after the tap
+const MAY_LIE_DOWN =
+  STILL_WALKING + ' It may also lie down when it answers again, because of the Soft E-stop.'
+const LIES_DOWN =
+  'The robot did not answer the Soft E-stop, so check whether it lies down. Stand it up with the controller.'
+// A stop that was tapped this long before the present part began was meant for something else
+const LATE_STOP_MS = 10000
+// Stops that Field goes on asking for
+const OPEN_STOPS = [STILL_WALKING, KEEPS_ROUTE, MAY_LIE_DOWN]
 
 export const PRACTICE_MAP = 'example-practice'
 export const PRACTICE_META = {
@@ -272,7 +281,10 @@ export function createRouteRunner({
   })
   let lastPose = null
   let activeAbort = null
-  let launching = false
+  // What is being prepared, 'route' or 'manual', until its part begins
+  let launching = ''
+  // When the present part began, on a clock that never jumps
+  let begunAt = 0
   let stopRequested = false
   // Settles to true once the robot is known to stand still after Stop
   let stopped = null
@@ -284,6 +296,12 @@ export function createRouteRunner({
   let walking = false
   // Set while Field keeps asking for a stop that the robot has not confirmed
   let asking = null
+  // The robot walks to a point although no run of Field is going on
+  let stray = false
+  let looking = false
+  let lookUntil = 0
+  // A point that got no answer before its connection was given up. The robot can still take it later.
+  let late = null
   // The screen's permission to start one route, see ready()
   let pass = null
   let closing = false
@@ -293,36 +311,43 @@ export function createRouteRunner({
   let live = []
   let rates = recordingRates()
 
-  // The latest run stays on screen until the operator clears or ends it.
-  let run = store.takeLegacy() || store.list()[0]
+  // The latest run stays on screen until the operator clears or ends it. One that was still going on comes first. It is
+  // not always the latest, because the robot's clock can be corrected.
+  const legacy = store.takeLegacy()
+  const earlier = store.list()
+  const cut = earlier.filter((r) => ['starting', 'running', 'stopping'].includes(r.status))
+  let run = cut.find((r) => !isManual(r)) || cut[0] || legacy || earlier[0]
   if (!run || run.closed) run = blank()
   // Recover safely on boot: NEVER auto-resume robot motion after a host restart!
-  if (['starting', 'running', 'stopping'].includes(run.status)) {
-    run.status = 'interrupted'
-    run.endedAt = Date.now()
-    run.lastError = isManual(run)
+  for (const record of cut) interrupt(record)
+  // The robot goes on to its point without Field, so the first thing to do is to stop it
+  if (cut.some((r) => !isManual(r)) && nav) warn(STILL_WALKING, 0)
+  else if (OPEN_STOPS.includes(run.unconfirmed) && Date.now() - run.endedAt < keepAskingMs && nav)
+    void keepAsking(0)
+  // A run that could not be saved left no trace here, so the robot is asked too
+  if (!practice) void lookOut()
+
+  function interrupt(record) {
+    record.status = 'interrupted'
+    record.endedAt = Date.now()
+    record.lastError = isManual(record)
       ? 'Field restarted during this recording. Check the recordings, then continue or finish.'
       : 'Field restarted during this route.'
-    const part = run.parts.at(-1)
-    if (part) Object.assign(part, { status: 'interrupted', endedAt: run.endedAt })
-    // The robot goes on to its point without Field, so the first thing to do is to stop it
-    if (!isManual(run) && nav) warn(STILL_WALKING, 0)
-    persistRun()
-    if (part && capture)
-      saving = capture
-        .inspect(part.capture)
-        .then((files) => {
-          part.files = files
-          persistRun()
-        })
-        .catch(() => {})
-        .finally(() => (saving = null))
-  } else if (
-    [STILL_WALKING, KEEPS_ROUTE].includes(run.unconfirmed) &&
-    Date.now() - run.endedAt < keepAskingMs &&
-    nav
-  )
-    void keepAsking(0)
+    const part = record.parts.at(-1)
+    if (part) Object.assign(part, { status: 'interrupted', endedAt: record.endedAt })
+    persistRun(record)
+    if (!part || !capture) return
+    const looked = Promise.all([saving, capture.inspect(part.capture)])
+      .then(([, files]) => {
+        part.files = files
+        persistRun(record)
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (saving === looked) saving = null
+      })
+    saving = looked
+  }
 
   function persistRun(record = run) {
     if (!record.runId) return
@@ -476,7 +501,7 @@ export function createRouteRunner({
   }
 
   function active() {
-    return launching || ['starting', 'running', 'stopping'].includes(run.status)
+    return !!launching || ['starting', 'running', 'stopping'].includes(run.status)
   }
 
   // Changes when a run starts, continues, stops or closes. A screen sends it back, so an old screen or a late
@@ -530,15 +555,18 @@ export function createRouteRunner({
 
   async function waitDwell(seconds, signal) {
     if (!(seconds > 0)) return
-    const until = Date.now() + seconds * 1000
-    while (Date.now() < until) {
+    const until = performance.now() + seconds * 1000
+    while (performance.now() < until) {
       if (signal.aborted || stopRequested) return
-      const left = Math.min(250, until - Date.now())
+      const left = Math.min(250, until - performance.now())
       await delay(left).catch(() => {})
     }
   }
 
-  function finish(status, pointStatus, text, error = '') {
+  async function finish(status, pointStatus, text, error = '') {
+    // A stop that is still being checked belongs to this run. Nothing new can start before that is done, or the end of
+    // the stop would hit it.
+    for (let seen; stopRequested && seen !== stopped;) await (seen = stopped)
     const part = run.parts.at(-1)
     run.status = status
     run.pointStatus = pointStatus
@@ -547,6 +575,7 @@ export function createRouteRunner({
     Object.assign(part, { status, endedAt: run.endedAt, reason: error })
     pushLog(text)
     persistRun()
+    if (!isManual(run) && !practice) void lookOut()
   }
 
   // Tells the robot to drop its point. True only once it stands still: its yes to the cancel does not prove that.
@@ -560,10 +589,11 @@ export function createRouteRunner({
 
   // Watches the robot for `restMs`. One that is still slowing down gets a little longer.
   async function atRest(cancelled) {
-    const until = Date.now() + 2.5 * restMs
+    // The robot's clock can jump while this runs
+    const until = performance.now() + 2.5 * restMs
     let from = null
     let since = 0
-    while (Date.now() < until) {
+    while (performance.now() < until) {
       const [state, pose] = await Promise.all([
         nav.queryNavState?.(1500).catch(() => null),
         nav.queryPose(1500).catch(() => null),
@@ -577,8 +607,8 @@ export function createRouteRunner({
         !from || Math.hypot(pose.x - from.x, pose.y - from.y) > REST_M || turned > REST_RAD
       if (moved || !(state ? RESTING.includes(state.status) : cancelled)) {
         from = pose
-        since = Date.now()
-      } else if (Date.now() - since >= restMs) return true
+        since = performance.now()
+      } else if (performance.now() - since >= restMs) return true
       await delay(restMs / 8)
     }
     return false
@@ -599,13 +629,19 @@ export function createRouteRunner({
     // The operator may have cleared the run from the screen by now, or be recording another one
     const records = new Set([asking?.record || run, run])
     asking = null
+    stray = false
     for (const record of records) {
       if (!record.unconfirmed) continue
-      record.lastError = record.lastError.replace(record.unconfirmed, '').trim()
+      const lies = record.unconfirmed === MAY_LIE_DOWN ? LIES_DOWN : ''
+      const rest = record.lastError.replace(record.unconfirmed, '').trim()
+      record.lastError = [lies, rest].filter(Boolean).join(' ')
       const part = record.parts.at(-1)
       if (part?.endedAt) part.reason = [CONFIRMED, record.lastError].filter(Boolean).join(' ')
       record.unconfirmed = ''
-      record.log = [...record.log.slice(-199), { t: Date.now(), text: CONFIRMED }]
+      record.log = [
+        ...record.log.slice(-199),
+        { t: Date.now(), text: [CONFIRMED, lies].filter(Boolean).join(' ') },
+      ]
       persistRun(record)
     }
   }
@@ -613,21 +649,41 @@ export function createRouteRunner({
   // Only cancels the task. A late Soft E-stop could drop the robot while someone drives it with the controller.
   async function keepAsking(waitMs = stopAgainMs) {
     const own = (asking = { record: run })
-    const until = Date.now() + keepAskingMs
-    for (let wait = waitMs; asking === own && Date.now() < until; wait = stopAgainMs) {
+    const until = performance.now() + keepAskingMs
+    for (let wait = waitMs; asking === own && performance.now() < until; wait = stopAgainMs) {
       await delay(wait, null, { ref: false })
       if (asking !== own) return
       if (!launching && (await halt()) && asking === own) return confirmed()
     }
   }
 
+  // Asks the robot for a while whether it walks although no run is going on: after a crash, after a route, or for
+  // another program. Then every screen offers Stop.
+  async function lookOut() {
+    lookUntil = performance.now() + keepAskingMs
+    if (looking || !nav?.queryNavState) return
+    looking = true
+    while (!closing && (stray || performance.now() < lookUntil)) {
+      if (!active()) await robotTask()
+      await delay(stopAgainMs, null, { ref: false })
+    }
+    looking = false
+  }
+
   // Returns true when the robot reports the point as reached. Any other end of a leg says nothing about where the
   // robot is going, so Field stops it and the run ends.
   async function goTo(point, name, signal) {
     walking = true
+    // From here on, a repeated cancel for the last run would stop this point
+    asking = late = null
+    if (run.unconfirmed) {
+      run.lastError = run.lastError.replace(run.unconfirmed, '').trim()
+      run.unconfirmed = ''
+    }
     const res = await nav
       .issuePoint({ ...run.route.defaults, ...point }, ++leg, { signal })
-      .catch((err) => ({ problem: `${name}: ${err.message}` }))
+      .catch((err) => ({ problem: `${name}: ${err.message}`, dropped: err.dropped }))
+    if (res.dropped) late = { record: run, point: leg }
     await pollPoseSafe()
     if (res.ok) {
       walking = false
@@ -638,12 +694,12 @@ export function createRouteRunner({
     if (await (asked ? stopped : halt())) walking = false
     if (asked || res.cancelled) {
       const text = walking ? 'Gave up on the way to' : 'Stopped on the way to'
-      finish('stopped', 'cancelled', `${text} ${name}`)
+      await finish('stopped', 'cancelled', `${text} ${name}`)
     } else {
       const code = res.error ? ` (${res.error})` : ''
       const why = res.errorCode ? res.errorName : 'the robot gave an unexpected answer'
       const text = res.problem || `${name} failed: ${why}${code}`
-      finish('failed', 'error', text, text)
+      await finish('failed', 'error', text, text)
     }
     // After Stop, the stop itself says what is not confirmed
     if (walking && !stopRequested) warn(STILL_WALKING)
@@ -708,12 +764,12 @@ export function createRouteRunner({
       persistRun()
     }
     if (run.done === points.length)
-      finish(
+      await finish(
         'completed',
         'done',
         `Route complete (${points.length} of ${points.length} points reached).`,
       )
-    else finish('stopped', 'cancelled', 'Route stopped.')
+    else await finish('stopped', 'cancelled', 'Route stopped.')
   }
 
   // The operator drives, so a recorder that fails must not stop the others. The screen names it.
@@ -735,7 +791,7 @@ export function createRouteRunner({
       persistRun()
       await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }))
     }
-    finish('stopped', '', 'Recording stopped.', run.lastError)
+    await finish('stopped', '', 'Recording stopped.', run.lastError)
   }
 
   // Notices a recorder that stops by itself. The gaps stay with the part, so they show up in the run later.
@@ -830,7 +886,7 @@ export function createRouteRunner({
     motion = work(abort)
       .catch(async (e) => {
         const text = 'Field had a problem and stopped: ' + e.message
-        finish('failed', 'error', text, text)
+        await finish('failed', 'error', text, text)
         if (!isManual(run) && !(await halt()) && walking) warn(STILL_WALKING)
       })
       .finally(() => {
@@ -882,9 +938,22 @@ export function createRouteRunner({
   // What the robot says about its own task: 'still', 'moving', 'paused', or 'unknown' without a clear answer
   async function robotTask() {
     const state = await nav?.queryNavState?.(1500).catch(() => null)
-    if (MOVING.includes(state?.status)) return 'moving'
-    if (state?.status === PAUSED) return 'paused'
-    return RESTING.includes(state?.status) ? 'still' : 'unknown'
+    const task = MOVING.includes(state?.status)
+      ? 'moving'
+      : state?.status === PAUSED
+        ? 'paused'
+        : RESTING.includes(state?.status)
+          ? 'still'
+          : 'unknown'
+    if (active() || practice) return task
+    if (task === 'still') stray = false
+    if (task === 'moving') {
+      stray = true
+      // The run ended and the robot stood, but it has taken the point after all
+      if (late?.record === run && late.point === state.point && !asking) warn(STILL_WALKING, 0)
+      void lookOut()
+    }
+    return task
   }
 
   // A network can deliver a start long after the tap, when nobody expects the robot to move any more. So the screen
@@ -928,8 +997,8 @@ export function createRouteRunner({
   }
 
   function openPart(next, { choice, pose, via = null, text, warning = '' }) {
-    // A route only starts once the robot stands still. A recording can start before that, and keeps the warning.
-    const unconfirmed = isManual(next) ? run.unconfirmed || '' : ''
+    // Field goes on asking for the last stop until the robot gets a new point. A recording does not send any.
+    const unconfirmed = run.unconfirmed || ''
     if (!unconfirmed) asking = null
     run = {
       ...next,
@@ -957,6 +1026,7 @@ export function createRouteRunner({
         },
       ],
     }
+    begunAt = performance.now()
     pushLog(text)
     if (warning) pushLog('Started with a map warning: ' + warning)
     persistRun()
@@ -965,7 +1035,7 @@ export function createRouteRunner({
   // Starts or continues a manual run. Field never moves the robot here, so nothing needs confirming.
   async function recordRun(record, { name, record: wanted } = {}) {
     const choice = readyFor(wanted)
-    launching = true
+    launching = 'manual'
     stopRequested = false
     try {
       const [mapInfo, pose] = await Promise.all([
@@ -1008,7 +1078,7 @@ export function createRouteRunner({
       throw new FieldError(
         'The robot has not confirmed the last stop. Open the start screen again and read the warning.',
       )
-    launching = true
+    launching = 'route'
     stopRequested = false
     try {
       if ((await capture?.options())?.x5?.reading)
@@ -1056,6 +1126,7 @@ export function createRouteRunner({
       for (const old of new Set([run, earlier])) await closeRecordings(old)
 
       const { next, via, text } = begin(pose)
+      if (stopRequested) throw new FieldError('Stopped before the robot moved.')
       // Switch robot to Navigation Mode (1101/5 Mode=1)
       await nav.setNavigationMode(1500)
       if (stopRequested) throw new FieldError('Stopped before the robot moved.')
@@ -1328,13 +1399,23 @@ export function createRouteRunner({
   }
 
   // `inControl` is false for a device that only watches or whose sign-in ended. It can always stop the robot, but it
-  // cannot end a recording that somebody makes while driving.
-  async function stopRoute({ inControl = true } = {}) {
-    if (!inControl && !active() && !run.unconfirmed) return statusSnapshot()
+  // cannot end a recording that somebody makes while driving. `age` is the time since the tap, in ms.
+  async function stopRoute({ inControl = true, age = 0 } = {}) {
+    // A phone without a connection sends its stop later, maybe after somebody has started again
+    const since = performance.now() - begunAt
+    if (active() && !launching && !run.unconfirmed && age > since + LATE_STOP_MS)
+      throw new FieldError(
+        'Your tap on Stop was for the run before this one, so this one goes on. Tap Stop again to stop it.',
+      )
+    // Whoever taps Stop, a start that is still on its way must not move the robot
+    pass = null
+    const open = () => active() || run.unconfirmed || stray
+    // Nothing to stop as far as Field knows, so the robot is asked
+    if (!inControl && !open() && ['still', 'paused'].includes(await robotTask()) && !open())
+      return statusSnapshot()
     const robotOnly = !inControl && !launching && active() && isManual(run)
     if (robotOnly && !run.unconfirmed)
       throw new FieldError('Only the device in control can end a recording.')
-    pass = null
     if (launching) stopRequested = true
     if (launching || !active() || robotOnly) {
       // Still send cancel to robot just in case operator wants to clear a stray controller task
@@ -1360,7 +1441,7 @@ export function createRouteRunner({
     stopRequested = true
     // Nothing comes before this, not even saving the run
     const sent = nav
-      ? nav.softStop(2000).catch(() => null)
+      ? nav.softStop().catch(() => null)
       : Promise.resolve({ ok: true, cancelled: true })
     const dropped = async () => {
       const answer = await sent
@@ -1385,9 +1466,11 @@ export function createRouteRunner({
       ? ''
       : !open
         ? NO_SOFT_STOP
-        : answer?.ok && !answer.cancelled
-          ? KEEPS_ROUTE
-          : STILL_WALKING
+        : !answer?.ok
+          ? MAY_LIE_DOWN
+          : answer.cancelled
+            ? STILL_WALKING
+            : KEEPS_ROUTE
     activeAbort?.abort()
     await motion
     if (text) warn(text)
@@ -1427,6 +1510,8 @@ export function createRouteRunner({
       run: shown,
       pose: shownPose(),
       active: active(),
+      launching,
+      stray: stray && !active(),
       saving: !!saving,
       unsaved,
     }

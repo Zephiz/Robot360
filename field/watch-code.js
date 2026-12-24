@@ -28,7 +28,10 @@ export function watchCode() {
         text,
         async () => {
           try {
-            show(await ask(op))
+            const info = await ask(op)
+            show(info)
+            if (info.unsaved)
+              error(Error('The robot could not save that. If it restarts now, it forgets it.'))
           } catch (e) {
             error(e)
           }

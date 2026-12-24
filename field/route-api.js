@@ -71,7 +71,8 @@ export async function sendStop(op, { mayWalk = true, onSilence } = {}) {
     for (;;) {
       const now = Date.now() - began < SOFT_MS ? op : 'stop'
       try {
-        return await within(RESEND_MS, (signal) => postRouteApi({ op: now }, signal))
+        const age = Date.now() - began
+        return await within(RESEND_MS, (signal) => postRouteApi({ op: now, age }, signal))
       } catch (e) {
         if (sending !== own) return null
         if (e.answered) throw e

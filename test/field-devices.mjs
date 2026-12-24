@@ -255,7 +255,7 @@ try {
     await phone.text('Starting on robot…')
     while (!held) await delay(20)
   }
-  const leave = () => phone.page.locator('#panel #dismiss').tap()
+  const leave = ({ page } = phone) => page.locator('#panel #dismiss').tap()
 
   // Nothing was sent yet, so Cancel is the end of it
   hold = (op) => (op === 'ready' ? never : null)
@@ -421,10 +421,15 @@ try {
   await routes.settled()
   const { queryPose, cancelTask, issuePoint } = nav
   // This point takes longer than the test
-  nav.issuePoint = (point, value, { signal }) =>
-    new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(Error())))
+  const walking = new Promise((sent) => {
+    nav.issuePoint = (point, value, { signal }) =>
+      new Promise((resolve, reject) => {
+        signal.addEventListener('abort', () => reject(Error()))
+        sent()
+      })
+  })
   await begin(watcher)
-  await watcher.page.locator('.route-card.running').waitFor()
+  await walking
   nav.queryPose = () => Promise.reject(Error('No answer'))
   await watcher.text(/No answer from the robot for \d+ s\. It was last at/)
   await watcher.snap('silent')
@@ -439,8 +444,101 @@ try {
   await watcher.page.locator('#panel #dismiss').tap()
   await watcher.page.locator('#current.alarm').waitFor()
   await watcher.snap('unconfirmed-home')
+  // Every other screen says it too, but not twice
+  const strip = watcher.page.locator('#panel .not-stopped')
+  const failed = watcher.page.locator('#panelError')
+  await watcher.tap('Routes')
+  await watcher.page.locator('.route-card.unconfirmed').waitFor()
+  for (const screen of ['routes', 'runs']) {
+    if (screen === 'runs') await watcher.tap('Runs')
+    assert.equal(await strip.isVisible(), screen === 'runs')
+    await watcher.stop().tap()
+    await watcher.page.locator('#panel .stop-now:enabled').waitFor()
+    assert.equal(await failed.isVisible(), false)
+    await watcher.snap('unconfirmed-' + screen)
+  }
+  await leave(watcher)
+  // The large map covers that, and the sign-in screen has no run, so both say it themselves
+  const notStopped = [
+    watcher.page.locator('#viewer .not-stopped'),
+    phone.page.locator('#pair .not-stopped'),
+  ]
+  await watcher.page.evaluate(() => document.getElementById('viewer').showModal())
+  await phone.stop('header').tap()
+  await phone.page.locator('#stopNote').waitFor()
+  await delay(4000)
+  for (const note of notStopped) assert.ok(await note.isVisible())
+  await watcher.snap('unconfirmed-map')
+  await phone.snap('unconfirmed-sign-in')
   Object.assign(nav, { queryPose, cancelTask, issuePoint })
+  for (const note of notStopped) await note.waitFor({ state: 'hidden' })
+  await watcher.tap('Done')
   await watcher.stop('header').waitFor({ state: 'hidden' })
+
+  // Continue: the map takes long, so the warning must not wait for it. A tap right after the button came does nothing.
+  await routes.settled()
+  await nav.initLocation({ x: -3, y: 3.5 })
+  let showMap
+  await watcher.page.route('**/routes?op=grid**', async (request) => {
+    await new Promise((resolve) => (showMap = resolve))
+    await request.continue()
+  })
+  await watcher.page.locator('#openCurrent').tap()
+  await watcher.tap('Continue')
+  const go = watcher.page.getByRole('button', { name: 'Continue anyway' })
+  await go.waitFor()
+  await watcher.text(/The robot is 2\.5 m from the unfinished part of the route/)
+  await watcher.snap('continue-warning')
+  await go.scrollIntoViewIfNeeded()
+  const { x, y, width, height } = await go.boundingBox()
+  await watcher.page.touchscreen.tap(x + width / 2, y + height / 2)
+  await delay(300)
+  assert.equal(await go.isVisible(), true)
+  await go.and(watcher.page.locator(':enabled')).waitFor()
+  assert.equal(routes.active(), false)
+  // Another program sends the robot somewhere. Two quick taps on Stop only stop it.
+  const { queryNavState } = nav
+  let stops = 0
+  nav.queryNavState = async () => ({ status: stops ? 0 : 3 })
+  nav.cancelTask = async () => ({ ok: !!++stops })
+  await watcher.page.route('**/status', async (request) => {
+    const answer = await request.fetch()
+    const moving = stops ? {} : { stray: true, stop: 'robot' }
+    await request.fulfill({ response: answer, json: { ...(await answer.json()), ...moving } })
+  })
+  await watcher.text(/still moving to a point/)
+  await watcher.stop().waitFor()
+  await watcher.snap('continue-moving')
+  const top = await watcher.stop().boundingBox()
+  for (let i = 0; i < 2; i++) {
+    await watcher.page.touchscreen.tap(top.x + top.width / 2, top.y + top.height / 2)
+    await delay(150)
+  }
+  await watcher.stop().waitFor({ state: 'hidden' })
+  assert.ok(stops > 0)
+  showMap()
+  await go.and(watcher.page.locator(':enabled')).waitFor()
+  assert.equal(routes.active(), false)
+  stops = 0
+  await leave(watcher)
+  await watcher.text('The robot is walking, but not for a run in Field.')
+  await watcher.snap('stray')
+  Object.assign(nav, { queryNavState, cancelTask })
+  await watcher.page.unrouteAll({ behavior: 'ignoreErrors' })
+  await watcher.page.locator('#stray').waitFor({ state: 'hidden' })
+
+  // Field has forgotten this device, so its Stop would do nothing
+  await begin(watcher)
+  await phone.stop('header').waitFor()
+  await phone.page.route('**/status', (request) =>
+    request.fulfill({ status: 401, json: { error: 'Pair this device to continue.' } }),
+  )
+  await phone.stop('header').waitFor({ state: 'hidden' })
+  await phone.text(/This device cannot stop the robot any more/)
+  await phone.snap('forgotten')
+  await watcher.stop().tap()
+  await watcher.stop().waitFor({ state: 'hidden' })
+  await phone.page.unrouteAll({ behavior: 'ignoreErrors' })
   await watcher.close()
   console.log('Stop works from every screen, on a watching device and after unpairing')
 

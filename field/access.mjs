@@ -6,12 +6,16 @@ const MOST = 8
 const STOPS = 24 * 3600000
 const FORMER = 16
 const WAIT = 60000
+const SAVE_AGAIN_MS = 30000
 
 export function same(a, b) {
   if (typeof a !== 'string' || !b) return false
   const bytes = Buffer.from(a)
   return bytes.length === Buffer.byteLength(b) && timingSafeEqual(bytes, Buffer.from(b))
 }
+
+// The robot's clock can jump when it gets the right time. That must not sign anybody out during a route.
+const steadyNow = () => performance.timeOrigin + performance.now()
 
 // Without letters and digits that look alike
 const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
@@ -27,7 +31,7 @@ const digest = (token) => createHash('sha256').update(token).digest('hex')
 
 // Slows down guessing. Each device has its own tries, so one that types it wrong does not lock out the others. Devices
 // can share one address behind the robot's hotspot, so a device that was signed in before is known by its sign-in.
-export function createTries({ now = Date.now, each = 5, all = 20 } = {}) {
+export function createTries({ now = steadyNow, each = 5, all = 20 } = {}) {
   const wrong = new Map()
   const recent = (key) => (wrong.get(key) || []).filter((t) => now() - t < WAIT)
   return {
@@ -42,7 +46,7 @@ export function createTries({ now = Date.now, each = 5, all = 20 } = {}) {
 
 // Who is signed in. One device controls. The others only watch, until someone takes control on one of them.
 // `keep` saves this without the tokens, so nobody needs a password to stop the robot after Field restarts.
-export function createAccess({ now = Date.now, keep = null } = {}) {
+export function createAccess({ now = steadyNow, keep = null } = {}) {
   const saved = keep?.read() || {}
   let devices = Array.isArray(saved.devices) ? saved.devices : []
   let controller = devices.find((d) => d.hash === saved.controller) || null
@@ -51,22 +55,29 @@ export function createAccess({ now = Date.now, keep = null } = {}) {
   let id = saved.id || 0
   // Lets a device in that can never take control. Kept as it is, so the operator can read it out again.
   let watchCode = saved.watchCode || ''
+  let again = null
+  // Everything works without this. It only does not outlive a restart. Returns false when it could not be saved.
   function save() {
+    clearTimeout(again)
     try {
       keep?.write({ devices, controller: controller?.hash || null, since, id, watchCode })
+      return true
     } catch {
-      // Everything still works. It only does not outlive a restart.
+      again = setTimeout(save, SAVE_AGAIN_MS).unref()
+      return false
     }
   }
 
-  const current = () => (controller && now() < controller.until ? controller : null)
+  const current = () => (controller && signedIn(controller) ? controller : null)
   function give(device) {
     controller = device
     since = now()
     id++
   }
 
-  const signedIn = (d) => now() < d.until
+  const signedIn = (d) => !d.ended && now() < d.until
+  // The clock can be set back while Field is off, so the time alone does not end a sign-in for good
+  const end = (d) => Object.assign(d, { ended: true, until: Math.min(d.until, now()) })
   function known(token) {
     const hash = typeof token === 'string' && digest(token)
     const device = hash && devices.find((d) => same(hash, d.hash))
@@ -88,40 +99,48 @@ export function createAccess({ now = Date.now, keep = null } = {}) {
       const device = known(token)
       if (!device || !signedIn(device)) return null
       device.seen = now()
+      if (device.before) {
+        devices = devices.filter((d) => d.hash !== device.before)
+        delete device.before
+        save()
+      }
       return device
     },
     // The first device controls. Signing in never takes control away. Only the device itself gets to know its token.
     // A `viewer` came in with the watch code.
-    signIn(watch = false, viewer = false) {
+    // `before` is its earlier sign-in. That one can still stop the robot until the new token has reached the device.
+    signIn({ watch = false, viewer = false, before = null } = {}) {
       const token = randomBytes(32).toString('hex')
       const device = { hash: digest(token), until: now() + LASTS, seen: now() }
       if (viewer) device.viewer = true
-      const others = devices.filter(signedIn)
-      if (others.length >= MOST) {
-        const idle = others
-          .filter((d) => d !== current())
-          .sort((a, b) => !!b.viewer - !!a.viewer || a.seen - b.seen)[0]
-        idle.until = now()
+      if (before) {
+        // The answer to an earlier try can get lost, and then nobody has that sign-in
+        for (const lost of devices.filter((d) => d.before === before.hash)) this.signOut(lost)
+        this.signOut(before)
+        device.before = before.hash
       }
+      const others = devices.filter(signedIn)
+      if (others.length >= MOST)
+        end(
+          others
+            .filter((d) => d !== current())
+            .sort((a, b) => !!b.viewer - !!a.viewer || a.seen - b.seen)[0],
+        )
       devices.push(device)
       tidy()
       if (!watch && !viewer && !current()) give(device)
       save()
       return { token, device }
     },
+    // Returns false when the robot could not save it
     signOut(device) {
-      device.until = Math.min(device.until, now())
+      end(device)
       tidy()
       if (controller === device) {
         controller = null
         id++
       }
-      save()
-    },
-    // For a device that signs in again: its earlier sign-in is of no use any more
-    replace(device) {
-      this.signOut(device)
-      devices = devices.filter((d) => d !== device)
+      return save()
     },
     controls: (device) => !!device && device === current(),
     // Returns false when control changed hands after the person looked.
@@ -137,14 +156,13 @@ export function createAccess({ now = Date.now, keep = null } = {}) {
     },
     watchCode: () => watchCode,
     opensWatching: (text) => !!watchCode && same(plain(text), watchCode),
-    // A new code, or none. Everyone who came in with the old one is out.
+    // A new code, or none. Everyone who came in with the old one is out. Returns false when it could not be saved.
     setWatchCode(on) {
       watchCode = on
         ? Array.from({ length: 8 }, () => LETTERS[randomInt(LETTERS.length)]).join('')
         : ''
       devices = devices.filter((d) => !d.viewer)
-      save()
-      return watchCode
+      return save()
     },
     viewers: () => devices.filter((d) => d.viewer && signedIn(d)).length,
     view(device) {

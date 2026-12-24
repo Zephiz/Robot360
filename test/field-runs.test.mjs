@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { execFileSync } from 'node:child_process'
@@ -527,6 +528,158 @@ test('a robot that walks on without Field is stopped when Field comes back', asy
   assert.equal(third.statusSnapshot().run.lastError, 'Field restarted during this route.')
   assert.match((await third.runDetail(run.runId)).run.parts[0].reason, /confirmed the stop/)
   assert.deepEqual(e.sent, [])
+})
+
+test('after a crash, Field also finds a run that is not the latest or was never saved', async (t) => {
+  const e = env(t, { points: line, speed: 0.5 })
+  const { run } = await e.runner.startRoute(e.route.id, yes)
+  await passed(e.nav, 'x', 0.1)
+  const file = join(e.config, 'runs', run.runId + '.json')
+  const crash = JSON.parse(readFileSync(file, 'utf8'))
+  await e.runner.stopRoute()
+  await e.runner.settled()
+  // The robot got the right time, so an older run has a later date
+  const at = Date.now() + 60000
+  const parts = [{ ...crash.parts[0], startedAt: at }]
+  const older = { ...crash, runId: randomUUID(), status: 'completed', closed: true, parts }
+  writeFileSync(join(e.config, 'runs', older.runId + '.json'), JSON.stringify(older))
+  writeFileSync(file, JSON.stringify(crash))
+  const second = e.open({ stopAgainMs: 10 })
+  assert.equal(second.listRuns()[0].runId, older.runId)
+  assert.equal(second.statusSnapshot().run.runId, run.runId)
+  assert.match(second.statusSnapshot().run.unconfirmed, /may still be walking/)
+  await until(() => !second.statusSnapshot().run.unconfirmed, 'the robot to confirm')
+  await second.shutDown()
+
+  // The disk was full, so nothing on it says that the robot walks
+  const { robot, end } = stubborn(e)
+  t.after(end)
+  const third = e.open({ stopAgainMs: 10 })
+  await until(() => third.statusSnapshot().stray, 'the walking robot')
+  assert.equal(third.active(), false)
+  assert.equal(robot.cancels, 0)
+  // Any device may stop it
+  await assert.rejects(third.stopRoute({ inControl: false }), /may still be walking/)
+  assert.equal(robot.cancels, 1)
+  robot.stands = true
+  await third.stopRoute({ inControl: false })
+  assert.equal(third.statusSnapshot().stray, false)
+  assert.equal(robot.cancels, 2)
+  // Nothing to stop, so a device that is not in control sends the robot nothing
+  await third.stopRoute({ inControl: false })
+  assert.equal(robot.cancels, 2)
+  // It walks again, and somebody taps Stop before Field has noticed
+  const fourth = e.open({ stopAgainMs: 60000 })
+  await delay(20)
+  robot.stands = false
+  assert.equal(fourth.statusSnapshot().stray, false)
+  await assert.rejects(fourth.stopRoute({ inControl: false }), /may still be walking/)
+})
+
+test('a point that the robot takes after its connection was given up is stopped', async (t) => {
+  const e = env(t, { points: line })
+  const runner = e.open({ stopAgainMs: 10 })
+  const now = () => runner.statusSnapshot().run
+  const { robot, end } = stubborn(e)
+  t.after(end)
+  robot.stands = true
+  let point
+  e.nav.issuePoint = async (to, value) => {
+    point = value
+    throw Object.assign(Error('no answer from the robot for 15 seconds'), { dropped: true })
+  }
+  await runner.startRoute(e.route.id, { ...yes, acceptOffRoute: true })
+  await runner.settled()
+  assert.deepEqual([now().status, now().unconfirmed], ['failed', ''])
+  robot.stands = false
+  robot.cancels = 0
+  e.nav.queryNavState = async () => ({ status: robot.stands ? 0 : 3, point })
+  await until(() => now().unconfirmed, 'the warning')
+  await until(() => robot.cancels, 'the cancel')
+  robot.stands = true
+  await until(() => !now().unconfirmed, 'the robot to confirm')
+})
+
+test('Stop during a start leaves the robot alone, and an open stop stays until a point goes out', async (t) => {
+  let ready = () => {}
+  const capture = { ...practiceCapture(), start: async () => (await ready(), []) }
+  const e = env(t, { points: line, capture })
+  const runner = e.open({ stopAgainMs: 10 })
+  const now = () => runner.statusSnapshot().run
+  const { robot, end } = stubborn(e)
+  t.after(end)
+  robot.stands = true
+  let modes = 0
+  const { queryPose, setNavigationMode } = e.nav
+  e.nav.setNavigationMode = async () => (modes++, setNavigationMode())
+  const start = (options) =>
+    runner.startRoute(e.route.id, {
+      ...yes,
+      acceptOffRoute: true,
+      record: { path: true },
+      ...options,
+    })
+  let stop
+  e.nav.queryPose = async () => ((stop ||= runner.stopRoute()), queryPose())
+  await assert.rejects(start(), /Stopped before the robot moved/)
+  await stop
+  assert.equal(modes, 0)
+  e.nav.queryPose = queryPose
+
+  await start()
+  await until(() => robot.numbers.length, 'the point to go out')
+  robot.stands = false
+  assert.match((await runner.stopRoute()).run.unconfirmed, /may still be walking/)
+  await runner.settled()
+  // Its recordings take their time. Until the next point goes out, the stop is still open.
+  let go
+  ready = () => new Promise((resolve) => (go = resolve))
+  robot.status = 0
+  await start({ acceptUnconfirmed: true })
+  await until(() => go, 'the recordings')
+  assert.match(now().unconfirmed, /may still be walking/)
+  const asked = robot.cancels
+  await until(() => robot.cancels > asked, 'Field to ask again')
+  robot.stands = true
+  go()
+  await until(() => robot.numbers.length === 2, 'the next point')
+  assert.deepEqual([now().unconfirmed, now().lastError], ['', ''])
+  await runner.stopRoute()
+})
+
+test('a stop never reaches a run that somebody starts after it', async (t) => {
+  const e = env(t, { points: [{ x: 0, y: 0, dwellSec: 30 }, ...line] })
+  const { runner } = e
+  const now = () => runner.statusSnapshot().run
+  await runner.startRoute(e.route.id, yes)
+  await until(() => /waiting/.test(now().pointStatus), 'the wait')
+  // The robot takes its time to confirm. Until then the run goes on, so nothing new can start.
+  const stop = runner.stopRoute({ inControl: false })
+  await delay(20)
+  assert.equal(runner.active(), true)
+  await assert.rejects(runner.startManual({ record: {} }), /already running/)
+  assert.equal((await stop).run.status, 'stopped')
+  await runner.settled()
+  await runner.startManual({ record: {} })
+  // A phone was offline when somebody tapped Stop on it, long before this recording
+  await assert.rejects(runner.stopRoute({ age: 60000 }), /for the run before this one/)
+  assert.equal(runner.active(), true)
+  await runner.stopRoute({ age: 5000 })
+  assert.equal(runner.active(), false)
+  // The stop of a device that only watches takes back a start that is still on its way
+  const { pass } = runner.ready()
+  await runner.stopRoute({ inControl: false })
+  assert.throws(() => runner.usePass(pass), /too late/)
+})
+
+test('a wait at a point does not follow the clock when it is corrected', async (t) => {
+  const e = env(t, { points: [{ x: 0, y: 0, dwellSec: 1 }, ...line] })
+  await e.runner.startRoute(e.route.id, yes)
+  await until(() => /waiting/.test(e.runner.statusSnapshot().run.pointStatus), 'the wait')
+  const { now } = Date
+  t.mock.method(Date, 'now', () => now() - 3600000)
+  await until(() => e.sent.length === 2, 'the next point')
+  await e.runner.stopRoute()
 })
 
 test('Field stops the robot before it closes, and leaves a recording without a route alone', async (t) => {

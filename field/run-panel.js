@@ -10,6 +10,7 @@ import {
   line,
   zoomable,
   error,
+  steady,
 } from './panel-view.js'
 import { drawMarks, drawRouteOverlay } from './route-map.js'
 import { changeWaiting, waitingMarks } from './marks.js'
@@ -376,6 +377,8 @@ export const marksText = (n) =>
 
 // A new run never replaces an unfinished one, but two runs for one visit are easy to start by mistake.
 // The operator decides. The robot itself has not said that it dropped its last point.
+export const caution = (text) =>
+  el('p', text, 'caution' + (text === notStopped ? ' unconfirmed' : ''))
 export const notStopped =
   'The robot has not confirmed the last stop. Look at the robot and start only if it stands still.'
 
@@ -670,18 +673,22 @@ function continueRun(id, parent) {
     const manual = isManual(run)
     const label = manual ? 'Continue recording' : 'Continue run'
     const go = button(label, start, '')
-    const stop = button(
-      'Stop robot',
-      async () => {
-        await sendStop('stop').catch(error)
-      },
-      'danger',
-    )
+    const block = steady(go)
     const cancel = button('Cancel', parent)
-    body.append(status, mapHost, ...[record.box, stop, go].map(control), cancel)
-    const grid = await loadRouteGrid(run.map, token).catch(() => null)
-    if (token !== panel.generation) return
-    if (grid) zoomable(grid.canvas, mapHost)
+    body.append(status, mapHost, ...[record.box, go].map(control), cancel)
+    let grid = null
+    // What to read before the tap does not wait for the map
+    draw()
+    panel.timer = setTimeout(tick, 1500)
+    loadRouteGrid(run.map, token).then(
+      (loaded) => {
+        if (token !== panel.generation) return
+        grid = loaded
+        zoomable(grid.canvas, mapHost)
+        draw()
+      },
+      () => {},
+    )
 
     function start() {
       const { plan, mapWarning } = info
@@ -762,13 +769,10 @@ function continueRun(id, parent) {
               ' Confirm the way is clear and keep the physical E-stop ready.',
           ),
         )
-      for (const text of [blocked, ...warnings].filter(Boolean))
-        nodes.push(el('p', text, 'caution'))
+      for (const text of [blocked, ...warnings].filter(Boolean)) nodes.push(caution(text))
       status.replaceChildren(...nodes)
-      go.disabled = !!blocked
       go.textContent = warnings.length ? 'Continue anyway' : label
-      // Stops a task from somewhere else. An open stop of Field has its button at the top.
-      stop.hidden = manual || info.task !== 'moving' || info.active || !!info.unconfirmed
+      block(!!blocked)
       record.update(info.recorders)
       if (grid)
         drawRouteOverlay(grid, run.route?.points || [], {
@@ -791,7 +795,5 @@ function continueRun(id, parent) {
       }
       if (token === panel.generation) panel.timer = setTimeout(tick, 1500)
     }
-    draw()
-    panel.timer = setTimeout(tick, 1500)
   })
 }

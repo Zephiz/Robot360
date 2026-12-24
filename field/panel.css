@@ -622,8 +622,33 @@ main:has(#tools:not([hidden])) {
   z-index: 2;
   height: 0;
 }
+/* The large map and a question have no room for it, so it lies at the top or bottom edge of the screen */
+#viewer .stop-waiting:not([hidden]),
+#ask .stop-waiting:not([hidden]) {
+  position: fixed;
+  z-index: 2;
+  right: 0;
+  left: 0;
+}
+#viewer .stop-waiting {
+  bottom: 0;
+}
+#ask .stop-waiting {
+  top: 0;
+}
 /* The red message already says that there is no answer */
-#panel .stop-waiting:not([hidden]) + #panelOffline {
+#panel .stop-waiting:not([hidden]) ~ #panelOffline {
+  display: none;
+}
+#panel .not-stopped:not([hidden]) {
+  position: sticky;
+  top: 72px;
+  z-index: 1;
+  margin: 0;
+  border-radius: 0;
+}
+/* The run itself says it */
+#panel:has(.route-card.unconfirmed, .caution.unconfirmed) .not-stopped {
   display: none;
 }
 .stop-waiting p {
