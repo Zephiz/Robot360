@@ -548,9 +548,13 @@ $('pair').onsubmit = (event) => {
 }
 $('cancel').onclick = () => $('ask').close()
 connectStop((e) => {
-  if ($('panel').open) error(e)
-  // The sign-in screen already says it when the robot may still be walking
-  else if ($('pair').hidden || $('pair').querySelector('.not-stopped').hidden) showError(e.message)
+  const { open } = $('panel')
+  // The screen already says that the robot may still be walking
+  const says = '.not-stopped, .route-card.unconfirmed, .caution.unconfirmed'
+  const notes = (open ? $('panel') : $('pair')).querySelectorAll(says)
+  if ([...notes].some((note) => note.offsetHeight)) return
+  if (open) error(e)
+  else showError(e.message)
 })
 $('unpair').onclick = () => choose('unpair')
 $('retry').onclick = () => request()

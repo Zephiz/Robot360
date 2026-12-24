@@ -354,6 +354,8 @@ export function runBanner(info, { parent, onOpenRoute, onRefresh, onLive }) {
 
 // A new run never replaces an unfinished one, but two runs for one visit are easy to start by mistake.
 // The operator decides. The robot itself has not said that it dropped its last point.
+export const caution = (text) =>
+  el('p', text, 'caution' + (text === notStopped ? ' unconfirmed' : ''))
 export const notStopped =
   'The robot has not confirmed the last stop. Look at the robot and start only if it stands still.'
 
@@ -733,8 +735,7 @@ function continueRun(id, parent) {
               ' Confirm the way is clear and keep the physical E-stop ready.',
           ),
         )
-      for (const text of [blocked, ...warnings].filter(Boolean))
-        nodes.push(el('p', text, 'caution'))
+      for (const text of [blocked, ...warnings].filter(Boolean)) nodes.push(caution(text))
       status.replaceChildren(...nodes)
       go.textContent = warnings.length ? 'Continue anyway' : label
       block(!!blocked)

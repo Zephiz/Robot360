@@ -443,6 +443,20 @@ try {
   await watcher.page.locator('#panel #dismiss').tap()
   await watcher.page.locator('#current.alarm').waitFor()
   await watcher.snap('unconfirmed-home')
+  // Every other screen says it too, but not twice
+  const strip = watcher.page.locator('#panel .not-stopped')
+  const failed = watcher.page.locator('#panelError')
+  await watcher.tap('Routes')
+  await watcher.page.locator('.route-card.unconfirmed').waitFor()
+  for (const screen of ['routes', 'runs']) {
+    if (screen === 'runs') await watcher.tap('Runs')
+    assert.equal(await strip.isVisible(), screen === 'runs')
+    await watcher.stop().tap()
+    await watcher.page.locator('#panel .stop-now:enabled').waitFor()
+    assert.equal(await failed.isVisible(), false)
+    await watcher.snap('unconfirmed-' + screen)
+  }
+  await leave(watcher)
   // The large map covers that, and the sign-in screen has no run, so both say it themselves
   const notStopped = [
     watcher.page.locator('#viewer .not-stopped'),

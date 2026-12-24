@@ -20,7 +20,7 @@ function draw() {
     b.textContent = current ? 'Stopping…' : what === 'all' ? 'Stop all' : NAMES[what]
     b.setAttribute('aria-label', current ? 'Stopping…' : NAMES[what] || 'Stop')
   }
-  // The other screens say this in their own way
+  // The home screen says this in its own way
   for (const note of document.querySelectorAll('.not-stopped'))
     note.hidden = what !== 'robot' && what !== 'all'
   document.body.classList.toggle('can-stop', !!what)

@@ -22,6 +22,7 @@ import {
   routeLengthM,
 } from './route-api.js'
 import {
+  caution,
   notStill,
   notStopped,
   recordChoice,
@@ -218,7 +219,7 @@ function confirmRouteStart(route, parent) {
           'p',
           `${route.points.length} points, ${Math.round(routeLengthM(route.points))} m. Check that the way is clear and that the arrow on the map is where the robot stands. Keep the physical E-stop ready.`,
         ),
-        ...[blocked, ...warnings].filter(Boolean).map((text) => el('p', text, 'caution')),
+        ...[blocked, ...warnings].filter(Boolean).map(caution),
       )
       go.textContent = warnings.length ? 'Start route anyway' : 'Start route now'
       block(!!blocked)
