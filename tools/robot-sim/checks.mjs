@@ -108,7 +108,13 @@ async function calm() {
   if (s.active) await p.routes('stop')
   s = await p.ended()
   if (s.run.runId) await p.routes('clear')
+  await standing()
+}
+
+// The robot reports its state twice a second, and Field starts nothing while the last report says that it lies
+async function standing() {
   await setRobot({ robot: CALM })
+  await delay(700)
 }
 
 async function route(options = {}, points = POINTS) {
@@ -130,7 +136,7 @@ const steps = (n) => Array.from({ length: n }, (_, i) => ({ x: 0.5 + (i % 2) / 2
 
 // A route with the AI. `work` gets what Start answered. Returns what the robot was told and what the AI was asked.
 async function withAi({ ai = true, points = steps(4), ...defaults }, work = () => p.ended()) {
-  await setRobot({ robot: CALM })
+  await standing()
   const before = await state()
   const saved = await p.routes('save', {
     route: { name: 'Test AI', map: mapName, points, defaults },
@@ -445,14 +451,17 @@ const checks = [
     needs: 'anyStop',
     async run() {
       const said = []
-      for (const change of [{ x: 0, y: 3 }, { located: false }]) {
+      for (const [change, ends] of [
+        [{ x: 0, y: 3 }, 'stopped'],
+        [{ located: false }, 'failed'],
+      ]) {
         await setRobot({ robot: CALM })
         await setX5({ wake_s: 8, camera: { asleep: true } })
         await route({ record: { x5: true } })
         await delay(3000)
         await setRobot({ robot: change })
         const { run } = await p.ended(120)
-        same(run.status, 'failed', 'Route')
+        same(run.status, ends, 'Route')
         must(await still(), 'The robot moved')
         const { x, y } = await robot()
         must(Math.hypot(x, y - (change.y || 0)) < 0.1, 'The robot walked off')
@@ -610,10 +619,50 @@ const checks = [
       must((await robot()).soft_stop, 'The robot is not in emergency stop')
       must(await still(), 'The robot still moves')
       await p.ended()
+      if ((await functions()).watch) {
+        await refused(() => route(), 'The robot lies down or sits')
+        return
+      }
       await route()
       const next = await p.ended()
       same(next.run.status, 'failed', 'Next route')
       return next.run.lastError
+    },
+  },
+  {
+    name: 'Somebody stops the robot while it waits: the route ends, also when the robot stands again',
+    needs: 'watch',
+    async run() {
+      const points = [
+        { x: 0.5, y: 0, kind: 1, dwellSec: 4 },
+        { x: 3.5, y: 0, kind: 1 },
+      ]
+      for (const [words, ...steps] of [
+        ['a soft emergency stop', 'red button', 3200, 'stand up'],
+        ['stop button on the robot', 'emergency stop', 600, 'release emergency stop', 'stand up'],
+        ['manual mode', 'manual', 600, 'navigation'],
+        ['that it lies down', 'sit', 600, 'stand up'],
+      ]) {
+        await standing()
+        const before = (await state()).robot.commands
+        await route({}, points)
+        await until(
+          'the robot waits at point 1',
+          async () => (await p.see()).run.pointStatus.startsWith('waiting'),
+          20,
+        )
+        for (const step of steps) await (step > 0 ? delay(step) : setRobot({ person: step }))
+        const { run } = await p.ended()
+        same(run.status, 'stopped', 'Route')
+        must(run.lastError.startsWith('Route ended at point 1: '), run.lastError)
+        must(run.lastError.includes(words), `Field said "${run.lastError}", expected "${words}"`)
+        // The wait would be over by now
+        await delay(4500)
+        const told = await commands(before)
+        same(told.filter((c) => c.kind === POINT).length, 1, 'Points')
+        const { robot: now } = await p.ask('/routes?op=continue&id=' + run.runId)
+        same(now.endedBy?.how, 'stopped', 'What Continue says about the stop')
+      }
     },
   },
   {
@@ -863,7 +912,11 @@ checks.push(
   },
 )
 
-// Which X5 functions this Field has on this robot
+// Whether this Field has a file
+const holds = async (name) =>
+  !(await on('nos', `test -e /opt/robot360-field/field/${name}`, { allowFailure: true })).code
+
+// Which functions this Field has on this robot
 async function functions() {
   // Before the X5 helper, Field had no recordings with a route, no Continue and no list of recorders
   const { recorders } = await p.ask('/routes?op=recorders').catch(() => ({}))
@@ -875,7 +928,8 @@ async function functions() {
     details: !!recorders?.x5?.canRead,
     control: !!control,
     watchCode: control?.viewer !== undefined,
-    ai: !(await on('nos', 'test -e /opt/robot360-field/field/ai.mjs', { allowFailure: true })).code,
+    ai: await holds('ai.mjs'),
+    watch: await holds('robot-watch.mjs'),
   }
 }
 

@@ -199,7 +199,7 @@ export async function install(version, { installer, say = () => {}, quiet = fals
      git clone -q --no-local --branch installer origin.git Robot360`,
   )
   say(`Running the real installer: Field ${field.slice(0, 7)}, installer ${from.slice(0, 7)}`)
-  const result = await on('laptop', '/opt/robot-sim/laptop-install.py', {
+  const result = await on('laptop', `/opt/robot-sim/laptop-install.py ${field}`, {
     allowFailure: true,
     quiet,
   })

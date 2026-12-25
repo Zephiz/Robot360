@@ -128,7 +128,7 @@ async function env(t, { points, times, link, options, ...robotOptions } = {}) {
     open.push(nav, watch)
     return createRouteRunner({
       ...{ configDir: join(root, 'config'), dirs, nav, watch },
-      ...{ pollMs: 20, restMs: 40, stopAgainMs: 50, modeMs: 300, ...options },
+      ...{ pollMs: 20, restMs: 40, stopAgainMs: 50, modeMs: 600, ...options },
     })
   }
   t.after(() => {
