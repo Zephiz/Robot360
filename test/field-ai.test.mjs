@@ -150,8 +150,8 @@ test('the same picture counts once, and a new name starts again', async (t) => {
 
 test('only an address and a port can be set for the AI', () => {
   for (const bad of ['http://10.21.31.104:8091', 'ai:8091', '10.21.31.104', '10.21.31.104:0', ''])
-    assert.throws(() => aiWatch(bad), /IP address and a port/)
-  assert.throws(() => aiWatch('10.21.31.104:70000'), /IP address and a port/)
+    assert.throws(() => aiWatch(bad), /IPv4 address, a colon and a port/)
+  assert.throws(() => aiWatch('10.21.31.104:70000'), /IPv4 address, a colon and a port/)
   aiWatch('10.21.31.104:8091')
 })
 

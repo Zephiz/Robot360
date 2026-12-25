@@ -2,5 +2,5 @@
 Description=Robot simulator: pretend program that watches the front camera
 
 [Service]
-ExecStart=/usr/bin/python3 /opt/robot-sim/ai.py
+ExecStart=/usr/bin/python3 /opt/robot-sim/ai.py 10.21.31.106
 Restart=on-failure

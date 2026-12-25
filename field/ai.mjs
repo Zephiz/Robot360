@@ -16,11 +16,11 @@ const SLOWEST = 0.2
 const POINT_MS = 180000
 const LONGEST_MS = 600000
 
-// `address` is an IP address and a port, such as 10.21.31.104:8091
+// `address` is an IPv4 address and a port with a colon between them
 export function aiWatch(address, { askMs = ASK_MS, slowMs = SLOW_MS } = {}) {
   const [host, port, more] = String(address).split(':')
   if (!isIPv4(host) || !(port > 0 && port < 65536) || more !== undefined)
-    throw new Error('FIELD_AI must be an IP address and a port, such as 10.21.31.104:8091.')
+    throw new Error('FIELD_AI must be an IPv4 address, a colon and a port.')
 
   // The text of the answer, or an empty one. Ends at the latest after `askMs`, and at once when `signal` says so.
   function read(signal) {

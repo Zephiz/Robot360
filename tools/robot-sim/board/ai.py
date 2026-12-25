@@ -11,6 +11,7 @@ import os
 import random
 import socketserver
 import struct
+import sys
 import threading
 import time
 from http.server import ThreadingHTTPServer
@@ -18,7 +19,7 @@ from socket import SO_LINGER, SOL_SOCKET
 
 from x5 import handler
 
-FIELD = '10.21.31.106'
+FIELD = sys.argv[1]  # the address of the computer that Field runs on
 settings = dict(
     says='none',  # slower, wait, clear or none
     fault='',  # one of FAULTS, or "mixed" for all of them in turn
