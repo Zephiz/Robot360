@@ -27,6 +27,18 @@ test('a name and a due date are saved with a history row each, and only when the
   for (const due of ['2026-02-30', '18/12/2026', 'soon'])
     assert.throws(() => assignIssue(it, { assignee: 'Tom', due }), /real date/)
   assert.equal(it.assignee, 'Aida', 'a refused date changes nothing')
+  assignIssue(it, { due: '0027-01-05' })
+  assert.equal(it.due, '2027-01-05', 'a year typed with two digits')
+})
+
+test('a name or a date that was not sent stays as a colleague just set it', () => {
+  const it = { assignee: 'Ben', due: '2026-12-18' }
+  assignIssue(it, { due: '2026-12-30' })
+  assert.deepEqual([it.assignee, it.due], ['Ben', '2026-12-30'])
+  assignIssue(it, { assignee: 'Aida' })
+  assert.deepEqual([it.assignee, it.due], ['Aida', '2026-12-30'])
+  assignIssue(it, { assignee: '' })
+  assert.deepEqual([it.assignee, it.due, it.history.length], ['', '2026-12-30', 3])
 })
 
 // A 10 m walk along x at 1 m a second, looking along x. from: where the walk starts.
@@ -62,7 +74,7 @@ const pinned = {
 
 test('an issue shows its place before it was found, when it was found, and on the newest visit', () => {
   const runs = [walk('a'), walk('b'), walk('c'), walk('d', { from: 6 })]
-  const { items, missed } = issuePlaces(site, pinned, runs)
+  const { items, missed, earlier } = issuePlaces(site, pinned, runs)
   assert.deepEqual(
     items.map((p) => [p.run, p.what, p.frame]),
     [
@@ -71,7 +83,7 @@ test('an issue shows its place before it was found, when it was found, and on th
       ['d', 'latest visit', 0],
     ],
   )
-  assert.equal(missed, null)
+  assert.deepEqual([missed, earlier], [null, null])
   near(items[0].lon, -90, 0.1, 'the same spot looks the same way')
   near(items[0].heading, 90, 0.1, 'direction on the plan, for the 360 link')
   // The last walk starts 1 m further along, so the box is behind it to the left.
@@ -79,19 +91,80 @@ test('an issue shows its place before it was found, when it was found, and on th
   assert.ok(items.every((p) => p.fov === items[0].fov && p.fov >= 55 && p.fov <= 100))
 })
 
-test('a visit that never passed the place is left out, and named when it is the newest', () => {
-  const far = walk('c', { y: 9 })
-  let { items, missed } = issuePlaces(site, pinned, [walk('b'), far])
-  assert.deepEqual([items.length, missed], [1, 'c 10:00'])
+test('a visit that never came near is left out, and the newest one is named', () => {
+  const far = walk('c', { y: 9 }),
+    away = { label: 'c 10:00', why: 'away' }
+  let { items, missed, earlier } = issuePlaces(site, pinned, [walk('b'), far])
+  assert.deepEqual([items.length, missed, earlier], [1, away, null])
   assert.equal(items[0].what, 'first seen')
   ;({ items, missed } = issuePlaces(site, pinned, [walk('a'), walk('b'), walk('b2'), far]))
   assert.deepEqual(
     items.map((p) => p.what),
     ['before', 'first seen', 'later visit'],
   )
-  assert.equal(missed, 'c 10:00')
-  assert.equal(issuePlaces(site, pinned, [walk('b')]).items[0].what, 'first seen, latest visit')
+  assert.deepEqual(missed, away)
+  ;({ items, earlier } = issuePlaces(site, pinned, [walk('a', { y: -9 }), walk('b')]))
+  assert.deepEqual([items.map((p) => p.what), earlier], [['first seen, latest visit'], 'away'])
   assert.deepEqual(issuePlaces(site, { ...pinned, dirs: [] }, [walk('b')]).items, [])
+  assert.equal(issuePlaces(site, pinned, [walk('a')]).gone, true, 'the visit that found it is gone')
+})
+
+// Regression check of 24 Dec: a notice seen from 6.2 m was passed at 0.55 m on another route.
+test('a visit that took another way but walked past the thing shows it from there', () => {
+  const seen = {
+    ...pinned,
+    robot: { x: 5, y: -4, heading: 0 },
+    world: { c: [5, 2, 1], pts: [[5, 2, 1]], cam: [5, -4, 1] },
+  }
+  const runs = [walk('a', { y: 4 }), walk('b', { y: -4 }), walk('c', { y: 1.45 })]
+  const { items, missed, earlier } = issuePlaces(site, seen, runs)
+  assert.deepEqual([missed, earlier], [null, null])
+  assert.deepEqual(
+    items.map((p) => [p.what, !!p.beside, p.frame]),
+    [
+      ['before', true, 50],
+      ['first seen', false, 50],
+      ['latest visit', true, 50],
+    ],
+  )
+  near(items[2].heading, 90, 0.5, 'the later visit looks at it from the same side')
+  near(items[0].heading, -90, 0.5, 'the earlier visit was on its other side')
+  assert.ok(items[2].fov > items[1].fov, 'from closer by it looks wider')
+  // 3.5 m away is not past it
+  assert.equal(
+    issuePlaces(site, seen, [walk('b', { y: -4 }), walk('c', { y: 5.5 })]).missed.why,
+    'away',
+  )
+  // Walking straight at the thing, the picture is taken from a step before it and not from on top of it.
+  const ahead = {
+    ...pinned,
+    frame: 0,
+    dirs: [
+      [0, 5],
+      [5, 0],
+      [0, -5],
+      [-5, 0],
+    ],
+    robot: { x: -4, y: 0, heading: 0 },
+    world: { c: [5, 0, 1], pts: [[5, 0, 1]], cam: [-4, 0, 1] },
+  }
+  const at = issuePlaces(site, ahead, [walk('b', { from: -4 }), walk('c')]).items[1]
+  assert.deepEqual([at.beside, at.frame, Math.abs(at.lon)], [true, 35, 0])
+})
+
+test('a visit on a map that is not lined up, and an issue without a place, are not called missed', () => {
+  const on = (map, w) => ({ ...w, R: { ...w.R, map } }),
+    noted = { ...pinned, map: 'one' }
+  const { items, missed, earlier } = issuePlaces(site, noted, [
+    on('two', walk('a')),
+    on('one', walk('b')),
+    on('two', walk('c')),
+  ])
+  assert.deepEqual([items.length, missed, earlier], [1, { label: 'c 10:00', why: 'map' }, 'map'])
+  const nowhere = { ...box, robot: undefined }
+  assert.equal(issuePlaces(site, nowhere, [walk('b'), walk('c')]).missed.why, 'unplaced')
+  // Only the spot it was seen from is known: the visit may still have passed the thing itself.
+  assert.equal(issuePlaces(site, box, [walk('b'), walk('c', { y: 4 })]).missed.why, 'spot')
 })
 
 test('an outline with a corner on the wall behind still points at the thing in front', () => {

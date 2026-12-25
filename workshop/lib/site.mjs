@@ -403,28 +403,20 @@ export function addComment(it, { run, by, text }) {
   return c;
 }
 
-// Who fixes an issue and by when. Either may be empty. The history gets a row for each one that changed.
+// Who fixes an issue and by when. Either may be empty, and one that is not sent stays as it is: someone else may have
+// just set it. The history gets a row for each one that changed.
 export function assignIssue(it, { assignee, due }) {
-  const day = String(due || '').trim(), at = new Date().toISOString();
+  const at = new Date().toISOString(), day = String(due || '').trim().replace(/^00(?=\d\d-)/, '20');   // 27 typed as the year is 2027
   const ms = /^\d{4}-\d\d-\d\d$/.test(day) ? Date.parse(day) : NaN, real = !day || (!isNaN(ms) && new Date(ms).toISOString().startsWith(day));   // 30 Feb is not
   if (!real) throw Object.assign(new Error('the due date is not a real date'), { code: 400 });
-  for (const [field, to] of Object.entries({ assignee: String(assignee || '').trim().slice(0, 80), due: day })) {
-    if ((it[field] || '') === to) continue;
-    (it.history = Array.isArray(it.history) ? it.history : []).push({ at, field, from: it[field] || null, to: to || null, by: null });
-    it[field] = to; it.updated = at;
+  const to = { assignee: String(assignee || '').trim().slice(0, 80), due: day }, sent = { assignee, due };
+  for (const field of ['assignee', 'due'].filter(f => sent[f] !== undefined && (it[f] || '') !== to[f])) {
+    (it.history = Array.isArray(it.history) ? it.history : []).push({ at, field, from: it[field] || null, to: to[field] || null, by: null });
+    it[field] = to[field]; it.updated = at;
   }
 }
 
-// ---------------------------------------------------------------- looking at an issue from a run
-// The frame of a run closest to where a world-pinned issue was first seen from (same viewpoint), else to the issue
-// itself, and where the issue is in that picture.
-export function lookAtIssue(it, T, maxDist) {
-  const [cx, cy, cz] = it.world.c, from = it.world.cam || (it.robot ? [it.robot.x, it.robot.y] : null);
-  const { frame, dist } = from ? nearestFrame(T, from[0], from[1], maxDist) : nearestFrame(T, cx, cy, maxDist);
-  if (frame < 0) return null;
-  const cam = camAt(T, frame), az = Math.atan2(cy - cam.y, cx - cam.x) / D2R;
-  return { frame, dist, lon: wrap180(cam.K - az), pitch: Math.atan2(cz - cam.z, Math.hypot(cx - cam.x, cy - cam.y)) / D2R };
-}
+// ---------------------------------------------------------------- the place of an issue on other visits
 // Middle and size of an outline drawn on a picture (dirs: image longitude and pitch in degrees)
 function outline(dirs) {
   const v = dirs.map(([lon, lat]) => [Math.cos(lat * D2R) * Math.sin(lon * D2R), Math.sin(lat * D2R), Math.cos(lat * D2R) * Math.cos(lon * D2R)]);
@@ -433,35 +425,65 @@ function outline(dirs) {
   const wide = Math.max(...dirs.map(d => Math.abs(wrap180(d[0] - lon)))) * Math.cos(pitch * D2R), high = Math.max(...dirs.map(d => Math.abs(d[1] - pitch)));
   return { lon, pitch, wide, high };
 }
-export const SAME_PLACE_M = 1.5;
+export const SAME_PLACE_M = 1.5, PASSED_M = 3;
+// For a visit that took another way: the frame within PASSED_M of the thing that sees it most like the first picture
+// did, so from the same side and not from right on top of it. -1 if there is none.
+function passingFrame(T, thing, from) {
+  const away = from && Math.hypot(from[0] - thing[0], from[1] - thing[1]), k = away ? Math.min(1, SAME_PLACE_M / away) : 0;
+  const [x, y] = [0, 1].map(i => thing[i] + (k && k * (from[i] - thing[i])));
+  let best = -1, bd = Infinity;
+  for (let i = 0; i < T.frames; i++) {
+    const px = T.rows[4 * i] / 100, py = T.rows[4 * i + 1] / 100, d = Math.hypot(px - x, py - y);
+    if (d < bd && Math.hypot(px - thing[0], py - thing[1]) <= PASSED_M) { bd = d; best = i; }
+  }
+  return best;
+}
 // The place of an issue on the visits that matter: the last one before it was found, the one that found it, and the
-// newest one. runs: this floor's visits in order, [{ R, T }]. A visit that never passed there is left out; missed names
-// the newest visit when it is one of those. Every picture has the same width, so they can be compared.
+// newest one. runs: this floor's visits in order, [{ R, T }]. A visit that never came near is left out. missed says why the
+// newest visit has no picture and earlier why none before has: 'away' (did not come near), 'spot' (did not pass where it was
+// seen from, and only that is known), 'map' (its map is not lined up) or 'unplaced' (the issue has no place in the building).
+// The pictures show about the same width of the building, so they can be compared.
 export function issuePlaces(site, it, runs) {
-  const i = runs.findIndex(({ R }) => R.id === it.firstRun), first = runs[i];
-  if (!first || !it.dirs?.length) return { items: [], missed: null };
+  const none = { items: [], missed: null, earlier: null }, i = runs.findIndex(({ R }) => R.id === it.firstRun), first = runs[i];
+  if (!it.dirs?.length) return none;
+  if (!first) return { ...none, gone: true };
   const o = outline(it.dirs), f0 = clamp(Math.round(+it.frame || 0), 0, first.T.frames - 1);
   const fov = clamp(Math.round(2.8 * Math.max(o.wide, 1.6 * o.high)) || 75, 55, 100);
-  const on = ({ R, T }) => {
-    const at = q => ({ run: R.id, label: R.label, frame: q.frame, t: +(q.frame / T.fps).toFixed(3), lon: +q.lon.toFixed(1), pitch: +clamp(q.pitch, -85, 85).toFixed(1), fov, heading: +wrap180(camAt(T, q.frame).K - q.lon).toFixed(1) });
-    if (R.id === it.firstRun) return at({ ...o, frame: f0 });
-    const here = issueOnMap(site, it, R.map), pinned = here.anchor === 'world' && here.world?.c && here.world;
-    if (!here.robot) { const q = pinned && lookAtIssue(here, T, SAME_PLACE_M); return q && at(q); }
-    const from = pinned?.cam || [here.robot.x, here.robot.y], { frame } = nearestFrame(T, from[0], from[1], SAME_PLACE_M); if (frame < 0) return null;
+  const picture = ({ R, T }, q) => ({ run: R.id, label: R.label, frame: q.frame, t: +(q.frame / T.fps).toFixed(3), lon: +q.lon.toFixed(1), pitch: +clamp(q.pitch, -85, 85).toFixed(1), fov: q.fov || fov, heading: +wrap180(camAt(T, q.frame).K - q.lon).toFixed(1), ...(q.beside && { beside: true }) });
+  const on = visit => {
+    const { R, T } = visit, here = issueOnMap(site, it, R.map), world = here.anchor === 'world' && here.world?.c ? here.world : null;
+    const from = world?.cam ? [...world.cam, T.camera?.cz ?? 0.615].slice(0, 3) : here.robot && [here.robot.x, here.robot.y];
+    if (!from && !world) return { why: here.placedFrom?.lost ? 'map' : 'unplaced' };
     // the way the first picture looked, on this visit's map
-    const az = here.robot.heading + camAt(first.T, f0).K - first.T.rows[4 * f0 + 2] / 10 - o.lon, cam = camAt(T, frame);
-    if (!pinned?.cam) return at({ frame, lon: wrap180(cam.K - az), pitch: o.pitch });
-    // corrected for standing a little further along. The nearest point of the outline counts as the distance: the thing
-    // stands in front, and the other corners can fall on what is behind it.
-    const far = Math.min(...(pinned.pts?.length ? pinned.pts : [pinned.c]).map(p => Math.hypot(...p.map((v, k) => v - (from[k] ?? cam.z)))));
-    const flat = far * Math.cos(o.pitch * D2R), dx = from[0] + flat * Math.cos(az * D2R) - cam.x, dy = from[1] + flat * Math.sin(az * D2R) - cam.y;
-    return at({ frame, lon: wrap180(cam.K - Math.atan2(dy, dx) / D2R), pitch: Math.atan2((from[2] ?? cam.z) + far * Math.sin(o.pitch * D2R) - cam.z, Math.hypot(dx, dy)) / D2R });
+    const az = here.robot && here.robot.heading + camAt(first.T, f0).K - first.T.rows[4 * f0 + 2] / 10 - o.lon;
+    let thing = world?.c;
+    if (world?.cam && here.robot) {
+      // The nearest point of the outline counts as the distance: the thing stands in front, and the other corners can
+      // fall on what is behind it.
+      const far = Math.min(...(world.pts?.length ? world.pts : [world.c]).map(p => Math.hypot(...p.map((v, k) => v - from[k])))), flat = far * Math.cos(o.pitch * D2R);
+      thing = [from[0] + flat * Math.cos(az * D2R), from[1] + flat * Math.sin(az * D2R), from[2] + far * Math.sin(o.pitch * D2R)];
+    }
+    let frame = from ? nearestFrame(T, from[0], from[1], SAME_PLACE_M).frame : -1;
+    const beside = frame < 0 && !!thing;
+    if (beside) frame = passingFrame(T, thing, from);
+    if (frame < 0) return { why: thing ? 'away' : 'spot' };
+    const cam = camAt(T, frame);
+    if (!thing || (!beside && !world.cam && here.robot)) return picture(visit, { frame, lon: wrap180(cam.K - az), pitch: o.pitch });
+    const [dx, dy, dz] = [thing[0] - cam.x, thing[1] - cam.y, thing[2] - cam.z];
+    // from closer by the picture is wider, so that it shows as much of what is around the thing
+    const nearer = beside && from ? Math.hypot(...thing.map((v, k) => v - (from[k] ?? cam.z))) / Math.hypot(dx, dy, dz) : 1;
+    return picture(visit, { frame, beside, fov: Math.round(clamp(2 * Math.atan(Math.tan(fov * D2R / 2) * nearer) / D2R, fov, 100)), lon: wrap180(cam.K - Math.atan2(dy, dx) / D2R), pitch: Math.atan2(dz, Math.hypot(dx, dy)) / D2R });
   };
-  const last = list => { for (const r of list) { const p = on(r); if (p) return p; } return null; };
-  const before = last(runs.slice(0, i).reverse()), found = on(first), latest = last(runs.slice(i + 1).reverse()), newest = runs.at(-1).R;
+  const search = visits => {
+    const why = [];
+    for (const v of visits.reverse()) { const at = on(v); if (!('why' in at)) return { at, why }; why.push(at.why); }
+    return { at: null, why };
+  };
+  const newest = runs.at(-1).R, before = search(runs.slice(0, i)), after = search(runs.slice(i + 1));
   return {
-    items: [before && { ...before, what: 'before' }, { ...found, what: newest.id === it.firstRun ? 'first seen, latest visit' : 'first seen' }, latest && { ...latest, what: latest.run === newest.id ? 'latest visit' : 'later visit' }].filter(Boolean),
-    missed: newest.id !== it.firstRun && latest?.run !== newest.id ? newest.label : null,
+    items: [before.at && { ...before.at, what: 'before' }, { ...picture(first, { ...o, frame: f0 }), what: newest === first.R ? 'first seen, latest visit' : 'first seen' }, after.at && { ...after.at, what: after.at.run === newest.id ? 'latest visit' : 'later visit' }].filter(Boolean),
+    missed: after.why.length ? { label: newest.label, why: after.why[0] } : null,
+    earlier: before.at || !before.why.length ? null : before.why.includes('map') ? 'map' : before.why[0],
   };
 }
 
@@ -479,9 +501,12 @@ export function notesForRun(site, doc, R, T) {
     if (it.firstRun !== R.id && !(it.anchor === 'world' && it.world && it.world.c)) continue;
     const n = { ...it, siteState: v.state };
     if (it.firstRun !== R.id) {
-      const q = lookAtIssue(it, T), f = q.frame;
+      // the frame of this run closest to where the issue was first seen from (same viewpoint), else to the issue itself
+      const [cx, cy, cz] = it.world.c, from = it.world.cam || (it.robot ? [it.robot.x, it.robot.y] : null);
+      const nf = from ? nearestFrame(T, from[0], from[1]) : nearestFrame(T, cx, cy);
+      const f = nf.frame, cam = camAt(T, f), az = Math.atan2(cy - cam.y, cx - cam.x) / D2R;
       n.frame = f; n.t = +(f / T.fps).toFixed(3);
-      n.view = { lon: +q.lon.toFixed(3), pitch: +q.pitch.toFixed(3), fov: (it.view && it.view.fov) || 90 };
+      n.view = { lon: +wrap180(cam.K - az).toFixed(3), pitch: +(Math.atan2(cz - cam.z, Math.hypot(cx - cam.x, cy - cam.y)) / D2R).toFixed(3), fov: (it.view && it.view.fov) || 90 };
       n.robot = { x: +(T.rows[4 * f] / 100).toFixed(3), y: +(T.rows[4 * f + 1] / 100).toFixed(3), heading: +(T.rows[4 * f + 2] / 10).toFixed(1) };
       n.fromRun = it.firstRun;
     }

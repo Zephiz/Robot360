@@ -600,7 +600,23 @@ try {
     await page.getByRole('button', { name: /^History/ }).click()
     assert.match(await page.locator('.iss-detbox').innerText(), /Assigned to: none → Aida/)
     await page.getByRole('button', { name: /^Comments \(0\)/ }).click()
+    // Two people at once: a colleague gives the issue to Ben while this page still shows Aida. Only a new date is set here,
+    // beside a half-typed comment, on a tablet held sideways.
     const wide = page.viewportSize()
+    await page.setViewportSize({ width: 1024, height: 768 })
+    await fetch(url + '/api/issues/picc/assign', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ assignee: 'Ben' }),
+    })
+    await page.locator('.iss-ctxt').fill('Half a comm')
+    await issueRow(3).getByRole('button', { name: 'Aida' }).click()
+    await issueRow(3).getByRole('button', { name: 'Close…' }).click({ trial: true, timeout: 3000 })
+    await page.getByLabel('Due date').fill('2999-12-30')
+    await page.getByLabel('Due date').press('Enter')
+    await issueRow(3).getByRole('button', { name: 'Ben' }).waitFor()
+    assert.match(await issueRow(3).locator('.fix').innerText(), /due 30 Dec 2999/)
+    assert.equal(await page.locator('.iss-ctxt').inputValue(), 'Half a comm')
     await page.setViewportSize({ width: 390, height: 844 })
     // The browser applies the phone rules with the next picture it draws.
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
