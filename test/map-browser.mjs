@@ -763,7 +763,16 @@ async function ownFaults(url, viewer) {
   }
   await page.getByText(/one end is .* higher than the other\. Across it is /).waitFor()
   await shot(page, '8-heights-apart')
-  await page.locator('#msToast').getByRole('button', { name: 'Make it level' }).click()
+  // on a phone held upright the message stands above the measuring bar
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.waitForFunction(() => document.body.classList.contains('phone-p'))
+  await page.waitForTimeout(300)
+  await shot(page, '9-heights-apart-phone')
+  await page
+    .locator('#msToast')
+    .getByRole('button', { name: 'Make it level' })
+    .click({ timeout: 3000 })
+  await page.setViewportSize({ width: 1280, height: 800 })
   const level = (await doc()).at(-1)
   assert.equal(level.a[2], level.b[2])
   assert.equal(level.lock, 'level')

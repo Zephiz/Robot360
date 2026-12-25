@@ -251,6 +251,7 @@ const toastEl = mk('div', 'ms-toast'); toastEl.id = 'msToast'; document.body.app
 const bar = mk('div', 'panel ms-bar hidden'); bar.id = 'msBar';
 const barMsg = mk('div', 'ms-bar-msg'), barStep = mk('span', 'ms-step'), barText = mk('span', 'ms-bar-text'); barMsg.append(barStep, barText);
 const barBtns = mk('div', 'ms-bar-btns');
+new ResizeObserver(() => document.body.style.setProperty('--msBarH', bar.offsetHeight + 'px')).observe(bar);   // a phone puts messages above it
 const lockSeg = mk('div', 'ms-seg'); lockSeg.id = 'msLock';
 const LOCKS = { free: ['Free', 'The second end goes where you click'], level: ['Level', 'The second end at the same height as the first (a level width or length)'], vertical: ['Vertical', 'The second end straight above or below the first (a height)'] };
 for (const [k, [t, tip]] of Object.entries(LOCKS)) { const b = mk('button', '', t); b.type = 'button'; b.dataset.lock = k; b.title = tip + (k !== 'free' ? '' : ' · hold Shift for Level or Vertical, whichever is nearer'); b.onclick = () => { opts.lock = k; saveOpts(); paintBar(); refreshHover(); }; lockSeg.append(b); }

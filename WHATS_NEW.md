@@ -8,6 +8,7 @@
 - **Compare** and **Another date** work between visits on lined-up maps.
 - **A joined map** stores how each walk in it lines up, so findings can follow it.
 - **A note whose moment was cut out of the video** says so, on its card, in the list and on the Site page. It opens at the nearest picture.
+- **Make it level** is no longer hidden behind the measuring bar on a phone held upright.
 
 ## 24 Dec 2026
 
