@@ -32,6 +32,18 @@ export function chain(a, b) {
   const [tx, ty] = movePoint(b, [a.tx, a.ty])
   return { theta: wrap180(a.theta + b.theta), tx, ty, dz: (a.dz || 0) + (b.dz || 0) }
 }
+// A track's rows (x cm, y cm, heading 0.1 deg, camera 0.1 deg per frame) on another map.
+export function rowsOnto(rows, L) {
+  if (!L) return rows
+  const out = [...rows]
+  for (let i = 0; i < rows.length; i += 4) {
+    const p = movePoint(L, [rows[i] / 100, rows[i + 1] / 100])
+    out[i] = Math.round(p[0] * 1000) / 10
+    out[i + 1] = Math.round(p[1] * 1000) / 10
+    out[i + 2] = Math.round(wrap180(rows[i + 2] / 10 + L.theta) * 10)
+  }
+  return out
+}
 // how well both alignments match, added up as maplib's alignFor does
 const chainFit = (a, b) => ({
   ...chain(a, b),

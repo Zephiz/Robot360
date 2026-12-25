@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { movePoint } from '../workshop/lib/mapframe.mjs'
+import { invert, movePoint } from '../workshop/lib/mapframe.mjs'
 import { lidar, visit } from './building.mjs'
 import { launchBrowser, withServer } from './launch.mjs'
 
@@ -90,6 +90,8 @@ try {
         off = Math.hypot(...seen.map((v, i) => v - movePoint(frame[B], spot)[i]))
       assert.ok(off < 0.1, `${(off * 100).toFixed(1)} cm off`)
 
+      await together(url, lined.runs)
+
       // a wrong match can be taken back, and nothing is lost by that
       await page.locator('.run .when').nth(1).click()
       await page.getByText('This visit ran on another map, lined up with the floor plan.').waitFor()
@@ -125,4 +127,93 @@ try {
 } finally {
   await browser.close()
   await rm(root, { recursive: true, force: true, maxRetries: 5 })
+}
+
+// Two visits on two lined-up maps: Compare, Another date and the change from one visit to the other show the same place,
+// looking the same way in the building. The pictures of the made-up building tell: the two sides are the same picture.
+async function together(url, runs) {
+  const tab = await browser.newPage({
+    viewport: { width: 1280, height: 800 },
+    deviceScaleFactor: shots ? 2 : 1,
+  })
+  tab.setDefaultTimeout(20000)
+  tab.on('pageerror', (e) => errors.push('together: ' + e.message))
+  // the share of a part of the left half that differs from the same part of the right half
+  const differs = async (...box) => {
+    const png = await tab.screenshot({ scale: 'css' })
+    return tab.evaluate(
+      async ([data, [x, y, w, h]]) => {
+        const img = await createImageBitmap(await (await fetch(data)).blob()),
+          c = new OffscreenCanvas(img.width, img.height).getContext('2d')
+        c.drawImage(img, 0, 0)
+        const L = c.getImageData(x, y, w, h).data,
+          R = c.getImageData(img.width / 2 + x, y, w, h).data
+        let off = 0
+        for (let i = 0; i < L.length; i += 4)
+          if ([0, 1, 2].some((k) => Math.abs(L[i + k] - R[i + k]) > 40)) off++
+        return off / (L.length / 4)
+      },
+      ['data:image/png;base64,' + png.toString('base64'), box],
+    )
+  }
+  const [first, second] = runs,
+    q = second.stops[1],
+    here = [q.x.toFixed(3), q.y.toFixed(3)]
+  assert.equal(first.alignment, second.alignment)
+  for (const where of [
+    `run=second&a=first&stop=2`,
+    `run=second&a=first&x=${here[0]}&y=${here[1]}&az=52`,
+    `run=first&a=second&stop=3`,
+  ]) {
+    await tab.goto(`${url}/compare.html?${where}`)
+    await tab.waitForFunction(() => window.__compare?.state().panes.every((p) => p.still))
+    await tab.waitForTimeout(400)
+    const { panes } = await tab.evaluate(() => window.__compare.state())
+    assert.ok(Math.hypot(...panes[0].pos.map((v, i) => v - panes[1].pos[i])) < 0.1, where)
+    const off = await differs(0, 150, 640, 350)
+    assert.ok(off < 0.05, `${where}: ${(off * 100).toFixed(0)}% of the picture differs`)
+    // a link to a visit names the place and the direction on that visit's own map
+    const at = await tab.evaluate(() =>
+      ['A', 'B'].map((k) => document.querySelector(`#lbl${k} .open`).getAttribute('href')),
+    )
+    for (const [k, link] of at.entries()) {
+      const { run } = panes[k],
+        [x, y] = /#at=([-\d.]+),([-\d.]+)/.exec(link).slice(1).map(Number),
+        stop = runs.find((r) => r.id === run).stops
+      assert.ok(link.startsWith(`run/${run}/`))
+      assert.ok(
+        stop.some((s) => Math.hypot(s.x - x, s.y - y) < 0.1),
+        `${run} at ${x}, ${y}`,
+      )
+    }
+  }
+  await shot(tab, 'line-up-5-compare')
+  // from the second visit to the first, at the same place and looking the same way
+  await tab.goto(`${url}/run/second/#at=${here.join(',')},52,-5,90`)
+  const facing = async (map) => {
+    await tab.waitForFunction(() => window.__viewer?.frameReady())
+    const [x, y, az] = await tab.evaluate(() => {
+      const V = window.__viewer,
+        f = V.st.frame
+      return [V.fx(f), V.fy(f), V.viewMapHeading(f)]
+    })
+    return [...movePoint(invert(frame[map]), [x, y]), az - frame[map].theta]
+  }
+  const before = await facing(B)
+  await tab.waitForFunction(() => window.__dateSplit?.available)
+  await tab.evaluate(() => window.__dateSplit.open())
+  await tab.waitForFunction(
+    () => window.__dateSplit.frame >= 0 && document.querySelector('#dsVid').readyState >= 2,
+  )
+  await tab.waitForTimeout(1500)
+  await shot(tab, 'line-up-6-another-date')
+  // between the viewer's own panels
+  const off = await differs(80, 290, 260, 180)
+  assert.ok(off < 0.05, `Another date: ${(off * 100).toFixed(0)}% of the picture differs`)
+  await Promise.all([tab.waitForURL(/run\/first/), tab.getByTitle(/Open this date/).click()])
+  await tab.waitForFunction(() => window.__viewer?.st.frame > 0)
+  const after = await facing(A)
+  assert.ok(Math.hypot(after[0] - before[0], after[1] - before[1]) < 0.15, `${before} / ${after}`)
+  assert.ok(Math.abs(after[2] - before[2]) < 1, `${before} / ${after}`)
+  await tab.close()
 }

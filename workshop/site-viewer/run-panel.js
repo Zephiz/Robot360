@@ -277,8 +277,9 @@ function goRun(r) {
   V.pv.pause();
   say('Opening ' + r.label + '…', 6000);
   if (R && r.alignment !== R.alignment) { location.href = `/run/${encodeURIComponent(r.id)}/`; return; }
-  const h = here();
-  location.href = `/run/${encodeURIComponent(r.id)}/#at=${h.x.toFixed(3)},${h.y.toFixed(3)},${h.az.toFixed(1)},${h.pitch.toFixed(1)},${h.fov.toFixed(0)}`;
+  // the same place on the other visit's own map
+  const h = here(), { onMap } = window.R360Link, [x, y, az] = onMap(r.fromPlan, ...onMap(R?.toPlan, h.x, h.y, h.az));
+  location.href = `/run/${encodeURIComponent(r.id)}/#at=${x.toFixed(3)},${y.toFixed(3)},${az.toFixed(1)},${h.pitch.toFixed(1)},${h.fov.toFixed(0)}`;
 }
 let farCache = { frame: -1 };
 async function updateFar(force = false) {   // mark runs that never passed within APPROX_SPOT of where we are now

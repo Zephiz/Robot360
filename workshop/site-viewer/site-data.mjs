@@ -3,7 +3,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, sep } from 'node:path'
 import { validName } from '../../core/inspections.mjs'
-import { linkBetween } from '../lib/mapframe.mjs'
+import { invert, linkBetween } from '../lib/mapframe.mjs'
 import { SESSIONS, SITES, shared } from '../lib/paths.mjs'
 import {
   buildSite,
@@ -86,8 +86,18 @@ export function openSite(id) {
     writeJsonAtomic(join(SDIR, 'site.json'), site)
   }
 
+  // From a run's map to the one its places are asked for: 'plan' for the floor's, else a run id. null: not lined up.
+  function linkOnto(R, on) {
+    const F = site.floors.find((f) => f.id === R.floor),
+      to = on === 'plan' ? F.map : runs.get(on)?.R.map
+    return to && to !== R.map ? linkBetween(F, R.map, to) : null
+  }
   function alignmentOf({ R, T }) {
     const grid = T.map || {}
+    // a map that is lined up with the floor's counts as the same map
+    const F = site.floors.find((f) => f.id === R.floor),
+      { res, origin, w, h } = F.plan
+    if (R.map !== F.map && linkOnto(R, 'plan')) return JSON.stringify([F.map, res, origin, w, h])
     const mapId = T.cloudInfo?.map || T.mapId || R.map
     return mapId
       ? JSON.stringify([mapId, grid.res, grid.origin, grid.w, grid.h])
@@ -145,9 +155,11 @@ export function openSite(id) {
     const F = site.floors.find((f) => f.id === R.floor)
     if (R.map === F.map) return {}
     const Rt = F.routes.find((x) => x.id === R.route)
+    const toPlan = linkBetween(F, R.map, F.map)
     return {
       routeStops: routeStops(F, Rt, R.map, site.runs).map(({ n, x, y }) => ({ n, x, y })),
-      toPlan: linkBetween(F, R.map, F.map),
+      toPlan,
+      fromPlan: toPlan && invert(toPlan),
     }
   }
   function siteView() {
@@ -298,6 +310,7 @@ export function openSite(id) {
     siteView,
     issuesView,
     alignmentOf,
+    linkOnto,
     evidence,
     visits,
     snapFile,
