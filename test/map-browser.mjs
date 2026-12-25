@@ -404,6 +404,25 @@ try {
     assert.equal(await apart.evaluate(() => window.__viewer.st.frame), original[0].frame)
     await shot(apart, '7-not-lined-up')
     await apart.close()
+
+    // a new cut left the moment of the crack out: the note says why it opens at another picture
+    const list = join(root, 'sites', 'demo', 'issues.json'),
+      issues = JSON.parse(readFileSync(list, 'utf8')),
+      crack = issues.items.find((n) => n.id === 'crack')
+    crack.cutAway = { x5: 400, shown: crack.frame }
+    writeFileSync(list, JSON.stringify(issues))
+    const cut = await open(url, 'first')
+    await cut.evaluate(() => window.__notes.jumpTo(window.__notes.doc.items[0], true))
+    await cut
+      .locator('#noteCard')
+      .getByText('The moment of this note was cut out of the video')
+      .waitFor()
+    await shot(cut, '8-moment-cut-out')
+    await cut.close()
+    const home = await browser.newPage()
+    await home.goto(url)
+    await home.getByText('Its moment was cut out of the video').waitFor()
+    await home.close()
   })
   assert.deepEqual(errors, [])
   console.log('Maps browser check passed.')

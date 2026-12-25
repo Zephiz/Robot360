@@ -532,6 +532,7 @@ function renderIssues() {
     const c = mk('span', 'dot'); c.style.background = catCol(it.category);
     top.append(a, c, mk('b', '', it.category), mk('span', 'dim', ` · ${SEV[(it.severity || 1) - 1] || ''} · ${it.status}`)); d.append(top);
     if (it.notes) d.append(mk('div', 'txt', it.notes)); if (it.author) d.append(mk('div', 'dim', 'noted by ' + it.author));
+    if (it.cutAway?.shown === it.frame) d.append(mk('div', 'dim', 'Its moment was cut out of the video. It opens at the nearest picture.'));
     if (it.closed) d.append(mk('div', 'dim', `closed ${it.closed.by ? 'by ' + it.closed.by : '(no name typed)'}${it.closed.note ? ': ' + it.closed.note : ''}`));
     const fs = mk('td', 'first', it.firstLabel); if (it.lastSeen && it.lastSeen !== it.firstLabel) fs.append(mk('div', 'dim', 'last seen ' + it.lastSeen));
     const per = mk('td', 'per'); for (const p of it.perRun) { const ch = mk('span', 'chip ' + (STATE_CLS[p.state] || '')); ch.append(mk('span', 'r', p.label.split(' ').slice(0, 3).join(' ')), STATE_LBL[p.state] || p.state); ch.title = p.by ? `marked by ${p.by}${p.note ? ': ' + p.note : ''}` : ''; per.append(ch); }

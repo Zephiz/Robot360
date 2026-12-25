@@ -344,6 +344,8 @@ function showCard(c) {
   selectedId = c.note.id; buildCard(); cardEl.classList.remove('hidden'); render(); placeCard(); refreshList(); V.drawMap(); V.drawTimeline();
 }
 function closeCard() { if (card && card.editPts) setEditPts(false); card = null; cardEl.classList.add('hidden'); cardEl.innerHTML = ''; render(); refreshList(); V.drawMap(); V.drawTimeline(); }
+// The visit was cut shorter, and this note's moment is not in the video any more (lib/recut.mjs moves it to the nearest end).
+const isCutAway = n => !n.fromRun && n.cutAway?.shown === n.frame;
 const typedIn = c => FIELDS.filter(k => !same(c.edit[k], c.orig[k]));   // what was changed on the card since it opened
 // Closing without saving. What was typed or drawn can still be brought back from the message.
 function cancelCard() {
@@ -387,6 +389,7 @@ function commitCard(leaving = false) {
       if (after.status !== 'Closed') after.closed = null;
       after.history = [...(Array.isArray(note.history) ? note.history : []), ...diffHistory(note, after, t, moved)];
       Object.assign(note, after);
+      if (moved) delete note.cutAway;   // placed again, on the picture shown now
       if (!doc.items.includes(note)) {   // deleted on another device while this card was open: changed here, so kept
         doc.items.push(note); if (!String(note.snapshot || '').startsWith('data:')) note.snapshot = null;   // its picture went with it
       }
@@ -476,6 +479,8 @@ function buildCard() {
   time.onclick = () => jumpTo(card.note, false);
   const x = mk('button', 'nc-x', '×'); x.type = 'button'; x.title = isNew ? 'Discard this note (Esc)' : 'Close without saving changes (Esc)'; x.onclick = cancelCard;
   head.append(dot, title, time, x); cardEl.append(head);
+  if (isCutAway(n)) cardEl.append(mk('div', 'nc-cut', `The moment of this note was cut out of the video, so it opens at the nearest picture (${fmt(n.t)}).${
+    n.anchor === 'world' ? '' : ' Its outline does not belong to that picture.'} Nothing of the note is lost. Include that part in the cut again to go back to it.`));
   head.title = 'Drag here to move this window'; head.onpointerdown = dragCard;
   const paintHead = () => { dot.style.background = catOf(n.category).color; title.textContent = `#${n.num} · ${n.category}`; render(); };
   const cat = catPicker(n, paintHead), stSeg = seg(STATUSES, STATUSES, () => n.status, v => { n.status = v; render(); });
@@ -506,7 +511,7 @@ function buildCard() {
     ? `📍 Pinned to the building: ${surfaceText(n)}, ${n.world.dist.toFixed(1)} m away. Stays on it as the robot moves; hidden behind walls.${n.placedFrom ? ` Placed from the earlier map ${n.placedFrom.map}, using the alignment you accepted.` : ''}`
     : n.placedFrom ? `🕑 Shown on its picture around ${fmt(n.t)}. It was pinned on the earlier map ${n.placedFrom.map}, which is not lined up with this one.`
     : `🕑 Pinned to this moment only (no lidar surface in that direction), so it shows around ${fmt(n.t)}.`;
-  meta.append(mk('div', '', where));
+  if (n.anchor === 'world' || !isCutAway(n)) meta.append(mk('div', '', where));
   const ptsRow = mk('div', 'nc-pts'), ptsBtn = mk('button', 'nc-ptsbtn'), ptsHint = mk('span', 'nc-ptshint');
   card.paintPts = () => {
     const on = !!card.editPts, k = n.anchor === 'world' && n.world ? n.world.pts.length : n.dirs.length;
@@ -856,7 +861,8 @@ function itemEl(n) {
   time.type = 'button'; time.title = 'Jump to this moment'; time.onclick = e => { e.stopPropagation(); jumpTo(n, false); };
   stc.style.color = STATUS_COL[n.status]; stc.style.borderColor = hexA(STATUS_COL[n.status], 0.5);
   l3.append(time, stc);
-  if (n.anchor !== 'world') l3.append(mk('span', 'np-moment', 'this moment only'));
+  if (isCutAway(n)) l3.append(mk('span', 'np-cut', 'moment cut out of the video'));
+  else if (n.anchor !== 'world') l3.append(mk('span', 'np-moment', 'this moment only'));
   if (n.author) l3.append(mk('span', 'np-by', n.author));
   if (n.assignee) l3.append(mk('span', 'np-by', '→ ' + n.assignee));
   if (n.due) { const d = mk('span', 'np-due' + (overdue(n) ? ' late' : ''), (overdue(n) ? 'overdue ' : 'due ') + fmtDue(n.due)); l3.append(d); }

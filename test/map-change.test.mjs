@@ -551,3 +551,23 @@ test('rooms of a map that is not lined up survive saving from another visit', (t
     ['plant'],
   )
 })
+
+test('a note whose moment was cut out says so until someone places it again', (t) => {
+  const f = floor(t)
+  withCrack(f)
+  const site = f.build(),
+    doc = loadIssues(f.site),
+    cutAway = { x5: 900, shown: 100 }
+  doc.items[0].cutAway = cutAway
+  const [note] = notesForRun(site, doc, site.runs[0], f.tour('first')).items
+  assert.deepEqual(note.cutAway, cutAway)
+  const at = (day) => `2026-03-0${day}T00:00:00Z`
+  applyNotesFromRun(site, doc, site.runs[0], {
+    items: [{ ...note, notes: 'Wider', updated: at(1) }],
+  })
+  assert.deepEqual([doc.items[0].notes, doc.items[0].cutAway], ['Wider', cutAway])
+  applyNotesFromRun(site, doc, site.runs[0], {
+    items: [{ ...note, dirs: [[5, 10]], updated: at(2) }],
+  })
+  assert.equal(doc.items[0].cutAway, undefined)
+})

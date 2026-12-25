@@ -107,6 +107,9 @@ export function saveMap(root, src, { site = undefined, floor = undefined, sessio
   const F = readFloor(root, site, floor), first = !F.inUse;
   F.maps = [...F.maps.filter(m => m.name !== name), { name, robotDate: meta.robotDate, savedAt: meta.savedAt, session, madeBy }].sort((a, b) => String(a.robotDate).localeCompare(String(b.robotDate)));
   F.history.push({ at: meta.savedAt, what: 'saved', map: name, session });
+  // a joined map knows how each map in it lines up with it, so nobody has to line those up again
+  for (const { name: from, link } of readJson(join(dest, 'recipe.json'))?.sections || []) if (link && from !== name && SAFE.test(from))
+    F.aligns.push({ from, to: name, theta: link.theta, tx: link.tx, ty: link.ty, rms: link.rms, verdict: 'good', by: 'joined', at: meta.savedAt, accepted: true });
   if (use ?? first) { F.history.push({ at: meta.savedAt, what: 'in use', map: name, was: F.inUse }); F.inUse = name; }
   writeFloor(root, F);
   return { ok: true, status: 'saved', name, dest, info: chk.info, inUse: F.inUse, previous: first ? null : F.maps.filter(m => m.name !== name).at(-1)?.name || null,

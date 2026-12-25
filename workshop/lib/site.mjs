@@ -608,6 +608,7 @@ export function applyNotesFromRun(site, doc, R, sent) {
       if (k === 'status' && n[k] !== 'Closed' && it.closed) it.closed = null;
       it[k] = n[k];
     }
+    if (own && ptsMoved) delete it.cutAway;   // placed again, on a picture that is in the video
   }
   const removed = [], kept = [], deleted = Array.isArray(body.removed) ? new Set(body.removed) : null;
   doc.items = doc.items.filter(it => {

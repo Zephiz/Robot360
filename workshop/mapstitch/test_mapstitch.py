@@ -128,6 +128,17 @@ class AddSection(unittest.TestCase):
         error = np.linalg.norm(sections[1].poses()[:, :2, 3] - self.route, axis=1)
         self.assertLess(error.max(), 0.12)
 
+    def test_saves_how_each_walk_lines_up_with_the_map(self):
+        first, second = (s['link'] for s in json.loads((self.map / 'revisions' / '0002' / 'recipe.json').read_text())['sections'])
+        self.assertEqual([first[k] for k in ('theta', 'tx', 'ty', 'rms')], [0, 0, 0, 0])
+        # The second walk drifted and was straightened, so one turn and shift fit it on average, and rms says how well.
+        turn = np.radians(second['theta'])
+        x, y = read_walk(self.second).poses[:, :2, 3].T
+        moved = np.c_[np.cos(turn) * x - np.sin(turn) * y + second['tx'], np.sin(turn) * x + np.cos(turn) * y + second['ty']]
+        off = np.linalg.norm(moved - self.route, axis=1)
+        self.assertLess(off.mean(), 2 * second['rms'])
+        self.assertLess(second['rms'], 0.5)
+
     def test_existing_map_does_not_move(self):
         sections, _ = CombinedMap(self.map).load(2)
         old = read_pcd(self.map / 'revisions' / '0001' / 'stitched.pcd')

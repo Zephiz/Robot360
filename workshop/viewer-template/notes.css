@@ -25,6 +25,8 @@
 .nc-title { font-weight: 600; font-size: 14px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nc-time { height: 24px; padding: 0 8px; font-variant-numeric: tabular-nums; color: var(--acc); border-color: rgba(79,179,255,.45); }
 .nc-x { height: 24px; width: 24px; padding: 0; font-size: 16px; line-height: 1; }
+.nc-cut { margin-top: 8px; padding: 7px 9px; border-radius: 7px; background: rgba(255,179,71,.14); color: #ffd08a; font-size: 12px; line-height: 1.4; }
+.np-cut { color: #ffd08a; font-size: 11px; }
 .nc-lab { color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; margin: 8px 0 3px; }
 .nc-seg { display: flex; }
 .nc-seg button { height: 28px; padding: 0 8px; font-size: 12px; flex: 1 1 auto; white-space: nowrap; }   /* "In progress" on one line (feedback e394) */

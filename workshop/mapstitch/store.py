@@ -101,20 +101,33 @@ class Section:
         out[:, :3] = self.points
         return out
 
+    def as_one_piece(self):
+        """The turn and shift that put the whole walk on the map, seen from above. Its best fit when it was bent."""
+        if self.rigid:
+            return flat(np.array(self.record['transform']))
+        points = self.walk.cloud[:, :2].astype(float)
+        a, b = points - points.mean(0), self.points[:, :2] - self.points[:, :2].mean(0)
+        cross = a.T @ b
+        angle = np.arctan2(cross[0, 1] - cross[1, 0], np.trace(cross))
+        turn = Rotation.from_euler('z', angle).as_matrix()[:2, :2]
+        return turn, self.points[:, :2].mean(0) - turn @ points.mean(0)
+
+    def link(self):
+        """How the walk's own map lines up with the combined map, as the map library writes it (degrees and metres)."""
+        turn, shift = self.as_one_piece()
+        off = self.points[:, :2] - (self.walk.cloud[:, :2].astype(float) @ turn.T + shift)
+        return dict(
+            theta=round(float(np.degrees(np.arctan2(turn[1, 0], turn[0, 0]))), 4), tx=round(float(shift[0]), 4), ty=round(float(shift[1]), 4),
+            rms=round(float(np.sqrt((off ** 2).sum(1).mean())), 3),
+        )
+
     def plan(self):
         """Known floor cells: positions in the map, plus a lookup from map back to cells."""
         image, origin = read_grid(self.walk.folder)
-        points = self.walk.cloud[:, :2].astype(float)
-        if self.rigid:
-            turn, shift = flat(np.array(self.record['transform']))
-            tree = moves = None
-        else:
-            a, b = points - points.mean(0), self.points[:, :2] - self.points[:, :2].mean(0)
-            cross = a.T @ b
-            angle = np.arctan2(cross[0, 1] - cross[1, 0], np.trace(cross))
-            turn = Rotation.from_euler('z', angle).as_matrix()[:2, :2]
-            shift = self.points[:, :2].mean(0) - turn @ points.mean(0)
-            base = points @ turn.T + shift
+        turn, shift = self.as_one_piece()
+        tree = moves = None
+        if not self.rigid:
+            base = self.walk.cloud[:, :2].astype(float) @ turn.T + shift
             tree, moves = cKDTree(base), self.points[:, :2] - base
         rows, columns = np.where(image != UNKNOWN)
         known = ((np.c_[columns, rows] + 0.5) * 0.1 + origin) @ turn.T + shift
@@ -283,6 +296,7 @@ class CombinedMap:
         clouds = []
         for index, section in enumerate(sections):
             section.record['placed_sample'] = sample(section.points).tolist()
+            section.record['link'] = section.link()
             clouds.append(section.cloud()[section.kept])
             path = part / '.sessions' / f'session_{index}' / 'poses.txt'
             path.parent.mkdir(parents=True)
