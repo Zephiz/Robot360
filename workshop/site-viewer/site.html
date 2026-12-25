@@ -595,8 +595,8 @@ function closeFlow(it, cell) {   // name typed every time, never filled in
     if (!name.value.trim()) { name.focus(); toast('Type your name first'); return; }
     try { await post(`/api/issues/${it.id}/${it.closed ? 'reopen' : 'close'}`, { run: issueNow(it).latestRun, by: name.value, note: note.value }); }
     catch (e) { toast('Could not save: ' + e.message); return; }
-    forms.delete(key); toast(`#${it.num} ${it.closed ? 'reopened' : 'closed'}`);
-    load(false).catch(() => toast(`#${it.num} is saved, but this page could not be read again. Reload it.`));
+    const did = `#${it.num} ${it.closed ? 'reopened' : 'closed'}`; forms.delete(key); toast(did);
+    load(false).catch(() => toast(did + '. The page could not be refreshed.'));
   };
   no.onclick = () => { forms.delete(key); renderIssues(); };
   cell.classList.add('closing'); cell.append(name, note, ok, no); name.focus();
