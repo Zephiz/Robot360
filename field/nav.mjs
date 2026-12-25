@@ -44,7 +44,7 @@ export const MOTION_PARAM = {
   SIT: 4,
 }
 
-const num = (v) => {
+export const num = (v) => {
   if (v === undefined || v === null || v === '') return null
   const n = typeof v === 'string' && /^0x/i.test(v) ? parseInt(v, 16) : Number(v)
   return Number.isFinite(n) ? n : null
@@ -101,6 +101,8 @@ export function createNavClient({
   quietMs = QUIET_MS,
   softMs = SOFT_MS,
   stuckMs = STUCK_MS,
+  // Gets everything the robot says, also what nobody asked for
+  onFrame = null,
 } = {}) {
   if (!net.isIPv4(host)) throw new Error('Robot navigation host must be an IPv4 address.')
   let sock = null
@@ -124,6 +126,7 @@ export function createNavClient({
 
   function handleFrame(m) {
     if (!m.ok) return
+    onFrame?.(m)
     let key = m.id
     let p = pending.get(key)
     if (!p || p.type !== m.type || p.command !== m.command) {
@@ -216,6 +219,8 @@ export function createNavClient({
       signal = null,
       // Takes the command back when the robot has not reacted in any way for this long
       lateMs = 0,
+      // The last look in the same step that sends the command. Any text it returns keeps the command back.
+      check = null,
     } = {},
   ) {
     const s = await ensureOpen(Math.min(3000, timeoutMs))
@@ -241,6 +246,8 @@ export function createNavClient({
         if (signal.aborted) return onAbort()
         signal.addEventListener('abort', onAbort, { once: true })
       }
+      const held = check?.()
+      if (held) return done(reject, Object.assign(new Error(held), { held }))
       pending.set(id, {
         s,
         type,
@@ -260,6 +267,13 @@ export function createNavClient({
           if (s.asked && s.asked <= sentAt && !s.destroyed) drop(s, lateMs)
         }, lateMs).unref()
     })
+  }
+
+  // Makes the robot send its reports over this connection. Nobody waits for the answer.
+  async function heartbeat() {
+    const s = await ensureOpen()
+    nextId = (nextId + 1) & 0xffff
+    s.write(encode(100, 100, nextId, {}))
   }
 
   async function queryPose(timeoutMs = 1500) {
@@ -330,11 +344,16 @@ export function createNavClient({
     return { ok: true }
   }
 
-  async function issuePoint(point, value, { timeoutMs = 180000, signal = null } = {}) {
+  async function issuePoint(
+    point,
+    value,
+    { timeoutMs = 180000, signal = null, check = null } = {},
+  ) {
     const items = buildNavTaskItems(point, value)
     const r = await sendRequest(1003, 1, items, {
       timeoutMs,
       signal,
+      check,
       want: (it) => it && ('Status' in it || 'ErrorCode' in it) && !('ErrorMessage' in it),
     })
     if (r.statusError) {
@@ -421,6 +440,7 @@ export function createNavClient({
   }
 
   return {
+    heartbeat,
     queryPose,
     queryNavState,
     initLocation,

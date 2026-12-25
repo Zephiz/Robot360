@@ -18,6 +18,7 @@ import { mappingSessions } from './sessions.mjs'
 import { practiceDriver, localDriver } from './driver.mjs'
 import { recorder, robotLogin } from './record.mjs'
 import { createNavClient, practiceNavClient } from './nav.mjs'
+import { createRobotWatch } from './robot-watch.mjs'
 import { createRouteRunner } from './routes.mjs'
 import { readJson, writeAtomic } from './runs.mjs'
 import { aiWatch } from './ai.mjs'
@@ -136,12 +137,11 @@ const field = createField({
   store,
   connect: practice ? practiceDriver : () => localDriver(binary),
 })
-const nav = practice
-  ? practiceNavClient()
-  : createNavClient({
-      host: process.env.FIELD_ROBOT_HOST || undefined,
-      port: process.env.FIELD_ROBOT_PORT ? Number(process.env.FIELD_ROBOT_PORT) : undefined,
-    })
+const robotAt = {
+  host: process.env.FIELD_ROBOT_HOST || undefined,
+  port: process.env.FIELD_ROBOT_PORT ? Number(process.env.FIELD_ROBOT_PORT) : undefined,
+}
+const nav = practice ? practiceNavClient() : createNavClient(robotAt)
 const recording = practice ? null : recorder(config)
 // Like the real camera, which gives its battery and card space only on request
 const PRACTICE_DETAILS = { battery: 98, card: 'pass', free: 84e9, total: 128e9 }
@@ -170,6 +170,7 @@ const routes = createRouteRunner({
   sessions,
   // Off until somebody sets its address in /etc/robot360-field.conf
   ai: process.env.FIELD_AI ? { watch: aiWatch(process.env.FIELD_AI) } : null,
+  watch: practice ? null : createRobotWatch(robotAt),
   practice,
 })
 const server = serveField({

@@ -27,6 +27,7 @@ import {
   notStopped,
   aiChoice,
   recordChoice,
+  robotWarnings,
   runBanner,
   runsList,
   sendStart,
@@ -179,6 +180,7 @@ function confirmRouteStart(route, parent) {
         acceptWarning: !!mapWarning,
         acceptUnconfirmed: !!run.unconfirmed || !!notStill(task),
         acceptOffRoute: !!plan?.offRoute,
+        acceptRobot: info.robot?.shows,
         record: record.value(),
         ai: ai.value(),
         version: panel.state?.version,
@@ -205,11 +207,12 @@ function confirmRouteStart(route, parent) {
                 : 'Set the robot’s position on the route’s screen first.'
               : task === 'moving'
                 ? 'The robot is still moving to a point. Wait for it to arrive or stop it.'
-                : ''
+                : info.robot?.refused || ''
       const warnings = [
         plan?.offRoute &&
           `The robot is ${plan.away.toFixed(1)} m from point 1 and walks there first, without following the route. Check that way too, or drive it closer with the controller.`,
         run.unconfirmed ? notStopped : notStill(task),
+        ...robotWarnings(info),
         mapWarning &&
           mapWarning +
             ' The robot will move by itself on this map and could leave the planned path.',

@@ -287,6 +287,7 @@ export function runBanner(info, { parent, onOpenRoute, onRefresh, onLive }) {
     }
     card.append(rows)
   }
+  if (running && run.parts.at(-1)?.unwatched) card.append(el('p', noReports, 'caution'))
   const ai = running && run.parts.at(-1)?.ai
   if (ai)
     card.append(
@@ -419,6 +420,35 @@ export const caution = (text) =>
   el('p', text, 'caution' + (text === notStopped ? ' unconfirmed' : ''))
 export const notStopped =
   'The robot has not confirmed the last stop. Look at the robot and start only if it stands still.'
+
+// What a start screen says about the robot itself: what Field cannot see, and how the latest route ended
+export function robotWarnings({ robot }, run) {
+  if (!robot) return []
+  const { shows, endedBy } = robot
+  const last = run?.parts.at(-1)
+  // The run that is continued already says how it ended
+  const said = !!endedBy && [last?.robotStop?.at, last?.endedAt].includes(endedBy.at)
+  return [
+    {
+      silent: noReports,
+      unknown:
+        'The robot reports a state that Field does not know. Look at the robot and start only if it stands still.',
+    }[shows],
+    endedBy &&
+      {
+        stopped:
+          (said ? '' : `The robot was stopped or lay down by itself, ${when(endedBy.at)}. `) +
+          'Look at the robot and ask the person there before you start.',
+        silent: said
+          ? ''
+          : `The last route ended because the robot sent no reports, ${when(endedBy.at)}. Look at the robot before you start.`,
+        unwatched:
+          'Field did not watch the robot for a while. Somebody may have stopped it. Look at the robot before you start.',
+      }[endedBy.how],
+  ].filter(Boolean)
+}
+const noReports =
+  'The robot sends no reports, so Field does not see when somebody stops it at a point. Don’t use waiting times.'
 
 // The same for a robot that gives no clear answer about its own task
 export const notStill = (task) =>
@@ -738,6 +768,7 @@ function continueRun(id, parent) {
         acceptWarning: !!mapWarning,
         acceptUnconfirmed: !!info.unconfirmed || !!notStill(info.task),
         acceptOffRoute: !!plan?.offRoute,
+        acceptRobot: info.robot?.shows,
         record: record.value(),
         ai: ai.value(),
         version: panel.state?.version,
@@ -771,7 +802,7 @@ function continueRun(id, parent) {
                     : 'Set the robot’s position on the route’s screen first.'
                   : info.task === 'moving'
                     ? 'The robot is still moving to a point. Wait for it to arrive or stop it.'
-                    : ''
+                    : info.robot?.refused || ''
       const warnings = [
         new Date(last.startedAt).toDateString() !== new Date().toDateString() &&
           'This run is from another day. Check that the area has not changed.',
@@ -780,8 +811,11 @@ function continueRun(id, parent) {
           info.activeMap !== run.map &&
           `This run started on map “${run.map}”. The active map is ${info.activeMap || 'none'}, so the new path will not line up.`,
         !manual && (info.unconfirmed ? notStopped : notStill(info.task)),
+        ...robotWarnings(info, run),
+        // A robot that says how it stands makes this needless
         !manual &&
           last.softStop &&
+          !['ok', 'lying', 'estop'].includes(info.robot?.shows) &&
           'The Soft E-stop was used. Stand the robot up with the controller before continuing.',
         plan?.offRoute &&
           `The robot is ${plan.away.toFixed(1)} m from the unfinished part of the route. Going straight back could hit an obstacle. Drive it closer with the controller, or continue if the way is clear.`,
