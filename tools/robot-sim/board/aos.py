@@ -26,10 +26,15 @@ OK, ARRIVED, CANCELLED = 0, 0x2300, 0x2302
 SOFT_STOPPED, LOW_BATTERY, NO_LOCATION, WRONG_MODE = 0xA301, 0xA302, 0xA313, 0xA328
 BUSY, STUCK, NO_PLAN, IN_OBSTACLE = 0xA341, 0xA34B, 0xA40B, 0xA40C
 IDLE, NAVIGATING, COMPLETE = 0, 3, 4
+# Motion states of the guide. Ready is what it calls RL Control: standing or walking.
+LYING, STANDS_UP, RED, DAMPED, SITTING, READY = 0, 1, 2, 3, 4, 17
+RED_S = 3  # the guide: from Soft E-stop to Idle by itself after 3 seconds
+UP_S = 2  # Guess: how long standing up takes
+HEARD_S = 3  # Guess: how long the reports go on after the last heartbeat
 
 lock = threading.RLock()
 robot = dict(x=0.0, y=0.0, yaw=0.0, mode=0, soft_stop=False, located=True, relocation=1, drive=False,
-             point=0, status=IDLE, error=OK)
+             point=0, status=IDLE, error=OK, motion=READY, hes=0, sleep=0, charge=0)
 # Everything the tests and the page can change
 settings = dict(
     link='ok',  # ok, closed (connections drop) or silent (connected, but no answers)
@@ -42,10 +47,16 @@ settings = dict(
     front=True, rear=True,
     map_jump=False,  # the next map gets a tracking jump
     map_dies=False,  # mapping ends by itself after a few seconds
+    reports=True,  # the robot tells its state twice a second to whoever sends a heartbeat
+    stands_up=False,  # a lying robot stands up by itself for a point, instead of refusing it
+    hang=False,  # connections that are open now take no more commands, but their reports go on
 )
 task = None
 clients = set()
-# What the robot was told to do, in order. Questions are left out.
+hung = set()
+listeners = {}  # who sent a heartbeat: how to answer, and when
+changed = 0.0  # when the motion state changed
+# What the robot was told to do and what somebody did to it, in order. Questions are left out.
 commands = []
 
 
@@ -62,6 +73,7 @@ class Task:
         self.auto = items.get('NavMode') == 1
         self.reply = reply
         self.stuck = self.lost = None
+        self.rising = robot['motion'] != READY
 
 
 def end(code):
@@ -70,6 +82,36 @@ def end(code):
     robot.update(status=COMPLETE if code == ARRIVED else IDLE, error=code)
     if done:
         done.reply({'Value': done.value, 'Status': robot['status'], 'ErrorCode': code})
+
+
+def pose(motion):
+    global changed
+    changed = time.monotonic()
+    robot.update(motion=motion, soft_stop=motion == RED or robot['soft_stop'] and motion not in (STANDS_UP, READY))
+
+
+def person(does):
+    """What somebody beside the robot can do with its buttons and its controller."""
+    commands.append({'t': time.time(), 'person': does})
+    if does == 'red button':
+        pose(RED)
+    elif does == 'emergency stop':
+        robot['hes'] = 1
+        pose(LYING)
+    elif does == 'release emergency stop':
+        robot['hes'] = 0
+    elif does == 'stand up' and not robot['hes']:
+        robot['sleep'] = 0
+        pose(STANDS_UP)
+    elif does == 'sit':
+        pose(SITTING)
+    elif does == 'sleep':
+        robot['sleep'] = 1
+        pose(LYING)
+    elif does in ('manual', 'navigation', 'assist'):
+        robot['mode'] = ('manual', 'navigation', 'assist').index(does)
+    elif does == 'cancel' and task:  # Guess: without a task, a cancel leaves no trace
+        end(CANCELLED)
 
 
 def step(tx, ty, speed):
@@ -89,6 +131,10 @@ def walk():
         time.sleep(TICK)
         with lock:
             now = time.monotonic()
+            if robot['motion'] == RED and now - changed > RED_S:
+                pose(LYING)
+            elif robot['motion'] == STANDS_UP and now - changed > UP_S:
+                pose(READY)
             if robot['drive']:
                 if step(*world.LOOP[leg % len(world.LOOP)], SPEED[0]):
                     leg += 1
@@ -96,8 +142,12 @@ def walk():
             leg = 0
             if not task:
                 continue
-            if robot['soft_stop']:
+            if robot['motion'] in (LYING, SITTING) and task.rising and not robot['hes']:
+                pose(STANDS_UP)
+            if robot['motion'] in (LYING, RED, DAMPED, SITTING):
                 end(SOFT_STOPPED)
+            elif robot['motion'] == STANDS_UP:
+                continue
             elif not robot['located']:
                 task.lost = task.lost or now
                 if now - task.lost > settings['lost_s']:
@@ -108,6 +158,7 @@ def walk():
                     end(STUCK)
             else:
                 task.lost = task.stuck = None
+                task.rising = False
                 if step(task.x, task.y, task.speed):
                     if task.kind != 0:  # a transition point is only passed
                         robot['yaw'] = task.yaw
@@ -131,7 +182,9 @@ def navigate(items, reply):
         return 0xE004
     wanted = Task(items, reply)
     x, y = robot['x'], robot['y']
-    problem = (BUSY if task else WRONG_MODE if robot['mode'] != 1 else SOFT_STOPPED if robot['soft_stop'] else
+    down = robot['motion'] in (RED, DAMPED) or robot['hes'] or robot['sleep'] or (
+        robot['motion'] in (LYING, SITTING) and not settings['stands_up'])
+    problem = (BUSY if task else WRONG_MODE if robot['mode'] != 1 else SOFT_STOPPED if down else
                LOW_BATTERY if settings['battery'] < 20 else IN_OBSTACLE if world.inside(wanted.x, wanted.y) else
                # Straight navigation fails when the line between two points is not free
                NO_PLAN if not wanted.auto and not world.clear_line(x, y, wanted.x, wanted.y, 0.05) else None)
@@ -151,15 +204,15 @@ def handle(kind, command, items, reply):
         if kind not in (100, 1007):
             commands.append({'t': time.time(), 'kind': kind, 'command': command, 'items': items})
         if (kind, command) == (100, 100):
-            return OK  # status reports are not simulated
+            return OK
         if (kind, command) == (1101, 5):
             if items.get('Mode') not in (0, 1, 2):
                 return 0xE004
             robot['mode'] = items['Mode']
         elif (kind, command) == (2, 22):
-            if not isinstance(items.get('MotionParam'), int):
+            if items.get('MotionParam') not in (LYING, STANDS_UP, RED, DAMPED, SITTING, READY):
                 return 0xE004
-            robot['soft_stop'] = items['MotionParam'] == 2
+            pose(items['MotionParam'])
         elif (kind, command) == (2101, 1):
             if not {'PosX', 'PosY', 'PosZ', 'Yaw'} <= items.keys():
                 return 0xE004
@@ -192,7 +245,29 @@ def frame(kind, command, number, items):
     return SYNC + struct.pack('<HHB7x', len(body), number & 0xFFFF, 1) + body
 
 
-def request(head, body, send):
+def report():
+    """The reports of the guide, 1.3: basic status and faults twice a second, motion ten times a second."""
+    beat = 0
+    while True:
+        time.sleep(0.1)
+        beat += 1
+        with lock:
+            now = time.monotonic()
+            for who in [w for w, (_, heard) in listeners.items() if now - heard > HEARD_S]:
+                del listeners[who]
+            sends = [send for send, _ in listeners.values()] if settings['reports'] else []
+            basic = {'MotionState': robot['motion'], 'Gait': 0x3002, 'Charge': robot['charge'], 'HES': robot['hes'],
+                     'ControlUsageMode': robot['mode'], 'Direction': 0, 'OOA': 0, 'PowerManagement': 0,
+                     'Sleep': robot['sleep'], 'Version': 'PRO'}
+            motion = {'Roll': 0.0, 'Pitch': 0.0, 'Yaw': robot['yaw']}
+        for send in sends:
+            send(frame(1002, 4, beat, {'MotionStatus': motion}))
+            if beat % 5 == 0:
+                send(frame(1002, 6, beat, {'BasicStatus': basic}))
+                send(frame(1002, 3, beat, {'ErrorList': []}))
+
+
+def request(head, body, send, who):
     number, form = struct.unpack_from('<HB', head, 6)
     kind = command = 0
 
@@ -207,6 +282,11 @@ def request(head, body, send):
     except (ValueError, KeyError, TypeError):
         return status(0xE002)
     # The call status goes out first. An arrival follows when the robot gets there.
+    if (kind, command) == (100, 100):
+        with lock:
+            listeners[who] = send, time.monotonic()
+    elif who in hung:
+        return
     waiting = []
     answered = threading.Event()
 
@@ -259,19 +339,22 @@ class Tcp(socketserver.BaseRequestHandler):
                     size = 16 + struct.unpack_from('<H', held, 4)[0]
                     if len(held) < size:
                         break
-                    request(held[:16], held[16:size], send)
+                    request(held[:16], held[16:size], send, self.request)
                     held = held[size:]
         except OSError:
             pass
         finally:
             clients.discard(self.request)
+            hung.discard(self.request)
+            with lock:
+                listeners.pop(self.request, None)
 
 
 class Udp(socketserver.BaseRequestHandler):
     def handle(self):
         data, sock = self.request
         if settings['link'] == 'ok' and data.startswith(SYNC) and len(data) >= 16:
-            request(data[:16], data[16:], lambda reply: sock.sendto(reply, self.client_address))
+            request(data[:16], data[16:], lambda reply: sock.sendto(reply, self.client_address), self.client_address)
 
 
 class Control(BaseHTTPRequestHandler):
@@ -301,10 +384,17 @@ class Control(BaseHTTPRequestHandler):
                 # `robot` is what a person at the robot could do: carry it, stand it up again, drive it
                 if key == 'robot' and value.keys() <= robot.keys():
                     robot.update(value)
+                    if 'soft_stop' in value:
+                        pose(RED if value['soft_stop'] else READY)
+                elif key == 'person':
+                    person(value)
                 elif key in settings:
                     settings[key] = value
                 else:
                     return self.answer(400, {'error': 'Unknown setting ' + key})
+        if 'hang' in change:
+            hung.clear()
+            hung.update(clients if change['hang'] else ())
         if change.get('link') == 'closed':
             for sock in list(clients):
                 try:
@@ -323,6 +413,7 @@ def main():
                ThreadingHTTPServer(('', 9100), Control), cameras.server(settings)]
     for server in servers:
         threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=report, daemon=True).start()
     walk()
 
 

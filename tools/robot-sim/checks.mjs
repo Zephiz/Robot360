@@ -35,6 +35,9 @@ const OK = {
   rear: true,
   map_jump: false,
   map_dies: false,
+  reports: true,
+  stands_up: false,
+  hang: false,
 }
 const X5_OK = {
   reach: true,
@@ -48,7 +51,16 @@ const X5_OK = {
   wake_s: 1,
 }
 const AI_OK = { says: 'none', fault: '', delay_ms: 0 }
-const CALM = { x: 0, y: 0, yaw: 0, soft_stop: false, located: true, drive: false }
+const CALM = {
+  x: 0,
+  y: 0,
+  yaw: 0,
+  soft_stop: false,
+  hes: 0,
+  sleep: 0,
+  located: true,
+  drive: false,
+}
 
 const p = phone()
 let mapName
