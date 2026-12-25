@@ -16,7 +16,7 @@ We already have much of what we need to capture a site and inspect it later. Eac
 | [Robot360 Field](field/README.md) | A web app on the M20 lets us manage maps, record robot cameras and paths, and browse files from a phone or controller. |
 | [field.robot360.dev](https://field.robot360.dev/) | A connection page lets us select the office network address, robot hotspot, direct connection or a saved address. The device still has to join a network that can reach the robot. |
 | [demo.robot360.dev](https://demo.robot360.dev/) | Anyone can explore five published visits on a phone or laptop, even when our office computer is off. |
-| [Map stitching tools](FEATURES.md#partial-map-stitching) | We experiment with combining overlapping partial maps from separate walks and reviewing the alignment. |
+| [Map stitching tools](FEATURES.md#partial-map-stitching) | A command line tool on a PC joins a new walk to a map we already accepted, for review. We want to join maps from any device. |
 | M20 controller | The operator drives the robot, checks localisation and uses the vendor navigation controls. |
 | Insta360 X5 | The camera records the 360° footage we later align with the robot’s path. |
 | Google Drive | The team shares inspection sessions, supporting files and project context through a common workspace. |
@@ -49,7 +49,7 @@ Back at the office, you retrieve the files, bring them into the desktop workflow
 4. **Choose an existing inspection route or create a new one.** If part of the site is missing, continue the mapping session and save another section alongside the original walks.
 5. **Press Start inspection.** Robot360 coordinates the X5, front and rear cameras and pose logger. Each recorder confirms that data is arriving. If one fails, you can see which one and decide what to do before walking away.
 6. **Carry out the inspection.** Monitor the route, live cameras and recording health on the controller or phone. If the screen disconnects, the robot keeps recording. Reopen the visit from another device and see the current state.
-7. **Press Finish inspection.** Robot360 closes the recordings and shows what was saved, where each original lives and whether anything needs to be recaptured before leaving.
+7. **Press Finish inspection.** Robot360 closes the recordings and shows what was saved, where each original lives and whether anything needs to be recaptured before leaving. Ideally the visit can be viewed right away, with no separate processing step.
 8. **Let Robot360 transfer, verify and process the visit.** When a suitable connection and workstation are available, transfers resume. A failed file can be retried individually. Originals stay available while copies are verified.
 9. **Receive a notification when the visit is ready to review.** Open it on the laptop, switch from the 360° recording to LiDAR at the same place, compare with the previous visit, measure a change and share the finding in a report.
 
@@ -88,8 +88,9 @@ There are five main places to work. Each answers a question the operator has dur
 - Create a mapping session or continue an earlier one.
 - Organise walks by site, optional floor and section. A section identifies an area. A route describes how the robot travels through it.
 - Preview individual maps and the active map.
-- Stitch overlapping sections and inspect the alignment before accepting it.
+- Join overlapping sections into one full map from any device, and inspect the alignment before accepting it. This must not need a PC.
 - Extend an existing map from the original scans when a missed area is recorded later.
+- Treat a joined map as the same map with additions. Earlier notes and measurements stay in place and can still be used.
 - Load eligible maps onto the robot and confirm localisation before use.
 - Create and review inspection routes against the selected map.
 
@@ -122,8 +123,8 @@ Accessing the robot through one system should feel consistent even when the work
 ```mermaid
 flowchart TB
     UI["Robot360<br/>Phone · Controller · Laptop"]
-    R["Robot · M20<br/>Mapping and navigation<br/>Cameras and sensors<br/>Recording and local storage"]
-    D["Desktop<br/>Transfer and verification<br/>Processing and stitching<br/>Rendering, analysis and reports"]
+    R["Robot · M20<br/>Mapping, joining maps and navigation<br/>Cameras and sensors<br/>Recording and local storage"]
+    D["Desktop<br/>Transfer and verification<br/>360° stitching and processing<br/>Rendering, analysis and reports"]
     C["Optional cloud services<br/>Sharing and collaboration<br/>Storage and remote access<br/>Scheduling"]
     UI <-->|Local control and status| R
     UI <-->|Inspection and review| D
@@ -136,15 +137,19 @@ Solid lines show local work. Dotted lines show optional online connections. The 
 
 ### Phone and controller
 
+**Field becomes the one app for work on site.** We move mapping, routes and recording there step by step, including the X5, and the Wizard shrinks towards processing on a PC. Field runs in the browser today and becomes an app later.
+
 The operator selects a robot, starts a task and sees the result. When the app reopens, it asks the robot what is running. It must be possible to check an existing recording without accidentally starting another one.
 
 ### Robot
 
 The M20 owns the live state of the inspection. It coordinates the sensors, mapping, positioning, recording and supported navigation operations. It keeps a local record of which devices started, which files were produced and which steps failed. The X5 can retain its original clips on the camera until they are transferred.
 
+The robot also joins map sections, so a phone is enough to start a join and accept the result. The heavy work runs on the robot’s second computer. A first version is a draft in [PR 68](https://github.com/Zephiz/Robot360/pull/68) and has not run on a robot.
+
 ### Desktop
 
-The workstation takes on large transfers, map stitching, video processing, rendering, analysis and reporting. It can retry an interrupted step without making the team repeat the walk. The desktop also gives engineers enough space to inspect timing, alignment and recording quality in detail.
+The workstation takes on large transfers, video processing, rendering, analysis and reporting. It can retry an interrupted step without making the team repeat the walk. The desktop also gives engineers enough space to inspect timing, alignment and recording quality in detail. It can join maps too, but nobody should need a PC for that.
 
 ### Optional cloud services
 
@@ -191,8 +196,8 @@ These seven priorities describe a proposed sequence. The existing [engineering p
 1. **Connectivity.** Make discovery and reconnection reliable. Test the office network, robot hotspot and direct connection on physical devices. Confirm the operator can recover after switching networks.
 2. **Capture.** Coordinate recording across all sensors with one action. Check actual camera frames and pose samples, then verify synchronisation against physical landmarks on a moving run.
 3. **Data management.** Transfer recordings automatically, verify the copies and organise them by visit. Interrupt a full X5 transfer and prove that it resumes without losing the original.
-4. **Mapping.** Support continuing sessions, stitching sections and extending existing maps. Add a missed section later, check the overlap and retain the original scans for future revisions.
-5. **Processing.** Generate review-ready inspections automatically. Detect missing streams and timing errors, explain what failed and let the operator retry the affected step.
+4. **Mapping.** Support continuing sessions, joining sections from any device and extending existing maps. Add a missed section later, check the overlap and retain the original scans for future revisions.
+5. **Processing.** Generate review-ready inspections automatically, and work towards viewing a visit without waiting for processing. Detect missing streams and timing errors, explain what failed and let the operator retry the affected step.
 6. **Unified interface.** Keep the selected site, visit, terminology and task status consistent across desktop, phone and controller. Let a teammate continue the work without reconstructing the session.
 7. **Autonomy.** Work toward repeatable routes and scheduled inspections. Verify hardware support, localisation, supervised navigation, safe stops and failure recovery before considering unattended operation.
 
