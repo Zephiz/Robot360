@@ -201,7 +201,7 @@ try {
     await shot(next, '2-next-visit-new-map')
     await next.close()
 
-    // the floor's page still has the first map's plan, with the second visit's path on it
+    // the newer map shows the whole floor, so the Site page has its plan, with both visits on it
     const site = await browser.newPage({
       viewport: { width: 1280, height: 800 },
       deviceScaleFactor: shots ? 2 : 1,
@@ -209,6 +209,10 @@ try {
     site.on('pageerror', (e) => errors.push('site: ' + e.message))
     await site.goto(url)
     await site.waitForLoadState('networkidle')
+    const floor = await site.evaluate(() =>
+      fetch('/api/site').then(async (r) => (await r.json()).floors[0]),
+    )
+    assert.deepEqual([floor.map, floor.planRun, floor.offPlan], [B, 'second', []])
     await shot(site, '3-site')
     await site.close()
   })

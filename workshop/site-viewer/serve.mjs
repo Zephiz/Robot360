@@ -43,6 +43,7 @@ import { APP, codeVersion, feedbackApi, feedbackDir } from '../viewer-template/f
 import { json, sendFile } from '../viewer-template/http.mjs'
 import { notReady, portable, withNav } from './report-page.mjs'
 import { HERE, TEMPLATE, bodyJson, html, inside } from './respond.mjs'
+import { mapRoutes } from './map-routes.mjs'
 import { mobileVideo, runRoutes } from './run-routes.mjs'
 import { sharing } from './sharing.mjs'
 import { openSite } from './site-data.mjs'
@@ -77,7 +78,8 @@ const wizard = station(SITE, state.load)
 
 if (!shared) mkdirSync(state.id ? state.snapshots : SITES, { recursive: true })
 const extract = stillStore(state.dir, (id) => state.runs.get(id))
-const runRoute = runRoutes({ state, extract })
+const runRoute = runRoutes({ state, extract }),
+  maps = mapRoutes(state)
 
 // ---------------------------------------------------------------- api
 const FEEDBACK = feedbackDir(DATA_ROOT),
@@ -198,8 +200,12 @@ async function api(req, res, url, visitor) {
     state.load(true)
     return json(res, 200, state.siteView())
   }
+  if (p.startsWith('/api/maps/')) {
+    if (visitor) return json(res, 403, { error: 'Line the maps up on the host computer.' })
+    return maps(req, res, url)
+  }
   if (p === '/api/issues' && M === 'GET')
-    return json(res, 200, state.issuesView(url.searchParams.get('floor')))
+    return json(res, 200, state.issuesView(url.searchParams.get('floor'), url.searchParams.get('on')))
   let m = /^\/api\/issues\/([A-Za-z0-9_-]{1,64})\/(observe|close|reopen)$/.exec(p)
   if (m && M === 'POST') {
     const b = await bodyJson(req)

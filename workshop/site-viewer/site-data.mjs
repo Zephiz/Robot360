@@ -13,6 +13,8 @@ import {
   issueSummary,
   loadIssues,
   mapOfRun,
+  missedStops,
+  offPlan,
   readTour,
   roomsForRun,
   routeStops,
@@ -144,7 +146,7 @@ export function openSite(id) {
     if (R.map === F.map) return {}
     const Rt = F.routes.find((x) => x.id === R.route)
     return {
-      routeStops: routeStops(F, Rt, R.map).map(({ n, x, y }) => ({ n, x, y })),
+      routeStops: routeStops(F, Rt, R.map, site.runs).map(({ n, x, y }) => ({ n, x, y })),
       toPlan: linkBetween(F, R.map, F.map),
     }
   }
@@ -158,6 +160,7 @@ export function openSite(id) {
         ...R,
         stops: R.stops.map((q) => ({ ...q, K: +camAt(runs.get(R.id).T, q.frame).K.toFixed(2) })),
         issues: issueSummary(site, doc.items, R),
+        missed: missedStops(site, R).map((q) => q.n),
         ...routeOnRun(R),
         video: runs.get(R.id).T.video,
         fps: runs.get(R.id).T.fps,
@@ -168,12 +171,21 @@ export function openSite(id) {
       floors: site.floors.map((F) => ({
         ...F,
         rooms: roomsForRun(F, F),
-        routes: F.routes.map((Rt) => ({ ...Rt, stops: routeStops(F, Rt) })),
+        routes: F.routes.map((Rt) => {
+          const placed = new Map(routeStops(F, Rt, F.map, site.runs).map((q) => [q.n, q]))
+          // a stop without x and y has no place on this plan, and is still listed with its name
+          return {
+            ...Rt,
+            stops: Rt.stops.map(({ x: _x, y: _y, ...q }) => placed.get(q.n) || q),
+          }
+        }),
+        offPlan: offPlan(F, doc.items, site.runs),
         openIssues: doc.items.filter((it) => it.floor === F.id && !it.closed).length,
       })),
     }
   }
-  function issuesView(floor) {
+  // on: a run whose own plan the positions are for, when it is not lined up with the floor's
+  function issuesView(floor, on = null) {
     const doc = loadIssues(SDIR),
       latest = {}
     for (const R of site.runs) latest[R.floor] = R
@@ -182,7 +194,8 @@ export function openSite(id) {
       items: doc.items
         .filter((it) => !floor || it.floor === floor)
         .map((saved) => {
-          const it = issueOnMap(site, saved, site.floors.find((F) => F.id === saved.floor)?.map)
+          const plan = site.floors.find((F) => F.id === saved.floor)?.map
+          const it = issueOnMap(site, saved, runs.get(on)?.R.map || plan)
           const per = site.runs
             .filter((R) => R.floor === it.floor)
             .map((R) => {

@@ -22,6 +22,7 @@ import {
 import { chain, invert, linksTo, movePoint, settleMeasurements } from '../workshop/lib/mapframe.mjs'
 import { alignFor } from '../workshop/lib/maplib.mjs'
 import { keepFindings } from '../workshop/process/findings.mjs'
+import { saveImage } from '../workshop/lib/util.mjs'
 
 const A = 'demo-L1-20260101-090000',
   B = 'demo-L1-20260201-090000',
@@ -468,5 +469,85 @@ test('one map kept under two folder names is one map', (t) => {
       ['second', false],
       ['third', true],
     ],
+  )
+})
+
+// The made-up floor's plan on a map: 12 x 8 m, walls around it. shown: how much of its length the robot saw.
+function drawPlan(data, tour, map, shown = 12) {
+  const res = 0.1,
+    origin = [-25, -25],
+    w = 500,
+    px = Buffer.alloc(w * w, 205),
+    back = invert(FRAME[map])
+  for (let v = 0; v < w; v++)
+    for (let u = 0; u < w; u++) {
+      const [x, y] = movePoint(back, [
+        origin[0] + (u + 0.5) * res,
+        origin[1] + (w - 1 - v + 0.5) * res,
+      ])
+      if (x < -0.2 || y < -0.2 || x > Math.min(shown, 12.2) || y > 8.2) continue
+      px[v * w + u] = x < 0 || y < 0 || x > 12 || y > 8 ? 0 : 254
+    }
+  saveImage(join(data, 'map.png'), w, w, px, 1)
+  tour.map = { png: 'data/map.png', res, origin, w, h: w }
+  writeFileSync(join(data, 'track.js'), 'window.TOUR = ' + JSON.stringify(tour) + ';')
+}
+test('the newest lined-up map that shows the whole floor is the plan', (t) => {
+  const f = floor(t)
+  withCrack(f)
+  const add = (id, map, day, shown) => {
+    const { data, tour } = f.visit(id, map, day)
+    drawPlan(data, tour, map, shown)
+  }
+  add('first', A, '2026-01-02')
+  f.accept([A, B])
+  // a new map of a part of the floor does not replace the whole one
+  add('second', B, '2026-02-02', 9)
+  assert.equal(f.build().floors[0].map, A)
+  add('second', B, '2026-02-02')
+  const site = f.build(),
+    [F] = site.floors,
+    [stop] = routeStops(F, F.routes[0])
+  assert.deepEqual([F.map, F.planRun, F.routes[0].stops.length], [B, 'second', 2])
+  close([stop.x, stop.y], movePoint(FRAME[B], [2, 3]), 0.02, 'the first stop on the new plan')
+  const [note] = loadIssues(f.site).items
+  assert.equal(note.map, A, 'saved positions are not rewritten')
+  close(issueOnMap(site, note, F.map).world.c, movePoint(FRAME[B], SPOT), 0.002, 'crack')
+  // without the library the floor keeps its plan and its links
+  rmSync(f.mapsDir, { recursive: true })
+  const copy = f.build()
+  assert.deepEqual([copy.floors[0].map, copy.runs.map((r) => !!r.apart)], [B, [false, false]])
+  // a third map that is not lined up changes nothing for the others
+  add('third', C, '2026-03-02')
+  const apart = f.build()
+  assert.deepEqual(
+    [apart.floors[0].map, apart.runs.map((r) => !!r.apart)],
+    [B, [false, false, true]],
+  )
+})
+
+test('rooms of a map that is not lined up survive saving from another visit', (t) => {
+  const f = floor(t)
+  f.visit('first', A, '2026-01-02')
+  f.visit('second', B, '2026-02-02')
+  const site = f.build(),
+    F = site.floors[0],
+    pts = [
+      [0, 0],
+      [4, 0],
+      [4, 5],
+    ]
+  applyRoomsFromRun(F, site.runs[0], [{ id: 'plant', name: 'Plant', pts }])
+  assert.deepEqual(roomsForRun(F, site.runs[1]), [])
+  applyRoomsFromRun(F, site.runs[1], [{ id: 'store', name: 'Store', pts }])
+  assert.deepEqual(F.rooms.map((q) => [q.id, q.map]).sort(), [
+    ['plant', A],
+    ['store', B],
+  ])
+  // one that is shown is still deleted by leaving it out
+  applyRoomsFromRun(F, site.runs[1], [])
+  assert.deepEqual(
+    F.rooms.map((q) => q.id),
+    ['plant'],
   )
 })

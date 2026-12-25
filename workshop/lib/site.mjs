@@ -13,8 +13,8 @@ import { readFileSync, writeFileSync, existsSync, readdirSync, mkdirSync, copyFi
 import { join, basename, dirname, isAbsolute } from 'node:path';
 import { whileLocked } from './filelock.mjs';
 import { chain, invert, linkBetween, moveNote, movePoint, SAME } from './mapframe.mjs';
-import { alignFor, mapDate, SAFE } from './maplib.mjs';
-import { coversFloor, readPlan } from './plan.mjs';
+import { alignFor, mapDate, readFloor, SAFE } from './maplib.mjs';
+import { coversFloor, keepPlan, readPlan } from './plan.mjs';
 import { changedSince, editsOf, keepInline, latest, nextNum, noteSave, pickEdits, POSITION } from '../viewer-template/notes-merge.mjs';
 
 export const STOP_MATCH_M = 0.5;   // a run's stop is the same stop as the route's when within this distance
@@ -177,12 +177,13 @@ function floorMaps(root, siteId, F, o, runs) {
   }
   const own = maps[F.map]?.floorZ, plan = name => { const r = runs.find(q => q.map === name); return r && planKey(r); };
   const samePlan = name => { const k = plan(name); return !!k && k === plan(F.map); };
+  const safe = [siteId, F.id].every(v => SAFE.test(v)), wrong = new Set(safe ? readFloor(root, siteId, F.id).aligns.filter(a => a.takenBack && !a.accepted).flatMap(a => [a.from, a.to]) : []);
   for (const [name, m] of Object.entries(maps)) {
-    const a = [siteId, F.id].every(v => SAFE.test(v)) ? alignFor(root, siteId, F.id, name, F.map) : null;
+    const a = safe ? alignFor(root, siteId, F.id, name, F.map) : null;
     if (name === F.map) m.link = SAME;
     else if (samePlan(name)) m.link = SAME;
     else if (a) Object.assign(m, { link: { theta: a.theta, tx: a.tx, ty: a.ty, dz: Number.isFinite(own) && Number.isFinite(m.floorZ) ? +(own - m.floorZ).toFixed(3) : 0 }, rms: a.rms, ...(a.via.length ? { via: a.via } : {}) });
-    else { m.link = linkBetween(o, name, F.map); if (m.link && Number.isFinite(o.maps?.[name]?.rms)) m.rms = o.maps[name].rms; }
+    else if (!wrong.has(name) || !wrong.has(F.map)) { m.link = linkBetween(o, name, F.map); if (m.link && Number.isFinite(o.maps?.[name]?.rms)) m.rms = o.maps[name].rms; }
   }
   return maps;
 }
@@ -313,7 +314,7 @@ export function buildSite(siteId, { check = false, assume = {}, sessionsDir = un
     let Rt = F.routes.find(x => x.id === r.route);
     if (!Rt) { const o = (F._old.routes || []).find(x => x.id === r.route) || {}; Rt = { id: r.route, name: o.name || r.route, stops: (o.stops || []).map(s => ({ ...s })) }; joinStops(F, Rt); F.routes.push(Rt); }
     // match this run's stops to the route's stops: task point number first, else nearest within STOP_MATCH_M
-    const found = findStops(r.T), used = new Set(), matched = [], at = stopsOnMap(F, Rt, r.map);   // the route's stops on this run's map
+    const found = findStops(r.T), used = new Set(), matched = [], at = stopsOnMap(F, Rt, r.map, runs);   // the route's stops on this run's map
     for (const s of found) {
       let rs = s.tp !== null ? Rt.stops.find(q => q.tp === s.tp && !used.has(q.n)) : null;
       if (!rs) { let bd = STOP_MATCH_M; for (const q of Rt.stops) { const p = at.get(q), d = p ? Math.hypot(p.x - s.x, p.y - s.y) : Infinity; if (!used.has(q.n) && d <= bd) { bd = d; rs = q; } } }
@@ -348,7 +349,7 @@ export function buildSite(siteId, { check = false, assume = {}, sessionsDir = un
   }
   // stops total is known only once every run is in: a stop first seen on a later run counts as missed on earlier ones
   // (of the stops that have a place on its map, or that the robot's task points name)
-  for (const R of site.runs) { const F = floorOf(site, R.floor), at = stopsOnMap(F, F.routes.find(x => x.id === R.route), R.map); R.stopsTotal = [...at].filter(([q, p]) => p || R.stops.some(x => x.n === q.n)).length; }
+  for (const R of site.runs) R.stopsTotal = R.stops.length + missedStops(site, R).length;
   // inspections: runs recorded close together (one visit), across floors
   for (const R of site.runs) {
     const v = site.visits.at(-1);
@@ -363,6 +364,7 @@ export function buildSite(siteId, { check = false, assume = {}, sessionsDir = un
   if (check) return site;
   // a design model placed before positions named their map belongs to the plan it was placed on
   for (const [id, map] of moved) { const f = join(dir, 'bim', id, 'align.json'), a = readJson(f, null); if (a && Number.isFinite(a.theta) && !a.map) writeJsonAtomic(f, { ...a, map }); }
+  for (const r of runs) if (r.map && SAFE.test(r.map)) keepPlan(join(dir, 'plans'), r.map, r.viewer, r.T.map);
   writeJsonAtomic(join(dir, 'site.json'), site, { backup: true });
   const imp = whileLocked(join(dir, 'issues.json'), () => importNotes(dir, site, runs, mapWas));
   log(`Site ${siteId}: ${site.runs.length} run${site.runs.length === 1 ? '' : 's'} on ${site.floors.length} floor${site.floors.length === 1 ? '' : 's'}` +
@@ -406,11 +408,24 @@ function importNotes(dir, site, runs, mapWas) {
 
 // ---------------------------------------------------------------- positions on a run's own map
 const onMap = (F, q, to) => linkBetween(F, q.map || F.map, to);
-// (null: that stop's map is not lined up with this one)
-function stopsOnMap(F, Rt, map) {
-  return new Map(Rt.stops.map(s => { const L = onMap(F, s, map); if (!L) return [s, null]; const [x, y] = movePoint(L, [s.x, s.y]); return [s, { ...s, x: +x.toFixed(3), y: +y.toFixed(3) }]; }));
+// A stop of a map that is not lined up with this one is where a run on this map reached it (a task point has the same
+// number on both). null: no such run either.
+function stopsOnMap(F, Rt, map, runs = []) {
+  const here = runs.filter(r => r.floor === F.id && r.route === Rt.id && r.stops);
+  const reached = s => { for (const r of here) { const q = r.stops.find(x => x.n === s.n), L = q && linkBetween(F, r.map, map); if (L) return [L, q]; } return []; };
+  return new Map(Rt.stops.map(s => { const own = onMap(F, s, map), [L, q] = own ? [own, s] : reached(s); if (!L) return [s, null]; const [x, y] = movePoint(L, [q.x, q.y]); return [s, { ...s, x: +x.toFixed(3), y: +y.toFixed(3) }]; }));
 }
-export const routeStops = (F, Rt, map = F.map) => [...stopsOnMap(F, Rt, map).values()].filter(Boolean);
+export const routeStops = (F, Rt, map = F.map, runs = []) => [...stopsOnMap(F, Rt, map, runs).values()].filter(Boolean);
+// The stops of its route that a run did not reach. One without a place on the run's map is not known to be missed.
+export const missedStops = (site, R) => { const F = floorOf(site, R.floor), Rt = F.routes.find(x => x.id === R.route); return [...stopsOnMap(F, Rt, R.map, site.runs)].filter(([q, p]) => p && !R.stops.some(x => x.n === q.n)).map(([q]) => q); };
+// What people saved on maps that are not lined up with the floor's plan: [{ map, rooms, stops, issues }]
+export function offPlan(F, items, runs) {
+  const out = new Map(), add = (q, what) => { const map = q.map; if (!map || linkBetween(F, map, F.map)) return; if (!out.has(map)) out.set(map, { map, rooms: 0, stops: 0, issues: 0 }); out.get(map)[what]++; };
+  for (const q of F.rooms || []) add(q, 'rooms');
+  for (const Rt of F.routes) for (const [q, placed] of stopsOnMap(F, Rt, F.map, runs)) if (!placed) add(q, 'stops');
+  for (const q of items) if (q.floor === F.id && (q.world || q.robot)) add(q, 'issues');
+  return [...out.values()];
+}
 // a point given on run `from`'s map (or the floor's), on run R's map
 export function spotOnRun(site, R, p, from = null) {
   const F = floorOf(site, R.floor), L = linkBetween(F, from ? from.map : F.map, R.map);
@@ -638,10 +653,10 @@ export function renderReport(site, doc, runId, { base = '/', evidence = null, co
   };
   const table = (title, list, head, extra, empty) => `<h2>${title} <span class="n">${list.length}</span></h2>` + (list.length ? `<table class="iss"><tr><th>Picture</th><th>#</th><th>Category</th><th>Note</th>${head}</tr>${list.map(x => issueRow(x, extra)).join('')}</table>` : `<p class="dim">${empty}</p>`);
   const pending = open.filter(x => x.v.state === 'not checked').length;
-  const missing = Rt.stops.filter(s => !R.stops.some(q => q.n === s.n)).map(s => s.name || 'Stop '+s.n);
-  const checks = [missing.length ? 'Missed · '+missing.join(', ') : '', pending ? pending+' open issues still need a check' : '', R.verdict && /warn|fail/i.test(R.verdict) ? 'Review processing checks' : ''].filter(Boolean);
+  const missed = missedStops(site, R), missing = missed.map(s => s.name || 'Stop '+s.n);
+  const checks = [R.apart ? `The map of this visit (${R.map}) is not lined up with the floor plan (${F.map}) yet, so its stops and earlier issues can't be placed` : '', missing.length ? 'Missed · '+missing.join(', ') : '', pending ? pending+' open issues still need a check' : '', R.verdict && /warn|fail/i.test(R.verdict) ? 'Review processing checks' : ''].filter(Boolean);
   const stopRows = Rt.stops.map(s => { const m = R.stops.find(q => q.n === s.n);
-    return `<tr class="${m ? '' : 'miss'}"><td>${s.n}</td><td>${s.name ? esc(s.name) : '<span class="dim">not named</span>'}</td><td>${m ? 'reached' : '<b>missed</b>'}</td><td>${m ? fmtT(m.t) : ''}</td><td>${m ? (m.d * 100).toFixed(0) + ' cm' : ''}</td>
+    return `<tr class="${missed.includes(s) ? 'miss' : ''}"><td>${s.n}</td><td>${s.name ? esc(s.name) : '<span class="dim">not named</span>'}</td><td>${m ? 'reached' : missed.includes(s) ? '<b>missed</b>' : 'not known'}</td><td>${m ? fmtT(m.t) : ''}</td><td>${m && m.d !== null ? (m.d * 100).toFixed(0) + ' cm' : ''}</td>
       <td>${m ? `<a href="${base}compare.html?run=${esc(R.id)}&stop=${s.n}"><img class="th" src="${base}thumb/${esc(R.id)}/${m.frame}.jpg" alt=""></a>` : ''}</td></tr>`; }).join('');
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(site.name)} · ${esc(F.name)} · ${esc(R.label)} - run report</title>
 <style>
@@ -670,7 +685,7 @@ ${complete ? ' @media print, (min-width: 641px) { .th { width: 240px; height: 13
 <div class="when">${esc(R.label)} · ${esc(R.kind)} run · ${fmtDur(R.duration)}</div>
 <div class="bar"><a href="${base}">Site page</a><a href="${base}run/${esc(R.id)}/">Open this run in the 360 viewer</a><a href="javascript:print()">Print / save as PDF</a></div>
 <div class="tiles">
-<div class="tile${R.stopsReached < R.stopsTotal ? ' warn' : ''}"><div class="k">Stops reached</div><div class="v">${R.stopsReached} of ${R.stopsTotal}</div></div>
+<div class="tile${R.stopsReached < R.stopsTotal ? ' warn' : ''}"><div class="k">Stops reached</div><div class="v">${R.apart && !R.stopsTotal ? 'Not known' : `${R.stopsReached} of ${R.stopsTotal}`}</div></div>
 <div class="tile"><div class="k">New issues</div><div class="v">${fresh.length}</div></div>
 <div class="tile${open.some(x => x.v.state === 'not checked') ? ' warn' : ''}"><div class="k">Still open</div><div class="v">${open.length}</div></div>
 <div class="tile"><div class="k">Closed this run</div><div class="v">${closed.length}</div></div>
@@ -679,7 +694,7 @@ ${checks.length ? `<div class="review"><strong>Follow up</strong> ${checks.map(e
 <h2>Run</h2><table class="facts">
 <tr><td>Start - end</td><td>${esc(R.start.replace('T', ' '))} - ${esc(R.end.slice(11, 16))} (${fmtDur(R.duration)})</td></tr>
 <tr><td>Kind</td><td>${esc(R.kind)} run${prev ? `, previous run on this route ${esc(prev.label)}` : ', first run on this route'}</td></tr>
-<tr><td>Map</td><td>${esc(R.map || evidence?.mapSource || 'Unconfirmed')}${F.map && R.map && F.map !== R.map ? `. Lined up with ${esc(F.map)}, the map of the floor plan${F.maps?.[R.map]?.rms ? ` (walls agree within about ${Math.round(F.maps[R.map].rms * 100)} cm)` : ''}` : ''}</td></tr>
+<tr><td>Map</td><td>${esc(R.map || evidence?.mapSource || 'Unconfirmed')}${R.apart ? `. Not lined up with ${esc(F.map)}, the map of the floor plan` : F.map && R.map && F.map !== R.map ? `. Lined up with ${esc(F.map)}, the map of the floor plan${F.maps?.[R.map]?.rms ? ` (walls agree within about ${Math.round(F.maps[R.map].rms * 100)} cm)` : ''}` : ''}</td></tr>
 ${evidence ? `<tr><td>Source</td><td>${esc(evidence.still || 'Unavailable')}${evidence.front ? ' · front camera' : ''}${evidence.rear ? ' · rear camera' : ''}${evidence.cut ? ' · clip '+Number(evidence.cut.from).toFixed(2)+'–'+Number(evidence.cut.to).toFixed(2)+' s' : ''}</td></tr>` : ''}
 <tr><td>Processing check</td><td>${R.verdict ? esc(R.verdict) : 'not recorded'}${qa && R.report ? ` · <a href="${base}run/${esc(R.id)}/session/${esc(R.report)}">QA report</a>` : ''}</td></tr>
 <tr><td>Point cloud</td><td>${evidence && !evidence.hasCloud ? 'Unavailable' : 'Mapping run · '+esc(evidence?.mapped?.slice(0,10) || R.map || 'date unknown') + (R.kind === 'Route' ? '. Measurements describe the mapping day. Changes since then may be absent.' : '')}</td></tr>
@@ -688,7 +703,7 @@ ${evidence?.lengths?.length ? `<h2>Saved measurements <span class="n">${evidence
 <table><tr><th>Ruler</th><th>Label</th><th>Distance</th><th>Estimated precision</th></tr>
 ${evidence.lengths.map(m=>`<tr><td>#${esc(m.num)}</td><td>${esc(m.label || '—')}${m.map ? `<div class="dim">on the earlier map ${esc(m.map)}</div>` : ''}</td><td>${esc(m.length)} m</td><td>${m.error === null ? 'Unknown' : '±'+esc(m.error)+' cm'}</td></tr>`).join('')}</table>
 <p class="dim">Estimates exclude map error. Verify critical dimensions on site.</p>` : ''}
-<h2>Stops <span class="n">${R.stopsReached} / ${R.stopsTotal}</span></h2>
+<h2>Stops${R.apart && !R.stopsTotal ? '' : ` <span class="n">${R.stopsReached} / ${R.stopsTotal}</span>`}</h2>
 ${Rt.stops.length ? `<table class="stops"><tr><th>Stop</th><th>Name</th><th>Status</th><th>Video time</th><th>From the stop</th><th>Still</th></tr>${stopRows}</table>` : '<p class="dim">No stops on this route yet.</p>'}
 ${table('New this run', fresh, '<th>Status</th>', it => `<td>${esc(it.status)}</td>`, 'No new issues raised in this run.')}
 ${table('Still open', open, '<th>This run</th><th>Open for</th>', (it, v) => `<td class="state ${v.state === 'not checked' ? 'warn' : ''}">${esc(OBS_LABEL[v.state] || v.state)}${v.obs ? `<div class="dim">by ${esc(v.obs.by)}${v.obs.note ? ': ' + esc(v.obs.note) : ''}</div>` : ''}</td><td>${v.daysOpen} day${v.daysOpen === 1 ? '' : 's'}<div class="dim">since ${esc((runOf(site, it.firstRun) || {}).label || '?')}</div></td>`, 'Nothing carried over from earlier runs.')}

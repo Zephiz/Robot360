@@ -1,7 +1,7 @@
 // The floor plan picture a visit keeps (viewer/data/map.png), read back as the robot's grid: walls are dark, free floor
 // is light and what the robot never saw is grey between them. It is there for every visit, also when the map itself is
 // not in the map library.
-import { readFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { inflateSync } from 'node:zlib'
 import { movePoint } from './mapframe.mjs'
@@ -14,7 +14,7 @@ export function readPng(file) {
     H = 0,
     n = 0
   const parts = []
-  for (let at = 8; at + 8 <= buf.length; ) {
+  for (let at = 8; at + 8 <= buf.length;) {
     const size = buf.readUInt32BE(at),
       type = buf.toString('latin1', at + 4, at + 8),
       data = buf.subarray(at + 8, at + 8 + size)
@@ -61,6 +61,20 @@ export const readPlan = (viewer, { png, res, origin }) => ({
   res,
   origin,
 })
+
+// A site keeps the plan of every map its visits were on (sites/<site>/plans). The maps can then still be lined up after
+// the visits were processed again on another map, without the map library.
+export function keepPlan(dir, map, viewer, { png, res, origin, w, h }) {
+  const file = join(dir, map + '.json')
+  if (existsSync(file) || !existsSync(join(viewer, png))) return
+  mkdirSync(dir, { recursive: true })
+  copyFileSync(join(viewer, png), join(dir, map + '.png'))
+  writeFileSync(file, JSON.stringify({ png: map + '.png', res, origin, w, h }))
+}
+export function keptPlan(dir, map) {
+  const file = dir && join(dir, map + '.json')
+  return file && existsSync(file) ? readPlan(dir, JSON.parse(readFileSync(file, 'utf8'))) : null
+}
 
 const UNKNOWN = (v) => v > 100 && v < 250
 // Whether plan `next` shows the whole floor that plan `now` shows. link takes a point on `now` to `next`. walked: places
