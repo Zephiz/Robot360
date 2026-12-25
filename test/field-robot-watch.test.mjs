@@ -294,8 +294,7 @@ test('a point that waited inside the robot is cancelled when it comes after all'
   for (const wakes of ['later', 'soon']) {
     const e = await env(t, {
       ...{ walkMs: 60000, link: { quietMs: 200, stuckMs: 100 } },
-      // As on the robot, where the next look at its task comes too late
-      ...(wakes === 'soon' && { options: { stopAgainMs: 2000 } }),
+      options: { stopAgainMs: 400 },
     })
     // The program of the robot stops working at the first point
     e.robot.sticks = true
@@ -304,7 +303,7 @@ test('a point that waited inside the robot is cancelled when it comes after all'
       await e.runner.settled()
       assert.match(e.last().unconfirmed, /may still be walking/)
       assert.equal(e.robot.points(), 0)
-      e.robot.wake()
+      e.robot.wake(600)
     } else {
       // It answers on the next connection, and only then takes the point
       const { links } = e.robot
@@ -313,6 +312,8 @@ test('a point that waited inside the robot is cancelled when it comes after all'
     }
     await until(() => e.robot.points() === 1)
     const came = performance.now()
+    // Until then an empty task of the robot does not mean that the point is gone
+    if (wakes === 'later') assert.match(e.last().unconfirmed, /may still be walking/)
     await until(() => e.robot.task.ErrorCode === CANCELLED)
     assert.ok(performance.now() - came < 1500, `${performance.now() - came} ms`)
     await e.runner.settled()
