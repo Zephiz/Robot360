@@ -12,6 +12,7 @@ import {
   state,
 } from './lab.mjs'
 import { phone, until } from './phone.mjs'
+import { DEFAULT_ROBOT_HOST } from '../../field/nav.mjs'
 
 const POINTS = [
   { x: 4, y: 0, kind: 0 },
@@ -69,12 +70,17 @@ const still = async () => {
   return Math.hypot(a.x - b.x, a.y - b.y) < 0.01
 }
 
+// Field may still be looking at the robot before it sends the next point
+const walks = () => until('the robot walks', async () => !(await still()))
+
 async function calm() {
   await setPhone(true)
   await setRobot({ ...OK, robot: CALM })
   await setX5({ ...X5_OK, camera: { asleep: false, recording: false, wifi: false } })
-  // Field has one signed-in device at a time. A new sign-in ends the one before.
-  let s = await p.see().catch(async () => (await p.signIn()) && p.see())
+  // Another device may have signed in or taken control
+  const status = await p.ask('/status').catch(() => p.signIn())
+  if (status.control?.mine === false) await p.takeControl(status)
+  let s = await p.see()
   if (s.active) await p.routes('stop')
   s = await p.ended()
   if (s.run.runId) await p.routes('clear')
@@ -83,15 +89,27 @@ async function calm() {
 
 async function route(options = {}, points = POINTS) {
   const saved = await p.routes('save', { route: { name: 'Test loop', map: mapName, points } })
-  return p.routes('start', { id: saved.route.id, confirmed: true, ...options })
+  // The first point is 4 m away. Newer versions of Field want a yes to that.
+  return p.routes('start', {
+    id: saved.route.id,
+    confirmed: true,
+    acceptOffRoute: true,
+    ...options,
+  })
 }
 
 const all = { path: true, cameras: ['front', 'rear'] }
 
-// Faults that Field has today. They are shown and do not fail the automatic checks. Remove an entry once it is fixed.
+// Faults of the older Field, such as the one that is confirmed on the robot today. They are shown and do not fail the
+// automatic checks there. In versions where every device can stop the robot they are fixed, and they do fail the checks.
 const KNOWN = {
   'The robot stops answering: Stop does not claim that the robot stopped': '23 December 2026',
   'The robot stops answering: Emergency stop does not claim that the robot stopped':
+    '23 December 2026',
+  'A start that the network delivers late does not move the robot': '23 December 2026',
+  'Field is restarted during a route: the robot stops, Stop needs no password and nothing starts by itself':
+    '23 December 2026',
+  'Field crashes during a route: the robot stops, Stop needs no password and nothing starts by itself':
     '23 December 2026',
 }
 
@@ -266,7 +284,9 @@ const checks = [
     async run() {
       await route()
       await p.reached(1)
-      await setRobot({ link: 'closed', speed: 0.3 })
+      await setRobot({ speed: 0.3 })
+      await walks()
+      await setRobot({ link: 'closed' })
       const { run } = await p.ended(20)
       same(run.status, 'failed', 'Route')
       const moves = !(await still())
@@ -276,13 +296,119 @@ const checks = [
       return `"${run.lastError}"${moves ? ' The robot itself walked on until Stop was pressed again.' : ''}`
     },
   },
+  {
+    name: 'A second device watches a route and can change nothing until it takes control',
+    needs: 'control',
+    async run() {
+      await route()
+      await p.reached(1)
+      const second = phone(HOTSPOT)
+      const seen = await second.watch()
+      must(seen.routing, 'The second device does not see the route')
+      // Newer versions let every device stop the robot
+      const anyStop = 'stop' in seen
+      const ops = ['estop', 'start', 'continue', 'manual', 'localize', 'clear']
+      for (const op of anyStop ? ops : ['stop', ...ops])
+        await refused(() => second.routes(op, { confirmed: true }), 'only watching')
+      await refused(() => second.act('start'), 'only watching')
+      must((await p.see()).active, 'The route stopped')
+      must(!(await still()), 'The robot stopped')
+      await second.takeControl(seen)
+      must(!(await still()), 'Taking control stopped the robot')
+      if (!anyStop) await refused(() => p.routes('stop'), 'only watching')
+      const { run } = await second.routes('stop')
+      same(run.status, 'stopped', 'Route')
+      must(await still(), 'The robot did not stop')
+      await second.ended()
+      // The first device continues the run that the second one stopped
+      await p.takeControl(await p.ask('/status'))
+      await p.routes('continue', { id: run.runId, confirmed: true })
+      const done = (await p.ended(90)).run
+      same(done.status, 'completed', 'Route')
+      same(done.parts.length, 2, 'Parts of the run')
+    },
+  },
+  {
+    name: 'A watching device and one that signed out can stop the route',
+    needs: 'anyStop',
+    async run() {
+      const second = phone(HOTSPOT)
+      await second.watch()
+      for (const signedOut of [false, true]) {
+        await route()
+        await p.reached(1)
+        if (signedOut)
+          same((await second.ask('/unpair', {})).stop, 'route', 'Stop after signing out')
+        await second.routes('stop')
+        must(await still(), 'The robot did not stop')
+        const { run } = await p.ended()
+        same(run.status, 'stopped', 'Route')
+        same((await p.ask('/status')).control.mine, true, 'The first device is in control')
+      }
+    },
+  },
+  {
+    name: 'The robot is moved or lost while the recordings start: it does not get its first point',
+    needs: 'anyStop',
+    async run() {
+      const said = []
+      for (const change of [{ x: 0, y: 3 }, { located: false }]) {
+        await setRobot({ robot: CALM })
+        await setX5({ wake_s: 8, camera: { asleep: true } })
+        await route({ record: { x5: true } })
+        await delay(3000)
+        await setRobot({ robot: change })
+        const { run } = await p.ended(120)
+        same(run.status, 'failed', 'Route')
+        must(await still(), 'The robot moved')
+        const { x, y } = await robot()
+        must(Math.hypot(x, y - (change.y || 0)) < 0.1, 'The robot walked off')
+        said.push(run.lastError)
+      }
+      return said.join(' ')
+    },
+  },
+  {
+    name: 'The link to the robot fails: Field says how old the position is, and a Soft E-stop does not arrive late',
+    needs: 'anyStop',
+    async run() {
+      const cut = (how) =>
+        on('nos', `iptables ${how} OUTPUT -d ${DEFAULT_ROBOT_HOST} -p tcp --dport 30001 -j DROP`)
+      await setRobot({ speed: 0.2 })
+      await route()
+      await walks()
+      let old
+      await cut('-I')
+      try {
+        old = await until(
+          'Field says that the robot is silent',
+          async () => {
+            const { routeStatus } = await p.ask('/status')
+            return routeStatus.silent > 5 && routeStatus.silent
+          },
+          20,
+        )
+        const { run } = await p.routes('estop')
+        must(run.unconfirmed, 'Field said that the robot stopped')
+        await delay(7000)
+      } finally {
+        await cut('-D')
+      }
+      await until('the robot confirms the stop', async () => !(await p.see()).run.unconfirmed, 40)
+      must(await still(), 'The robot still walks')
+      must(!(await robot()).soft_stop, 'The Soft E-stop arrived after the link came back')
+      return `Silent for ${old} s`
+    },
+  },
   ...['stop', 'estop'].map((op) => ({
     name: `The robot stops answering: ${op === 'stop' ? 'Stop' : 'Emergency stop'} does not claim that the robot stopped`,
     needs: 'runs',
     async run() {
       await route()
       await p.reached(1)
-      await setRobot({ link: 'silent', speed: 0.3 })
+      await setRobot({ speed: 0.3 })
+      await walks()
+      await setRobot({ link: 'silent' })
       await delay(300)
       const { run } = await p.routes(op)
       const moves = !(await still())
@@ -298,36 +424,73 @@ const checks = [
     },
   })),
   {
-    name: 'Field restarts during a route: the run is marked and nothing starts by itself',
+    name: 'A start that the network delivers late does not move the robot',
+    async run() {
+      const { route: saved } = await p.routes('save', {
+        route: { name: 'Test loop', map: mapName, points: POINTS },
+      })
+      const pass = await p.pass()
+      await delay(8000)
+      const answer = await p.routes('start', { id: saved.id, confirmed: true, pass }).then(
+        () => 'started',
+        (e) => e.message,
+      )
+      await delay(1000)
+      must(await still(), 'The robot walked off 8 seconds after the tap')
+      return answer
+    },
+  },
+  ...[
+    ['Field is restarted', 'systemctl restart robot360-field'],
+    ['Field crashes', 'kill -9 $(systemctl show -p MainPID --value robot360-field)'],
+  ].map(([what, command]) => ({
+    name: `${what} during a route: the robot stops, Stop needs no password and nothing starts by itself`,
     needs: 'runs',
     async run() {
       await route({ record: { path: true } })
       await p.reached(1)
-      await on('nos', 'systemctl restart robot360-field')
-      await until(
+      await setRobot({ speed: 0.3 })
+      await walks()
+      const from = await robot()
+      await on('nos', command)
+      // The page asks again and again, with the sign-in it has
+      const first = await until(
         'Field answers',
         () =>
-          p.ask('/status').then(
-            () => true,
-            (e) => e.status === 401,
+          p.see().then(
+            (s) => s,
+            (e) => (e.status === 401 ? 'signed out' : null),
           ),
-        30,
+        40,
       )
-      await p.signIn()
+      if (first === 'signed out') await p.signIn()
       const { run } = await p.ended(30)
-      same(run.status, 'interrupted', 'Route')
-      await until('the robot has reached its point', still, 30)
+      await until('the robot stands still', still, 30)
       const at = await robot()
+      const { x, y } = POINTS[1]
+      must(Math.hypot(at.x - x, at.y - y) > 0.3, 'The robot walked on to its point')
+      must(first !== 'signed out', 'Stop needs the password again')
+      // Field says "Stop not confirmed" until the robot has stood still for a while
+      const now = await until(
+        'the stop is confirmed',
+        async () => {
+          const { run } = await p.see()
+          return !run.unconfirmed && run
+        },
+        15,
+      )
+      must(['stopped', 'interrupted'].includes(now.status), 'Route: ' + now.status)
+      must(run.canContinue, 'Continue is not offered')
       await delay(1500)
       const later = await robot()
       must(Math.hypot(at.x - later.x, at.y - later.y) < 0.01, 'The robot moved on by itself')
-      must(run.canContinue, 'Continue is not offered')
-      // The path recorder goes on until the operator continues or finishes the run
+      // After a crash, the path recorder goes on until the operator continues or finishes the run
       await p.routes('clear')
       const detail = await p.ask('/routes?op=run&id=' + run.runId)
       same((detail.run || detail).parts[0].files[0]?.state, 'saved', 'Path recording')
+      return `The robot walked ${Math.hypot(at.x - from.x, at.y - from.y).toFixed(1)} m before it stopped, at 0.3 m/s`
     },
-  },
+  })),
   {
     name: 'An obstacle ends the route with a reason',
     needs: 'runs',
@@ -348,6 +511,7 @@ const checks = [
     async run() {
       await route()
       await p.reached(1)
+      await walks()
       const { run } = await p.routes('estop')
       same(run.status, 'stopped', 'Route')
       must((await robot()).soft_stop, 'The robot is not in emergency stop')
@@ -542,7 +706,14 @@ checks.push(
 async function functions() {
   // Before the X5 helper, Field had no recordings with a route, no Continue and no list of recorders
   const { recorders } = await p.ask('/routes?op=recorders').catch(() => ({}))
-  return { runs: !!recorders, x5: !!recorders?.x5, details: !!recorders?.x5?.canRead }
+  const { control, stop } = await p.ask('/status')
+  return {
+    anyStop: stop !== undefined,
+    runs: !!recorders,
+    x5: !!recorders?.x5,
+    details: !!recorders?.x5?.canRead,
+    control: !!control,
+  }
 }
 
 export async function check(names, say = console.log) {
@@ -567,9 +738,10 @@ export async function check(names, say = console.log) {
     } catch (e) {
       result = { name: c.name, ok: false, text: e.message }
     }
-    result.known = !result.ok && KNOWN[c.name]
-    if (result.ok && KNOWN[c.name])
-      result.text += ' This was a known fault. Remove it from the list in checks.mjs.'
+    const known = !has.anyStop && KNOWN[c.name]
+    result.known = !result.ok && known
+    if (result.ok && known)
+      result.text += ' This is on the list of known faults in checks.mjs.'
     result.seconds = Math.round((Date.now() - began) / 1000)
     results.push(result)
     say(
