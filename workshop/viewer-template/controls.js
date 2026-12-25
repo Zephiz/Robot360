@@ -189,7 +189,7 @@ function toggleCam() {
 document.addEventListener('keydown', ev => {
   const tg = ev.target.tagName; if (tg === 'SELECT' || tg === 'INPUT' || tg === 'TEXTAREA' || ev.target.isContentEditable) return;
   const k = ev.key;
-  if (k === 'Escape' && !$('speedMenu').classList.contains('hidden')) { $('speedMenu').classList.add('hidden'); return; }
+  if (k === 'Escape' && $('speedMenu').getClientRects().length) { $('speedMenu').classList.add('hidden'); return; }
   if (hooks.keydown && hooks.keydown(ev)) return;
   if (k === ' ') { ev.preventDefault(); togglePlay(); }
   else if (k === 'ArrowLeft' || k === 'ArrowRight') { ev.preventDefault(); const s = (ev.shiftKey ? 5 : 1) * (k === 'ArrowLeft' ? -1 : 1); seekFrame(st.frame + Math.round(s * FPS), { resume: !pv.paused || resumeId === seekId }); }

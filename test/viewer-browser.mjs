@@ -108,6 +108,19 @@ try {
     assert.equal(await phone.evaluate(() => document.activeElement.tagName), 'BODY', 'one tap only opens the note')
     await phone.touchscreen.tap(...target)
     assert.equal(await phone.evaluate(() => document.activeElement.tagName), 'TEXTAREA', 'the next one is the card’s')
+    // The way back from the cloud lies beside the ruler.
+    await phone.keyboard.press('Escape')
+    await phone.evaluate(() => {
+      window.__notes.closeCard?.()
+      const C = window.__cloud
+      C.show(true)
+      C.setView('free')
+      C.standAt(18, 1.4)
+      C.show(false)
+    })
+    await phone.getByText('closest point to the spot').waitFor()
+    await shot(phone, 'phone-moved')
+    await phone.locator('#measureBtn').tap({ trial: true, timeout: 2000 })
     await phone.close()
 
     // A tablet: Feedback's own bar can be closed.
@@ -137,10 +150,36 @@ try {
     assert.ok(pinned[0].stand && pinned[0].off < 0.1, 'ladder outline off by ' + pinned[0].off)
     assert.ok(!pinned[1].stand && pinned[1].off < 0.25, 'an outline on the wall stays on the wall: ' + pinned[1].off)
 
+    // What the map has stays on it: a loose outline around a door on a wall 9 m away, and a pipe along a side wall.
+    const mapped = await page.evaluate(async (floor) => {
+      const S = window.__scene,
+        cam = S.camAt(80),
+        dir = ([x, y, z]) => S.cToDir(S.w2c(cam, x - cam.x, y - cam.y, z + floor - cam.z)),
+        door = [[15, 12, 0], [15.9, 12, 0], [15.9, 12, 2.1], [15, 12, 2.1]].map(dir),
+        loose = door.map(([lon, lat], k) => [lon + (k % 3 ? 3 : -3), lat + (k < 2 ? -3 : 3)]),
+        pipe = [[19, 0, 0.02], [23.8, 0, 2.4], [23.8, 0, 2.5]]
+      const [on, along] = [await S.anchor(80, loose), await S.anchor(80, pipe.map(dir))]
+      return [Math.max(...on.world.pts.slice(2).map((q) => Math.abs(q[1] - 12))), Math.max(...along.world.pts.map((q) => Math.abs(q[1])))]
+    }, FLOOR)
+    assert.ok(mapped[0] < 0.5 && mapped[1] < 0.1, 'off their walls by ' + mapped)
+
     // Measure: the edges to snap to are worked out beside the page, which would stand still otherwise.
     await page.evaluate(() => (window.R360Edges.build = () => { throw new Error('worked out on the page') }))
     const found = await page.evaluate(async () => [(await window.__edges.load()).lines.length, window.__edges.from])
     assert.ok(found[0] > 20 && found[1] === 'cloud', 'edges: ' + found)
+
+    // A cloud that did not load once is asked for again, and a click does not wait for the worker: it has to snap.
+    const late = await browser.newPage()
+    await late.addInitScript(() => (window.Worker = class { postMessage() {} terminate() {} }))
+    await late.route('**/cloud.bin*', (route) => route.abort())
+    await late.goto(run)
+    await late.waitForFunction(() => window.__viewer?.frameReady() && window.__edges)
+    assert.equal(await late.evaluate(async () => (await window.__edges.load(), window.__edges.from)), 'file')
+    await late.unroute('**/cloud.bin*')
+    const from = (type) => late.evaluate((type) => (window.__edges.snap(400, 300, '360', { type, pointerType: 'mouse' }), window.__edges.from), type)
+    await late.evaluate(() => (void window.__edges.load(), window.__scene.loadCloud()))
+    assert.deepEqual([await from('pointermove'), await from('pointerup')], ['file', 'cloud'])
+    await late.close()
 
     // The speed menu opens over the list of measurements, and Escape closes it.
     await page.evaluate(() => {
@@ -156,6 +195,12 @@ try {
     await page.keyboard.press('Escape')
     await page.locator('#speedMenu').waitFor({ state: 'hidden' })
     await page.evaluate(() => window.__measure.select(null))
+    await page.click('#speedBtn')
+    await page.evaluate(() => window.__viewer.help(true))
+    await page.evaluate(() => (document.querySelector('#bar').style.display = 'none')) // folded away with its menu open
+    await page.keyboard.press('Escape')
+    assert.ok(await page.evaluate(() => document.querySelector('#helpBox').classList.contains('hidden')), 'Escape closes what is on screen')
+    await page.evaluate(() => { document.querySelector('#bar').style.display = ''; document.querySelector('#speedMenu').classList.add('hidden') })
 
     // Top view and back: the same moment and direction. After looking at another spot there: the moment closest to it,
     // looking down at it as the cloud did, and a way back.
@@ -178,6 +223,20 @@ try {
     await shot(page, 'pc-moved')
     await page.getByRole('button', { name: 'Back to 0:03' }).click()
     assert.deepEqual(await at(), [30, 40, -5])
+    // The spot someone went to in Top view still counts after Free view. The message goes when the video goes on.
+    await page.evaluate(() => {
+      const C = window.__cloud
+      C.show(true)
+      C.overview(89.5)
+      Object.assign(C.cam, { tx: 18, ty: 1.4 })
+      C.setView('free')
+      C.show(false)
+    })
+    assert.ok((await at())[0] >= 75, 'the spot from Top view, looked at in Free view: ' + (await at()))
+    await page.getByText('closest point to the spot').waitFor()
+    await page.evaluate(() => window.__viewer.seekFrame(50))
+    await page.getByText('closest point to the spot').waitFor({ state: 'hidden', timeout: 3000 })
+    await page.evaluate(() => { const V = window.__viewer; V.seekFrame(30); V.lookAz(40); V.st.pitch = -5 })
 
     // Copy link: on the computer itself its own address helps nobody else, so the menu says so. With sharing on, it is
     // the shared link of this moment.

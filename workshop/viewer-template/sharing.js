@@ -33,7 +33,7 @@
     const state = location.protocol === 'https:' ? null : await api().catch(() => null)
     if (state?.outside?.phase === 'on') {
       const { url: origin, password, edit } = state.outside
-      return { who: password ? 'password' : 'outside', edit, url: (path) => origin + path }
+      return { who: password ? 'password' : 'outside', edit, url: (path) => new URL(path, origin).href }
     }
     if (state?.urls?.length) return { who: 'wifi', edit: state.lanEdit, url: (path) => onWifi(state.urls[0], path) }
     const url = (path) => location.origin + path

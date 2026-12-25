@@ -164,14 +164,15 @@ function setFollow(v) {
 function setView(v) {
   stopCoast();
   if (v === view) { dirty = true; return paintState(); }
-  const was = view; view = v; follow = v === 'robot';
+  const was = view, moved = was !== 'robot' && camKey() !== placed; view = v; follow = v === 'robot';
   bFollow.classList.toggle('on', follow); hint.textContent = HINTS[follow ? 'follow' : 'orbit'];
   if (v === 'free') {   // stand where the eye is now (the 360 camera in robot view), looking the same way
     const e = was === 'robot' ? camPos(st.frame) : [cam.tx, cam.ty, eyeZ()], fwd = [Math.cos((cam.yaw + 180) * D2R), Math.sin((cam.yaw + 180) * D2R)];
     cam.dist = 0.02; cam.fov = FREE_FOV; cam.pitch = clamp(was === 'robot' ? -st.pitch : 8, -80, 80);
     cam.tx = e[0] + fwd[0] * 0.02; cam.ty = e[1] + fwd[1] * 0.02; cam.tz = was === 'robot' ? e[2] : eyeZ();
   } else if (v === 'orbit') { cam.fov = ORBIT_FOV; cam.pitch = clamp(cam.pitch, -10, 89.5); if (was === 'free') cam.dist = 6; }
-  keep(); dirty = true; paintState(); V.drawMap();
+  if (follow || !moved) keep();   // the place someone went to in another view still counts
+  dirty = true; paintState(); V.drawMap();
 }
 function paintState() {
   eyeRow.textContent = view === 'free' ? `Free view at x ${cam.tx.toFixed(2)} m, y ${cam.ty.toFixed(2)} m, ${(cam.tz - CAM.floorZ).toFixed(2)} m above the floor` : '';
@@ -449,7 +450,7 @@ const cloudUp = ev => {
   const n = pickNote(ev.clientX, ev.clientY);
   if (n && window.__notes) { if (!split) show(false); window.__notes.jumpTo(n, true); return; }
   const f = pickPath(ev.clientX, ev.clientY);
-  if (f >= 0) { pv.pause(); V.seekFrame(f); dirty = true; }
+  if (f >= 0) { pv.pause(); V.seekFrame(f); keep(); dirty = true; }   // this moment was chosen, so the 360 view stays at it
 };
 cv.addEventListener('pointerup', cloudUp); cv.addEventListener('pointercancel', cloudUp);
 cv.addEventListener('wheel', ev => { ev.preventDefault(); stopCoast(); if (follow) { V.zoom(ev.deltaY > 0 ? 1.08 : 1 / 1.08); dirty = true; return; }
@@ -472,15 +473,15 @@ let left = null;
 let placed = '';
 const camKey = () => view + JSON.stringify(cam), keep = () => { placed = camKey(); };
 const movedMsg = mk('div', 'ms-toast act cloud-moved hidden'); movedMsg.setAttribute('role', 'status'); document.body.append(movedMsg);
-let movedT = 0;
-function sayMoved(from) {   // the video went to another moment: say so for 6 s, with the way back
-  clearTimeout(movedT); movedMsg.classList.add('hidden');
+let movedT = 0, movedAt = -1;
+function sayMoved(from) {   // the video went to another moment: say so for 6 s or until it goes on, with the way back
+  clearTimeout(movedT); movedAt = -1; movedMsg.classList.add('hidden');
   if (!from || Math.abs(from.frame - st.frame) < FPS) return;
   const at = f => V.fmt(f / FPS).split('.')[0], b = mk('button', '', `Back to ${at(from.frame)}`); b.type = 'button';
   b.onclick = () => { sayMoved(); V.seekFrame(from.frame); V.lookAz(from.az); st.pitch = from.pitch; st.fov = from.fov; st.dirty = true; V.updateHud(); };
   movedMsg.replaceChildren(`Moved to ${at(st.frame)}, the closest point to the spot you were viewing`, b);
   movedMsg.classList.remove('hidden'); movedMsg.classList.add('on');
-  movedT = setTimeout(sayMoved, 6000);
+  movedAt = st.frame; movedT = setTimeout(sayMoved, 6000);
 }
 const look360 = () => [st.frame, Math.round(V.viewMapHeading() * 10), Math.round(st.pitch * 10), Math.round(st.fov)].join();
 function syncDom() {
@@ -506,13 +507,13 @@ function show(v) {
   if (on) {
     load(); if (!shown) { overview(); shown = true; }
     if (!wasSplit) {
-      if (left && left.look === look360() && left.view !== 'robot') { Object.assign(cam, left.cam); view = left.view; follow = false; bFollow.classList.remove('on'); keep(); }
+      if (left && left.look === look360() && left.view !== 'robot') { Object.assign(cam, left.cam); view = left.view; follow = false; bFollow.classList.remove('on'); placed = left.placed; }
       else setView('robot');
     }
     sayMoved(); dirty = true; paintState();
   } else {
     if (wasOn && !wasSplit && view !== 'robot' && camKey() !== placed) from = focus360();
-    if (wasOn) left = { view, cam: { ...cam }, look: look360() };
+    if (wasOn) { if (!wasSplit) keep(); left = { view, cam: { ...cam }, look: look360(), placed }; }
     V.draw();
   }
   if (C.onToggle) C.onToggle(on);
@@ -530,9 +531,9 @@ function setSplit(v) {
   if (split) {
     load(); if (!shown) { overview(); shown = true; }
     setView('robot');
-    dirty = true; paintState();
+    sayMoved(); dirty = true; paintState();
   } else if (wasOn) {
-    left = { view, cam: { ...cam }, look: look360() };
+    left = { view, cam: { ...cam }, look: look360(), placed };
   }
   if (C.onToggle) C.onToggle(on);
   V.draw(); V.drawMap(); if (hooks.resize) hooks.resize();
@@ -570,7 +571,7 @@ smTop.onclick = () => { overview(89.5); paintState(); smTop.blur(); };
 smCut.onclick = () => { nextCut(); smCut.blur(); };
 window.addEventListener('resize', () => { dirty = true; });
 const prevAfterDraw = hooks.afterDraw;
-hooks.afterDraw = () => { if (prevAfterDraw) prevAfterDraw(); if (on && split) dirty = true; };
+hooks.afterDraw = () => { if (prevAfterDraw) prevAfterDraw(); if (on && split) dirty = true; if (movedAt >= 0 && Math.abs(st.frame - movedAt) >= FPS) sayMoved(); };
 
 // keys: P switches 360 / Cloud, Shift+P toggles Split; the rest while the cloud is showing
 const prevKey = hooks.keydown;

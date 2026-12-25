@@ -12,7 +12,7 @@ if (!V || !SC) return;
 const { T, D2R, st } = V;
 const { CAM } = SC;
 const RES = 0.03;
-let S = null, loading = null, from = '';   // { lines, openings, ... }
+let S = null, loading = null, again = 0, from = '';   // { lines, openings, ... }
 // Working the edges out takes a second or more, so it is done beside the page (edges-core.js as a worker): the view keeps
 // moving when Measure is pressed. On the page itself only where a worker cannot start.
 const core = document.querySelector('script[src*="edges-core.js"]');
@@ -23,20 +23,30 @@ const beside = cloud => new Promise(done => {
   w.onmessage = ev => end(ev.data); w.onerror = () => end(null);
   w.postMessage({ cloud, floorZ: CAM.floorZ, ceilZ: CAM.ceilZ });
 });
+// from the cloud, or written by the newest edge finder (version 2 could put a door side over the door)
+const current = () => from === 'cloud' || S?.version >= window.R360Edges?.version;
 // first use: data/edges.json if processing wrote it, else work them out from the cloud (once the cloud is loaded)
 function load() {
   if (loading) return loading;
-  const file = T.edges ? fetch(T.edges).then(r => r.ok ? r.json() : null).catch(() => null) : Promise.resolve(null);
+  const file = T.edges && !S ? fetch(T.edges).then(r => r.ok ? r.json() : null).catch(() => null) : Promise.resolve(null);
   loading = file.then(async d => {
-    if (d && Array.isArray(d.lines)) { S = d; from = 'file'; }
-    // no file, or one from before the edge finder was last corrected (version 2 could put a door side over the door)
-    if (!S || !(d.version >= window.R360Edges?.version)) { await SC.loadCloud(); if (SC.cloud && window.R360Edges) { S = await beside(SC.cloud) || window.R360Edges.build(SC.cloud, CAM); from = 'cloud'; } }
+    if (!S && d && Array.isArray(d.lines)) { S = d; from = 'file'; }
+    if (!current()) {
+      await SC.loadCloud();
+      if (!SC.cloud) { loading = null; again = performance.now() + 5000; }   // no connection: a later use tries again
+      else if (window.R360Edges) { const found = await beside(SC.cloud); if (!current()) S = found || window.R360Edges.build(SC.cloud, CAM); from = 'cloud'; }
+    }
     if (S && V.hooks && typeof window.__measure === 'object' && window.__measure.redraw) window.__measure.redraw();
     return S;
   });
   return loading;
 }
-const get = () => { if (!S) load(); return S; };
+const get = () => { if (!current() && performance.now() > again) load(); return S; };
+// A click that places a point has to snap: when the worker is not done yet, the page works the edges out after all.
+function forClick(ev) {
+  if (/up$|^click$/.test(ev?.type) && !current() && SC.cloud && window.R360Edges) { S = window.R360Edges.build(SC.cloud, CAM); from = 'cloud'; }
+  return get();
+}
 // ready before the first Measure, once the view has settled (not when saving data: Measure asks for them then)
 V.firstPicture.then(() => setTimeout(() => { if (!V.savingData()) load(); }, 2000));
 
@@ -71,7 +81,7 @@ function surfaceT(R, view, x, y) {
   const h = SC.raycast(R.cam, R.u); return h ? h.t : Infinity;
 }
 function snap(x, y, view, ev) {
-  const s = get(); if (!s) return null;
+  const s = forClick(ev); if (!s) return null;
   const R = rayAt(x, y, view); if (!R) return null;
   const P = view === 'cloud' ? p => C.project(p) : p => SC.project(p), lim = PX(ev);
   const cand = [];

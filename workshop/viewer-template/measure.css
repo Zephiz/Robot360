@@ -21,7 +21,7 @@ body.cloud-on .ms-banner { top: 128px; }
 /* the video went to another moment on the way back from the cloud: above the other short messages */
 .cloud-moved { bottom: calc(var(--barH, 76px) + 56px); width: max-content; box-sizing: border-box; }
 body.touch .cloud-moved button { height: 34px; }
-body.phone-p .cloud-moved { left: calc(6px + var(--safeL)); transform: none; max-width: calc(100vw - 76px - var(--safeL) - var(--safeR)); }   /* beside the ruler */
+body.phone-p .ms-toast.cloud-moved { left: calc(6px + var(--safeL)); transform: none; max-width: calc(100vw - 76px - var(--safeL) - var(--safeR)); }   /* beside the ruler */
 .ms-toast button { margin-left: 8px; height: 24px; color: var(--acc); border-color: var(--acc); }
 /* the measuring bar: top centre, what to click next and the live distance, the lock, snap, undo point, done */
 .ms-bar { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 7; padding: 7px 10px; display: flex; flex-direction: column; gap: 6px; align-items: center;

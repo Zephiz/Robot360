@@ -156,15 +156,27 @@ function surfaceNormal(pts, cam) {   // plane fit of the lidar points around the
 // rays above it go on to the wall behind, and half a second later the outline had slid off it. When an outline goes from
 // the floor up past the camera's height and everything above the floor is well behind its foot, it stands upright there.
 function standing(cam, us, pts) {
-  const high = pts.filter(p => p[2] > CAM.floorZ + 0.3).map(p => Math.hypot(p[0] - cam.x, p[1] - cam.y));
+  const high = pts.filter(p => p[2] > CAM.floorZ + 0.3), behind = Math.min(...high.map(p => Math.hypot(p[0] - cam.x, p[1] - cam.y)));
   const feet = us.filter((u, k) => pts[k][2] < CAM.floorZ + 0.15 && u[2] < -0.03);
   if (pts.length < 3 || !high.length || !feet.length || Math.max(...us.map(u => u[2])) <= 0) return null;
   // the foot: the lowest corner's ray on the floor, at the height the camera stands on (the lidar floor can sag far off)
-  const u0 = feet.reduce((a, b) => b[2] < a[2] ? b : a), t0 = (CAM.floorZ - cam.z) / u0[2], foot = [u0[0] * t0, u0[1] * t0];
-  if (t0 < 0.3 || Math.min(...high) < 1.25 * Math.hypot(...foot) + 0.5) return null;
+  const u0 = feet.reduce((a, b) => b[2] < a[2] ? b : a), t0 = (CAM.floorZ - cam.z) / u0[2], foot = [u0[0] * t0, u0[1] * t0], near = Math.hypot(...foot), up = cam.z - CAM.floorZ;
+  // Not when it may as well be on the wall behind: a loose outline around a far door also begins on the floor in front of
+  // it, so the foot has to be 5 degrees below the foot of that wall. Nor when it runs along a wall from the floor up.
+  if (t0 < 0.3 || behind < 1.25 * near + 0.5 || Math.atan2(up, near) - Math.atan2(up, behind) < 5 * D2R) return null;
+  if (high.every(p => alongSurface([cam.x + foot[0], cam.y + foot[1], CAM.floorZ], p))) return null;
   // upright, facing the camera
   const nx = us.reduce((s, u) => s + u[0], 0), ny = us.reduce((s, u) => s + u[1], 0), reach = foot[0] * nx + foot[1] * ny, ts = us.map(u => reach / (u[0] * nx + u[1] * ny));
   return ts.every(t => t > 0.3 && t < 2 * t0) ? us.map((u, k) => [cam.x + u[0] * ts[k], cam.y + u[1] * ts[k], cam.z + u[2] * ts[k]]) : null;
+}
+// does the map have a surface all the way from a to b? (a pipe up a side wall: yes. From a ladder's foot to the wall
+// behind it: no, that is open floor)
+function alongSurface(a, b) {
+  return [0.3, 0.5, 0.7].every(k => {
+    const [x, y, z] = a.map((v, i) => v + (b[i] - v) * k), near = index.around(x, y, 0.2);
+    for (let j = 0; j < near.length; j += 2) for (let i = near[j]; i < near[j + 1]; i += 3) if ((cloud[i] - x) ** 2 + (cloud[i + 1] - y) ** 2 + (cloud[i + 2] - z) ** 2 < 0.04) return true;
+    return false;
+  });
 }
 // pin the clicked directions to the building: lidar hit for each point of the outline
 async function anchor(frame, dirs) {
