@@ -1,6 +1,6 @@
 import 'package:flutter/services.dart';
 
-/// The parts of the app that Android itself provides.
+/// The parts of the app that the phone itself provides: MainActivity.kt on Android, RobotDevice.swift on iPhone.
 class Device {
   Device() {
     _channel.setMethodCallHandler((call) async {
@@ -12,10 +12,18 @@ class Device {
   VoidCallback? onWifiLost;
 
   /// Keeps this app's traffic on Wi-Fi. False when the phone has no Wi-Fi connection.
-  Future<bool> useWifi() async {
+  /// An iPhone also asks here whether the app may reach the robot at this address, and answers with the
+  /// name of its Wi-Fi.
+  Future<bool> useWifi(String address, int port) async {
     wifiUses++;
-    return await _call<bool>('useWifi') ?? false;
+    final answer = await _call<Object>('useWifi', {'address': address, 'port': port});
+    wifiName = answer is String ? answer : null;
+    return answer is String || answer == true;
   }
+
+  /// The network to connect through, after [useWifi]. Android keeps the whole app on Wi-Fi and leaves this
+  /// empty. An iPhone has no such setting, so there every connection has to start from the Wi-Fi itself.
+  String? wifiName;
 
   /// How often [useWifi] was called. Signing out can take a while, and a new sign-in may start meanwhile.
   /// The old one must then not release the Wi-Fi.

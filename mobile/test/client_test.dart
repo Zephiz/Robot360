@@ -223,6 +223,28 @@ void main() {
       expect(robot.requests.length, before);
     });
 
+    test('a connection tied to the Wi-Fi works there, and is refused without it', () async {
+      final here = await NetworkInterface.list(includeLoopback: true);
+      final loopback = here.firstWhere((n) => n.addresses.any((a) => a.address == '127.0.0.1')).name;
+      final field = FieldClient('127.0.0.1', robot.certificate, port: robot.port, wifi: loopback);
+      addTearDown(field.close);
+      await field.signIn(robot.password);
+      expect((await field.state()).activeMap, isNotEmpty);
+
+      final before = robot.requests.length;
+      final off = FieldClient('127.0.0.1', robot.certificate, port: robot.port, wifi: 'no-such-wifi');
+      addTearDown(off.close);
+      await expectLater(off.signIn('secret'), problem('left the Wi-Fi'));
+
+      final other = await TestRobot.start();
+      addTearDown(other.stop);
+      final wrong = FieldClient('127.0.0.1', robot.certificate, port: other.port, wifi: loopback);
+      addTearDown(wrong.close);
+      await expectLater(wrong.signIn('secret'), problem('Nothing was sent'));
+      expect(robot.requests.length, before);
+      expect(other.requests, isEmpty);
+    });
+
     test('a robot out of reach is reported as that', () async {
       final free = await ServerSocket.bind('127.0.0.1', 0);
       final port = free.port;

@@ -83,6 +83,7 @@ Future<void> _open(
   bool dark = false,
   Size size = const Size(411, 915),
   Device? device,
+  Map<String, Object> saved = const {},
   RobotCertificate? builtIn,
 }) async {
   tester.view.physicalSize = size * 2;
@@ -90,7 +91,7 @@ Future<void> _open(
   tester.platformDispatcher.platformBrightnessTestValue = dark ? Brightness.dark : Brightness.light;
   addTearDown(tester.view.reset);
   addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
-  SharedPreferences.setMockInitialValues({});
+  SharedPreferences.setMockInitialValues(saved);
   final settings = Settings(await SharedPreferences.getInstance(), builtIn: builtIn);
   await tester.pumpWidget(
     RepaintBoundary(
@@ -122,6 +123,7 @@ Future<void> _shot(WidgetTester tester, String name) async {
 void main() {
   final clips = <List<Object?>>[];
   var released = 0;
+  Object? wifi;
   Uint8List? picked;
   setUpAll(() async {
     final fonts = '${Platform.environment['FLUTTER_ROOT']}/bin/cache/artifacts/material_fonts';
@@ -140,12 +142,14 @@ void main() {
   setUp(() {
     clips.clear();
     released = 0;
+    wifi = null;
     rootBundle.clear();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('robot360/device'),
       (call) async {
         if (call.method == 'openClips') clips.add((call.arguments as Map)['names'] as List<Object?>);
         if (call.method == 'releaseWifi') released++;
+        if (call.method == 'useWifi') return wifi;
         if (call.method == 'pickCertificate') return picked;
         return null;
       },
@@ -160,6 +164,28 @@ void main() {
     await tester.tap(find.text('Sign in'));
     await tester.pump();
     expect(find.text('Choose the robot’s certificate first.'), findsOneWidget);
+  });
+
+  testWidgets('signing in goes through the Wi-Fi that the phone names, or not at all', (tester) async {
+    final made = Process.runSync('openssl', [
+      ...['req', '-new', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes'],
+      ...['-keyout', '/dev/null', '-subj', '/CN=Example', '-days', '2'],
+    ]);
+    // Flutter's tests answer every request themselves. This one needs the real client.
+    final pretend = HttpOverrides.current;
+    HttpOverrides.global = null;
+    addTearDown(() => HttpOverrides.global = pretend);
+    await _open(tester, saved: {'certificate': made.stdout as String});
+    await tester.enterText(find.byType(TextField).first, '10.0.0.2');
+    for (final (answer, says) in [(false, 'is not on Wi-Fi'), ('no-such-wifi', 'left the Wi-Fi')]) {
+      wifi = answer;
+      await tester.enterText(find.byType(TextField).last, 'secret');
+      await tester.pump();
+      await tester.tap(find.text('Sign in'));
+      await _settle(tester);
+      expect(find.textContaining(says), findsOneWidget);
+    }
+    expect(released, 2);
   });
 
   testWidgets('a built-in certificate needs no file, and can be replaced and brought back', (tester) async {
@@ -214,7 +240,7 @@ void main() {
       await tester.tap(find.text('Sign out'));
       await tester.pump();
       expect(find.text('Connect to the robot'), findsOneWidget);
-      if (again) await device.useWifi();
+      if (again) await device.useWifi('10.0.0.2', 8388);
       robot.leaving!.complete();
       await _settle(tester);
       expect(robot.signedOut, isTrue);

@@ -48,10 +48,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void lostWifi() {
-    problem = const FieldProblem(
-      'The phone left the Wi-Fi. Join the robot or office Wi-Fi again.',
-      unreachable: true,
-    );
+    problem = FieldProblem.leftWifi;
     notifyListeners();
   }
 

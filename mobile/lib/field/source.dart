@@ -23,6 +23,12 @@ abstract interface class FieldSource {
 /// A problem worded for the person using the app.
 class FieldProblem implements Exception {
   const FieldProblem(this.message, {this.signedOut = false, this.unreachable = false});
+
+  static const leftWifi = FieldProblem(
+    'The phone left the Wi-Fi. Join the robot or office Wi-Fi again.',
+    unreachable: true,
+  );
+
   final String message;
 
   /// Field no longer accepts this sign-in, for example because another device signed in.

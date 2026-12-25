@@ -33,7 +33,12 @@ class FieldClient implements FieldSource {
     this._certificate, {
     this.port = fieldPort,
     this.wait = const Duration(seconds: 12),
+    String? wifi,
   }) : _http = HttpClient(context: _certificate.context()) {
+    if (wifi != null) {
+      final context = _certificate.context();
+      _http.connectionFactory = (uri, _, _) => _connectFrom(wifi, uri, context);
+    }
     _http
       ..connectionTimeout = const Duration(seconds: 6)
       ..findProxy = ((_) => 'DIRECT')
@@ -47,6 +52,23 @@ class FieldClient implements FieldSource {
   };
   // The largest floor plan Field sends is 2,048 pixels per side, one byte each.
   static const _maxBytes = 8 * 1024 * 1024;
+
+  /// Starts a connection from the address this device has on the network called [wifi]. It then cannot
+  /// leave over mobile data, and without Wi-Fi there is no address to start from.
+  static Future<ConnectionTask<Socket>> _connectFrom(String wifi, Uri uri, SecurityContext trusted) async {
+    final networks = await NetworkInterface.list(type: InternetAddressType.IPv4, includeLoopback: true);
+    final from = networks.where((n) => n.name == wifi).firstOrNull?.addresses.firstOrNull;
+    if (from == null) throw FieldProblem.leftWifi;
+    final connecting = await Socket.startConnect(uri.host, uri.port, sourceAddress: from);
+    Socket? open;
+    return ConnectionTask.fromSocket(
+      connecting.socket.then((s) => SecureSocket.secure(open = s, host: uri.host, context: trusted)),
+      () {
+        connecting.cancel();
+        open?.destroy();
+      },
+    );
+  }
 
   final String address;
   final RobotCertificate _certificate;
