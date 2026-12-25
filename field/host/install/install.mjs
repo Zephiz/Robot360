@@ -1,6 +1,7 @@
 // Installs Field on the M20 (NOS) and the X5 helper (GOS) from this PC. Start it with "Install Field on robot.cmd".
 // Nothing here reads or stores the robot password: ssh and sudo ask for it in this window.
 //   --copy-only   copies the files to the robot and stops before anything is installed
+//   a version     a branch or a commit, to install that one instead of READY
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -15,10 +16,12 @@ const REPO = resolve(HERE, '../../..')
 const WORK = join(homedir(), 'robot360-field-install') // the login key stays here, outside Git and Drive
 const KEY = join(WORK, 'm20_key')
 const CONFIG = join(WORK, 'config')
-// The new Field is on this branch until it is merged. After that main has the X5 helper and is used instead.
-const PREVIEW = 'claude/field-recovery'
+// The Field that goes on the robot: exactly this commit, because its safety tests hold for no other. It is on the branch
+// of pull request 76. Change it here once a newer one has passed them, also when that one is already on main.
+const READY = '4d0c920b9d78ef52bca11a5b5fb29448c7edc1ac'
 const HELPER = 'field/host/robot360-x5'
 const copyOnly = process.argv.includes('--copy-only')
+const wanted = process.argv.slice(2).find((word) => !word.startsWith('-')) || READY
 // name, SHA-256 and address of the Bluetooth libraries for Python 3.8 on ARM64
 const WHEELS = [
   [
@@ -123,14 +126,17 @@ function connect() {
       throw new Stop(`${host} is not the expected computer.`)
 }
 
+// The commit that `wanted` stands for. A branch comes as it is on GitHub now.
 function source() {
-  const has = (commit) => !run('git', ['cat-file', '-e', `${commit}:${HELPER}`]).status
-  for (const branch of ['main', PREVIEW]) {
-    git('fetch', '--quiet', 'origin', branch)
-    const commit = String(git('rev-parse', 'FETCH_HEAD')).trim()
-    if (has(commit)) return { branch, commit }
-  }
-  throw new Stop('The new Field was not found on GitHub.')
+  const find = (name) =>
+    String(run('git', ['rev-parse', '--verify', '--quiet', name + '^{commit}']).stdout).trim()
+  const fetched = !run('git', ['fetch', '--quiet', 'origin', wanted]).status
+  const commit = fetched ? find('FETCH_HEAD') : /^[0-9a-f]{7,40}$/.test(wanted) && find(wanted)
+  if (!commit) throw new Stop(`Field ${wanted} was not found on GitHub. Is this PC online?`)
+  const has = (file) => !run('git', ['cat-file', '-e', `${commit}:${file}`]).status
+  if (!has(HELPER) || !has('field/host/install/install-gos.sh'))
+    throw new Stop(`Field ${commit.slice(0, 7)} is too old for this installer.`)
+  return commit
 }
 
 async function wheels(dir) {
@@ -192,9 +198,11 @@ function send(host, folder, files, after) {
   }
 }
 
-async function copy({ commit }) {
+// Everything comes from the same version, also the scripts that install it and every part of the X5 helper. The ones
+// beside this file can belong to another version.
+async function copy(commit) {
   const blob = (path) => git('cat-file', 'blob', `${commit}:${path}`)
-  const own = (name) => readFileSync(join(HERE, name), 'utf8').replaceAll('\r\n', '\n')
+  const own = (name) => blob('field/host/install/' + name)
   const tree = String(git('ls-tree', '-r', '--name-only', commit, 'field/'))
     .trim()
     .split('\n')
@@ -217,6 +225,7 @@ async function copy({ commit }) {
     ],
     'for f in $(find field workshop -name "*.mjs"); do /opt/robot360-field/bin/node --check $f || exit 1; done',
   )
+  const helper = tree.filter((f) => f.startsWith(HELPER))
   const libs = join(WORK, 'x5-wheels')
   await wheels(libs)
   const x5 = x5Private()
@@ -229,18 +238,14 @@ async function copy({ commit }) {
     'm20-gos',
     'x5-stage',
     [
-      ...[
-        HELPER,
-        HELPER + '-wake',
-        HELPER + '-wifi',
-        HELPER + '.sudoers',
-        'workshop/lib/x5ble.py',
-      ].map((f) => [f.split('/').at(-1), blob(f)]),
+      ...[...helper, 'workshop/lib/x5ble.py'].map((f) => [f.split('/').at(-1), blob(f)]),
       ...WHEELS.map(([, , file]) => ['x5-wheels/' + file, readFileSync(join(libs, file))]),
       ['install-gos.sh', own('install-gos.sh')],
       ['test-x5.py', own('test-x5.py')],
       ...(x5 ? [['robot360-x5.json', JSON.stringify({ name: x5.name }) + '\n']] : []),
-      ...(x5?.wifi ? [['robot360-x5-wifi.json', JSON.stringify(x5.wifi) + '\n']] : []),
+      ...(x5?.wifi && helper.includes(HELPER + '-wifi')
+        ? [['robot360-x5-wifi.json', JSON.stringify(x5.wifi) + '\n']]
+        : []),
     ],
     'mkdir lib && for w in x5-wheels/*.whl; do python3 -m zipfile -e $w lib || exit 1; done',
   )
@@ -250,9 +255,10 @@ async function main() {
   console.log('Robot360: install Field and the X5 helper on the robot\n')
   console.log('1. Connecting')
   connect()
-  const from = source()
-  console.log(`2. Copying Field ${from.commit.slice(0, 7)} from ${from.branch}`)
-  await copy(from)
+  const commit = source()
+  const which = commit === READY ? ', the newest that is ready for a supervised test' : ''
+  console.log(`2. Copying Field ${commit.slice(0, 7)}${which}`)
+  await copy(commit)
   if (copyOnly) return console.log('Copied. Nothing was installed.')
   console.log(
     '\nBefore you go on: the robot is parked, no route is running on the controller, and the X5 is next to it.',

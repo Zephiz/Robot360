@@ -1,5 +1,10 @@
 # What's new in Robot360
 
+## 25 Dec 2026
+
+- **Install Field on robot.cmd** now puts one fixed version of Field on the robot, the newest that is ready for a supervised test (4d0c920). Before, it took an old draft. To install another version, add its commit after the command.
+- **Robot simulator.cmd** starts with the version last confirmed on the real robot (8e8ec9a), or with the one that the installer puts on it.
+
 ## 24 Dec 2026
 
 - **field.robot360.dev** offers the robot's certificate as a download, with the steps for Android and iPhone. A phone needs it once, so its browser can check that it's really the robot. Not tried on a real phone yet.
