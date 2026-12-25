@@ -91,12 +91,12 @@ Use [the selector](web/home.html) for the presets in this checkout. [Its script]
 On a laptop on the office Wi-Fi with the `m20-gos` and `m20-nos` shortcuts, double-click **Install Field on robot.cmd** in the top folder of this repository. Park the robot first, make sure no route is running on the controller, and put the X5 next to it.
 
 1. The first time on a PC, it creates a login key in `robot360-field-install` in your user folder and asks for the robot password for each computer. The key and password never go into Git.
-2. It copies the new Field from GitHub to the robot. Until the new Field is on `main`, it comes from its own branch. The window shows which version it uses.
+2. It copies one fixed version of Field from GitHub to the robot, the newest that is ready for a supervised test. At the moment that is [4d0c920](https://github.com/Zephiz/Robot360/commit/4d0c920) from draft [PR 76](https://github.com/Zephiz/Robot360/pull/76). It does not follow a branch, so later changes only go on the robot once the version in `field/host/install/install.mjs` is changed. The window shows which version it uses.
 3. It asks for the robot password once on NOS and once on GOS. On NOS it refuses while a recording, a mapping walk or a Field route is running. It cannot see a route started on the controller.
 4. It backs up the current version to `/var/backups/field-before-install-…` and installs the new one. If the new one does not answer, the old one goes back by itself. The window shows the command to go back later.
 5. On GOS it installs the X5 helper, wakes the X5 and records about 10 seconds as a test.
 
-Run it with `--copy-only` to copy and check the files without installing anything. The full install ran on the team's M20 on 22 December 2026.
+Run it with `--copy-only` to copy and check the files without installing anything. Add a branch or a commit to install that version instead, for example the one before. Only use a version that passed its safety tests. The full install ran on the team's M20 on 22 December 2026.
 
 ## Installed M20 service
 

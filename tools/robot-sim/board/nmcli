@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 """Stands in for NetworkManager's nmcli on GOS, with one Wi-Fi adapter: the office Wi-Fi or the X5's, never both.
+The adapter shows up as wlan0 and wlan1, as on the robot. Only wlan0 has a connection.
 
 Leaving the office Wi-Fi really takes the office network down here, so SSH and Field over the office stop as well.
 """
@@ -38,7 +39,7 @@ def main():
     now = x5link.call()
     ssid = now['name'] + '.OSC'
     if args[:2] == ['device', 'show']:
-        print(state['on'])
+        print(state['on'] if args[2] == 'wlan0' else '')
     elif args[:3] == ['device', 'wifi', 'rescan']:
         time.sleep(1)
     elif args[:3] == ['device', 'wifi', 'list']:

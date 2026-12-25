@@ -13,7 +13,8 @@ EnvironmentFile=/etc/robot360-field.conf
 Environment=FIELD_DRMAP=/usr/local/sbin/robot360-field-map
 ExecStart=/opt/robot360-field/bin/node field/run.mjs --live
 Restart=on-failure
-RestartSec=15
+# After a crash the robot walks on until Field is back and stops it
+RestartSec=1
 UMask=0077
 SyslogIdentifier=robot360-field
 
