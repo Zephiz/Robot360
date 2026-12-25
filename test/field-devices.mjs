@@ -759,6 +759,7 @@ try {
   await phone.text(/The robot sends no reports/)
   await phone.snap('robot-silent-run')
   robot.shows = 'ok'
+  while (routes.statusSnapshot().run.pointStatus !== 'navigating') await delay(20)
   robot.stop('the robot reported a soft emergency stop')
   await phone.text(/Route ended on the way to point 1: the robot reported a soft emergency stop\./)
   await phone.snap('robot-stopped')
