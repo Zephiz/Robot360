@@ -80,6 +80,7 @@ docker buildx build --platform linux/arm64 -t robot-watch-decide:arm64 --load de
 docker buildx build --platform linux/arm64 --build-arg CHIP=1 -t robot-watch-watch:arm64 --load watch
 ```
 
+- The robot's own addresses, the access code and one group number go in a file called `.env`, which Git ignores. The top of `compose.robot.yml` lists them. The team's filled-in copy is in `robot-ai-compute`.
 - `guard` holds the network. The program can reach the camera's video and the decision model, and nothing else on the robot or outside it. Phones can reach the page, and only Field can reach the answer.
 - The program keeps to four processor cores that the robot doesn't use for other work, and to a fixed amount of memory.
 - When the checks stop for 30 seconds, the program starts again by itself.

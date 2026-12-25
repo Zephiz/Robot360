@@ -1,9 +1,11 @@
-# The same chain on GOS (10.21.31.104), the robot's computer for our own programs. NOT TRIED ON THE ROBOT YET.
+# The same chain on GOS, the robot's computer for our own programs. NOT TRIED ON THE ROBOT YET.
 # It only reads the front camera. It sends nothing to NOS (navigation) or AOS (movement), and the guard below makes sure of that.
 #   docker compose -f compose.robot.yml up -d
 # First write a file called .env next to this one:
 #   WATCH_CODE=     your own access code, at least 6 letters or numbers
 #   WATCH_BIND=     the address of GOS on the Wi-Fi that the phones use. The page is not encrypted, so use only the robot's own Wi-Fi.
+#   CAMERA=         the address of the computer that sends the front camera's video
+#   FIELD=          the address of the computer that Field runs on
 #   RENDER_GROUP=   the number that this prints: stat -c %g /dev/dri/renderD129
 # Put this folder and Docker's own storage on the data partition. The base partition is nearly full.
 name: robot-watch
@@ -11,9 +13,9 @@ x-log: &log {driver: json-file, options: {max-size: 10m, max-file: "2"}}
 services:
   guard: # holds the network of watch: the camera and the decision model may be reached, nothing else on the robot
     image: robot-watch-guard:arm64
-    environment: ["CAMERA=10.21.31.103", "FIELD=10.21.31.106", "MODEL=172.30.91.0/28"]
+    environment: ["CAMERA=${CAMERA:?Set CAMERA in .env}", "FIELD=${FIELD:?Set FIELD in .env}", "MODEL=172.30.91.0/28"]
     networks: [inside, phone]
-    ports: ["${WATCH_BIND:?Set WATCH_BIND to the address of GOS on the Wi-Fi that the phones use}:8080:8080"] # for Field add "10.21.31.104:8091:8091"
+    ports: ["${WATCH_BIND:?Set WATCH_BIND to the address of GOS on the Wi-Fi that the phones use}:8080:8080"] # for Field add "address-of-GOS-inside-the-robot:8091:8091"
     cap_drop: [ALL]
     cap_add: [NET_ADMIN, NET_RAW]
     security_opt: ["no-new-privileges:true"]
@@ -33,7 +35,7 @@ services:
     logging: *log
   watch:
     image: robot-watch-watch:arm64
-    environment: ["WATCH_CODE=${WATCH_CODE:?Set WATCH_CODE to an access code of at least 6 letters or numbers}", "TZ=Asia/Kuala_Lumpur"]
+    environment: ["WATCH_CODE=${WATCH_CODE:?Set WATCH_CODE to an access code of at least 6 letters or numbers}", "CAMERA=${CAMERA}", "FIELD=${FIELD}", "TZ=Asia/Kuala_Lumpur"]
     volumes:
       - ./config.robot.json:/app/config.json:ro
       - ./models:/app/models:ro

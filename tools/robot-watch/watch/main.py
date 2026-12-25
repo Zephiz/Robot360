@@ -252,7 +252,7 @@ class Watch:
 
 if __name__ == '__main__':
     with open(sys.argv[1] if len(sys.argv) > 1 else 'config.json') as f:
-        cfg = json.load(f)
+        cfg = json.loads(os.path.expandvars(f.read()))  # addresses come from .env, so they stay out of this public repository
     code = os.environ.get('WATCH_CODE', '').strip()
     if len(code) < 6:
         sys.exit('Set WATCH_CODE to your own access code of at least 6 letters or numbers.')
