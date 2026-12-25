@@ -353,15 +353,16 @@ const CONTROLS = 'button, a[href], input, select, textarea, summary, label, [rol
 let spot = null;   // where the copy went, while its own place is taken
 function freeSpot(x, y, w, h) {
   const EDGE = 6, taken = [];
-  floatBtn.style.pointerEvents = 'none';   // look under it
   for (const el of document.querySelectorAll(CONTROLS)) {
     if (el === floatBtn || btn.contains(el)) continue;
-    const q = el.getBoundingClientRect(); if (!q.width || !q.height) continue;
-    const seen = [[.5, .5], [.1, .2], [.9, .2], [.1, .8], [.9, .8]].some(([a, b]) => { const hit = document.elementFromPoint(q.left + q.width * a, q.top + q.height * b); return hit && el.contains(hit); });
-    if (seen) taken.push(q);
+    const q = el.getBoundingClientRect(); if (q.width && q.height) taken.push({ el, q });
   }
-  floatBtn.style.pointerEvents = '';
-  const free = (a, b, gap = 4) => !taken.some(q => a + w > q.left - gap && a < q.right + gap && b + h > q.top - gap && b < q.bottom + gap);
+  // is it on top there, so could it be pressed? Only asked for what a spot would cover
+  const seen = t => t.seen ??= [[.5, .5], [.1, .2], [.9, .2], [.1, .8], [.9, .8]].some(([a, b]) => {
+    const hit = document.elementsFromPoint(t.q.left + t.q.width * a, t.q.top + t.q.height * b).find(e => !floatBtn.contains(e));
+    return !!hit && t.el.contains(hit);
+  });
+  const free = (a, b, gap = 4) => !taken.some(t => a + w > t.q.left - gap && a < t.q.right + gap && b + h > t.q.top - gap && b < t.q.bottom + gap && seen(t));
   if (free(x, y, -1)) { spot = null; return { x, y }; }
   if (spot && spot.x + w <= innerWidth - EDGE && spot.y + h <= innerHeight - EDGE && free(spot.x, spot.y, 0)) return spot;
   spot = null;
