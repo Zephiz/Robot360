@@ -74,7 +74,7 @@ const D2R = Math.PI / 180, wrap180 = a => ((a % 360) + 540) % 360 - 180, clamp =
 let toastT = 0; const toast = t => { $('toast').textContent = t; $('toast').classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => $('toast').classList.remove('on'), 2800); };
 const fmtT = s => { s = Math.max(0, s); const m = Math.floor(s / 60); return `${m}:${String(Math.floor(s - 60 * m)).padStart(2, '0')}`; };
 const Q = new URLSearchParams(location.search);
-const { SAME_SPOT_M: NOT_HERE_M, matchFrame, newLink, linkTo, placeOf, keepUp, trailOf, newPace, restPace, paceLeader, slowedTo } = window.R360Link;
+const { SAME_SPOT_M: NOT_HERE_M, matchFrame, newLink, linkTo, placeOf, keepUp, trailOf, newPace, restPace, paceLeader, slowedTo, newNote, steadyNote } = window.R360Link;
 
 // ---------------- WebGL: one canvas, two panes ----------------
 const cv = $('cv'), gl = cv.getContext('webgl2', { antialias: false });
@@ -462,13 +462,13 @@ function tick(now) {
 // Linked: the follower shows its own run at the leader's place. While the leader plays, the follower plays too, at a
 // rate that keeps it there (its robot may have driven faster or slower); a big gap is closed with a jump.
 // Returns the leader's own rate when the two can't keep up at the chosen speed, else nothing.
-let pace = newPace(), slowT = 0, slowTo = null;
+let pace = newPace(), note = newNote(), followerDone = false;
 const setRate = (p, rate) => { if (p.video.playbackRate !== rate) p.video.playbackRate = rate; };
 function showPace(now) {
-  const to = view.locked && playing(panes[view.leader]) ? slowedTo(pace, view.speed) : null, el = $('slow');
-  if (to === slowTo || (to && slowTo && now - slowT < 3000)) return;   // no number that keeps changing over the pictures
-  slowT = now; slowTo = to; el.hidden = to === null;
-  if (to !== null) el.textContent = to ? `Playing at about ${to}× to keep both videos together` : 'Waiting for the other video';
+  const over = !view.locked || !playing(panes[view.leader]) || followerDone, el = $('slow');
+  const to = steadyNote(note, now, slowedTo(pace, view.speed), over), text = to === null ? '' : to ? `Playing at about ${to}× to keep both videos together` : 'Waiting for the other video';
+  if (el.hidden !== !text) el.hidden = !text;
+  if (text && el.textContent !== text) el.textContent = text;
 }
 function follow(now) {
   const rate = followNow(now);
@@ -483,7 +483,7 @@ function followNow(now) {
     return opening && !runById(F.run).stops.some(q => q.n === opening.n) ? opening : null;
   });
   const { away, waiting, finished, notice } = placeOf(link, tf, { frame: F.frame, ended: F.video.ended });
-  F.away = away;
+  F.away = away; followerDone = finished;
   if (F.video.error && F.video.dataset.src === window.R360Video.choose(tf)) return;
   if (away === null && F.miss) F.miss = '';
   if (F.notice !== notice) { F.notice = notice; labels(); }
@@ -791,7 +791,7 @@ function setLock(on) {
 $('mSplit').onclick = () => setMode('split'); $('mReveal').onclick = () => setMode('reveal');
 $('lockBtn').onclick = () => setLock(!view.locked);
 $('playAll').onclick = togglePlay;
-$('speed').onchange = () => { view.speed = +$('speed').value || 1; pace = newPace(); const L = panes[view.leader]; for (const p of view.locked ? [L] : panes) p.video.playbackRate = view.speed; updateUrl(); };
+$('speed').onchange = () => { view.speed = +$('speed').value || 1; pace = newPace(); note = newNote(); const L = panes[view.leader]; for (const p of view.locked ? [L] : panes) p.video.playbackRate = view.speed; updateUrl(); };
 const lookAhead = () => {
   stopCoast();
   const L = panes[view.where === 'route' && view.locked ? view.leader : 1], t = trk(L);

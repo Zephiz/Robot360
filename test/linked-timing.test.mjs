@@ -9,7 +9,7 @@ vm.runInNewContext(
   readFileSync(new URL('../workshop/site-viewer/linked-timing.js', import.meta.url), 'utf8'),
   { window, Math },
 )
-const { matchFrame, matchPass, newLink, linkTo, placeOf, keepUp, trailOf, JUMP_S, newPace, restPace, paceLeader, slowedTo } =
+const { matchFrame, matchPass, newLink, linkTo, placeOf, keepUp, trailOf, JUMP_S, newPace, restPace, paceLeader, slowedTo, newNote, steadyNote } =
   window.R360Link
 
 // A visit driven along a straight line: metres per second, with a pause of `hold` seconds at the start.
@@ -170,6 +170,36 @@ test('the speed message moves in steps', () => {
     [3, 2.5, 2, 0.75, 0.25, 0.25],
   )
   assert.deepEqual([about(0.02, 1), about(0.9, 1), about(null, 1), about(0.42, 0.5)], [0, null, null, null])
+})
+
+test('the speed message does not blink', () => {
+  // two minutes of a PC around the line between slow and not slow, asked 8 times a second
+  const note = newNote(),
+    turns = []
+  let last = null
+  for (let i = 0; i < 960; i++) {
+    const now = 1000 + i * 125,
+      shown = steadyNote(note, now, i % 5 < 3 || i % 90 < 20 ? [0.75, 0.5][i % 2] : null, false)
+    if (shown !== last) turns.push(now)
+    last = shown
+  }
+  assert.ok(turns.length > 1, 'it does show')
+  for (let i = 1; i < turns.length; i++) assert.ok(turns[i] - turns[i - 1] >= 3000, `${turns}`)
+  assert.equal(steadyNote(note, 121000, 0.75, true), null, 'gone at once when the other visit has ended')
+})
+
+test('a short dip in speed says nothing, and a message goes 3 seconds after the PC keeps up again', () => {
+  const note = newNote(),
+    say = (from, to, value) => {
+      let shown
+      for (let now = from; now <= to; now += 100) shown = steadyNote(note, now, value, false)
+      return shown
+    }
+  assert.equal(say(1000, 1800, 0.75), null)
+  assert.equal(say(1900, 2500, null), null)
+  assert.equal(say(2600, 3700, 0.75), 0.75)
+  assert.equal(say(3800, 6700, null), 0.75)
+  assert.equal(say(6800, 6900, null), null)
 })
 
 test('another date shows the nearest frame of the pass being watched, not one up to 25 cm behind', () => {

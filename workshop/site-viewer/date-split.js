@@ -6,7 +6,7 @@
 (() => {
 'use strict';
 window.makeDateSplit = ({ V, say, parseRunDate, goRun, runs }) => {
-  const { SAME_SPOT_M, NEAR_SPOT_M, matchPass, newLink, linkTo, keepUp, trailOf, newPace, restPace, paceLeader, slowedTo } = window.R360Link;
+  const { SAME_SPOT_M, NEAR_SPOT_M, matchPass, newLink, linkTo, keepUp, trailOf, newPace, restPace, paceLeader, slowedTo, newNote, steadyNote } = window.R360Link;
   const $ = id => document.getElementById(id);
   const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -34,7 +34,7 @@ window.makeDateSplit = ({ V, say, parseRunDate, goRun, runs }) => {
   let gl = null, uRes = null, uYaw = null, uPitch = null, uTan = null, uReady = null, uGain = null, uGamma = null;
   let vidTex = null, vidReady = false, stillTex = null, stillFrame = -1, stillTimer = 0, stillAbort = null, maxTex = 4096;
   let lastVfc = 0, useRaf = false;
-  let link = newLink(matchPass), vidFrame = -1, seekT = 0, seekTime = 0, pace = newPace(), paceFor = 1, slowT = 0, slowTo = null;   // vidFrame: the frame in vidTex
+  let link = newLink(matchPass), vidFrame = -1, seekT = 0, seekTime = 0, pace = newPace(), paceFor = 1, note = newNote();   // vidFrame: the frame in vidTex
   const trackCache = new Map();
 
   const peers = () => {
@@ -161,7 +161,7 @@ void main(){
   // Every screen refresh while the main view plays, also while its picture is held for this one to catch up.
   function keepTogether(now) {
     let rate = V.speed, slow = null;
-    if (paceFor !== V.speed) { pace = newPace(); paceFor = V.speed; }
+    if (paceFor !== V.speed) { pace = newPace(); note = newNote(); paceFor = V.speed; }
     if (trk && link.match && rDist <= NEAR_SPOT_M && !vid.error && vid.readyState >= 1 && !(vid.ended && rf >= trk.frames - trk.fps / 2)) {
       const shown = vid.paused && !vid.seeking ? Math.floor(vid.currentTime * trk.fps + 1e-3) : vidFrame, loaded = vid.readyState >= 2;
       const next = keepUp(link, now, { shown, loaded, leadRate: V.pv.playbackRate, seeking: vid.seeking, seekTime });
@@ -178,10 +178,10 @@ void main(){
     } else restPace(pace);
     if (V.pv.playbackRate !== rate) V.pv.playbackRate = rate;
     if (!trk || rDist > SAME_SPOT_M) return;   // another message is showing
-    if (slow && slowTo && now - slowT < 3000) return;   // no number that keeps changing over the pictures
-    slowT = now; slowTo = slow;
+    slow = steadyNote(note, now, slow, vid.ended || !!vid.error);
     notice.classList.toggle('hidden', slow === null);
-    if (slow !== null) notice.textContent = slow ? `Playing at about ${slow}× to keep both dates together` : 'Waiting for the other date';
+    const text = slow === null ? '' : slow ? `Playing at about ${slow}× to keep both dates together` : 'Waiting for the other date';
+    if (text && notice.textContent !== text) notice.textContent = text;
   }
   function draw() {
     if (!on || !gl) return;

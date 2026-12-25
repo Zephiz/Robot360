@@ -185,5 +185,23 @@ window.R360Link = (() => {
     return about < chosen ? about : null;
   }
 
-  return { SAME_SPOT_M, NEAR_SPOT_M, matchFrame, matchPass, newLink, linkTo, placeOf, keepUp, trailOf, JUMP_S, newPace, restPace, paceLeader, slowedTo };
+  // The message on the screen. A slow PC crosses the line between slow and not slow many times a minute, so a message
+  // comes after a second of slow playing, and changes or goes only after 3 seconds. to: from slowedTo, over: the other
+  // visit has ended or nothing plays, so the message goes at once. Returns what to show, null for nothing.
+  const newNote = () => ({ shown: null, sinceT: 0, turnT: 0, askedT: 0 });
+  function steadyNote(note, now, to, over) {
+    if (over || now - note.askedT > 1000) Object.assign(note, newNote());
+    note.askedT = now;
+    if (over) return null;
+    if ((to === null) === (note.shown === null)) {
+      note.turnT = 0;
+      if (to !== note.shown && now - note.sinceT >= 3000) { note.shown = to; note.sinceT = now; }
+    } else {
+      note.turnT ||= now;
+      if (now - note.turnT >= (to === null ? 3000 : 1000)) { note.shown = to; note.sinceT = now; note.turnT = 0; }
+    }
+    return note.shown;
+  }
+
+  return { SAME_SPOT_M, NEAR_SPOT_M, matchFrame, matchPass, newLink, linkTo, placeOf, keepUp, trailOf, JUMP_S, newPace, restPace, paceLeader, slowedTo, newNote, steadyNote };
 })();
