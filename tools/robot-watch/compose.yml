@@ -1,0 +1,32 @@
+# Write WATCH_CODE=your-own-code in a file called .env first.
+# The whole chain on a PC, with a recording in place of the robot's camera. Nothing here can reach a robot.
+#   docker compose up --build      then open http://this-computer:8080 on the phone
+name: robot-watch
+services:
+  camera:
+    image: bluenviron/mediamtx:latest-ffmpeg
+    volumes: ["./camera/mediamtx.yml:/mediamtx.yml:ro", "./camera/front.mp4:/front.mp4:ro"]
+    networks: [inside]
+    restart: unless-stopped
+  decide:
+    build: ./decide
+    volumes: ["./models/Kev-0.8B-Q8_0.gguf:/models/decision.gguf:ro"]
+    networks: [inside]
+    read_only: true
+    cap_drop: [ALL]
+    restart: unless-stopped
+  watch:
+    build: ./watch
+    environment: ["WATCH_CODE=${WATCH_CODE:?Set WATCH_CODE to an access code of at least 6 letters or numbers}", "TZ=Asia/Kuala_Lumpur"]
+    volumes: ["./config.json:/app/config.json:ro", "./models:/app/models:ro", "alerts:/data"]
+    networks: [inside, phone]
+    ports: ["8080:8080"]
+    depends_on: [camera]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+networks:
+  inside: {internal: true}
+  phone: {}
+volumes:
+  alerts: {}
