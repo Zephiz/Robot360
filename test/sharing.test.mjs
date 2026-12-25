@@ -302,7 +302,7 @@ test('an offline report carries every picture and, when chosen, every comment, w
   // The page shows what its download and its print hold, and says how many comments there are.
   const page = async (path) => (await fetch(url + path)).text()
   const without = await page('/report/Second')
-  assert.match(without, /<input type="checkbox"[^>]*(?<! checked) onchange=[^>]*> <span>Include <\/span>6 comments</)
+  assert.match(without, /<input type="checkbox"[^>]*(?<! checked) onchange=[^>]*><span><span>Include <\/span>6 comments</)
   assert.match(without, /href="\/report\/Second\.html\?offline=1" title="Includes inspection photos\. /)
   for (const text of words) assert.ok(!without.includes(text), text)
   const included = await page('/report/Second?comments=1')
