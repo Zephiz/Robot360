@@ -110,7 +110,7 @@ async function standIn(t, { walkMs = 60 } = {}) {
   })
 }
 
-async function env(t, { points, times, link, ...robotOptions } = {}) {
+async function env(t, { points, times, link, options, ...robotOptions } = {}) {
   const robot = await standIn(t, robotOptions)
   const root = mkdtempSync(join(tmpdir(), 'robot360-watch-'))
   const dirs = { maps: join(root, 'maps'), tracks: join(root, 'tracks') }
@@ -128,7 +128,7 @@ async function env(t, { points, times, link, ...robotOptions } = {}) {
     open.push(nav, watch)
     return createRouteRunner({
       ...{ configDir: join(root, 'config'), dirs, nav, watch },
-      ...{ pollMs: 20, restMs: 40, stopAgainMs: 50, modeMs: 300 },
+      ...{ pollMs: 20, restMs: 40, stopAgainMs: 50, modeMs: 300, ...options },
     })
   }
   t.after(() => {
@@ -292,7 +292,11 @@ test('a point that the robot itself gives up counts as a stop at the robot', asy
 
 test('a point that waited inside the robot is cancelled when it comes after all', async (t) => {
   for (const wakes of ['later', 'soon']) {
-    const e = await env(t, { walkMs: 60000, link: { quietMs: 200, stuckMs: 100 } })
+    const e = await env(t, {
+      ...{ walkMs: 60000, link: { quietMs: 200, stuckMs: 100 } },
+      // As on the robot, where the next look at its task comes too late
+      ...(wakes === 'soon' && { options: { stopAgainMs: 2000 } }),
+    })
     // The program of the robot stops working at the first point
     e.robot.sticks = true
     await e.start()
@@ -339,6 +343,24 @@ test('a new connection to the robot needs a new look before the next point', asy
     assert.equal(e.robot.points(), happens ? 1 : 2)
     assert.equal(e.last().status, { '': 'completed', lost: 'failed', stop: 'stopped' }[happens])
   }
+})
+
+test('a stop at the robot does not wait for the AI', async (t) => {
+  let asked = 0
+  // The first point gets its answer at once, the second one none
+  const watch = () => (signal) =>
+    new Promise((resolve) => {
+      const answer = { answer: 'clear', slow: false }
+      if (!asked++) return resolve(answer)
+      signal.addEventListener('abort', () => resolve(answer))
+    })
+  const e = await env(t, { options: { ai: { watch } } })
+  await e.start({ ai: true })
+  await until(() => asked === 2)
+  e.robot.state.MotionState = 2
+  await e.runner.settled()
+  assert.match(e.last().lastError, /^Route ended at point 1: .*soft emergency stop/)
+  assert.deepEqual([e.robot.points(), e.robot.cancels()], [1, 0])
 })
 
 test('Stop on the phone stays the reason', async (t) => {
