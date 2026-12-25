@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { activeMap, catalog, FieldError, mapTrace, roots, trace } from './storage.mjs'
 import { GAIT, NAV_MODE, POINT_KIND, SPEED } from './nav.mjs'
+import { noAi, slowLimitMs } from './ai.mjs'
 import { captureChoice, records } from './capture.mjs'
 import { poseAt } from './run-time.js'
 import { inSeveralFiles } from './x5.mjs'
@@ -224,6 +225,8 @@ export function createRouteRunner({
   field,
   capture = null,
   sessions = null,
+  // Asks the AI before a point, see ai.mjs. Without it nothing is ever asked.
+  ai = null,
   practice = false,
   pollMs = 500,
   watchMs = 2000,
@@ -287,6 +290,8 @@ export function createRouteRunner({
   // When the present part began, on a clock that never jumps
   let begunAt = 0
   let stopRequested = false
+  // Ends the question to the AI that is open, if there is one
+  let question = null
   // Settles to true once the robot is known to stand still after Stop
   let stopped = null
   let halting = null
@@ -678,9 +683,39 @@ export function createRouteRunner({
     looking = false
   }
 
+  // Takes effect at the tap itself, also while Field asks the AI
+  function requestStop() {
+    stopRequested = true
+    question?.abort()
+  }
+
+  // The last thing before a point goes out. A Stop during the question has nothing to cancel on the robot, so the
+  // caller looks for one again and then sends the point with nothing in between.
+  async function askAi(ask, point, name) {
+    const part = run.parts.at(-1)
+    const metres = distance(lastPose, point)
+    question = new AbortController()
+    const { answer, slow } = await ask(question.signal)
+    question = null
+    if (stopRequested) return point
+    // Comes after the point, so that writing it down does not hold up the robot
+    setImmediate(() => {
+      const silent = !answer
+      const asked = ['slower', 'wait'].includes(answer)
+      if (asked) pushLog(`The AI asked to go slower. The robot goes to ${name} at low speed.`)
+      else if (slow) pushLog(`Still at low speed to ${name}, as the AI asked a moment ago.`)
+      if (silent && !part.ai.silent) pushLog(`The AI did not answer before ${name}.`)
+      if (slow && !stopRequested) run.pointStatus = 'going slowly, as the AI asked'
+      if (!asked && !slow && silent === part.ai.silent) return
+      part.ai.silent = silent
+      persistRun()
+    })
+    return slow ? { ...point, speed: SPEED.LOW, limitMs: slowLimitMs(metres) } : point
+  }
+
   // Returns true when the robot reports the point as reached. Any other end of a leg says nothing about where the
   // robot is going, so Field stops it and the run ends.
-  async function goTo(point, name, signal) {
+  async function goTo({ limitMs, ...point }, name, signal) {
     walking = true
     // From here on, a repeated cancel for the last run would stop this point
     asking = late = null
@@ -689,7 +724,7 @@ export function createRouteRunner({
       run.unconfirmed = ''
     }
     const res = await nav
-      .issuePoint({ ...run.route.defaults, ...point }, ++leg, { signal })
+      .issuePoint({ ...run.route.defaults, ...point }, ++leg, { signal, timeoutMs: limitMs })
       .catch((err) => ({ problem: `${name}: ${err.message}`, dropped: err.dropped }))
     if (res.dropped) late = { record: run, point: leg }
     await pollPoseSafe()
@@ -719,6 +754,7 @@ export function createRouteRunner({
     const { points, defaults } = run.route
     const part = run.parts.at(-1)
     const halted = () => stopRequested || signal.aborted
+    const ask = part.ai && ai.watch()
     let from = part.pose
     if (records(choice)) {
       run.pointStatus = 'starting recordings'
@@ -736,8 +772,9 @@ export function createRouteRunner({
       run.pointStatus = 'returning to the route'
       pushLog(`Returning to the route before point ${run.done + 1}`)
       persistRun()
-      const back = { ...via, kind: POINT_KIND.TRANSITION }
+      let back = { ...via, kind: POINT_KIND.TRANSITION }
       if (!(await clearToGo('the route', from))) return
+      if (ask && !halted()) back = await askAi(ask, back, 'the route')
       if (halted()) return finish('stopped', 'cancelled', 'Stopped before the robot moved.')
       from = null
       if (!(await goTo(back, 'the route', signal))) return
@@ -755,7 +792,9 @@ export function createRouteRunner({
         `Heading to point ${i + 1} of ${points.length}${pt.label ? ' (' + pt.label + ')' : ''}`,
       )
       persistRun()
-      if (!(await goTo(pt, `Point ${i + 1}`, signal))) return
+      const next = ask ? await askAi(ask, pt, `point ${i + 1}`) : pt
+      if (halted()) break
+      if (!(await goTo(next, `Point ${i + 1}`, signal))) return
       const visit = { index: i, part: part.n, reachedAt: Date.now(), leftAt: 0 }
       run.visits.push(visit)
       pushLog(`Reached point ${i + 1} of ${points.length}`)
@@ -1004,7 +1043,7 @@ export function createRouteRunner({
     return choice
   }
 
-  function openPart(next, { choice, pose, via = null, text, warning = '' }) {
+  function openPart(next, { choice, pose, via = null, text, warning = '', aiOn = false }) {
     // Field goes on asking for the last stop until the robot gets a new point. A recording does not send any.
     const unconfirmed = run.unconfirmed || ''
     run = {
@@ -1030,6 +1069,7 @@ export function createRouteRunner({
           capture: {},
           files: [],
           gaps: [],
+          ...(aiOn && { ai: { silent: false } }),
         },
       ],
     }
@@ -1078,7 +1118,10 @@ export function createRouteRunner({
   }
 
   // Checks shared by Start and Continue. `prepare` returns the record and the way back to the route.
-  async function launch({ confirmed, acceptWarning, acceptUnconfirmed, record }, prepare) {
+  async function launch(
+    { confirmed, acceptWarning, acceptUnconfirmed, record, ai: wanted },
+    prepare,
+  ) {
     if (confirmed !== true) throw new FieldError('Confirm before starting robot movement.')
     if (!nav) throw new FieldError('Navigation client is not configured on this host.')
     const choice = readyFor(record)
@@ -1140,7 +1183,10 @@ export function createRouteRunner({
       await nav.setNavigationMode(1500)
       if (stopRequested) throw new FieldError('Stopped before the robot moved.')
 
-      openPart(next, { choice, pose, via, text, warning: mapInfo.warning })
+      // Asked again at every start and every continue
+      const why = wanted === true && (ai ? noAi(next.route) : 'No AI is set up on this robot.')
+      openPart(next, { choice, pose, via, text, warning: mapInfo.warning, aiOn: why === '' })
+      if (why) pushLog(why)
       execute(choice, (abort) => drive(choice, via, abort))
     } finally {
       launching = false
@@ -1262,6 +1308,14 @@ export function createRouteRunner({
     })
   }
 
+  // What the start screen says about the AI. It acts only at a point, so the longest leg matters.
+  function aiInfo(route, from, done = 0) {
+    if (!ai || !route) return null
+    const legs = [from, ...route.points.slice(done)].filter(Boolean)
+    const longest = legs.slice(1).map((p, i) => distance(legs[i], p))
+    return { off: noAi(route), longest: Math.round(Math.max(0, ...longest)) }
+  }
+
   // What Start would do from where the robot stands now. Moves nothing.
   async function previewStart(id) {
     const route = getRoute(String(id))
@@ -1273,6 +1327,7 @@ export function createRouteRunner({
       mapWarning: mapInfo.warning,
       task,
       plan: pose ? planStart(route, pose) : null,
+      ai: aiInfo(route, pose),
       recorders: await recorders(),
     }
   }
@@ -1319,6 +1374,7 @@ export function createRouteRunner({
       rev: revision(),
       canContinue: canContinue(record),
       plan: canContinue(record) && !isManual(record) && pose ? planRejoin(record, pose) : null,
+      ai: aiInfo(record.route, pose, record.done),
       activeMap: mapInfo.active,
       mapWarning: mapInfo.warning,
       pose: shownPose(),
@@ -1431,13 +1487,13 @@ export function createRouteRunner({
         if (['still', 'paused'].includes(task)) return statusSnapshot()
       }
     }
-    if (launching) stopRequested = true
+    if (launching) requestStop()
     if (launching || !active() || robotOnly()) {
       // Still send cancel to robot just in case operator wants to clear a stray controller task
       if (nav) settle(await halt(), STILL_WALKING)
       return statusSnapshot()
     }
-    stopRequested = true
+    requestStop()
     run.status = 'stopping'
     run.pointStatus = isManual(run) ? '' : 'cancelling'
     // A recording without a route ends without a word to the robot, unless it walks or an earlier stop is still open
@@ -1475,6 +1531,7 @@ export function createRouteRunner({
     const sent = nav
       ? nav.softStop().catch(() => null)
       : Promise.resolve({ ok: true, cancelled: true })
+    question?.abort()
     const dropped = async () => {
       const answer = await sent
       return !!answer?.ok && !!answer.cancelled && (!nav || (await atRest(true)))

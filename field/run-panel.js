@@ -214,6 +214,33 @@ export function recordChoice(recorders, previous) {
   return { box, value, update }
 }
 
+// Whether the AI may slow the robot down. Off until a person ticks it, at every start and every continue.
+export function aiChoice(first) {
+  const box = el('fieldset', '', 'record-choice')
+  const label = el('label')
+  const tick = el('input')
+  tick.type = 'checkbox'
+  const words = el(
+    'span',
+    'The AI may slow the robot. I checked: there are no steps on this route.',
+  )
+  const more = el('small')
+  words.append(more)
+  label.append(tick, words)
+  box.append(el('legend', 'AI'), label)
+  function update(ai) {
+    box.hidden = !ai
+    if (!ai) return
+    tick.disabled = !!ai.off
+    if (ai.off) tick.checked = false
+    more.textContent =
+      ai.off ||
+      `It slows the robot only at a point. The longest stretch without one is ${ai.longest} m.`
+  }
+  update(first)
+  return { box, value: () => tick.checked, update }
+}
+
 const progressText = (run) =>
   run.status === 'completed'
     ? `All ${run.total} points reached`
@@ -260,6 +287,13 @@ export function runBanner(info, { parent, onOpenRoute, onRefresh, onLive }) {
     }
     card.append(rows)
   }
+  const ai = running && run.parts.at(-1)?.ai
+  if (ai)
+    card.append(
+      ai.silent
+        ? el('p', 'The AI did not answer at the last point.', 'caution')
+        : el('small', 'The AI may slow the robot at each point.'),
+    )
   if (pose) {
     const { ok, silent, text } = poseSummary(pose)
     const at = `x ${pose.x.toFixed(2)} m, y ${pose.y.toFixed(2)} m`
@@ -674,12 +708,13 @@ function continueRun(id, parent) {
     const status = el('div')
     const mapHost = el('div')
     const record = recordChoice(info.recorders, run.parts.at(-1)?.record)
+    const ai = aiChoice(info.ai)
     const manual = isManual(run)
     const label = manual ? 'Continue recording' : 'Continue run'
     const go = button(label, start, '')
     const block = steady(go)
     const cancel = button('Cancel', parent)
-    body.append(status, mapHost, ...[record.box, go].map(control), cancel)
+    body.append(status, mapHost, ...[record.box, ai.box, go].map(control), cancel)
     let grid = null
     // What to read before the tap does not wait for the map
     draw()
@@ -704,6 +739,7 @@ function continueRun(id, parent) {
         acceptUnconfirmed: !!info.unconfirmed || !!notStill(info.task),
         acceptOffRoute: !!plan?.offRoute,
         record: record.value(),
+        ai: ai.value(),
         version: panel.state?.version,
       }
       return sendStart(payload, {
@@ -778,6 +814,7 @@ function continueRun(id, parent) {
       go.textContent = warnings.length ? 'Continue anyway' : label
       block(!!blocked)
       record.update(info.recorders)
+      ai.update(info.ai)
       if (grid)
         drawRouteOverlay(grid, run.route?.points || [], {
           pose,

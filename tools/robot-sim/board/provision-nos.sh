@@ -15,7 +15,7 @@ install -m 755 $SRC/field/host/robot360-field-map $SRC/field/host/robot360-field
 visudo -cqf $SRC/field/host/robot360-field.sudoers
 install -m 440 $SRC/field/host/robot360-field.sudoers /etc/sudoers.d/robot360-field
 install -m 644 $SRC/field/host/robot360-field.service /etc/systemd/system/
-printf 'FIELD_ADDRESS=10.21.31.106\nFIELD_ALT_ADDRESS=10.21.41.1,192.168.77.10\nFIELD_LOGIN=robot\n' > /etc/robot360-field.conf
+printf 'FIELD_ADDRESS=10.21.31.106\nFIELD_ALT_ADDRESS=10.21.41.1,192.168.77.10\nFIELD_LOGIN=robot\nFIELD_AI=10.21.31.104:8091\n' > /etc/robot360-field.conf
 install -d -m 755 $MEDIA $MEDIA/tracks
 install -d -m 755 -o robot360-field -g robot360-field $MEDIA/cameras
 install -d -o user -g user /home/user/robot360_bags /home/user/robot360_cams

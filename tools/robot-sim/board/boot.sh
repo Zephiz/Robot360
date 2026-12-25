@@ -48,7 +48,7 @@ gos)
     done
     mount --bind $class /sys/class
   fi
-  systemctl start robot-sim-x5.service robot360-field-office.socket
+  systemctl start robot-sim-x5.service robot-sim-ai.service robot360-field-office.socket
   ;;
 esac
 touch /run/robot-sim/ready

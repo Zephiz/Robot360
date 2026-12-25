@@ -10,7 +10,8 @@ import https from 'node:https'
 const CA = '/tmp/field-ca.pem' // public part of the pretend certificate, copied here by sim.mjs
 const PAGE = new URL('control.html', import.meta.url)
 const ROUTES = { 8388: '192.168.77.10', 8389: '10.21.41.1' }
-const BOARDS = { robot: process.env.ROBOT_CONTROL, x5: process.env.X5_CONTROL } // compose.yaml has the addresses
+const { ROBOT_CONTROL: robot, X5_CONTROL: x5, AI_CONTROL: ai } = process.env // compose.yaml has the addresses
+const BOARDS = { robot, x5, ai }
 const phone = { online: true }
 const open = new Set()
 
@@ -45,10 +46,10 @@ function field(address) {
 
 async function board(name, change) {
   const body = change && JSON.stringify(change)
-  // The X5 answers its state to an empty change
+  // The X5 and the AI answer their state to an empty change
   const options = {
-    method: body || name === 'x5' ? 'POST' : 'GET',
-    body: body || (name === 'x5' ? '{}' : undefined),
+    method: body || name !== 'robot' ? 'POST' : 'GET',
+    body: body || (name === 'robot' ? undefined : '{}'),
   }
   const answer = await fetch(BOARDS[name], { ...options, signal: AbortSignal.timeout(3000) })
   return { status: answer.status, value: await answer.json() }
@@ -64,14 +65,14 @@ async function control(req, res) {
         .end(readFileSync(PAGE))
     const name = req.url.slice('/api/'.length)
     if (req.method === 'GET' && name === 'state') {
-      const [robot, x5] = await Promise.all(
-        ['robot', 'x5'].map((b) =>
+      const [robot, x5, ai] = await Promise.all(
+        ['robot', 'x5', 'ai'].map((b) =>
           board(b)
             .then((r) => r.value)
             .catch(() => null),
         ),
       )
-      return send(200, { robot, x5, phone })
+      return send(200, { robot, x5, ai, phone })
     }
     // Another website open in the same browser must not reach this.
     if (req.method !== 'POST' || req.headers['content-type'] !== 'application/json')

@@ -45,6 +45,8 @@ settings = dict(
 )
 task = None
 clients = set()
+# What the robot was told to do, in order. Questions are left out.
+commands = []
 
 
 def angle(a):
@@ -146,6 +148,8 @@ def navigate(items, reply):
 def handle(kind, command, items, reply):
     """Runs one request. Returns the call status that the robot sends for every request."""
     with lock:
+        if kind not in (100, 1007):
+            commands.append({'t': time.time(), 'kind': kind, 'command': command, 'items': items})
         if (kind, command) == (100, 100):
             return OK  # status reports are not simulated
         if (kind, command) == (1101, 5):
@@ -283,9 +287,12 @@ class Control(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        if self.path.startswith('/commands/'):  # those after this number
+            with lock:
+                return self.answer(200, commands[int(self.path[10:]):])
         with lock:
             self.answer(200, dict(robot, moving=bool(task) or robot['drive'], settings=settings,
-                              walls=world.WALLS))
+                              commands=len(commands), walls=world.WALLS))
 
     def do_POST(self):
         change = json.loads(self.rfile.read(int(self.headers['Content-Length'])))

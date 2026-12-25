@@ -219,5 +219,11 @@ async function change(name, value) {
 }
 export const setRobot = (value) => change('robot', value)
 export const setX5 = (value) => change('x5', value)
+export const setAi = (value) => change('ai', value)
 export const setPhone = (online) => change('phone', { online })
 export const state = async () => (await fetch(PAGE + '/api/state')).json()
+// What the robot was told to do, and what the AI was asked, after the first `n`
+const list = async (board, address) =>
+  JSON.parse((await on(board, 'curl -s http://localhost:' + address)).text)
+export const commands = (n) => list('aos', '9100/commands/' + n)
+export const questions = (n) => list('gos', '9101/asked/' + n)

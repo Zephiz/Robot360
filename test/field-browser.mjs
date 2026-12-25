@@ -18,11 +18,13 @@ const x5Link = practiceX5({
   battery: null,
   details: { battery: 98, card: 'pass', free: 84e9, total: 128e9 },
 })
+let aiSays = { answer: 'slower', slow: true }
 const routes = createRouteRunner({
   practice: true,
   nav,
   field,
   capture: practiceCapture({ x5: x5Camera(x5Link, { staleMs: 300, settleMs: 50 }) }),
+  ai: { watch: () => async () => aiSays },
   pollMs: 120,
   watchMs: 300,
 })
@@ -213,7 +215,8 @@ try {
     } else {
       // A tracking jump warns on both screens and leaves the choice to the operator
       const warning = 'Tracking jump of 34.0 m between saved poses.'
-      const warned = (u) => u.pathname === '/routes' && ['status', 'start'].includes(u.searchParams.get('op'))
+      const warned = (u) =>
+        u.pathname === '/routes' && ['status', 'start'].includes(u.searchParams.get('op'))
       await page.route(warned, async (r) => {
         const response = await r.fetch()
         await r.fulfill({ response, json: { ...(await response.json()), mapWarning: warning } })
@@ -249,8 +252,15 @@ try {
     await page.getByLabel('Rear camera').waitFor()
     await snap('record')
     await page.getByLabel('Rear camera').uncheck()
+    const aiTick = page.getByLabel('The AI may slow the robot')
+    assert.equal(await aiTick.isChecked(), false)
+    await page.getByText(/The longest stretch without one is \d+ m/).waitFor()
+    await aiTick.check()
+    aiSays = { answer: 'slower', slow: true }
     await click('Start route now')
-    await page.getByText('Point 2 of 4 ·').waitFor()
+    await page.getByText('The AI may slow the robot at each point.').waitFor()
+    await page.getByText('Point 2 of 4 · going slowly, as the AI asked').waitFor()
+    await snap('ai-slower')
     await stopNow('Stop route')
     await page.getByText('Stopped', { exact: true }).waitFor()
     await snap('halfway')
@@ -258,6 +268,9 @@ try {
     await click('Continue')
     await page.getByText('m from the unfinished part of the route').waitFor()
     assert.equal(await page.getByLabel('Rear camera').isChecked(), false)
+    assert.equal(await aiTick.isChecked(), false)
+    await aiTick.check()
+    aiSays = { answer: '', slow: false }
     await page.locator('#body canvas').waitFor()
     await snap('continue-away')
     await nav.initLocation({ x: 0, y: -1.2 })
@@ -267,6 +280,8 @@ try {
     await snap('continue-button')
     await click('Continue run')
     await page.getByText('Running onboard', { exact: true }).waitFor()
+    await page.getByText('The AI did not answer at the last point.', { exact: true }).waitFor()
+    await snap('ai-silent')
     await routes.settled()
     await page.getByText('All 4 points reached').waitFor()
     await click('Run details')

@@ -1,18 +1,21 @@
 // What a working Field must do on the robot, tried on the pretend one. Every check starts from the same calm state.
 import { setTimeout as delay } from 'node:timers/promises'
 import {
+  commands,
   differences,
   HOTSPOT,
   install,
   on,
+  questions,
   running,
+  setAi,
   setPhone,
   setRobot,
   setX5,
   state,
 } from './lab.mjs'
 import { phone, until } from './phone.mjs'
-import { DEFAULT_ROBOT_HOST } from '../../field/nav.mjs'
+import { DEFAULT_ROBOT_HOST, GAIT, NAV_MODE, SPEED } from '../../field/nav.mjs'
 
 const POINTS = [
   { x: 4, y: 0, kind: 0 },
@@ -44,6 +47,7 @@ const X5_OK = {
   office_returns: true,
   wake_s: 1,
 }
+const AI_OK = { says: 'none', fault: '', delay_ms: 0 }
 const CALM = { x: 0, y: 0, yaw: 0, soft_stop: false, located: true, drive: false }
 
 const p = phone()
@@ -76,6 +80,7 @@ const walks = () => until('the robot walks', async () => !(await still()))
 async function calm() {
   await setPhone(true)
   await setRobot({ ...OK, robot: CALM })
+  await setAi(AI_OK)
   await setX5({ ...X5_OK, camera: { asleep: false, recording: false, wifi: false } })
   // Another device may have signed in or taken control
   const status = await p.ask('/status').catch(() => p.signIn())
@@ -99,6 +104,26 @@ async function route(options = {}, points = POINTS) {
 }
 
 const all = { path: true, cameras: ['front', 'rear'] }
+
+const POINT = 1003
+// Short ways, because the AI is asked only at a point
+const steps = (n) => Array.from({ length: n }, (_, i) => ({ x: 0.5 + (i % 2) / 2, y: 0, kind: 0 }))
+
+// A route with the AI. `work` gets what Start answered. Returns what the robot was told and what the AI was asked.
+async function withAi({ ai = true, points = steps(4), ...defaults }, work = () => p.ended()) {
+  await setRobot({ robot: CALM })
+  const before = await state()
+  const saved = await p.routes('save', {
+    route: { name: 'Test AI', map: mapName, points, defaults },
+  })
+  await work(await p.routes('start', { id: saved.route.id, confirmed: true, ai }))
+  const told = await commands(before.robot.commands)
+  return { told, asked: await questions(before.ai.asked) }
+}
+// The points as the robot got them. The running number at the front is different every time.
+const sent = ({ told }) =>
+  told.filter((c) => c.kind === POINT).map((c) => ({ ...c.items, Value: undefined }))
+const speeds = (route) => sent(route).map((items) => items.Speed)
 
 // Faults that Field has today. They are shown and do not fail the automatic checks. Remove an entry once it is fixed.
 const KNOWN = {
@@ -709,6 +734,74 @@ const checks = [
 
 checks.push(
   {
+    name: 'The AI slows the robot only when a person ticked it, and changes nothing else',
+    needs: 'ai',
+    async run() {
+      for (const speed of [0, 2]) {
+        await setAi({ says: 'slower' })
+        const alone = await withAi({ speed, ai: false })
+        same(speeds(alone).join(), Array(4).fill(speed).join(), 'Speeds without the tick')
+        const slow = await withAi({ speed })
+        same(speeds(slow).join(), '1,1,1,1', 'Speeds when the AI says slower')
+        const back = sent(slow).map((items) => ({ ...items, Speed: speed }))
+        same(JSON.stringify(back), JSON.stringify(sent(alone)), 'The points')
+        await setAi({ says: 'none' })
+        const quiet = await withAi({ speed })
+        same(JSON.stringify(sent(quiet)), JSON.stringify(sent(alone)), 'The points')
+        same([alone, slow, quiet].map((r) => r.asked.length).join(), '0,4,4', 'Questions')
+      }
+      await setAi({ says: 'slower' })
+      for (const [name, defaults] of [
+        ['stairs', { gait: GAIT.STAIR }],
+        ['low speed', { speed: SPEED.LOW }],
+        ['Auto', { navMode: NAV_MODE.AUTO }],
+      ])
+        same((await withAi(defaults)).asked.length, 0, `Questions on a route with ${name}`)
+    },
+  },
+  {
+    name: 'A wrong or late answer of the AI changes nothing',
+    needs: 'ai',
+    async run() {
+      const points = steps((await setAi({ says: 'slower', fault: 'mixed' })).faults.length)
+      const { told, asked } = await withAi({ points })
+      must(new Set(asked.map((a) => a.fault)).size >= points.length - 1, 'Not every kind was tried')
+      same(told.filter((c) => c.kind === POINT && c.items.Speed !== 0).length, 0, 'Slow points')
+      const waits = asked.map((a) => told.find((c) => c.t > a.t).t - a.t)
+      must(Math.max(...waits) < 0.4, `The robot waited ${Math.max(...waits).toFixed(2)} s`)
+      return `at most ${Math.round(Math.max(...waits) * 1000)} ms for each answer`
+    },
+  },
+  {
+    name: 'A Stop while Field asks the AI: the robot gets no point after it',
+    needs: 'ai',
+    async run() {
+      const second = phone(HOTSPOT)
+      await second.watch()
+      const ways = [() => p.routes('stop'), () => p.routes('estop'), () => second.routes('stop')]
+      let hits = 0
+      // The answer comes just in time, so that Field would use it. The first six stops aim at the first question and
+      // the others come at any time.
+      await setAi({ says: 'slower', delay_ms: 200 })
+      for (let i = 0; i < 18; i++) {
+        const { told, asked } = await withAi({ points: steps(20) }, async () => {
+          await delay(i < 6 ? 140 : 500 + Math.random() * 1000)
+          await ways[i % 3]()
+          await p.ended()
+          await delay(400)
+        })
+        const stop = told.findIndex((c) => (c.kind === 1004 || c.kind === 2) && c.command !== 5)
+        must(stop >= 0, 'The robot was not told to stop')
+        const late = told.slice(stop).filter((c) => c.kind === POINT)
+        same(late.length, 0, 'Points after the Stop')
+        const { t } = told[stop]
+        if (asked.some((a) => a.t < t && t < a.t + 0.2)) hits++
+      }
+      must(hits >= 3, `Only ${hits} stops came during a question`)
+      return `${hits} of 18 stops came during a question`
+    },
+  },
+  {
     name: 'The installer changes nothing while the robot runs a route',
     needs: 'x5',
     async run() {
@@ -763,6 +856,7 @@ async function functions() {
     details: !!recorders?.x5?.canRead,
     control: !!control,
     watchCode: control?.viewer !== undefined,
+    ai: !(await on('nos', 'test -e /opt/robot360-field/field/ai.mjs', { allowFailure: true })).code,
   }
 }
 

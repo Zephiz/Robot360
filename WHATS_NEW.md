@@ -1,5 +1,9 @@
 # What's new in Robot360
 
+## 25 Dec 2026
+
+- **Field → Start route** and **Continue** can let the AI that watches the front camera slow the robot down. It is off until you tick it, at every start. The AI answers a question at each point, and Field decides: the next points go out at low speed until 10 seconds after the last request. Not on routes for stairs or with a Charge point. Tested on the pretend robot only. Field hides it on the real robot.
+
 ## 24 Dec 2026
 
 - **Field: Stop route is at the top of every screen** while the robot walks, also on Runs, New route, a mark's description, the large map and a question. During a recording without a route it says **Stop recording**. Tested in simulation only, like the other changes of today. They need a Field update on the robot.
