@@ -89,6 +89,12 @@ async function standIn(t, { walkMs = 60 } = {}) {
     }
     s.on('data', (chunk) => take(read.push(chunk)))
   })
+  // Late reports come in a bunch, and the oldest of them first
+  robot.release = async () => {
+    for (const send of held.splice(0, 2)) send()
+    await delay(60)
+    robot.holds = false
+  }
   // The connection for the commands breaks, the one for the reports stays
   robot.cut = () => others.forEach((s) => s.destroy())
   // Its program goes on after a hang, and takes the point last of all
@@ -463,7 +469,7 @@ test('late reports are read before the next point goes out', async (t) => {
     // The wait is over by now, and the last report is too old for the next point
     await delay(200)
     assert.equal(e.robot.points(), 1)
-    e.robot.holds = false
+    await e.robot.release()
     await e.runner.settled()
     assert.equal(e.last().status, stops ? 'stopped' : 'completed')
     assert.equal(e.robot.points(), stops ? 1 : 2)
