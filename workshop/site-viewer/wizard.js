@@ -81,7 +81,7 @@ const STEPS = [
       : 'Press <b>Collect the files</b> to start. The log shows which files are present and where the wizard is looking. It checks every 5 seconds while this page is open, even on another step. Opening another session pauses it.<ul>' +
         '<li><b>Map and on-board recording</b>: copied from the robot while the laptop is still on the robot Wi-Fi.</li>' +
         '<li><b>Robot front and rear cameras</b>: copied from the robot at the same time, checked, then deleted on the robot.</li>' +
-        '<li><b>X5</b>: downloaded over the X5 Wi-Fi after the robot files (about 30 s per GB; the laptop switches the X5 Wi-Fi on over Bluetooth, then leaves the robot Wi-Fi meanwhile). Or put the X5 card in a card reader and it is copied from there. The card is never wiped.</li></ul>' +
+        '<li><b>X5</b>: downloaded over the X5 Wi-Fi after the robot files (about 30 s per GB; the laptop switches the X5 Wi-Fi on over Bluetooth, then leaves the robot Wi-Fi meanwhile). Or put the X5 card in a card reader and it is copied from there. A walk over 30 minutes is in several files, and all of them are copied. The card is never wiped.</li></ul>' +
         'Then put the laptop on a Wi-Fi with internet so Google Drive uploads the session.',
     expect: () => isMap() ? 'New map ✓, saved in the map library.' : 'Map, on-board recording, X5, front and rear camera all ✓.' },
   { id: 'mapsave', where: 'laptop', title: 'Save the map', kind: 'mapsave', when: isMap,
@@ -1201,8 +1201,8 @@ function checksState() {
 }
 function checksHtml(c) {
   if (!c.f && !c.p) return '<div class="note">Checks start by themselves…</div>';
-  const row = (x, group) => `<tr><td class="mk ${x.ok ? 'yes' : x.need ? 'no' : 'opt'}">${x.ok ? '✓' : x.need ? '✗' : '–'}</td><td><b>${esc(x.name)}</b>${x.need ? '' : ' <span class="note">(optional)</span>'}</td><td class="note">${esc(x.detail)}${x.action === 'workdir' ? ' <a href="#" onclick="setWorkDir();return false" title="Where Process makes its big temp files on this computer: pick a drive with room, e.g. D:">Change temp folder</a>' : ''}</td></tr>`
-    + (x.ok || !x.need || group !== 'files' ? '' : `<tr><td></td><td colspan="2">${fixHtml(x.name + ': ' + x.detail, group)}</td></tr>`);
+  const row = (x, group) => `<tr><td class="mk ${x.ok ? 'yes' : x.need ? 'no' : x.warn ? 'warn' : 'opt'}">${x.ok ? '✓' : x.need ? '✗' : x.warn ? '!' : '–'}</td><td><b>${esc(x.name)}</b>${x.need || x.warn ? '' : ' <span class="note">(optional)</span>'}</td><td class="note">${esc(x.detail)}${x.action === 'workdir' ? ' <a href="#" onclick="setWorkDir();return false" title="Where Process makes its big temp files on this computer: pick a drive with room, e.g. D:">Change temp folder</a>' : ''}</td></tr>`
+    + (x.ok || !(x.need || x.warn) || group !== 'files' ? '' : `<tr><td></td><td colspan="2">${fixHtml(x.name + ': ' + x.detail, group)}</td></tr>`);
   let rows = '', head;
   if (c.f && c.f.busy) rows += '<tr><td class="mk opt">…</td><td colspan="2" class="note">Checking every file of the session… (opens each video and decodes its end; about a minute for a long run)</td></tr>';
   else if (c.f && c.f.error) rows += `<tr><td class="mk no">✗</td><td colspan="2">${esc(c.f.error)}${fixHtml(c.f.error, 'files')}</td></tr>`;
@@ -1211,7 +1211,8 @@ function checksHtml(c) {
   else if (c.p) rows += c.pRows.map(x => row(x, 'computer')).join('');
   // Re-check is a small link beside the verdict (team): Process and Process from scratch are the only buttons
   const again = ' <a href="#" class="recheck" onclick="runChecks(true);return false" title="Run the checks again, e.g. after freeing space or once Google Drive has synced">Re-check</a>';
-  head = c.busy ? '<div class="waiting spin">Checking…</div>' : c.pass ? `<div class="verdict ok">Ready to process: the session's files are whole and this computer is ready${again}</div>`
+  head = c.busy ? '<div class="waiting spin">Checking…</div>' : c.pass && c.fRows.some(r => r.warn) ? `<div class="verdict warn">You can process this, but look at the line marked ! first${again}</div>`
+    : c.pass ? `<div class="verdict ok">Ready to process: the session's files are whole and this computer is ready${again}</div>`
     : `<div class="verdict bad">Not ready yet: fix what is marked ✗, then Re-check${again}</div>`;
   return head + '<table class="st">' + rows + '</table>';
 }

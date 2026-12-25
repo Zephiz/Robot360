@@ -8,6 +8,8 @@ import { siteProblem } from '../../core/inspections.mjs';
 import { sessionExtras, mapsLeft, ROBOT_MAPS, ROBOT_ITEM } from '../lib/freshguard.mjs';
 import { run } from '../lib/util.mjs';
 import { previewName, sessionSources } from '../lib/session-inputs.mjs';
+import { recordingFiles } from '../lib/x5-files.mjs';
+import { clipName } from '../lib/x5-visit.mjs';
 import { findMapDir } from '../lib/map.mjs';
 import { createMapping, loadRobotMap, MAPS, MAP_FILES, mapNamePart } from './mapping.mjs';
 import { saveMap, useMap, listLibrary, acceptAlign, readFloor, floorDir } from '../lib/maplib.mjs';
@@ -367,6 +369,18 @@ export function pickX5Clip(found, w, name) {
   if (name) return found.find(f => f.name.toLowerCase() === name.toLowerCase());
   return found.filter(f => { const t = nameTime(f.name); return t && t >= w.from - 180000 && t <= w.to + 60000; }).sort((a, b) => b.size - a.size)[0];
 }
+// The X5 starts a new file every 29 min 59 s and names only one of them when it stops. The others have the numbers beside
+// it on the card. seconds: how long the X5 can have recorded.
+function onX5Card(dir, name, seconds, names) {
+  const mine = runOf(dir).x5File, taken = allSessions().flatMap(s => startsOf(runOf(s.dir))).map(r => r.x5File).filter(n => n && n !== mine);
+  return recordingFiles(name, seconds, names, new Set(taken)).files;
+}
+// The files here say where the recording goes on (session-files.mjs)
+function restOnX5Card(dir, { x5, x5More }, names) {
+  const here = safeList(join(dir, 'x5')).map(e => clipName(e.name)), last = basename(x5.at(-1)), all = onX5Card(dir, last, Infinity, names);
+  return all.filter((n, i) => !here.includes(clipName(n)) && (i > all.indexOf(last) ? x5More.after : x5More.before));
+}
+const x5CardLacks = new Set();       // sessions whose missing X5 files were not on the card
 const fmtTime = ms => new Date(ms).toLocaleTimeString('en-GB', { hour12: false });
 
 // ---------- collect: everything of the run into the session, by itself ----------
@@ -376,10 +390,12 @@ const fmtTime = ms => new Date(ms).toLocaleTimeString('en-GB', { hour12: false }
 const lastRobotTry = new Map();
 // X5 original over the camera's Wi-Fi (when the wizard started the X5 that way): the laptop stays on the X5 Wi-Fi for the
 // whole download (~30 s per GB, 7 Dec), so this runs only after everything from the robot is in.
+// One name or several. For a recording that is split into several files, `onCard` sees the whole card and returns the names.
 function x5WifiDownload(dir, name, opts = {}) {
+  const { onCard } = opts;
   const dest = join(dir, 'x5'); mkdirSync(dest, { recursive: true });
-  const lrvName = previewName(name);
-  const j = { state: 'copying', what: 'x5', session: basename(dir), stage: 'Waking X5 Wi-Fi over Bluetooth…', files: [name, lrvName], done: 0, total: 0, started: Date.now(), out: 'over the X5 Wi-Fi (the laptop is off the robot Wi-Fi until this ends)\n' };
+  let names = [name].flat();
+  const j = { state: 'copying', what: 'x5', session: basename(dir), stage: 'Waking X5 Wi-Fi over Bluetooth…', files: names.flatMap(n => [n, previewName(n)]), done: 0, total: 0, started: Date.now(), out: 'over the X5 Wi-Fi (the laptop is off the robot Wi-Fi until this ends)\n' };
   job = j;
   const setStage = (text) => {
     if (!text) return;
@@ -391,9 +407,11 @@ function x5WifiDownload(dir, name, opts = {}) {
     setStage('Listing X5 card…');
     const all = await osc.listAll();
     const find = n => all.find(e => e.name?.toLowerCase() === n.toLowerCase());
-    const original = find(name);
-    if (!original) throw new Error(`${name} is not on the X5 card`);
-    const want = [original, find(lrvName)].filter(Boolean);
+    if (onCard) names = onCard(all.map(e => e.name)).filter(n => !existsSync(join(dest, n)));
+    const absent = names.filter(n => !find(n));
+    if (absent.length && absent.length === names.length) throw new Error(`${absent.join(', ')} is not on the X5 card`);
+    const want = names.flatMap(n => [find(n), find(previewName(n))]).filter(Boolean);
+    j.files = want.map(e => e.name);
     j.total = want.reduce((s, e) => s + e.size, 0);
     let before = 0;
     for (const e of want) {
@@ -405,6 +423,7 @@ function x5WifiDownload(dir, name, opts = {}) {
       const r = await osc.download(e.fileUrl, to, { onProgress: (n) => { j.done = before + n; } });   // checks bytes against Content-Length
       before += r.bytes; j.done = before; j.out += `${e.name}: ${gb(r.bytes)} in ${Math.round(r.secs)} s, size matches\n`;
     }
+    if (absent.length) throw new Error(`${absent.join(', ')} is not on the X5 card`);
   }, { waitMs: 5000, ...opts, onStage: setStage }).then(r => { j.state = 'done'; j.stage = 'Download complete'; j.out += `MATCH - download complete.\n${r.log.join('\n')}`; })
     .catch(e => { j.state = 'failed'; j.stage = 'Download failed'; j.out += `FAILED: ${e.message}${e.log ? '\n' + e.log.join('\n') : ''}`; });
 }
@@ -491,9 +510,26 @@ async function collect(dir, robot, progress, skipMissing = false) {
     report('Searching the X5 card for this run…');
     const x = await actions.findX5(), pick = pickX5Clip(x.found, w, run.x5File);
     if (pick) { report('Found on X5 card: ' + pick.name); await actions.copyIn({ session: sess, what: 'x5', path: pick.path }); report(`X5: copying ${pick.name}${pick.lrv ? ' + ' + pick.lrv : ''} (recorded ${fmtTime(nameTime(pick.name))})`); }
-    else if (run.x5File && robot && robotDone) { x5WifiDownload(dir, run.x5File); report(`X5: downloading ${run.x5File} over the X5 Wi-Fi`); }
+    else if (run.x5File && robot && robotDone) {
+      const seconds = (w.to - (Date.parse(run.x5Started || '') || w.from)) / 1000;
+      x5WifiDownload(dir, run.x5File, { onCard: names => onX5Card(dir, run.x5File, seconds, names) }); report(`X5: downloading ${run.x5File} over the X5 Wi-Fi`);
+    }
     else if (run.x5File) report(`X5: ${run.x5File} downloads over the X5 Wi-Fi once the robot files are in (or put the X5 card in a card reader)`);
     else report(x.found.length ? `X5: card in, but no recording started between ${fmtTime(w.from - 180000)} and ${fmtTime(w.to)} (newest on the card: ${x.found[0].name})` : 'No X5 recording found. Insert the card or connect the X5 by USB.');
+  }
+  //    A recording over 30 minutes goes on in other files: what is here says so, the card has their names.
+  if (fs.x5More && !left.has('insv') && !busy) {
+    report('The X5 recording has more files than the ones here. Searching the X5 card for them…');
+    const { found } = await actions.findX5(), names = restOnX5Card(dir, fs, found.map(f => f.name)), pick = found.find(f => names.includes(f.name));
+    if (pick) { await actions.copyIn({ session: sess, what: 'x5', path: pick.path }); report(`X5: copying ${pick.name}${pick.lrv ? ' + ' + pick.lrv : ''}`); }
+    else if (run.x5File && robot && !x5CardLacks.has(sess)) {
+      if (robotDone) x5WifiDownload(dir, [], { onCard: all => {
+        const rest = restOnX5Card(dir, fs, all);
+        if (!rest.length) { x5CardLacks.add(sess); throw new Error('The other files of this X5 recording are not on the card'); }
+        return rest;
+      } });
+      report(robotDone ? 'X5: downloading the other files over the X5 Wi-Fi' : 'X5: the other files download over the X5 Wi-Fi once the robot files are in (or put the X5 card in a card reader)');
+    } else report(`X5: ${found.length || x5CardLacks.has(sess) ? 'the other files are not on this X5 card. Process can still show the part that is here.' : 'put the X5 card in a card reader to copy the other files.'}`);
   }
   // 3. front camera: ShareMe drops the robot app's recording into Downloads; its name is when it started
   //    (not when the robot recorded its own cameras: those come with the robot files above)
@@ -832,13 +868,14 @@ export const actions = {
       try {
         const same = new RegExp(`^(VID|LRV)_${m[1]}_\\d{2}_${m[2]}\\.(mp4|insv|lrv)$`, 'i');
         const x = await withX5s(async (o) => {
-          const pick = (await o.listAll()).filter(e => same.test(e.name || ''));
+          const all = await o.listAll(), pick = all.filter(e => same.test(e.name || ''));
           if (!pick.length) return { names: [], left: [] };
           await o.deleteClips(pick.map(e => e.fileUrl));
           const names = pick.map(e => e.name), left = (await o.listAll()).filter(e => names.includes(e.name)).map(e => e.name);
-          return { names, left };
+          const long = (Date.now() - Date.parse(r0.x5Started || r0.started || '')) / 1000;
+          return { names, left, others: onX5Card(dir, r0.x5File, long, all.map(e => e.name).filter(Boolean)).filter(n => !same.test(n)) };
         });
-        x5 = x.out.left.length ? `\nX5: could not delete ${x.out.left.join(', ')}: delete on the camera.` : `\nX5: ${x.out.names.length ? `deleted ${x.out.names.join(', ')} from the card (checked: gone)` : `${r0.x5File} was not on the card any more`}.`;
+        x5 = x.out.left.length ? `\nX5: could not delete ${x.out.left.join(', ')}: delete on the camera.` : `\nX5: ${x.out.names.length ? `deleted ${x.out.names.join(', ')} from the card (checked: gone)` : `${r0.x5File} was not on the card any more`}.${x.out.others?.length ? ` The X5 recorded longer than one file: delete ${x.out.others.join(', ')} on the camera too.` : ''}`;
       } catch (e) { x5 = `\nX5: not deleted (${e.message}): delete ${r0.x5File} on the camera.`; }
     }
     return { ok, out: `${del ? 'DELETED' : 'SET ASIDE'} this attempt's robot files${del ? '' : ` (in ${C}/discarded and ${B}/discarded on the robot)`}.${x5}\n\n${r.out.trim()}\n\n--- stop ---\n${stop.out}` };

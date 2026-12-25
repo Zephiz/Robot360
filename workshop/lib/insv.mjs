@@ -40,7 +40,9 @@ export function scanTrailer(file) {
   try {
     const size = fstatSync(fd).size, h = Buffer.alloc(72); readSync(fd, h, 0, 72, size - 72);
     const extra = h.readUInt32LE(32), T = Buffer.alloc(extra); readSync(fd, T, 0, extra, size - extra);
-    const out = new Map(), spec = { 3: [20, 200, 5000], 4: [16, 20000, 50000] };   // [stride, min and max step in us]
+    const out = new Map();
+    /** @type {Record<number, [number, number, number]>} */
+    const spec = { 3: [20, 200, 5000], 4: [16, 20000, 50000] };   // [stride, min and max step in us]
     const looksRight = (b, [stride, lo, hi]) => {
       const n = Math.floor(b.length / stride); if (n < 100) return false;
       for (const i of [0, 1, 2, n >> 1, n - 3, n - 2]) {
