@@ -1,5 +1,9 @@
 # What's new in Robot360
 
+## 24 Dec 2026
+
+- **field.robot360.dev** offers the robot's certificate as a download, with the steps for Android and iPhone. A phone needs it once, so its browser can check that it's really the robot. Not tried on a real phone yet.
+
 ## 23 Dec 2026
 
 - **Share → Phone or tablet** is now view only. Choose **Can edit notes** to allow changes. That makes a new QR code and ends the previous link.
