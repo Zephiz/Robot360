@@ -1,6 +1,7 @@
 // The issue list on Site: who fixes an issue and by when, and where to look for its place on the other visits.
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { SAME, invert, movePoint } from '../workshop/lib/mapframe.mjs'
 import { assignIssue, issuePlaces } from '../workshop/lib/site.mjs'
 
 const near = (a, b, tolerance, message) =>
@@ -150,6 +151,26 @@ test('a visit that took another way but walked past the thing shows it from ther
   }
   const at = issuePlaces(site, ahead, [walk('b', { from: -4 }), walk('c')]).items[1]
   assert.deepEqual([at.beside, at.frame, Math.abs(at.lon)], [true, 35, 0])
+})
+
+test('a visit on another map that is lined up shows the same place', () => {
+  const link = { theta: 37, tx: 4, ty: -2, dz: 0 }, // from its map to the floor's
+    lined = {
+      floors: [{ id: 'L1', map: 'one', maps: { one: { link: SAME }, two: { link } } }],
+      runs: [],
+    }
+  const first = walk('b'),
+    other = walk('c')
+  first.R.map = 'one'
+  other.R.map = 'two'
+  for (let i = 0; i < other.T.frames; i++) {
+    const [x, y] = movePoint(invert(link), [other.T.rows[4 * i] / 100, 0])
+    other.T.rows.splice(4 * i, 3, 100 * x, 100 * y, -370)
+  }
+  const { items } = issuePlaces(lined, { ...pinned, map: 'one' }, [first, other])
+  assert.deepEqual([items[1].what, items[1].frame], ['latest visit', 50])
+  near(items[1].lon, -90, 0.2, 'the same way in the picture')
+  near(items[1].heading, 53, 0.2, 'on its own map')
 })
 
 test('a visit on a map that is not lined up, and an issue without a place, are not called missed', () => {

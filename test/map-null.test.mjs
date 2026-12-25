@@ -10,7 +10,6 @@ import {
   applyRoomsFromRun,
   buildSite,
   issueOnMap,
-  issuePlaces,
   loadIssues,
   notesForRun,
   placementForRun,
@@ -142,18 +141,6 @@ test('a visit on a new map joins the floor once the maps are lined up, and sees 
   close(note.world.normal, [Math.sin(0.6458), -Math.cos(0.6458), 0], 0.001, 'faces the same way')
   assert.equal(note.frame, 100, 'opens where it was first seen from')
   assert.equal(note.placedFrom.map, A)
-
-  // the issue list looks at the same place on both visits, although the second is on another map
-  const both = site.runs.map((R) => ({ R, T: f.tour(R.id) }))
-  const looked = { ...loadIssues(f.site).items[0], dirs: [[-90, 5.7]] }
-  const places = issuePlaces(site, looked, both).items
-  assert.deepEqual(
-    places.map((p) => [p.frame, p.lon, p.pitch, p.heading]),
-    [
-      [100, -90, 5.7, 90],
-      [100, -90, 5.7, 127],
-    ],
-  )
 
   // the new visit's page sends every note back when it saves
   const doc = loadIssues(f.site)
