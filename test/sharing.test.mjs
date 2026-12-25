@@ -3,13 +3,15 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import http, { createServer } from 'node:http'
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import http, { createServer as createHttp } from 'node:http'
+import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { sharing, viewerRoute } from '../workshop/site-viewer/sharing.mjs'
-import { makeGate } from '../workshop/viewer-template/outside.mjs'
+import { feedbackApi, GUEST_LIMITS } from '../workshop/viewer-template/feedback-store.mjs'
+import { makeGate, network } from '../workshop/viewer-template/outside.mjs'
 import { fixture } from './fixtures.mjs'
 
 const app = join(import.meta.dirname, '..', 'app.mjs')
@@ -261,6 +263,143 @@ test('a guest gets no link to the QA report, on Site or in Report', async (t) =>
   }
 })
 
+test('a guest opens the files the viewer loads, and errors keep to plain words', async (t) => {
+  const { url, root, joinPhone } = await site(t)
+  const viewer = join(root, 'sessions/First/viewer')
+  await mkdir(join(viewer, 'data/bim'), { recursive: true })
+  const own = ['viewer', 'annotations', 'measurements', 'camera']
+  for (const name of [...own, 'edges', 'bim/model'])
+    await writeFile(join(viewer, 'data', name + '.json'), JSON.stringify({ items: [], source: { file: 'a.ifc', path: root } }))
+  const { link, cookie } = await joinPhone(true)
+  const as = (path) => ask(link.origin, path, { headers: { cookie } })
+  for (const name of own) assert.equal((await as(`/run/First/data/${name}.json`)).status, 403, name)
+  for (const file of ['edges.json', 'bim/model.json', 'track.js', 'occ_grid.png'])
+    assert.notEqual((await as('/run/First/data/' + file)).status, 403, file)
+  // Models imported earlier name the folder they came from.
+  assert.deepEqual(JSON.parse((await as('/run/First/data/bim/model.json')).text).source, { file: 'a.ifc' })
+
+  await rename(join(viewer, 'media/pano_4k.mp4'), join(viewer, 'media/gone.mp4'))
+  const failing = ['/run/First/still?f=33', '/run/First/thumb?s=3', '/thumb/First/42.jpg', '/report/First?offline=1']
+  await writeFile(join(root, 'sites/training/issues.json'), '{broken ' + root)
+  failing.push('/run/First/api/notes', '/api/issues', '/report/First')
+  for (const path of failing) {
+    const { status, text } = await as(path)
+    assert.ok(status >= 400, path)
+    assert.match(text, /Ask the person who shared the link/, path)
+    assert.ok(!text.includes(root) && !text.includes(JSON.stringify(root).slice(1, -1)), path)
+  }
+  assert.match(await (await fetch(url + '/run/First/still?f=33')).text(), /ENOENT/, 'this computer shows the cause')
+})
+
+test('feedback from shared links has a limit for each network and one for all', async (t) => {
+  const { url, send, joinPhone } = await site(t)
+  const { link, cookie } = await joinPhone(false)
+  const post = (path, body) =>
+    ask(link.origin, path, { method: 'POST', headers: { cookie, origin: link.origin }, body: JSON.stringify(body) })
+  const answers = await Promise.all(Array.from({ length: 25 }, (_, i) => post('/api/feedback', { note: 'n' + i })))
+  assert.equal(answers.filter((a) => a.status === 200).length, 20)
+  assert.match(answers.find((a) => a.status === 429).text, /Try again later/)
+  await send('/api/feedback', { note: 'From this computer' })
+  assert.equal((await (await fetch(url + '/api/feedback')).json()).items.length, 21)
+
+  const dir = await mkdtemp(join(tmpdir(), 'robot360-feedback-'))
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5 }))
+  const server = createHttp((req, res) =>
+    feedbackApi(req, res, new URL(req.url, 'http://local'), { dir, guest: 'made-up-' + req.headers['x-from'], network: req.headers['x-from'] }),
+  ).listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  process.env.R360_FEEDBACK_KEPT = join(dir, 'kept')
+  t.after(() => delete process.env.R360_FEEDBACK_KEPT)
+  const usual = { ...GUEST_LIMITS }
+  assert.deepEqual(usual, { items: 20, each: 40e6, bytes: 200e6 })
+  t.after(() => Object.assign(GUEST_LIMITS, usual))
+  const limited = (who, path, body, method = 'POST') =>
+    ask('http://127.0.0.1:' + server.address().port, '/api/feedback' + path, {
+      method,
+      headers: { 'x-from': who },
+      body: JSON.stringify(body),
+    })
+  // Every note counts as at least 10 kB. One network cannot use up what all guests share.
+  Object.assign(GUEST_LIMITS, { each: 25e3, bytes: 45e3 })
+  const from = async (who, size) => (await limited(who, '', { note: 'made up', pad: 'x'.repeat(size) })).status
+  assert.deepEqual([await from('one', 1), await from('one', 1), await from('one', 1)], [200, 200, 429])
+  assert.deepEqual([await from('two', 20e3), await from('three', 1)], [200, 429])
+  // Pictures that wait count only while they wait.
+  Object.assign(GUEST_LIMITS, { each: 25e3, bytes: 35e3 })
+  const image = 'data:image/jpeg;base64,' + Buffer.concat([picture, Buffer.alloc(200)]).toString('base64')
+  for (let i = 0; i < 5; i++) {
+    assert.equal((await limited('four', '/kept', { image })).status, 200)
+    assert.equal((await limited('four', '/kept', {}, 'DELETE')).status, 200)
+  }
+  const keep = async (who) => (await limited(who, '/kept', { image })).status
+  assert.deepEqual([await keep('four'), await keep('four'), await keep('four')], [200, 200, 429])
+  assert.deepEqual([await keep('five'), await keep('six')], [200, 429], 'all guests together have a limit too')
+})
+
+test('a guest on a view-only outside link sends feedback, and unsent pictures stay with that browser', async (t) => {
+  const { url, root, send } = await site(t)
+  const start = async () => {
+    await send('/api/outside', { action: 'start', edit: false })
+    const on = await until(async () => {
+      const state = await (await fetch(url + '/api/outside')).json()
+      return state.phase === 'on' && state
+    })
+    return 'http://127.0.0.1:' + on.gatePort
+  }
+  const gate = await start()
+  const origin = gate.replace('http:', 'https:')
+  // Two people in one office: the same address, two browsers.
+  const person = async () => {
+    const page = await ask(gate, '/run/First/', { headers: { 'cf-connecting-ip': '203.0.113.9' } })
+    assert.equal(page.status, 200)
+    const cookie = page.headers['set-cookie'][0]
+    assert.match(cookie, /^r360me=[0-9a-f]{32}; Path=\/; HttpOnly; SameSite=Lax; Secure$/)
+    return (method, path, body, headers = {}) =>
+      ask(gate, path, {
+        method,
+        headers: { cookie: cookie.split(';')[0], origin, 'cf-connecting-ip': '203.0.113.9', ...headers },
+        body: body && JSON.stringify(body),
+      })
+  }
+  const [one, two] = [await person(), await person()]
+  const image = 'data:image/jpeg;base64,' + picture.toString('base64')
+  assert.equal((await one('POST', '/api/feedback/kept', { image, info: { caption: 'Mine' } })).status, 200)
+  assert.equal((await one('PATCH', '/api/feedback/kept/k1', { caption: 'Still mine' })).status, 200)
+  assert.equal(JSON.parse((await one('GET', '/api/feedback/kept')).text).kept[0].caption, 'Still mine')
+  assert.deepEqual(JSON.parse((await two('GET', '/api/feedback/kept')).text).kept, [])
+  assert.equal((await two('GET', '/api/feedback/kept/k1.jpg')).status, 404)
+
+  const sent = await two('POST', '/api/feedback', { note: 'From outside', kind: 'question' })
+  assert.deepEqual(Object.keys(JSON.parse(sent.text)).sort(), ['id', 'number', 'ok'])
+  const elsewhere = { origin: 'https://example.com' }
+  assert.equal((await two('POST', '/api/feedback', { note: 'Another page' }, elsewhere)).status, 403)
+  const { id } = JSON.parse(sent.text)
+  for (const [method, path] of [
+    ['GET', '/api/feedback'],
+    ['PUT', '/api/feedback/' + id],
+    ['DELETE', '/api/feedback/' + id],
+    ['PUT', '/run/First/api/notes'],
+    ['PUT', '/run/First/api/measurements'],
+    ['POST', '/api/issues'],
+    ['POST', '/api/outside'],
+    ['POST', '/api/build'],
+  ])
+    assert.equal((await two(method, path, method !== 'GET' && { note: 'x' })).status, 403, method + ' ' + path)
+  const { items } = await (await fetch(url + '/api/feedback')).json()
+  assert.deepEqual(
+    items.map((i) => [i.note, i.via]),
+    [['From outside', 'outside link']],
+  )
+
+  // Stopping the link clears what its guests never sent, and leaves this computer's own.
+  await send('/api/feedback/kept', { image })
+  const waiting = () => readdir(join(root, 'home', 'feedback-kept'))
+  assert.equal((await waiting()).length, 2)
+  await send('/api/outside', { action: 'stop' })
+  assert.deepEqual(await waiting(), ['this-pc'])
+})
+
 test('an offline report carries every comment and picture, with the visit each came from', async (t) => {
   const { root, url, send, joinPhone } = await site(t)
   const put = await fetch(url + '/run/First/api/snapshot/n1.jpg', { method: 'PUT', body: picture })
@@ -337,6 +476,38 @@ test('the outside sign-in keeps the shared moment and answers one password at a 
   assert.equal(answers.filter((a) => a.status === 401).length, 2)
   assert.equal(answers.filter((a) => a.status === 429).length, 10)
   assert.equal((await ask(base, '/__robot360/login', form('made-up'))).status, 303)
+})
+
+test('wrong passwords from one network do not hold up another', async (t) => {
+  assert.equal(network('2001:db8:1:ab01::7'), network('2001:0db8:0001:ff99:1:2:3:4'))
+  assert.notEqual(network('2001:db8:1:ab01::7'), network('2001:db8:2:ab01::7'))
+  assert.equal(network('::ffff:192.168.1.5'), '192.168.1.5')
+  assert.notEqual(network('203.0.113.9'), network('203.0.113.10'))
+
+  const gate = makeGate({ password: 'made-up', target: (_req, res) => res.end('viewer') })
+  gate.listen(0, '127.0.0.1')
+  await once(gate, 'listening')
+  t.after(() => {
+    gate.close()
+    gate.closeAllConnections()
+  })
+  const signIn = (password, from) =>
+    ask('http://127.0.0.1:' + gate.address().port, '/__robot360/login', {
+      method: 'POST',
+      headers: { 'cf-connecting-ip': from },
+      body: new URLSearchParams({ password }).toString(),
+    })
+  // More than the total, from many networks. One of them changes its address each time.
+  const flood = Array.from({ length: 300 }, (_, i) =>
+    signIn('wrong', i < 60 ? '2001:db8:1:ab00::' + i.toString(16) : '203.0.113.' + (i % 12)).catch(() => null),
+  )
+  const refused = (await Promise.race([Promise.all(flood), wait(700)])) || []
+  assert.deepEqual(refused, [], 'the flood is still waiting')
+  const started = Date.now()
+  for (const from of ['198.51.100.7', '2001:db8:2::1'])
+    assert.equal((await signIn('made-up', from)).status, 303, from)
+  assert.ok(Date.now() - started < 900, 'nobody else waits')
+  assert.equal((await signIn('made-up', '2001:db8:1:77::1')).status, 429, 'a new address in the same network')
 })
 
 // The stand-in tool is a script, which Windows would refuse as an unsigned download.

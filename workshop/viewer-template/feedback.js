@@ -21,7 +21,7 @@ if (window.R360Feedback) return;
 const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const API = '/api/feedback';
-const sendOnly = () => window.__robot360Guest === 'send';   // a shared link: the team's feedback stays on the host
+const sendOnly = () => !!window.__robot360Guest;   // a shared link: the team's feedback stays on the host
 const MAX_SIDE = 1600;
 const MAX_EXTRA = 8;   // more pictures with one note: kept snips (+) and attached images (feedback-store MAX_ATTACH)
 const KINDS = [['problem', 'Something is wrong'], ['idea', 'Idea'], ['question', 'Question']];
@@ -964,7 +964,7 @@ function form(b, opt = {}) {
       done(j);
     } catch (e) {
       send.disabled = false; send.textContent = 'Send';
-      msg.className = 'fb-msg err'; msg.textContent = `Not sent: ${e.message}. `;
+      msg.className = 'fb-msg err'; msg.textContent = `Not sent: ${e.message.replace(/\.$/, '')}. `;
       const dl = mk('button', 'fb-b fb-link', 'Save it to this device instead'); dl.type = 'button';
       dl.onclick = () => { const a = mk('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(item, null, 1)], { type: 'application/json' })); a.download = `feedback_${Date.now()}.json`; document.body.append(a); a.click(); a.remove(); };
       msg.append(dl);
@@ -1069,7 +1069,7 @@ function showList(list) {
       im.onclick = e => { e.stopPropagation(); lightbox(pics, 0); }; row.append(im);
     }
     const tx = mk('div', 'fb-itx');
-    const metaText = `${when(it.created)}${it.name ? ' · ' + it.name : ''}${it.page ? ' · ' + it.page : ''}${it.edited ? ' · edited' : ''}`;
+    const metaText = `${when(it.created)}${it.name ? ' · ' + it.name : ''}${it.via ? ' · ' + it.via : ''}${it.page ? ' · ' + it.page : ''}${it.edited ? ' · edited' : ''}`;
     const metaEl = mk('span', 'fb-dimtext', metaText); metaEl.title = metaText;
     const top = itemHeading(it); top.append(metaEl, mk('span', 'fb-grow'), mk('span', 'fb-openhint', 'Open ›'));
     tx.append(top, mk('div', 'fb-inote fb-clamp', it.note));
@@ -1086,7 +1086,7 @@ function showItem(list, it) {
   list._scroll = list.scrollTop; list._open = it.id;
   const back = mk('button', 'fb-b fb-link fb-allsent', '‹ All sent'); back.type = 'button'; back.onclick = () => showList(list);
   const d = mk('div', 'fb-detail');
-  const top = itemHeading(it); top.append(mk('span', 'fb-dimtext', `${it.statusText ? it.statusText + ' · ' : ''}sent ${when(it.created)}${it.name ? ' by ' + it.name : ''}${it.edited ? ' · edited ' + when(it.edited) : ''}`));
+  const top = itemHeading(it); top.append(mk('span', 'fb-dimtext', `${it.statusText ? it.statusText + ' · ' : ''}sent ${when(it.created)}${it.name ? ' by ' + it.name : ''}${it.via ? ' · ' + it.via : ''}${it.edited ? ' · edited ' + when(it.edited) : ''}`));
   d.append(top);
   if (it.page || it.where) d.append(mk('div', 'fb-dimtext', [it.page, it.where].filter(Boolean).join(' · ')));
   d.append(mk('div', 'fb-dnote', it.note || '(no note)'));
@@ -1225,9 +1225,6 @@ function lightbox(pics, i) {
 function closeLb() { if (lb) { lb.remove(); lb = null; } if (floatBtn) floatBtn.hidden = false; }
 
 window.R360Feedback = { start, shoot, context, close, lightbox, closeLb, loadKept, get kept() { return kept; } };
-const boot = () => {
-  if (window.__robot360Guest === true) return;
-  mount(); loadKept();
-};
+const boot = () => { mount(); loadKept(); };
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 })();

@@ -16,7 +16,8 @@
 //   deleted/         an item the person deleted, with its pictures and answer (moved, not erased: it can be put back)
 // Snips kept with + (one item can hold snips from the wizard, the site, the 360 view, compare) wait in
 // <app home>/feedback-kept/<device>/ until the note is sent: on this PC only, not on Drive, one list per device
-// (this PC's browsers share one; a phone has its own), so a snip kept on the wizard is there on the site viewer.
+// (this PC's browsers share one; each guest on a shared link has their own until that link stops), so a snip kept on
+// the wizard is there on the site viewer.
 // Used by viewer-template/serve.mjs (copied with it into each session's viewer, so no imports outside this folder),
 // site-viewer/serve.mjs (including Wizard).
 // The browser side is feedback.js.
@@ -280,9 +281,19 @@ export function dropKept(key, sid) {
   if (existsSync(D)) writeAtomic(join(D, 'kept.json'), JSON.stringify(L, null, 1));
   return L;
 }
+// A link stopped: what its guests kept and never sent goes, and so does anything a guest left behind over a day ago.
+export function forgetGuests(link) {
+  const root = keptRoot();
+  try {
+    for (const name of existsSync(root) ? readdirSync(root) : []) {
+      if (!name.startsWith(link) && !(/^(?:ip|wifi|outside)-/.test(name) && statSync(join(root, name)).mtimeMs < Date.now() - 86400e3)) continue;
+      rmSync(join(root, name), { recursive: true, force: true }); keptBytes.delete(name);
+    }
+  } catch (e) { console.warn('Unsent guest pictures were not cleared:', e.message); }
+}
 
-// What the browser's list shows (no server facts, no context beyond the place).
-const brief = it => ({ id: it.id, number: it.number, numberSuffix: it.numberSuffix, created: it.created, kind: it.kind, note: it.note, name: it.name, image: !!it.image, attachments: it.attachments.length, status: it.status,
+// What the browser's list shows (no server facts but the link it came through, no context beyond the place).
+const brief = it => ({ id: it.id, number: it.number, numberSuffix: it.numberSuffix, created: it.created, kind: it.kind, note: it.note, name: it.name, via: (it.server && it.server.via) || null, image: !!it.image, attachments: it.attachments.length, status: it.status,
   pics: [...(it.image ? [it.image] : []), ...it.attachments], imageName: it.image || null,
   picInfo: Object.fromEntries(it.attachments.map(a => { const { context, ...f } = (it.pictures && it.pictures[a]) || {}; return [a, f]; })),   // not the stored context
   captions: Object.fromEntries([...(it.image && it.imageCaption ? [[it.image, it.imageCaption]] : []), ...it.attachments.filter(a => it.pictures && it.pictures[a] && it.pictures[a].caption).map(a => [a, it.pictures[a].caption])]),
@@ -301,7 +312,30 @@ const brief = it => ({ id: it.id, number: it.number, numberSuffix: it.numberSuff
 //   PATCH /api/feedback/kept/<k>  its caption { caption }
 // guest: the device key of someone on a shared link. They can send and keep their own snips, nothing else.
 // dir: () => folder, or null when there is no data folder (the reply says so and nothing is written)
-export async function feedbackApi(req, res, url, { dir, server = {}, noDir = '', guest = '' }) {
+// network: who a guest's limits are counted for (outside.mjs). Counted since the program started, except items.
+export const GUEST_LIMITS = { items: 20, each: 40e6, bytes: 200e6 };   // notes in an hour and bytes from one network; bytes from all guests (sent, and again for what waits)
+const sent = new Map(), sentBytes = new Map(), keptBytes = new Map(); let guestBytes = 0;   // by network, but keptBytes by device
+const refuse = m => Object.assign(new Error(m), { code: 429 });
+const weight = bytes => Math.max(bytes, 10e3);   // a small note still takes room and attention
+function guestRoom(network, bytes = 0) {
+  for (const [k, times] of sent) { const recent = times.filter(t => t > Date.now() - 3600e3); if (recent.length) sent.set(k, recent); else sent.delete(k); }
+  if ((sent.get(network) || []).length >= GUEST_LIMITS.items) throw refuse(`${GUEST_LIMITS.items} notes were sent from your network in the last hour, the most a shared link takes. Try again later.`);
+  if ((sentBytes.get(network) || 0) + weight(bytes) > GUEST_LIMITS.each || guestBytes + weight(bytes) > GUEST_LIMITS.bytes) throw refuse('This link takes no more feedback for now. Tell the person who shared it.');
+}
+function guestSent(network, bytes) {
+  sent.set(network, [...(sent.get(network) || []), Date.now()]);
+  sentBytes.set(network, (sentBytes.get(network) || 0) + weight(bytes)); guestBytes += weight(bytes);
+}
+// Kept snips count only while they wait, so keeping and removing them uses nothing up. What waits has the same limits.
+function keptRoom(network, device, bytes) {
+  let own = weight(bytes) + keptSize(device), all = own;
+  for (const [k, v] of keptBytes) if (k !== device) { all += v.bytes; if (v.network === network) own += v.bytes; }
+  if (own > GUEST_LIMITS.each) throw refuse('Too many pictures are waiting to be sent from your network. Send or remove some first.');
+  if (all > GUEST_LIMITS.bytes) throw refuse('This link takes no more pictures for now. Send your note without them.');
+}
+const keptSize = device => listKept(device).reduce((n, s) => n + weight(statSync(join(keptDir(device), s.id + '.jpg')).size), 0);
+function countKept(network, device) { const bytes = keptSize(device); if (bytes) keptBytes.set(device, { network, bytes }); else keptBytes.delete(device); }
+export async function feedbackApi(req, res, url, { dir, server = {}, noDir = '', guest = '', network = guest }) {
   const p = url.pathname;
   if (p !== '/api/feedback' && !p.startsWith('/api/feedback/')) return false;
   const json = (code, obj) => sendJson(res, code, obj);
@@ -312,9 +346,9 @@ export async function feedbackApi(req, res, url, { dir, server = {}, noDir = '',
     if (p === '/api/feedback/kept' || p.startsWith('/api/feedback/kept/')) {
       const key = guest || deviceKey(req), k = /^\/api\/feedback\/kept\/(k\d+)(\.jpg)?$/.exec(p);
       if (p === '/api/feedback/kept' && req.method === 'GET') return json(200, { kept: listKept(key), max: MAX_ATTACH }), true;   // with each snip's context: it goes with the note
-      if (p === '/api/feedback/kept' && req.method === 'POST') { const sv = typeof server === 'function' ? server() : server; return json(200, { ok: true, kept: addKept(key, JSON.parse((await readBody(req, 4e6)).toString('utf8') || '{}'), sv && sv.code) }), true; }
+      if (p === '/api/feedback/kept' && req.method === 'POST') { const sv = typeof server === 'function' ? server() : server; const raw = await readBody(req, 4e6); if (guest) keptRoom(network, key, raw.length); const kept = addKept(key, JSON.parse(raw.toString('utf8') || '{}'), sv && sv.code); if (guest) countKept(network, key); return json(200, { ok: true, kept }), true; }
       if (req.method === 'PATCH' && k && !k[2]) return json(200, { ok: true, kept: captionKept(key, k[1], (JSON.parse((await readBody(req, 1e4)).toString('utf8') || '{}')).caption) }), true;
-      if (req.method === 'DELETE' && (p === '/api/feedback/kept' || (k && !k[2]))) return json(200, { ok: true, kept: dropKept(key, k ? k[1] : null) }), true;
+      if (req.method === 'DELETE' && (p === '/api/feedback/kept' || (k && !k[2]))) { const kept = dropKept(key, k ? k[1] : null); if (guest) countKept(network, key); return json(200, { ok: true, kept }), true; }
       if (k && k[2] && req.method === 'GET') {
         const f = join(keptDir(key), k[1] + '.jpg'); if (!existsSync(f)) return json(404, { error: 'no snip' }), true;
         res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': statSync(f).size, 'Cache-Control': 'no-store' });
@@ -324,9 +358,12 @@ export async function feedbackApi(req, res, url, { dir, server = {}, noDir = '',
     }
     if (!D) return json(503, { error: noDir || 'No data folder is set on this computer, so feedback cannot be saved here.' }), true;
     if (p === '/api/feedback' && req.method === 'POST') {
-      const body = JSON.parse((await readBody(req, 8e6)).toString('utf8') || '{}');
+      if (guest) guestRoom(network);
+      const raw = await readBody(req, 8e6); if (guest) guestRoom(network, raw.length);   // again: others may have sent meanwhile
+      const body = JSON.parse(raw.toString('utf8') || '{}');
       const s = typeof server === 'function' ? server() : server;
       const it = saveFeedback(D, body, { ...s, client: String(req.socket.remoteAddress || '').replace(/^::ffff:/, ''), userAgent: str(req.headers['user-agent'], 300) });
+      if (guest) guestSent(network, raw.length);
       console.log(`Feedback saved: ${it.id}${it.note ? ' - ' + it.note.split('\n')[0].slice(0, 70) : ''}`);
       return json(200, { ok: true, id: it.id, number: it.number, ...(guest ? {} : { folder: D }) }), true;
     }
@@ -350,5 +387,10 @@ export async function feedbackApi(req, res, url, { dir, server = {}, noDir = '',
       createReadStream(f).pipe(res); return true;
     }
     return json(404, { error: 'unknown feedback api' }), true;
-  } catch (e) { return json(e.code === 400 || e.code === 404 ? e.code : e.message === 'too large' ? 413 : e instanceof SyntaxError ? 400 : 500, { error: String(e.message || e) }), true; }
+  } catch (e) {
+    const code = [400, 404, 429].includes(e.code) ? e.code : e.message === 'too large' ? 413 : e instanceof SyntaxError ? 400 : 500;
+    if (code === 429) req.resume();
+    if (guest && code === 500) console.warn('Shared link:', e.message);   // can name folders on this computer
+    return json(code, { error: guest && code === 500 ? 'Could not save this. Ask the person who shared the link.' : String(e.message || e) }), true;
+  }
 }

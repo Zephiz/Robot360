@@ -42,7 +42,7 @@ import {
 import { APP, codeVersion, feedbackApi, feedbackDir } from '../viewer-template/feedback-store.mjs'
 import { json, sendFile } from '../viewer-template/http.mjs'
 import { notReady, portable, withNav } from './report-page.mjs'
-import { HERE, TEMPLATE, bodyJson, html, inside } from './respond.mjs'
+import { HERE, TEMPLATE, bodyJson, html, inside, problem } from './respond.mjs'
 import { mobileVideo, runRoutes } from './run-routes.mjs'
 import { sharing } from './sharing.mjs'
 import { openSite } from './site-data.mjs'
@@ -133,8 +133,9 @@ async function api(req, res, url, visitor) {
   if (
     await feedbackApi(req, res, url, {
       dir: FEEDBACK,
-      server: () => ({ app: 'site viewer', site: state.id, code: CODE }),
+      server: () => ({ app: 'site viewer', site: state.id, code: CODE, ...(visitor && { via: visitor.via }) }),
       guest: visitor?.device,
+      network: visitor?.network,
     })
   )
     return
@@ -370,10 +371,8 @@ async function handle(req, res, visitor = null) {
         'Content-Type': 'text/javascript; charset=utf-8',
         'Cache-Control': 'no-store',
       })
-      const flags = `window.__robot360ViewOnly=${!visitor.edit};window.__robot360Guest=${visitor.feedback ? "'send'" : true};`
-      return res.end(
-        flags + (visitor.feedback ? readFileSync(join(TEMPLATE, 'feedback.js'), 'utf8') : ''),
-      )
+      const flags = `window.__robot360ViewOnly=${!visitor.edit};window.__robot360Guest=true;`
+      return res.end(flags + readFileSync(join(TEMPLATE, 'feedback.js'), 'utf8'))
     }
     if (p.startsWith('/api/')) return await api(req, res, url, visitor)
     let m = /^\/run\/([^/]+)\/?(.*)$/.exec(p)
@@ -382,7 +381,7 @@ async function handle(req, res, visitor = null) {
         res.writeHead(302, { Location: p + '/' + url.search + url.hash })
         return res.end()
       }
-      return await runRoute(req, res, url, m[1], m[2])
+      return await runRoute(req, res, url, m[1], m[2], visitor)
     }
     m = /^\/report\/([^/]+?)(?:\.html)?$/.exec(p)
     if (m) {
@@ -398,7 +397,7 @@ async function handle(req, res, visitor = null) {
         try {
           report = await portable(page, m[1], { state, extract })
         } catch (e) {
-          return html(res, 500, notReady(m[1], e))
+          return html(res, 500, notReady(m[1], problem(e, visitor)))
         }
         res.setHeader('Content-Disposition', 'attachment; filename="' + m[1] + '-report.html"')
         return html(res, 200, report)
@@ -418,7 +417,7 @@ async function handle(req, res, visitor = null) {
       } catch (e) {
         if (res.headersSent || res.destroyed) return res.destroy()
         res.writeHead(500)
-        return res.end(String(e.message))
+        return res.end(problem(e, visitor))
       }
     }
     if (p === '/viewer/id')
@@ -464,7 +463,7 @@ async function handle(req, res, visitor = null) {
       return
     }
     return json(res, e.code === 404 ? 404 : e.code === 400 ? 400 : 500, {
-      error: String(e.message || e),
+      error: problem(e, visitor),
     })
   }
 }

@@ -21,7 +21,7 @@ import {
 import { APP, appHome } from '../viewer-template/feedback-store.mjs'
 import { json, readBody, sendFile } from '../viewer-template/http.mjs'
 import { previewFile } from '../viewer-template/preview.mjs'
-import { TEMPLATE, bodyJson, html, inside } from './respond.mjs'
+import { TEMPLATE, bodyJson, html, inside, problem } from './respond.mjs'
 import { saveStops } from './stops.mjs'
 
 export function mobileVideo(r) {
@@ -37,7 +37,7 @@ const CORE = new Set(['viewer-state.js', 'pano.js', 'playback.js', 'floorplan.js
 const inline = (file) =>
   `<script>\n${readFileSync(join(TEMPLATE, file), 'utf8')}//# sourceURL=/_tpl/${file}\n</script>`
 export function runRoutes({ state, extract }) {
-  return async function runRoute(req, res, url, id, rest) {
+  return async function runRoute(req, res, url, id, rest, visitor = null) {
     const r = state.runs.get(id)
     if (!r) {
       res.writeHead(404)
@@ -217,6 +217,12 @@ export function runRoutes({ state, extract }) {
       const dir = join(state.dir, 'bim', String(r.R.floor || '_')),
         own = join(r.viewer, 'data', 'bim'),
         D = existsSync(join(dir, 'model.json')) || !existsSync(join(own, 'model.json')) ? dir : own
+      if (bimF[1] === 'model.json' && visitor && existsSync(join(D, bimF[1]))) {
+        // models imported before 24 Dec 2026 name the folder on this computer they came from
+        const model = JSON.parse(await readFile(join(D, bimF[1]), 'utf8'))
+        if (model.source) delete model.source.path
+        return json(res, 200, model)
+      }
       if (bimF[1])
         return existsSync(join(D, bimF[1]))
           ? sendFile(req, res, join(D, bimF[1]))
@@ -268,7 +274,7 @@ export function runRoutes({ state, extract }) {
       } catch (e) {
         if (res.headersSent || res.destroyed) return res.destroy()
         res.writeHead(500)
-        return res.end(String(e.message))
+        return res.end(problem(e, visitor))
       }
     }
     const preview = previewFile(r.viewer, rest)
@@ -314,7 +320,7 @@ export function runRoutes({ state, extract }) {
       } catch (e) {
         if (res.headersSent || res.destroyed) return res.destroy()
         res.writeHead(500)
-        return res.end(String(e.message))
+        return res.end(problem(e, visitor))
       }
     }
     if (rest === 'viewer/id') return json(res, 200, { app: APP, root: state.dir, title: r.T.title })

@@ -57,9 +57,8 @@
           catch { inp.focus(); inp.select(); copy.textContent = 'Press Ctrl+C'; }
         };
         row.append(inp, copy);
-        const accessNote = st.edit
-          ? `Anyone with the link can view, edit notes and send feedback${st.password ? ' (password required)' : ''}`
-          : `View only${st.password ? ' (password required)' : ', no password'}`;
+        const who = st.password ? 'Anyone with the link and the password' : 'Anyone with the link, without a password,';
+        const accessNote = who + (st.edit ? ' can edit notes and send feedback' : ' can look and send feedback, but not change anything');
         sec.append(
           el('div', '', `Scan on any network. It opens what you see now, and the same link gives access to every visit, floor and report of this site. ${accessNote}. Keep this PC on and awake until you stop sharing or quit Robot360.`),
           code,

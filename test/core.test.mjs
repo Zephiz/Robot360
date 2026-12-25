@@ -494,7 +494,7 @@ test('guest links keep operator controls private even with edit access', async (
     assert.equal(viewerRoute(path, 'POST', true), false, path)
   }
   assert.equal(viewerRoute('/api/feedback', 'GET', false), false)
-  assert.equal(viewerRoute('/api/feedback', 'POST', false), false)
+  assert.equal(viewerRoute('/api/feedback', 'POST', false), true)
   assert.equal(viewerRoute('/api/feedback', 'GET', true), false)
   assert.equal(viewerRoute('/api/feedback', 'POST', true), true)
   assert.equal(viewerRoute('/run/First/api/notes', 'PUT', false), false)

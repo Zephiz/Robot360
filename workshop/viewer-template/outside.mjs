@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { isIPv6 } from 'node:net';
 import os from 'node:os';
 import { spawn, execFile } from 'node:child_process';
 import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
@@ -60,10 +61,19 @@ ${wrong ? '<div style="color:#ff9b8a;font-size:14px;margin-top:8px">That passwor
 const readSmall = req => new Promise((res, rej) => { let b = ''; req.on('data', d => { b += d; if (b.length > 4096) { rej(new Error('too big')); req.destroy(); } }); req.on('end', () => res(b)); req.on('error', rej); });
 const same = (a, b) => { const x = createHash('sha256').update(String(a)).digest(), y = createHash('sha256').update(String(b)).digest(); return timingSafeEqual(x, y); };
 const NEVER_RE = /^\/(api\/outside|api\/build|site)\/?$/i;   // not through the link, in either mode (also spelled with %2F)
+const FEEDBACK_RE = /^\/api\/feedback(?:\/kept(?:\/k\d+)?)?$/;   // sent on a view-only link too: target decides what a guest may do with it
 const NEVER = { test: p => { let d = p; try { d = decodeURIComponent(p); } catch { } return NEVER_RE.test(p) || NEVER_RE.test(d); } };
+// Who limits are counted for. One IPv6 connection has a huge range of addresses, and one customer can hold a block of them, so the first 48 bits stand for it.
+export function network(address) {
+  const ip = String(address || 'unknown').replace(/^::ffff:(?=\d+\.)/i, '');
+  if (!isIPv6(ip)) return ip.slice(0, 60);
+  const [head, tail] = ip.toLowerCase().split('::').map(part => part ? part.split(':') : []);
+  const all = tail ? [...head, ...Array(Math.max(0, 8 - head.length - tail.length)).fill('0'), ...tail] : head;
+  return all.slice(0, 3).map(part => part.padStart(4, '0')).join(':');
+}
 export function makeGate({ target, password = '', title = 'Robot360', edit = false }) {
   const token = randomBytes(24).toString('hex'), cookie = `r360o=${token}`;
-  let turn = Promise.resolve(false), waiting = 0;   // passwords are checked one at a time
+  const lines = new Map(); let waiting = 0;   // passwords are checked one at a time for each network, so nobody holds up the others
   const hasCookie = req => String(req.headers.cookie || '').split(/;\s*/).includes(cookie);
   return http.createServer(async (req, res) => {
     const base = { 'X-Robots-Tag': 'noindex', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store' };
@@ -71,14 +81,15 @@ export function makeGate({ target, password = '', title = 'Robot360', edit = fal
     if (password && url.pathname === '/__robot360/login' && req.method === 'POST') {
       let f; try { f = new URLSearchParams(await readSmall(req)); } catch { res.writeHead(413); return res.end(); }
       const next = /^\/(?![\/\\])[^\x00-\x1f\x7f-\uffff]*$/.test(f.get('next') || '') ? f.get('next') : '/';
-      if (waiting >= 20) { res.writeHead(429, { ...base, 'Content-Type': 'text/plain; charset=utf-8', 'Retry-After': '30' }); return res.end('Too many people are signing in. Wait half a minute and try again.'); }
-      waiting++;
-      const right = turn = turn.then(async () => {
+      const who = network(req.headers['cf-connecting-ip']), line = lines.get(who) || { turn: Promise.resolve(false), waiting: 0 };
+      if (line.waiting >= 20 || (line.waiting && waiting >= 200)) { res.writeHead(429, { ...base, 'Content-Type': 'text/plain; charset=utf-8', 'Retry-After': '30' }); return res.end('Too many people are signing in. Wait half a minute and try again.'); }
+      lines.set(who, line); line.waiting++; waiting++;
+      const right = line.turn = line.turn.then(async () => {
         const ok = same(f.get('password') || '', password);
         if (!ok) await new Promise(r => setTimeout(r, 1000));
         return ok;
       });
-      const ok = await right; waiting--;
+      const ok = await right; waiting--; if (!--line.waiting) lines.delete(who);
       if (ok) {
         res.writeHead(303, { ...base, Location: next, 'Set-Cookie': `${cookie}; Path=/; HttpOnly; Secure; SameSite=Lax` }); return res.end();
       }
@@ -90,9 +101,9 @@ export function makeGate({ target, password = '', title = 'Robot360', edit = fal
       }
       res.writeHead(401, { ...base, 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: 'password needed: open the link again' }));
     }
-    if (req.method !== 'GET' && req.method !== 'HEAD' && (!edit || NEVER.test(url.pathname))) {
+    if (req.method !== 'GET' && req.method !== 'HEAD' && ((!edit && !FEEDBACK_RE.test(url.pathname)) || NEVER.test(url.pathname))) {
       req.resume(); res.writeHead(403, { ...base, 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ error: 'View only: this link was shared from outside the network, so nothing can be changed or saved through it.' }));
+      return res.end(JSON.stringify({ error: 'View only: this link was shared from outside the network, so nothing can be changed through it.' }));
     }
     if (NEVER.test(url.pathname) || url.pathname === '/__robot360/login') {
       res.writeHead(404, { ...base, 'Content-Type': 'text/html; charset=utf-8' });
@@ -111,7 +122,9 @@ function stopAll(phase = 'off', error = null) {
   clearTimeout(startT);
   if (child) { const c = child; child = null; c.kill(); }
   if (gate) { try { gate.close(); gate.closeAllConnections?.(); } catch { } gate = null; }
+  const { onStop } = S;
   S = { phase, ...(error ? { error } : {}) };
+  onStop?.();
 }
 export function stopOutside() { stopAll(); return outsideStatus(); }
 let fetching = null;   // one download at a time, also when a start is cancelled and tried again
@@ -123,13 +136,13 @@ function hookExit() {
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', ...(WIN ? ['SIGBREAK'] : [])]) process.on(sig, () => { if (child) stopAll(); process.exit(0); });
 }
 
-export async function startOutside({ target, password = '', edit = false, title = 'Robot360', log = (_message) => { } }) {
+export async function startOutside({ target, password = '', edit = false, title = 'Robot360', log = (_message) => { }, onStop = () => { } }) {
   if (['download', 'starting', 'on'].includes(S.phase)) return outsideStatus();
   password = String(password || '').slice(0, 200); edit = !!edit;
   if (edit && password.length < 8) { S = { phase: 'error', error: 'Sharing with edit needs a password (8 characters or more), so only the people you give it to can change notes.' }; return outsideStatus(); }
   hookExit();
   // The sharing this call started. Once it is stopped, S is another object and this start must not carry on.
-  const mine = S = { phase: 'download', password, edit, since: new Date().toISOString() };
+  const mine = S = { phase: 'download', password, edit, since: new Date().toISOString(), onStop };
   (async () => {
     try {
       let exe = findCloudflared();
