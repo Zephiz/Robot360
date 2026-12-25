@@ -40,7 +40,18 @@ export function phone(site = FIELD) {
       throw Object.assign(new Refused(value.error || 'Refused'), { status: answer.status })
     return value
   }
-  const routes = (op, more = {}) => ask('/routes', { op, ...more })
+  // Newer versions of Field want a fresh pass with every start, so that a late one cannot move the robot
+  const pass = () =>
+    ask('/routes', { op: 'ready' }).then(
+      (answer) => answer.pass,
+      () => undefined,
+    )
+  const routes = async (op, more = {}) =>
+    ask('/routes', {
+      op,
+      ...(['start', 'continue'].includes(op) && !('pass' in more) && { pass: await pass() }),
+      ...more,
+    })
   const library = async (op, item, more = {}) => {
     const { version } = await ask('/status')
     return ask('/library', { op, version, confirmed: true, ...item, ...more })
@@ -59,13 +70,21 @@ export function phone(site = FIELD) {
       },
       seconds,
     )
+  // Newer versions of Field let one device control and the others watch
+  const takeControl = ({ control: { id } }) => ask('/control', { id, confirmed: true })
   return {
     ask,
+    pass,
+    takeControl,
     routes,
     library,
     act,
     phase,
-    signIn: (code = PASSWORD) => ask('/pair', { code }),
+    watch: () => ask('/pair', { code: PASSWORD }),
+    async signIn(code = PASSWORD) {
+      const s = await ask('/pair', { code })
+      return s.control?.mine === false ? takeControl(s) : s
+    },
     see: () => ask('/routes?op=status'),
     maps: async () => (await ask('/library?op=list&id=maps')).files.filter((f) => f.map),
     // Waits until the run is over and its recordings are saved

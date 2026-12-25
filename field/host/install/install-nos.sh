@@ -7,6 +7,7 @@ ip -br -4 addr | grep -q '10\.21\.31\.106/' || { echo 'STOP: this is not NOS.'; 
 cd /
 SRC=/home/user/field-stage; APP=/opt/robot360-field; HOME_F=/var/lib/robot360-field; CONF=$HOME_F/.robot360-field
 AS="runuser -u robot360-field --"
+DROP=/etc/systemd/system/robot360-field.service.d/restart.conf
 echo '1. Checking that the robot computer is idle'
 if pgrep -af 'ros2 bag|rosbag2|ffmpeg|drmap (start|mapping)|[s]lam_mapping'; then echo 'STOP: something is recording or mapping. Nothing was changed.'; exit 1; fi
 for u in mapping.service robot360-path.service; do if systemctl is-active --quiet $u; then echo "STOP: $u is running. Nothing was changed."; exit 1; fi; done
@@ -20,6 +21,7 @@ console.log("   idle")' "$CONF"
 echo '2. Saving the current version'
 BK=$(mktemp -d /var/backups/field-before-install-XXXXXXXX); chmod 700 "$BK"
 cp -a $APP/field $APP/workshop "$BK"/; cp -a /etc/robot360-field.conf "$BK"/; cp -a "$CONF" "$BK"/private-config
+[ ! -f $DROP ] || cp -a $DROP "$BK"/restart.conf
 diff -r $APP/field "$BK/field"; diff -r $APP/workshop "$BK/workshop"
 cat > "$BK/rollback.sh" <<RB
 #!/bin/sh
@@ -31,6 +33,8 @@ rm -f $CONF/x5.json
 rm -rf $APP/field.back $APP/workshop.back
 cp -a $BK/field $APP/field.back; cp -a $BK/workshop $APP/workshop.back
 rm -rf $APP/field $APP/workshop; mv $APP/field.back $APP/field; mv $APP/workshop.back $APP/workshop
+rm -f $DROP; [ ! -f $BK/restart.conf ] || cp -a $BK/restart.conf $DROP
+systemctl daemon-reload
 systemctl restart robot360-field; sleep 5; systemctl is-active robot360-field
 RB
 chmod 700 "$BK/rollback.sh"; echo "   saved in $BK"
@@ -44,6 +48,7 @@ cat > "$CONF/x5.json.new" <<'JSON'
 {
   "name": "Bluetooth",
   "canWake": true,
+  "canRead": true,
   "command": [
     "/usr/bin/ssh", "-T", "-i", "/var/lib/robot360-field/.ssh/x5_helper",
     "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=yes",
@@ -59,6 +64,9 @@ rm -rf $APP/field.new $APP/workshop.new
 cp -r $SRC/field $APP/field.new; cp -r $SRC/workshop $APP/workshop.new
 chown -R root:root $APP/field.new $APP/workshop.new; chmod -R u=rwX,go=rX $APP/field.new $APP/workshop.new
 rm -rf $APP/field $APP/workshop; mv $APP/field.new $APP/field; mv $APP/workshop.new $APP/workshop
+# After a crash the robot walks on until Field is back and stops it
+mkdir -p "$(dirname $DROP)"; printf '[Service]\nRestartSec=1\n' > $DROP; chmod 644 $DROP
+systemctl daemon-reload
 systemctl restart robot360-field
 ok=no; for i in $(seq 20); do sleep 1
   [ "$(curl -sk -o /dev/null -w '%{http_code}' https://10.21.31.106:8388/)" = 200 ] && [ "$(curl -sk -o /dev/null -w '%{http_code}' https://10.21.31.106:8388/status)" = 401 ] && { ok=yes; break; }; done

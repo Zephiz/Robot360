@@ -1,5 +1,14 @@
 # What's new in Robot360
 
+## 25 Dec 2026
+
+- **Install Field on robot.cmd** now puts one fixed version of Field on the robot, the newest that is ready for a supervised test (4d0c920). Before, it took an old draft. To install another version, add its commit after the command.
+- **Robot simulator.cmd** starts with the version last confirmed on the real robot (8e8ec9a), or with the one that the installer puts on it.
+
+## 24 Dec 2026
+
+- **field.robot360.dev** offers the robot's certificate as a download, with the steps for Android and iPhone. A phone needs it once, so its browser can check that it's really the robot. Not tried on a real phone yet.
+
 ## 23 Dec 2026
 
 - **Share → Phone or tablet** is now view only. Choose **Can edit notes** to allow changes. That makes a new QR code and ends the previous link.
@@ -9,7 +18,7 @@
 - The **QA report** links no longer show on a shared link. Guests could not open the report, because it names folders on your PC.
 - **Share → Outside this network → Can edit notes** now needs a password of at least 8 characters.
 - **Process** joins a walk that the X5 saved in several files. The camera starts a new file about every 30 minutes. Copy all of them into the visit's `x5` folder. The view keeps facing the same way from one file to the next, and a stopped run continues with the files it had already stitched.
-- **Process** shows a route that was stopped and continued as one run. The timeline marks each stop and how long it was, such as "Stopped for 5 min 6 s, then part 2". It needs the list of parts that Collect writes for such a route. A part without its robot path or X5 video is left out, and the QA report says so.
+- **Process** shows a route that was stopped and continued as one run. The timeline marks each stop and how long it was, such as "Stopped for 5 min 6 s, then part 2". It needs a list of the parts, which Collect doesn't write yet. Until Collect can take a run recorded with Field, a stopped route does not show this way. A part without its robot path or X5 video is left out, and the QA report says so.
 - **Process** is about three times as fast on the team's gaming PC. A visit that took 6 minutes takes 2. It makes the 4K copy once instead of twice and uses the graphics card for it.
 - **Process** keeps track of which way the robot faces in the picture on long walks and through rooms with different light. It also measures the camera's position at places all over a long walk.
 - **Process** follows the X5's real frame rate. On long recordings the robot's position ran up to a quarter of a second off for every 30 minutes. It also corrects a robot clock that slowly drifts from the camera's on walks over 15 minutes.
