@@ -55,22 +55,24 @@ When one side can't keep up, the leading side slows down or holds its picture un
 - The gap is measured in metres. Where one robot waited, many seconds of its video show the same place, so passing over them is no delay.
 - The speed only drops when the other video delivers clearly less than it is asked for. A gap over 0.5 m holds the picture on any PC.
 
-The table gives the distance between the two places shown, taken from the frame numbers in the drawn pictures. The videos were made up. The routes were those of two office visits, with their short waits and turns. "Before" is `main` at 40e1424. Each row is one run of 20 to 30 seconds on the machine above.
+The table gives the distance between the two places shown, taken from the frame numbers in the drawn pictures. The videos were made up. The routes were those of two office visits, with their short waits and turns. "Before" is `main` at 9fd7048, 25 December 2026. Each figure is the worst of one to three runs of 25 seconds on the machine above.
 
 | Linked play | Median | 95% under | Largest | Speed reached |
 |---|---|---|---|---|
-| Compare, 4K at 1×, before | 0.28 m | 1.82 m | 2.69 m | 0.82× |
-| Compare, 4K at 1×, after | 0.07 m | 0.30 m | 0.49 m | 0.84× |
-| Another date, 4K at 1×, before | 0.36 m | 1.06 m | 1.21 m | 0.82× |
-| Another date, 4K at 1×, after | 0.09 m | 0.26 m | 0.54 m | 0.78× |
-| Compare, 4K at 2×, after | 0.13 m | 0.55 m | 0.73 m | 0.75× |
-| Another date, 4K at 2×, after | 0.11 m | 0.35 m | 0.61 m | 0.79× |
-| Compare, 960 × 480 at 1×, after | 0.04 m | 0.15 m | 0.31 m | 1.00×, no message |
-| Another date, 960 × 480 at 1×, after | 0.05 m | 0.17 m | 0.61 m | 0.99×, no message |
-| Compare, 960 × 480 at 2×, after | 0.06 m | 0.31 m | 0.58 m | 1.95×, no message |
-| Another date, 960 × 480 at 2×, after | 0.07 m | 0.37 m | 0.61 m | 1.95×, no message |
+| Compare, 4K at 1×, before | 0.13 m | 1.21 m | 1.31 m | 0.77× |
+| Compare, 4K at 1×, after | 0.08 m | 0.30 m | 0.64 m | 0.83× |
+| Another date, 4K at 1×, before | 0.25 m | 1.31 m | 2.08 m | 0.86× |
+| Another date, 4K at 1×, after | 0.05 m | 0.46 m | 0.59 m | 0.78× |
+| Compare, 4K at 2×, after | 0.14 m | 0.38 m | 0.82 m | 0.74× |
+| Another date, 4K at 2×, before | 0.54 m | 1.93 m | 2.58 m | 0.84× |
+| Another date, 4K at 2×, after | 0.15 m | 0.83 m | 0.83 m | 0.81× |
+| Compare, 960 × 480 at 1×, before | 0.04 m | 0.16 m | 0.24 m | 1.00× |
+| Compare, 960 × 480 at 1×, after | 0.04 m | 0.16 m | 0.20 m | 1.00×, no message |
+| Another date, 960 × 480 at 1×, after | 0.05 m | 0.22 m | 0.59 m | 0.98×, no message |
+| Compare, 960 × 480 at 2×, after | 0.07 m | 0.33 m | 0.63 m | 1.95×, no message |
+| Another date, 960 × 480 at 2×, after | 0.07 m | 0.29 m | 0.58 m | 1.99×, no message |
 
-On this machine at 4K a single picture still stayed on the screen for up to 0.8 s at 1× and 1.5 s at 2×.
+On this machine at 4K a single picture still stayed on the screen for up to 0.6 s at 1× and 1.2 s at 2×.
 
 ### Checks that need a person
 
