@@ -150,15 +150,16 @@ const sent = ({ told }) =>
   told.filter((c) => c.kind === POINT).map((c) => ({ ...c.items, Value: undefined }))
 const speeds = (route) => sent(route).map((items) => items.Speed)
 
-// Faults that Field has today. They are shown and do not fail the automatic checks. Remove an entry once it is fixed.
+// Faults of the older Field, such as the one that is confirmed on the robot today. They are shown and do not fail the
+// automatic checks there. In versions where every device can stop the robot they are fixed, and they do fail the checks.
 const KNOWN = {
-  'The robot stops answering: Stop does not claim that the robot stopped': '23 December 2026',
-  'The robot stops answering: Emergency stop does not claim that the robot stopped':
-    '23 December 2026',
   'A start that the network delivers late does not move the robot': '23 December 2026',
   'Field is restarted during a route: the robot stops, Stop needs no password and nothing starts by itself':
     '23 December 2026',
   'Field crashes during a route: the robot stops, Stop needs no password and nothing starts by itself':
+    '23 December 2026',
+  // It does not find the Wi-Fi adapter, because that shows up twice
+  'Battery and card of the X5 are read over its Wi-Fi, and the office Wi-Fi comes back':
     '23 December 2026',
 }
 
@@ -955,9 +956,9 @@ export async function check(names, say = console.log) {
     } catch (e) {
       result = { name: c.name, ok: false, text: e.message }
     }
-    result.known = !result.ok && KNOWN[c.name]
-    if (result.ok && KNOWN[c.name])
-      result.text += ' This was a known fault. Remove it from the list in checks.mjs.'
+    const known = !has.anyStop && KNOWN[c.name]
+    result.known = !result.ok && known
+    if (result.ok && known) result.text += ' This is on the list of known faults in checks.mjs.'
     result.seconds = Math.round((Date.now() - began) / 1000)
     results.push(result)
     say(

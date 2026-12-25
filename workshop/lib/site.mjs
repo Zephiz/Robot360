@@ -499,7 +499,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const fmtDur = s => `${Math.floor(Math.round(s) / 60)} min ${String(Math.round(s) % 60).padStart(2, '0')} s`;
 const fmtT = s => { const m = Math.floor(s / 60); return `${m}:${(s - 60 * m).toFixed(1).padStart(4, '0')}`; };
 const SEV = ['Low', 'Minor', 'Moderate', 'High', 'Critical'];
-export function renderReport(site, doc, runId, { base = '/', evidence = null, complete = false } = {}) {
+export function renderReport(site, doc, runId, { base = '/', evidence = null, complete = false, qa = true } = {}) {
   const R = runOf(site, runId); if (!R) return null;
   const F = site.floors.find(f => f.id === R.floor), Rt = F.routes.find(x => x.id === R.route);
   const rows = doc.items.map(it => ({ it, v: issueInRun(site, it, R) })).filter(x => x.v);
@@ -563,7 +563,7 @@ ${checks.length ? `<div class="review"><strong>Follow up</strong> ${checks.map(e
 <tr><td>Kind</td><td>${esc(R.kind)} run${prev ? `, previous run on this route ${esc(prev.label)}` : ', first run on this route'}</td></tr>
 <tr><td>Map</td><td>${esc(R.map || evidence?.mapSource || 'Unconfirmed')}${F.map && R.map && F.map !== R.map ? `. Lined up with ${esc(F.map)}, the map of the floor plan${F.maps?.[R.map]?.rms ? ` (walls agree within about ${Math.round(F.maps[R.map].rms * 100)} cm)` : ''}` : ''}</td></tr>
 ${evidence ? `<tr><td>Source</td><td>${esc(evidence.still || 'Unavailable')}${evidence.front ? ' · front camera' : ''}${evidence.rear ? ' · rear camera' : ''}${evidence.cut ? ' · clip '+Number(evidence.cut.from).toFixed(2)+'–'+Number(evidence.cut.to).toFixed(2)+' s' : ''}</td></tr>` : ''}
-<tr><td>Processing check</td><td>${R.verdict ? esc(R.verdict) : 'not recorded'}${R.report ? ` · <a href="${base}run/${esc(R.id)}/session/${esc(R.report)}">QA report</a>` : ''}</td></tr>
+<tr><td>Processing check</td><td>${R.verdict ? esc(R.verdict) : 'not recorded'}${qa && R.report ? ` · <a href="${base}run/${esc(R.id)}/session/${esc(R.report)}">QA report</a>` : ''}</td></tr>
 <tr><td>Point cloud</td><td>${evidence && !evidence.hasCloud ? 'Unavailable' : 'Mapping run · '+esc(evidence?.mapped?.slice(0,10) || R.map || 'date unknown') + (R.kind === 'Route' ? '. Measurements describe the mapping day. Changes since then may be absent.' : '')}</td></tr>
 </table>
 ${evidence?.lengths?.length ? `<h2>Saved measurements <span class="n">${evidence.lengths.length}</span></h2>

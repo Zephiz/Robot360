@@ -45,6 +45,41 @@ summary {
   color: #245a8a;
   font-weight: 600;
 }
+.button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  margin-top: 14px;
+  border-radius: 10px;
+  background: #ebf1f6;
+  color: #234058;
+  font-size: 16px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.button:active {
+  filter: brightness(0.93);
+}
+h3 {
+  margin: 18px 0 0;
+  font-size: 15px;
+}
+ol {
+  margin: 6px 0 0;
+  padding-left: 20px;
+  color: #4b6173;
+}
+li {
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
+details + details {
+  margin-top: 8px;
+}
+details[open] + details {
+  margin-top: 18px;
+}
 footer {
   flex-wrap: wrap;
 }

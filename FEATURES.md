@@ -103,7 +103,7 @@ The office link and direct X5 transfer share one GOS Wi-Fi adapter. Switching th
 
 ## Sharing and feedback
 
-- **Private review** — Share a site or a viewing position through a QR code or link. Local Wi-Fi and outside sharing are separate actions. A link to a moment gives access to every visit, floor and report of that site. Stop sharing when finished.
+- **Private review** — Share a site or a viewing position through a QR code or link. Local Wi-Fi and outside sharing are separate actions. A link to a moment gives access to every visit, floor and report of that site. Links are view only unless you allow editing. Guests on Wi-Fi, and outside guests who can edit notes, can send feedback but cannot read the team's. They see the saved BIM position and design measurements read only, and no QA report. Stop sharing when finished.
 - **Team feedback** — Two teammates use a shared Drive workspace for numbered submissions, replies and status updates. Drafts stay local. Inspection notes belong to the visit. Coordinate edits while Drive syncs.
 - **[Public demo](https://demo.robot360.dev/)** — Five published visits, a six-step tour, original X5 audio, mobile playback, measurement, linked views, date comparison, notes and printable reports. The hosting PC can be off. Demo edits stay in the browser tab. Visitor feedback goes to a separate inbox. Published media is downloadable.
 
@@ -113,6 +113,6 @@ The longer-term goal is **schedule → navigate → capture → transfer → pro
 
 1. **Proposed mobile companion.** Prove an Android phone and G20 can reach the existing Field UI through a Flutter WebView, including a hotspot with no internet and mobile data enabled. Keep a manual fallback. Evaluate iPhone support later.
 2. **Field validation.** Verify cold startup, reconnection, moving recordings, full X5 transfers and supervised navigation before relying on unattended operation.
-3. **Mapping and inspection.** Bring the add a section step into Field or the Wizard, and explore scheduled capture and automated change detection. AI defect detection, automated BIM comparison and a hosted production workspace remain ideas.
+3. **Mapping and inspection.** Bring the add a section step into Field, so that maps can be joined from any device without a PC. Explore scheduled capture and automated change detection. AI defect detection, automated BIM comparison and a hosted production workspace remain ideas.
 
 See the [product vision](VISION.md) for the proposed inspection workflow, the [roadmap](README.md#roadmap) for engineering priorities, [release notes](WHATS_NEW.md) for changes and the [engineering handoff](STARTING_PROMPT.md) for project context. Update this inventory when a capability ships or its evidence changes.

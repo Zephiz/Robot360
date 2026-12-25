@@ -1,5 +1,6 @@
 // Builds, starts and changes the pretend robot. Used by sim.mjs and checks.mjs.
 import { spawn } from 'node:child_process'
+import { readFile } from 'node:fs/promises'
 import { networkInterfaces } from 'node:os'
 import { dirname, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -12,11 +13,12 @@ export const HOTSPOT = 'http://localhost:8389'
 export const PAGE = 'http://localhost:8390'
 export const PASSWORD = 'robot'
 
-// The real robot's history. Before 22 December it ran the 18 December version, then the first of the new Field.
-const BEFORE = 'dbb6a4d7'
-const ON_ROBOT = 'd2a6df6'
-const NEW_FIELD = 'claude/project-thread-o1wbfq'
+// The real robot's history. Before 22 December it ran the 18 December version. The last version that is confirmed on it
+// went on during the office visit of 23 December. Change ON_ROBOT once a newer one is confirmed there.
+const BEFORE = 'dbb6a4d78759ab658d2d0bf31dfca8ef199c2512'
+const ON_ROBOT = '8e8ec9af55e416dcf6601b24d2596dac727313d7'
 const HELPER = 'field/host/robot360-x5'
+const INSTALLER = 'field/host/install/install.mjs'
 
 export class Stop extends Error {}
 
@@ -65,17 +67,19 @@ export async function commitOf(version) {
   }
   const fetched = async (ref) =>
     !(await git(['fetch', '--quiet', 'origin', ref], { allowFailure: true })).code
-  if (version === 'newest' && (await fetched(NEW_FIELD))) return find('FETCH_HEAD')
-  if (version === 'newest' || version === 'main') {
-    await git(['fetch', '--quiet', 'origin', 'main'])
-    return find('FETCH_HEAD')
-  }
-  const ref = version === 'today' ? ON_ROBOT : version
-  // GitHub keeps the commits of a pull request, also after its branch is gone
+  const ref = version === 'today' ? ON_ROBOT : version === 'newest' ? await pinned() : version
   const commit =
-    (await find(ref)) ||
-    ((await fetched('main')) && (await fetched('pull/42/head')) && (await find(ref)))
+    (version !== 'main' && (await find(ref))) ||
+    ((await fetched(ref)) && (await find('FETCH_HEAD')))
   if (!commit) throw new Stop(`There is no version called ${version}.`)
+  return commit
+}
+
+// The version that the installer puts on the robot when nobody names one
+async function pinned() {
+  const [, commit] = (await readFile(resolve(REPO, INSTALLER), 'utf8')).match(
+    /^const READY = '([0-9a-f]{40})'/m,
+  )
   return commit
 }
 
@@ -150,7 +154,7 @@ export async function start(version, say = () => {}) {
   say('Starting its three computers')
   await compose(['up', '--detach', '--quiet-pull'])
   await Promise.all(['aos', 'nos', 'gos'].map((b) => waitFor(b.toUpperCase(), ready(b))))
-  const installable = await has(commit, HELPER)
+  const installable = (await has(commit, HELPER)) && (await has(commit, INSTALLER))
   const first = installable ? await commitOf(BEFORE) : commit
   say(`Preparing NOS with Field ${first.slice(0, 7)}`)
   const source = await archive(first, 'field', 'workshop/capture', 'workshop/lib')
@@ -172,15 +176,13 @@ export async function start(version, say = () => {}) {
 const installed = (commit) => on('laptop', `echo ${commit} > ~/installed`)
 export const running = async () => (await on('laptop', 'cat ~/installed')).text
 
-// Runs the repository's real installer on the laptop. The installer itself comes from what is checked out on the PC,
-// normally main, and can differ from the Field that it installs.
+// Runs the repository's real installer on the laptop. As with a double-click, it is the one that is checked out on this
+// PC, normally from main. It can differ from the Field that it installs.
 export async function install(version, { installer, say = () => {}, quiet = false } = {}) {
   const field = await commitOf(version)
-  const from = await commitOf(installer || (version === 'here' ? 'here' : 'main'))
-  // The installer takes Field from main once main has the X5 helper, and from its own branch before that.
-  const main = (await has(from, HELPER)) ? field : from
-  // Only these three commits, without their history
-  const refs = { main, [NEW_FIELD]: field, installer: from }
+  const from = await commitOf(installer || 'here')
+  // Only these two commits, without their history. An older installer looks for Field on main.
+  const refs = { main: field, installer: from }
   const commits = [...new Set(Object.values(refs))]
   const objects = (await git(['rev-list', '--objects', '--no-walk', ...commits])).text
   const names = objects.split('\n').map((line) => line.split(' ')[0])
@@ -199,7 +201,8 @@ export async function install(version, { installer, say = () => {}, quiet = fals
      git clone -q --no-local --branch installer origin.git Robot360`,
   )
   say(`Running the real installer: Field ${field.slice(0, 7)}, installer ${from.slice(0, 7)}`)
-  const result = await on('laptop', `/opt/robot-sim/laptop-install.py ${field}`, {
+  const named = field === (await pinned()) ? '' : field
+  const result = await on('laptop', `/opt/robot-sim/laptop-install.py ${named}`, {
     allowFailure: true,
     quiet,
   })

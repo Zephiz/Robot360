@@ -12,6 +12,8 @@ For the Windows Wizard, team workspace and processing instructions see the [desk
 2. Join the matching network and select **Office Wi-Fi** for the configured office relay or **Robot hotspot** for the M20 Wi-Fi gateway (`10.21.41.1`). **Direct** uses `10.21.31.106` when reachable. The selector does not change Wi-Fi networks. Choose **Open robot**.
 3. The browser opens the robot directly over HTTPS on port 8388. Pair only on that private page. Bookmark `https://10.21.41.1:8388/` for direct access on robot Wi-Fi.
 
+A phone needs the robot's certificate once, or its browser shows a warning. On the connection page open **First time on this phone? Add the certificate**, download it while online and follow the steps for Android or iPhone. The page shows this only when it was published with a certificate.
+
 For another robot, select **Enter another IP address…** and enter its private IPv4 address without the port. This browser remembers the last address opened and up to eight recent custom addresses. Select a custom entry and tap **Forget address** to remove it. **Forget selection** clears the last preset choice.
 
 Cloudflare serves the connection page only. On the team's M20, enter the Linux account password used for SSH on the private HTTPS page. Password changes apply at the next sign-in. The first device to pair is in control, and later ones only watch. Pairing lasts up to 12 hours. Unpair when finished. Verify the certificate before entering credentials.
@@ -132,12 +134,12 @@ Use [the selector](web/home.html) for the presets in this checkout. [Its script]
 On a laptop on the office Wi-Fi with the `m20-gos` and `m20-nos` shortcuts, double-click **Install Field on robot.cmd** in the top folder of this repository. Park the robot first, make sure no route is running on the controller, and put the X5 next to it.
 
 1. The first time on a PC, it creates a login key in `robot360-field-install` in your user folder and asks for the robot password for each computer. The key and password never go into Git.
-2. It copies the new Field from GitHub to the robot. Until the new Field is on `main`, it comes from its own branch. The window shows which version it uses.
+2. It copies one fixed version of Field from GitHub to the robot, the newest that is ready for a supervised test. At the moment that is [4d0c920](https://github.com/Zephiz/Robot360/commit/4d0c920) from draft [PR 76](https://github.com/Zephiz/Robot360/pull/76). It does not follow a branch, so later changes only go on the robot once the version in `field/host/install/install.mjs` is changed. The window shows which version it uses.
 3. It asks for the robot password once on NOS and once on GOS. On NOS it refuses while a recording, a mapping walk or a Field route is running. It cannot see a route started on the controller.
 4. It backs up the current version to `/var/backups/field-before-install-…` and installs the new one. If the new one does not answer, the old one goes back by itself. The window shows the command to go back later.
 5. On GOS it installs the X5 helper, wakes the X5 and records about 10 seconds as a test.
 
-Run it with `--copy-only` to copy and check the files without installing anything. The full install ran on the team's M20 on 22 December 2026.
+Run it with `--copy-only` to copy and check the files without installing anything. Add a branch or a commit to install that version instead, for example the one before. Only use a version that passed its safety tests. The full install ran on the team's M20 on 22 December 2026.
 
 ## Installed M20 service
 
@@ -198,7 +200,9 @@ A run belongs to the robot, not to the screen that started it.
 
 ## Publishing the connection page
 
-Run `node field/web/build.mjs` from the root. Inspect the files in `field/web/dist` before using `wrangler deploy --config field/web/wrangler.jsonc`. Only publish the static connection page to the dedicated Field Worker. Keep the M20 bundle, certificates, pairing codes and maps outside that directory. The public viewer demo is a separate deployment.
+Run `node field/web/build.mjs <certificate>` from the root, with the path of the robot's public `local-ca.pem` or the same certificate as a `.cer` file. The page then offers it as a download with the steps for each phone. The build refuses private keys, expired certificates and certificates that phones cannot install. Without a path, the page is built without the download. The certificate stays out of this repository, so name it every time you publish, and publish again after a renewal.
+
+Compare the fingerprint that the build prints with the team's private notes. Inspect the files in `field/web/dist` before using `wrangler deploy --config field/web/wrangler.jsonc`. Only publish the static connection page to the dedicated Field Worker. Keep the M20 bundle, private keys, pairing codes and maps outside that directory. The public viewer demo is a separate deployment.
 
 ## Connection tests on real devices
 

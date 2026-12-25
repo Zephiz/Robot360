@@ -21,6 +21,7 @@ if (window.R360Feedback) return;
 const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const API = '/api/feedback';
+const sendOnly = () => window.__robot360Guest === 'send';   // a shared link: the team's feedback stays on the host
 const MAX_SIDE = 1600;
 const MAX_EXTRA = 8;   // more pictures with one note: kept snips (+) and attached images (feedback-store MAX_ATTACH)
 const KINDS = [['problem', 'Something is wrong'], ['idea', 'Idea'], ['question', 'Question']];
@@ -494,6 +495,7 @@ function choose(pic0) {
   const plain = barBtn('fb-plain', 'text', 'Note without a snip: write it straight away (paste, attach or + Add area pictures there if you like)');
   const sep = () => mk('span', 'fb-sep');
   const noteSep = sep();   // shown with Note only: no empty gap between two dividers while nothing is kept
+  if (sendOnly()) earlier.hidden = true;
   bar.append(plain, sep(), snip, add, whole, noteSep, note, sep(), cancel, earlier);
   if (parked) { add.hidden = true; earlier.hidden = true; }   // feedback on the box: one snip, one note
   async function clipPicture(asked) {   // asked: pressed, so the browser may ask to read the clipboard
@@ -939,6 +941,7 @@ function form(b, opt = {}) {
   if (!shot) retake.hidden = true;
   if (image && ink) { const pa = mk('div', 'fb-picacts'); pa.append(retake, unmark); ink.el.firstElementChild.append(pa); }   // on the picture's corner
   else more.insertBefore(retake, more.children[1]);   // no picture yet: Select area with the other ways to add one
+  if (sendOnly()) earlier.hidden = true;
   foot.append(earlier, mk('span', 'fb-grow'), send);
   card.append(foot);
   const list = mk('div', 'fb-list'); list.hidden = true; card.append(list);
@@ -972,7 +975,7 @@ const feedbackNumber = it => '#' + (it.number || it.id.slice(-4)) + (it.numberSu
 function done(it) {
   const card = ov && ov.querySelector('.fb-card'); if (!card) return;
   for (const b of card.querySelectorAll('.fb-head .fb-plus, .fb-head .fb-hide')) b.remove();   // nothing to snip or hide now (feedback 5fca)
-  card.querySelector('.fb-body').replaceChildren(mk('div', 'fb-thanks', `Feedback ${feedbackNumber(it)} saved.`), mk('div', 'fb-dimtext', 'Find this item and its reply in Team feedback.'), mk('div', 'fb-dimtext fb-did', it.id));
+  card.querySelector('.fb-body').replaceChildren(mk('div', 'fb-thanks', `Feedback ${feedbackNumber(it)} saved.`), mk('div', 'fb-dimtext', sendOnly() ? 'Sent to the team.' : 'Find this item and its reply in Team feedback.'), mk('div', 'fb-dimtext fb-did', it.id));
   const list = card.querySelector('.fb-list');
   if (!list.hidden) loadList(list);
   const foot = card.querySelector('.fb-foot'); foot.querySelector('.fb-send').remove(); const rt = foot.querySelector('.fb-b:not(.fb-link)'); if (rt) rt.remove();
@@ -1223,7 +1226,7 @@ function closeLb() { if (lb) { lb.remove(); lb = null; } if (floatBtn) floatBtn.
 
 window.R360Feedback = { start, shoot, context, close, lightbox, closeLb, loadKept, get kept() { return kept; } };
 const boot = () => {
-  if (window.__robot360Guest) return;
+  if (window.__robot360Guest === true) return;
   mount(); loadKept();
 };
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();

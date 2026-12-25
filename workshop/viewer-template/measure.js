@@ -896,7 +896,7 @@ async function flush(keepalive=false) {
     const headers={'Content-Type':'application/json'};
     if(revision)headers['If-Match']=revision;
     const r=await fetch('api/measurements',{method:'PUT',headers,body,keepalive});
-    if(!r.ok)throw new Error(r.status===412?'Another tab saved this run':'Save failed');
+    if(!r.ok)throw new Error(r.status===412?'Another tab saved this run':r.status===403?'This link is view only, so nothing was saved':'Save failed');
     revision=r.headers.get('ETag');
     if(!dirty){
       status('');
