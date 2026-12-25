@@ -291,10 +291,14 @@ test('a point that the robot itself gives up counts as a stop at the robot', asy
 })
 
 test('a point that waited inside the robot is cancelled when it comes after all', async (t) => {
-  for (const wakes of ['later', 'soon']) {
+  for (const [wakes, afterMs, stopAgainMs] of [
+    ['later', 0, 50],
+    ['later', 600, 400],
+    ['soon', 300, 400],
+  ]) {
     const e = await env(t, {
       ...{ walkMs: 60000, link: { quietMs: 200, stuckMs: 100 } },
-      options: { stopAgainMs: 400 },
+      options: { stopAgainMs },
     })
     // The program of the robot stops working at the first point
     e.robot.sticks = true
@@ -303,17 +307,17 @@ test('a point that waited inside the robot is cancelled when it comes after all'
       await e.runner.settled()
       assert.match(e.last().unconfirmed, /may still be walking/)
       assert.equal(e.robot.points(), 0)
-      e.robot.wake(600)
+      e.robot.wake(afterMs)
     } else {
       // It answers on the next connection, and only then takes the point
       const { links } = e.robot
       await until(() => e.robot.links > links)
-      e.robot.wake(300)
+      e.robot.wake(afterMs)
     }
     await until(() => e.robot.points() === 1)
     const came = performance.now()
     // Until then an empty task of the robot does not mean that the point is gone
-    if (wakes === 'later') assert.match(e.last().unconfirmed, /may still be walking/)
+    if (wakes === 'later' && afterMs) assert.match(e.last().unconfirmed, /may still be walking/)
     await until(() => e.robot.task.ErrorCode === CANCELLED)
     assert.ok(performance.now() - came < 1500, `${performance.now() - came} ms`)
     await e.runner.settled()
