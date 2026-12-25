@@ -44,7 +44,7 @@ Choose **Route capture** or **Map a floor** first. **Continue** lists all sessio
 
 Robot and X5 connection code is in this repository (`workshop/capture`, `workshop/lib`). Wizard reads the private robot and X5 settings (`Tools/Robot360/robot.local.json`, `Tools/Robot360/x5.local.json`) and the licensed Insta360 SDK (`Tools/Insta360_SDK`) from the workspace. **Check** names any missing file or field. See [Capture equipment](docs/desktop.md#capture-equipment).
 
-During collection, the timestamped log in Wizard and the terminal shows what is present and what is still missing. **Save notes** is available separately.
+During collection, the timestamped log in Wizard and the terminal shows what is present and what is still missing. Opening another session pauses collecting. Choose **Resume** at the top of the page to go on. Notes for the run are saved when you leave the step or the page.
 
 **Check the timing before relying on a location.** A playable viewer can still have failed timing checks. Read the [QA guide](docs/desktop.md#review-the-qa-report) before using a visit for comparison, measurements or reports.
 
@@ -115,6 +115,7 @@ Start with a **copy** of a completed session. Open **Import run** for the inbox 
 | Wizard says the folder belongs to the original app | Choose `Sync_Workspace` itself. Robot360 refuses anything inside `Legacy` and any folder named `Robot360_Data`. |
 | Wizard cannot reach the workspace | Wait for Drive to sync, then choose **Try again**. If the folder moved, use **Choose folder…** or **Find on Google Drive**, then **Quit** and reopen Robot360.cmd. |
 | **Check** reports a missing Tools file or field | Make sure Drive has synced `Tools/Robot360/robot.local.json`, `Tools/Robot360/x5.local.json` and `Tools/Insta360_SDK` on this PC. Check names the missing file or field, such as `protocolHost`. |
+| **Host key verification failed** | On a PC that works with the robot, press **Update & restart**, then **Check robot**, and let Drive sync. That saves the robot's key in `Tools/Robot360/robot.local.json` for the other PCs. Without internet, or if the robot is new or was installed again, stand next to the robot on its own Wi-Fi. In PowerShell run `ssh-keygen -R <robot address>`, then connect once with `ssh` and answer yes. |
 | **Check robot** works but **Connect** fails, or the reverse | They use different settings: `protocolHost` for Check robot, `host`, `user` and `password` for Connect. See [Check robot or Connect?](docs/desktop.md#check-robot-or-connect). |
 | Tools missing or no demo | Run `node -v`, `ffmpeg -version` and `ffprobe -version` in a fresh terminal. Check `ffmpeg -encoders` for libx264. Then try `node app.mjs sample` with the server closed. |
 | Video rejected | Use the processed playback copy. Check that the video and track belong to the same export. Variable rate, missing frames, nonzero start and drift can invalidate locations. |

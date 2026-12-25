@@ -7,8 +7,10 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline/promises';
 import { SESSIONS, TEMPLATE_SESSION } from './lib/paths.mjs';
 import { copyTree, withRetry } from './lib/drivecopy.mjs';
+import { siteProblem } from '../core/inspections.mjs';
 
 const argv = process.argv.slice(2), opt = n => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : undefined; };
+if (opt('--site') && siteProblem(opt('--site'))) { console.error(siteProblem(opt('--site'))); process.exit(1); }
 let name = argv.filter((a, i) => !a.startsWith('--') && !['--site', '--floor', '--route'].includes(argv[i - 1])).join(' ').trim();
 if (!name) {
   const rl = createInterface({ input: process.stdin, output: process.stdout });

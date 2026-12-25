@@ -45,7 +45,8 @@ export function applyCameraHeight(T, viewerDir) {
 // "2000-01-01T12:00:00" (local clock of the X5, no zone) from session.json "start", the X5 file name, or "created"
 export function runStart(sess, dir) {
   if (sess.start) return String(sess.start).slice(0, 19);
-  const names = [sess.inputs && sess.inputs.insv, ...(existsSync(join(dir, 'x5')) ? readdirSync(join(dir, 'x5')) : [])].filter(Boolean);
+  const typed = sess.inputs?.insv && [sess.processed?.inputs?.insv, sess.inputs.insv].flat();     // the file that was used first
+  const names = [...(typed || []), ...(existsSync(join(dir, 'x5')) ? readdirSync(join(dir, 'x5')) : [])].filter(Boolean);
   for (const n of names) { const m = /(?:VID|LRV)_(\d{4})(\d\d)(\d\d)_(\d\d)(\d\d)(\d\d)/.exec(basename(String(n))); if (m) return `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}`; }
   if (sess.created) { const d = new Date(sess.created); if (Number.isFinite(d.getTime())) { const p = v => String(v).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; } }
   return null;

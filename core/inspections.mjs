@@ -8,6 +8,11 @@ import { check } from './track.mjs'
 
 export const validName = (id) =>
   typeof id === 'string' && /^[a-z0-9][a-z0-9._-]{0,126}$/i.test(id) && !id.endsWith('.')
+// A site name is also a folder name and part of a web address.
+export const siteProblem = (id) =>
+  validName(id)
+    ? null
+    : `The site name "${id}" can't be used. Use letters, digits, dots, dashes and underscores, for example Warehouse_A.`
 const json = async (file) => JSON.parse(await readFile(file, 'utf8'))
 function outside(root, path) {
   const rel = relative(root, path)

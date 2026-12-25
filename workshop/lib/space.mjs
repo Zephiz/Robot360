@@ -2,8 +2,8 @@
 // the session folder's drive and said "6.6 GB free" for C: on a laptop whose D: had room). Two places, each checked on
 // its own drive, and added up when they are on the same one:
 //  - the temp folder (lib/paths.mjs workDir): every big file is made there first, then moved into the session. The
-//    biggest is the stitch, twice the X5 file plus 1 GB (process-session checks the same before it stitches); once the
-//    export exists, about 3 GB.
+//    biggest is the stitch, twice the X5 file plus 1 GB, or three times when several files are also joined there
+//    (process-session checks the same before it stitches); once the export exists, about 3 GB.
 //  - the session folder: the results stay there, about twice the X5 file plus 2 GB (export, 4K copy, camera copies,
 //    previews, cloud). On Google Drive streaming (G:) they wait in Drive's cache on this computer until uploaded, which
 //    is in %LOCALAPPDATA%\Google\DriveFS on C: unless moved in Drive's settings, so that row warns and doesn't stop.
@@ -12,8 +12,8 @@ import { driveOf } from './paths.mjs';
 
 const gb = b => `${(b / 1e9).toFixed(1)} GB`;
 
-export function spacePlan({ tmp, tmpSource = 'default', tmpWanted = null, dir, x5Bytes = null, exported = false, cacheDir = null, freeOf, stream = false }) {
-  const needTmp = exported ? 3e9 : x5Bytes ? 2 * x5Bytes + 1e9 : 10e9, needSess = x5Bytes ? (exported ? 1 : 2) * x5Bytes + 2e9 : 10e9;
+export function spacePlan({ tmp, tmpSource = 'default', tmpWanted = null, dir, x5Bytes = null, x5Files = 1, exported = false, cacheDir = null, freeOf, stream = false }) {
+  const needTmp = exported ? 3e9 : x5Bytes ? (x5Files > 1 ? 3 : 2) * x5Bytes + 1e9 : 10e9, needSess = x5Bytes ? (exported ? 1 : 2) * x5Bytes + 2e9 : 10e9;
   const dT = driveOf(tmp), dS = driveOf(dir), fT = freeOf(tmp);
   const missing = tmpSource === 'missing' ? ` (the temp folder set for this computer, ${tmpWanted}, is not there now, so Windows' temp folder is used)` : '';
   const tmpLine = `temp folder ${tmp}${tmpSource === 'setting' ? ' (set on this computer)' : tmpSource === 'env' ? ' (R360_TEMP)' : ''}${missing}`;

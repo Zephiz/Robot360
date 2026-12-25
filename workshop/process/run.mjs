@@ -73,6 +73,14 @@ export const commit = (...files) => {
   for (const f of files) replaceFile(part(f), f, { onRetry: (m) => log(`  ${m}`) })
 }
 
+function readSession(file) {
+  try {
+    return readJson(file)
+  } catch (e) {
+    throw new Error(`session.json can't be read: ${e.message}. Write its paths with / or \\\\.`)
+  }
+}
+
 /** @param {{ flag: (name: string) => boolean, opt: (name: string) => string | undefined }} options */
 export function startRun(sess, { flag, opt }) {
   process.once('exit', () => {
@@ -82,7 +90,7 @@ export function startRun(sess, { flag, opt }) {
   })
   const id = basename(sess)
   const cfgFile = join(sess, 'session.json'),
-    cfg = existsSync(cfgFile) ? readJson(cfgFile) : {}
+    cfg = existsSync(cfgFile) ? readSession(cfgFile) : {}
   const work = join(sess, 'work'),
     viewer = join(sess, 'viewer'),
     qa = join(sess, 'qa')

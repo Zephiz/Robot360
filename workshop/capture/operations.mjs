@@ -3,9 +3,13 @@ import { readFileSync, writeFileSync, existsSync, readdirSync, statSync, mkdirSy
 import { join, dirname, basename, resolve, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
-import { SESSIONS, DATA_ROOT, SITES, MAPS as MAPLIB, DATA_SOURCE, DATA_CANDIDATES, workDir, partDir, saveLocalSettings, driveOf, onDriveStream } from '../lib/paths.mjs';
+import { SESSIONS, DATA_ROOT, SITES, MAPS as MAPLIB, DATA_SOURCE, DATA_CANDIDATES, dataPlace, workDir, partDir, saveLocalSettings, driveOf, onDriveStream } from '../lib/paths.mjs';
+import { siteProblem } from '../../core/inspections.mjs';
+import { sessionExtras, mapsLeft, ROBOT_MAPS, ROBOT_ITEM } from '../lib/freshguard.mjs';
 import { run } from '../lib/util.mjs';
 import { previewName, sessionSources } from '../lib/session-inputs.mjs';
+import { recordingFiles } from '../lib/x5-files.mjs';
+import { clipName } from '../lib/x5-visit.mjs';
 import { findMapDir } from '../lib/map.mjs';
 import { createMapping, loadRobotMap, MAPS, MAP_FILES, mapNamePart } from './mapping.mjs';
 import { saveMap, useMap, listLibrary, acceptAlign, readFloor, floorDir } from '../lib/maplib.mjs';
@@ -35,11 +39,17 @@ function sessionDir(name) {
   return d;
 }
 
+// Another computer is processing this session. After 3 hours it has stopped without cleaning up.
+function processedBy(dir) {
+  const lk = readJson(join(dir, 'processing.json'));
+  return lk && lk.host !== os.hostname() && Date.now() - Date.parse(lk.started) < 3 * 3600e3 ? lk : null;
+}
+
 // A mapping run (route "<floor>-mapping", Map a floor tab) records no path (the map has its own) and makes a new map
 const isMapping = dir => /-mapping$/.test((readJson(join(dir, 'session.json')) || {}).route || '');
 function mapPrefix(dir) {
-  const m = readJson(join(dir, 'session.json')) || {};
-  return (mapNamePart(m.site) || 'site') + '-' + (mapNamePart(m.floor) || 'floor');
+  const m = readJson(join(dir, 'session.json')) || {}, tried = m.run?.mapping;
+  return (!tried?.name && tried?.prefix) || (mapNamePart(m.site) || 'site') + '-' + (mapNamePart(m.floor) || 'floor');
 }
 // the map library for the page: per floor the map in use, its maps and alignments (no file lists); read at most every 10 s
 let LIB = { at: 0, floors: [] };
@@ -96,11 +106,12 @@ function walk(dir) {           // [count, bytes] of all files below dir
 
 // ---------- Start today fresh (team) ----------
 // Everything of today's runs, listed with sizes; deleted only after the operator confirms that exact list. Today's only:
-// session folders made today (Google Drive), the robot's path recordings named <today>_... and camera parts
+// session folders made today, the robot's path recordings named <today>_... and camera parts
 // <cam>_t<epoch today>_pNN.* (also in discarded/), and X5 clips with today's date in their name. Never maps, older runs,
 // the recorder script, code or settings. Day = this computer's local date.
 // Nothing is deleted before a verified copy exists (lib/freshguard.mjs): a card clip or robot file only when a session
-// folder that stays holds a matching copy, a session folder only while its recordings are still on the card / robot.
+// folder that stays holds a matching copy, a session folder only while its recordings are still on the card / robot and
+// nothing else in it (notes, a map, other files) would be lost.
 const DAY = () => new Date().toLocaleDateString('en-CA');
 const ROBOT_PATH = /^\/home\/[A-Za-z0-9._-]+\/robot360_(bags|cams)(\/discarded)?\/[A-Za-z0-9._-]+$/;
 const tilde = p => p.replace(/^\/home\/[^/]+\//, '~/');
@@ -113,19 +124,28 @@ async function robotPrints(paths, md5) {
   if (paths.some(p => !m.has(p))) throw new Error('the robot did not answer for every file' + (r.out ? ': ' + r.out.trim().split('\n').pop() : ''));
   return m;
 }
+// what a session holds besides its recordings, with the copies of its maps in the map library and in other sessions
+const extrasOf = (name, needMd5) => sessionExtras(join(SESSIONS, name), { needMd5, maps: map => [
+  ...library().floors.filter(F => F.maps.some(m => m.name === map)).map(F => ({ dir: join(MAPLIB, F.site, F.floor, map), where: 'the map library' })),
+  ...allSessions().filter(s => s.name !== name).map(s => ({ dir: join(s.dir, 'robot', map), where: 'session ' + s.name })),
+].filter(c => existsSync(c.dir)) });
 async function freshScan({ x5 = true, md5 = false } = {}) {
   const day = DAY(), d8 = day.replace(/-/g, ''), items = [], notes = [];
   for (const e of safeList(SESSIONS)) {
     if (!e.isDirectory() || e.name.startsWith('_') || !SAFE_NAME.test(e.name)) continue;
     const dir = join(SESSIONS, e.name), meta = readJson(join(dir, 'session.json')) || {};
     const made = meta.created ? new Date(meta.created).toLocaleDateString('en-CA') : null;
-    if (made === day || (!made && e.name.startsWith(day))) { const [n, b] = walk(dir); items.push({ id: 'session:' + e.name, where: 'Google Drive', name: e.name, size: b, detail: n + ' files' }); }
+    if (made === day || (!made && e.name.startsWith(day))) { const [n, b] = walk(dir); items.push({ id: 'session:' + e.name, where: dataPlace(), name: e.name, size: b, detail: n + ' files' }); }
   }
   let robot = null, card = null;
-  const sessionRobot = [...new Set(items.flatMap(i => sessionNeeds(join(SESSIONS, i.name)).robot))];
+  library(true);
+  const extras = new Map();
+  for (const i of items) extras.set(i.name, await extrasOf(i.name, md5));
+  const sessionRobot = [...new Set(items.flatMap(i => [...sessionNeeds(join(SESSIONS, i.name)).robot, ...extras.get(i.name).maps.filter(m => m.where !== 'the map library').map(m => ROBOT_MAPS + m.name).filter(p => ROBOT_ITEM.test(p))]))];   // a copy in another session can go in the same delete
   if (await reach()) {
-    const [bs, cs] = await Promise.all([actions.bagStatus(), cams.status({ cams: 'front,rear' }).catch(() => ({ running: {} }))]);
-    if (bs.running || cs.running?.front || cs.running?.rear) notes.push('The robot is recording right now: stop the run first. Nothing on the robot is listed while it records.');
+    const [bs, cs] = await Promise.all([actions.bagStatus().catch(e => ({ error: e.message, running: false })), cams.status({ cams: 'front,rear' }).catch(() => ({ running: {} }))]);
+    if ('error' in bs) notes.push(bs.error + ' Its files are not listed.');
+    else if (bs.running || cs.running?.front || cs.running?.rear) notes.push('The robot is recording right now: stop the run first. Nothing on the robot is listed while it records.');
     else {
       const r = await ssh('for f in ~/robot360_bags/* ~/robot360_bags/discarded/* ~/robot360_cams/* ~/robot360_cams/discarded/*; do [ -e "$f" ] && echo "$(du -sk "$f" | cut -f1) $f"; done; true', 40000);
       for (const line of r.out.split('\n')) {
@@ -154,11 +174,11 @@ async function freshScan({ x5 = true, md5 = false } = {}) {
     else {
       const dir = join(SESSIONS, i.name), need = sessionNeeds(dir);
       i.sources = need.sources;
-      i.copy = await sessionCopy(dir, { card, robot, downloads: DOWNLOADS, ...opt });
+      i.copy = await sessionCopy(dir, { card, robot, downloads: DOWNLOADS, extras: extras.get(i.name), ...opt });
     }
     if (i.copy.ok && i.copy.copy) i.copyIn = i.copy.copy.split('/')[0];
   }
-  return { ok: true, day, items, notes, total: items.reduce((s, i) => s + i.size, 0), card: !!card };
+  return { ok: true, day, items, notes, total: items.reduce((s, i) => s + i.size, 0), card: !!card, robot };
 }
 
 // ---------- after-run copies and folder checks ----------
@@ -207,11 +227,59 @@ const BAG_TOPICS = ['/LIO_ODOM', '/ODOM', '/fibo_fusion_pose_', '/LOCATION_STATU
   '/pose_in_apriltag_corrected', '/local_path', '/tf', '/tf_static'];
 // The recorder runs as root (sudo, same vendor password): as user "user" the topics are listed but no data arrives
 // (Fast DDS shared memory owned by root; tested 7 Dec: /ODOM 10 Hz as root, 0 messages as user).
+const BAG_DIR = /^\/home\/[A-Za-z0-9._-]+\/robot360_bags\/[A-Za-z0-9._-]+$/;
+// What a session recorded on the robot: bagDir and camsT for its last start, bagDirs and camsTs for every start that
+// was not started over. Collecting a run later must not take the files of another run.
+const runOf = dir => readJson(join(dir, 'session.json'))?.run || {};
+const bagsOf = run => [...new Set([...(run.bagDirs || []), run.bagDir])].filter(d => BAG_DIR.test(d || ''));
+const camsOf = run => [...new Set([...(run.camsTs || []), run.camsT])].filter(t => /^\d{9,11}$/.test(t || '')).sort();
+const camTimes = out => [...new Set([...(out || '').matchAll(/_t(\d{9,11})_p\d+\.mkv\.part/g)].map(m => m[1]))].sort();
+const startedBy = (session, match) => allSessions().find(s => s.name !== session && match(runOf(s.dir)))?.name;
+const namedAfter = (session, d) => BAG_DIR.test(d || '') && basename(d).startsWith(session) && /^(_\d+)?$/.test(basename(d).slice(session.length))
+  && !allSessions().some(s => s.name !== session && (s.name === basename(d) || bagsOf(runOf(s.dir)).includes(d)));
+// Recording again in the same session is a new start. The start before it waits in run.before, and Start over goes back
+// to it. unsure: Start got no answer, so what it recorded is asked at Stop or Collect.
+const startOf = run => Object.fromEntries(['started', 'stopped', 'bagDir', 'camsT', 'map', 'x5File', 'x5Started', 'unsure'].map(k => [k, run?.[k] ?? null]));
+const startsOf = run => [run, ...(run.before || []), ...(run.discarded || [])];
+function newStart(dir, patch = {}) {
+  const run = runOf(dir), again = run.bagDir || run.stopped;     // else another part of the same start
+  const before = again && (run.bagDir || run.camsT) ? [...(run.before || []), startOf(run)] : run.before;
+  return setRun(dir, { ...(again && startOf(null)), before, started: new Date().toISOString(), stopped: null, x5File: null, unsure: null,
+    ...patch, bagDirs: bagsOf({ ...run, ...patch }), camsTs: camsOf(run) });
+}
+const lastStart = run => ({ ...startOf(run.before?.at(-1)), before: (run.before || []).slice(0, -1) });
+// Cameras that are started again on their own stay with the start they followed. camsT is that start's first camera file.
+function setCams(dir, out) {
+  const now = camTimes(out), run = runOf(dir), both = ['front', 'rear'].every(c => new RegExp(`\\b${c}_t\\d`).test(out || ''));
+  if (now.length) setRun(dir, { camsT: run.camsT || now[0], camsTs: camsOf({ camsTs: [...camsOf(run), ...now] }), ...(both && { cams: ['front', 'rear'] }) });
+}
+// An X5 that is tried on its own once the run is over does not replace the run's clip.
+const x5Tries = new Set();
+function x5On(dir) {
+  const run = runOf(dir);
+  if (run.stopped && (run.x5Started || run.x5File)) return void x5Tries.add(dir);
+  x5Tries.delete(dir); setRun(dir, { x5Started: new Date().toISOString(), x5File: null });
+}
+function x5Off(dir, file) {
+  const run = runOf(dir), over = run.stopped && (run.x5File || x5Tries.has(dir));
+  if (file && !over) setRun(dir, { x5File: basename(file) });
+}
+// One run at a time: with a second start, both sessions would hold the same camera files.
+async function stillRecording(session) {
+  const [b, c] = await Promise.all([ssh(bagScript('status'), 40000), cams.status()]), mine = runOf(join(SESSIONS, session));
+  const bag = /^RUNNING /m.test(b.out) && /^SIZE .*?(\S+)$/m.exec(b.out)?.[1], times = camTimes(c.out);
+  if ((bag && bagsOf(mine).includes(bag)) || times.some(t => camsOf(mine).includes(t))) return null;
+  const other = startedBy(session, r => bagsOf(r).includes(bag) || times.some(t => camsOf(r).includes(t)));
+  return other ? { ok: false, parts: {}, error: `The robot is still recording session ${other}. Nothing was started.` } : null;
+}
+// session: the session to record into (start). last: the recording to look for, or the session whose folder comes before
+// the newest one.
 function bagScript(cmd, session = '') {
   const s = `B=~/robot360_bags; mkdir -p $B; source /opt/robot/scripts/setup_ros2.sh >/dev/null 2>&1
 ${device.elevate()}
 alive() { P=$(cat $B/current.pid 2>/dev/null); [ -n "$P" ] && [ -d /proc/$P ]; }
-info() { D=$(cat $B/current.dir 2>/dev/null); [ -n "$D" ] && echo "SIZE $(du -sh $D 2>/dev/null | cut -f1) $D"; }
+map() { echo "MAP $(basename "$(readlink -f ${MAPS}/active)")"; }
+info() { D=$(cat $B/current.dir 2>/dev/null); if [ -d "$D" ]; then echo "SIZE $(du -sh $D 2>/dev/null | cut -f1) $D"; fi; }
 case ${JSON.stringify(cmd)} in
 start)
   if alive; then echo "ALREADY running: $(cat $B/current.dir)"; exit 1; fi
@@ -219,7 +287,7 @@ start)
   SU bash -c "source /opt/robot/scripts/setup_ros2.sh >/dev/null 2>&1; umask 022; setsid nohup ros2 bag record -o $D ${BAG_TOPICS.join(' ')} > $D.log 2>&1 < /dev/null & echo \\$!" > $B/current.pid
   echo $D > $B/current.dir
   sleep 6
-  if alive; then echo "STARTED $D (pid $(cat $B/current.pid))"; else echo "FAILED to start"; fi
+  if alive; then echo "STARTED $D (pid $(cat $B/current.pid))"; map; else echo "FAILED to start"; fi
   tail -n 15 $D.log ;;
 status)
   if alive; then echo "RUNNING pid $(cat $B/current.pid)"; else echo "NOT RUNNING"; fi; info ;;
@@ -228,13 +296,39 @@ stop)
   P=$(cat $B/current.pid); SU kill -INT $P
   for i in $(seq 1 40); do [ -d /proc/$P ] || break; sleep 0.5; done
   if [ -d /proc/$P ]; then echo "STILL RUNNING after 20 s"; exit 1; fi
-  D=$(cat $B/current.dir); rm -f $B/current.pid; echo "STOPPED $D"; info
+  D=$(cat $B/current.dir); rm -f $B/current.pid; echo "STOPPED $D"; map; info
   SU bash -c "source /opt/robot/scripts/setup_ros2.sh >/dev/null 2>&1; timeout 30 ros2 bag info $D" 2>&1 | head -n 40 ;;
 last)
-  D=$(cat $B/current.dir 2>/dev/null); if alive; then echo "STILL RECORDING $D"; exit 1; fi
+  D=${session.includes('/') ? session : `$B/${session}; [ -d "$D" ] || D=$(cat $B/current.dir 2>/dev/null)`}; if alive; then echo "STILL RECORDING $D"; exit 1; fi
   [ -d "$D" ] && echo "LAST $D $(find $D -type f | wc -l) $(find $D -type f -printf '%s\\n' | awk '{s+=$1} END {print s+0}')" ;;
 esac`;
   return `echo ${Buffer.from(s).toString('base64')} | base64 -d | bash`;
+}
+
+async function startPath(session) {
+  const dir = sessionDir(session), run = runOf(dir);
+  const r = await ssh(bagScript('start', session), 60000), [, how, bagDir] = r.out.match(/^(STARTED|ALREADY running:) (\S+)/m) || [];
+  if (how && how !== 'STARTED') {      // Start pressed again: this run's own recording goes on
+    const own = bagsOf(run).includes(bagDir) || namedAfter(session, bagDir);
+    if (own) setRun(dir, { bagDir, bagDirs: bagsOf({ ...run, bagDir }), unsure: null });
+    return { ok: own, out: r.out };
+  }
+  // started: the run's window, files are matched to it. map: the one the path belongs to
+  if (how) newStart(dir, { bagDir, map: mapIn(r.out) });
+  else if (!/^FAILED to start/m.test(r.out)) newStart(dir, { unsure: true });
+  return { ok: !!how, out: r.out };
+}
+const mapIn = out => out.match(/^MAP (?!active$)([^\s/]+)$/m)?.[1] || null;
+// The path of a start that got no answer: the newest folder with the session's name, unless an earlier start or another
+// session has it. When that start recorded nothing at all, the start before it counts again.
+async function findPath(session) {
+  const dir = sessionDir(session), run = runOf(dir), own = `~/robot360_bags/${session}`;
+  const r = await ssh(`ls -dt ${own}/ ${own}_[0-9]*/ 2>/dev/null; echo DONE`, 20000);
+  if (!/^DONE$/m.test(r.out)) return run;
+  const bagDir = r.out.split('\n').map(l => l.trim().replace(/\/$/, '')).find(d => namedAfter(session, d));
+  if (bagDir && !bagsOf(run).includes(bagDir)) return setRun(dir, { bagDir, bagDirs: bagsOf({ ...run, bagDir }), unsure: null });
+  if (!run.camsT && run.before?.length) return setRun(dir, lastStart(run));
+  return run.unsure ? setRun(dir, { unsure: null }) : run;
 }
 
 // ---------- navigation-state log ----------
@@ -272,13 +366,35 @@ function setRun(dir, patch) {
 function runWindow(dir) {
   const meta = readJson(join(dir, 'session.json')) || {}, r = meta.run || {};
   const from = Date.parse(r.started || meta.created || 0) || statSync(dir).birthtimeMs;
-  const to = Date.parse(r.stopped || 0) || Date.now();
+  const next = Math.min(...allSessions().filter(s => s.name !== basename(dir)).flatMap(s => startsOf(runOf(s.dir)).map(x => Date.parse(x.started || ''))).filter(t => t > from));
+  // never stopped here: it ended before the next run, whose own window (3 min slack) stays out of this one
+  const to = Math.min(Date.parse(r.stopped || '') || Math.max(from, Math.min(Date.now(), next - 240000)), next - 60000);
   return { from, to, known: !!r.started };
 }
+// The X5 starts a new file every 29 min 59 s and names only one of them when it stops. The others have the numbers beside
+// it on the card. seconds: how long the X5 can have recorded.
+function onX5Card(dir, name, seconds, names) {
+  const mine = runOf(dir).x5File, taken = allSessions().flatMap(s => startsOf(runOf(s.dir))).map(r => r.x5File).filter(n => n && n !== mine);
+  return recordingFiles(name, seconds, names, new Set(taken)).files;
+}
+// The files here say where the recording goes on (session-files.mjs)
+function restOnX5Card(dir, { x5, x5More }, names) {
+  const here = safeList(join(dir, 'x5')).map(e => clipName(e.name)), last = basename(x5.at(-1)), all = onX5Card(dir, last, Infinity, names);
+  return all.filter((n, i) => !here.includes(clipName(n)) && (i > all.indexOf(last) ? x5More.after : x5More.before));
+}
+// session -> how many of its X5 files were here when the others were last looked for over Wi-Fi. That takes the laptop off
+// its network, so it is tried again only when a new file came in or the person asks.
+const x5Tried = new Map();
 const nameTime = name => {            // VID_20261207_111225 / 2026-12-07-11-12-14 -> ms (this PC's time zone), or null
   const m = /(\d{4})-?(\d{2})-?(\d{2})[-_ T](\d{2})[-_:]?(\d{2})[-_:]?(\d{2})/.exec(name);
   return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime() : null;
 };
+// The X5's clock can be minutes off, so its own file name decides whenever the run has one. Another clip from about
+// the same time is not a substitute.
+export function pickX5Clip(found, w, name) {
+  if (name) return found.find(f => f.name.toLowerCase() === name.toLowerCase());
+  return found.filter(f => { const t = nameTime(f.name); return t && t >= w.from - 180000 && t <= w.to + 60000; }).sort((a, b) => b.size - a.size)[0];
+}
 const fmtTime = ms => new Date(ms).toLocaleTimeString('en-GB', { hour12: false });
 
 // ---------- collect: everything of the run into the session, by itself ----------
@@ -288,10 +404,12 @@ const fmtTime = ms => new Date(ms).toLocaleTimeString('en-GB', { hour12: false }
 const lastRobotTry = new Map();
 // X5 original over the camera's Wi-Fi (when the wizard started the X5 that way): the laptop stays on the X5 Wi-Fi for the
 // whole download (~30 s per GB, 7 Dec), so this runs only after everything from the robot is in.
+// One name or several. For a recording that is split into several files, `onCard` sees the whole card and returns the names.
 function x5WifiDownload(dir, name, opts = {}) {
+  const { onCard } = opts;
   const dest = join(dir, 'x5'); mkdirSync(dest, { recursive: true });
-  const lrvName = previewName(name);
-  const j = { state: 'copying', what: 'x5', session: basename(dir), stage: 'Waking X5 Wi-Fi over Bluetooth…', files: [name, lrvName], done: 0, total: 0, started: Date.now(), out: 'over the X5 Wi-Fi (the laptop is off the robot Wi-Fi until this ends)\n' };
+  let names = [name].flat();
+  const j = { state: 'copying', what: 'x5', session: basename(dir), stage: 'Waking X5 Wi-Fi over Bluetooth…', files: names.flatMap(n => [n, previewName(n)]), done: 0, total: 0, started: Date.now(), out: 'over the X5 Wi-Fi (the laptop is off the robot Wi-Fi until this ends)\n' };
   job = j;
   const setStage = (text) => {
     if (!text) return;
@@ -303,9 +421,11 @@ function x5WifiDownload(dir, name, opts = {}) {
     setStage('Listing X5 card…');
     const all = await osc.listAll();
     const find = n => all.find(e => e.name?.toLowerCase() === n.toLowerCase());
-    const original = find(name);
-    if (!original) throw new Error(`${name} is not on the X5 card`);
-    const want = [original, find(lrvName)].filter(Boolean);
+    if (onCard) names = onCard(all.map(e => e.name)).filter(n => !existsSync(join(dest, n)));
+    const absent = names.filter(n => !find(n));
+    if (absent.length && absent.length === names.length) throw new Error(`${absent.join(', ')} is not on the X5 card`);
+    const want = names.flatMap(n => [find(n), find(previewName(n))]).filter(Boolean);
+    j.files = want.map(e => e.name);
     j.total = want.reduce((s, e) => s + e.size, 0);
     let before = 0;
     for (const e of want) {
@@ -317,13 +437,15 @@ function x5WifiDownload(dir, name, opts = {}) {
       const r = await osc.download(e.fileUrl, to, { onProgress: (n) => { j.done = before + n; } });   // checks bytes against Content-Length
       before += r.bytes; j.done = before; j.out += `${e.name}: ${gb(r.bytes)} in ${Math.round(r.secs)} s, size matches\n`;
     }
+    if (absent.length) throw new Error(`${absent.join(', ')} is not on the X5 card`);
   }, { waitMs: 5000, ...opts, onStage: setStage }).then(r => { j.state = 'done'; j.stage = 'Download complete'; j.out += `MATCH - download complete.\n${r.log.join('\n')}`; })
     .catch(e => { j.state = 'failed'; j.stage = 'Download failed'; j.out += `FAILED: ${e.message}${e.log ? '\n' + e.log.join('\n') : ''}`; });
 }
 
 // One pass at a time (controller INFLIGHT). Status can show the current search while a copy is awaiting I/O.
 let collecting = null;
-async function collect(dir, robot, progress, skipMissing = false) {
+// x5Part: the person goes on with the X5 files that are here. again: the person asked to look again.
+async function collect(dir, robot, progress, { skipMissing = false, x5Part = false, again = false } = {}) {
   const { session: sess, log } = progress;
   function report(message) {
     const line = `[${fmtTime(Date.now())}] ${message}`.replace(/[\x00-\x1f\x7f]/g, ' ');
@@ -339,12 +461,14 @@ async function collect(dir, robot, progress, skipMissing = false) {
     if (found) report('Found in session: ' + found);
     if (missing) report('Still needed: ' + missing);
   }
+  let x5Rest = null;       // why the other files of a long X5 recording are not here: the person can go on without them
   function snapshot(status) {
     if (status.rows.some((row, i) => row.need && row.ok !== fs.rows[i]?.ok)) describe(status);
-    return { ok: true, window: { from: w.from, to: w.to, known: w.known }, log, status, job: jobView() };
+    return { ok: true, window: { from: w.from, to: w.to, known: w.known }, log, status, job: jobView(), x5Rest };
   }
   report('Checking the session folder…');
-  const fs = folderStatus(dir), w = runWindow(dir);
+  const fs = folderStatus(dir);
+  let w = runWindow(dir);
   describe(fs);
   // A path typed into session.json always wins, so a missing one is never replaced here. The operator can fix it
   // or collect everything else.
@@ -353,8 +477,8 @@ async function collect(dir, robot, progress, skipMissing = false) {
   const left = new Set(fs.unresolved);
   if (left.size) report('Collecting everything else.');
   const robotLeft = status => status.robotMissing.filter(key => !left.has(key));
-  const now = Date.now(), run = (readJson(join(dir, 'session.json')) || {}).run || {};
-  const mapping = isMapping(dir);
+  const now = Date.now(), mapping = isMapping(dir);
+  let run = runOf(dir);
   const retryMs = 60000 - (now - (lastRobotTry.get(sess) || 0));
   const copying = job && job.state === 'copying';
   if (copying) report(job.session === sess ? job.stage || 'Copy in progress…' : 'Waiting for another session to finish copying.');
@@ -366,7 +490,7 @@ async function collect(dir, robot, progress, skipMissing = false) {
     lastRobotTry.set(sess, now);
     if (fromRobot.includes('map')) {
       report('Looking for the map on the robot and copying it if available…');
-      const r = await actions.copyMap({ session: sess });
+      const r = await actions.copyMap({ session: sess }).catch(e => ({ ok: false, name: '', out: e.message }));
       report(r.ok ? `Map ${r.name} copied, sizes match.` : `Map not copied: ${(r.out || '').split('\n')[0] || 'robot not reachable'}`);
     }
   }
@@ -381,31 +505,54 @@ async function collect(dir, robot, progress, skipMissing = false) {
   if (tryRobot) {
     if (!fs.has.bag && fromRobot.includes('bag')) {
       report('Looking for the on-board recording and copying it if available…');
-      const r = await actions.bagCopy({ session: sess });
+      const r = await actions.bagCopy({ session: sess }).catch(e => ({ ok: false, out: e.message }));
       report(r.ok ? 'On-board recording copied, sizes match.' : `On-board recording not copied: ${(r.out || '').split('\n')[0]}`);
     }
     if (camsMissing) {
       report('Checking robot camera recordings and copying available files…');
       // copies every closed recording, checks size + md5 + full decode, then deletes the robot copy (approved by team)
-      const r = await cams.copy(dir, { log: report }).catch(e => ({ ok: false, out: e.message }));
+      const mine = camsOf(run), skip = t => { const by = !mine.includes(t) && startedBy(sess, r => camsOf(r).includes(t)); return by ? 'session ' + by : mine.length && !mine.includes(t) ? 'another session' : ''; };
+      const r = await cams.copy(dir, { log: report, skip }).catch(e => ({ ok: false, out: e.message }));
       if (r.files?.length) {
         for (const file of r.files) report(`${basename(file.file)}: ${file.ok ? 'copied and verified' : 'verification failed'}`);
       } else report(`Robot cameras: ${(r.out || '').split('\n').find(l => l.trim()) || 'not copied yet'}`);
     }
   }
+  run = runOf(dir); w = runWindow(dir);      // the robot may have said that the last start recorded nothing
   const robotDone = !robotLeft(folderStatus(dir)).length;
   const busy = job && job.state === 'copying';
+  if (again) x5Tried.delete(sess);
   // 2. X5 originals from the card: the VID whose name time falls in the run (X5 recording starts just after the
   //    on-board recording; 3 min slack before for clock differences). Several in the window: the longest one.
   //    Started over Wi-Fi and no card in: download it over the X5 Wi-Fi once everything from the robot is in.
   if (!fs.has.insv && !left.has('insv') && !busy) {
     report('Searching the X5 card for this run…');
-    const x = await actions.findX5(), inRun = x.found.filter(f => { const t = nameTime(f.name); return t && t >= w.from - 180000 && t <= w.to + 60000; });
-    const pick = inRun.sort((a, b) => b.size - a.size)[0];
+    const x = await actions.findX5(), pick = pickX5Clip(x.found, w, run.x5File);
     if (pick) { report('Found on X5 card: ' + pick.name); await actions.copyIn({ session: sess, what: 'x5', path: pick.path }); report(`X5: copying ${pick.name}${pick.lrv ? ' + ' + pick.lrv : ''} (recorded ${fmtTime(nameTime(pick.name))})`); }
-    else if (run.x5File && robot && robotDone) { x5WifiDownload(dir, run.x5File); report(`X5: downloading ${run.x5File} over the X5 Wi-Fi`); }
+    else if (run.x5File && robot && robotDone) {
+      const seconds = (w.to - (Date.parse(run.x5Started || '') || w.from)) / 1000;
+      x5WifiDownload(dir, run.x5File, { onCard: names => onX5Card(dir, run.x5File, seconds, names) }); report(`X5: downloading ${run.x5File} over the X5 Wi-Fi`);
+    }
     else if (run.x5File) report(`X5: ${run.x5File} downloads over the X5 Wi-Fi once the robot files are in (or put the X5 card in a card reader)`);
     else report(x.found.length ? `X5: card in, but no recording started between ${fmtTime(w.from - 180000)} and ${fmtTime(w.to)} (newest on the card: ${x.found[0].name})` : 'No X5 recording found. Insert the card or connect the X5 by USB.');
+  } else if (fs.x5More && !left.has('insv') && !busy && !x5Part) {
+    //    A recording over 30 minutes goes on in other files: what is here says so, the card has their names.
+    report('The X5 recording has more files than the ones here. Searching the X5 card for them…');
+    const { found } = await actions.findX5(), names = restOnX5Card(dir, fs, found.map(f => f.name)), pick = found.find(f => names.includes(f.name));
+    if (pick) { await actions.copyIn({ session: sess, what: 'x5', path: pick.path }); report(`X5: copying ${pick.name}${pick.lrv ? ' + ' + pick.lrv : ''}`); }
+    else if (fs.x5Bad.length) x5Rest = `${fs.x5Bad.join(', ')} is here but can't be read: cut short, damaged or still being copied. Take it out of the x5 folder to copy it again.`;
+    else if (run.x5File && robot && x5Tried.get(sess) !== fs.x5.length) {
+      if (robotDone) {
+        x5Tried.set(sess, fs.x5.length);
+        x5WifiDownload(dir, [], { onCard: all => {
+          const rest = restOnX5Card(dir, fs, all);
+          if (!rest.length) throw new Error('The other files of this X5 recording are not on the card');
+          return rest;
+        } });
+      }
+      report(robotDone ? 'X5: downloading the other files over the X5 Wi-Fi' : 'X5: the other files download over the X5 Wi-Fi once the robot files are in (or put the X5 card in a card reader)');
+    } else x5Rest = `The X5 recorded in several files, and not all of them are here. ${found.length ? 'The others are not on the card in the card reader.' : x5Tried.has(sess) ? 'The others did not come over the X5 Wi-Fi.' : 'The others were not found.'} Put the card of this walk in a card reader${run.x5File && robot ? ', or in the X5 and switch it on' : ''}, then check again.`;
+    if (x5Rest) report('X5: ' + x5Rest);
   }
   // 3. front camera: ShareMe drops the robot app's recording into Downloads; its name is when it started
   //    (not when the robot recorded its own cameras: those come with the robot files above)
@@ -429,7 +576,7 @@ export const actions = {
       conn: { ...status.conn, nav: NAVLOG ? navText(NAVLOG.state()) : null },
       mapping: mappingControl.status(), collecting,
       busyWith: [...INFLIGHT.keys()], restartBlock: busyNow(),
-      dataRoot: DATA_ROOT, dataSource: DATA_SOURCE, dataCandidates: DATA_CANDIDATES,
+      dataRoot: DATA_ROOT, dataSource: DATA_SOURCE, dataPlace: dataPlace(), dataCandidates: DATA_CANDIDATES,
       sessions: listSessions(), job: jobView(), processing: procView(),
       sites: siteNames(), library: library(),
     };
@@ -459,7 +606,7 @@ export const actions = {
     const m = r.out.match(/RESULT: (PASS|WARN|FAIL)/);
     return { ok: !!m && m[1] === 'PASS', result: m ? m[1] : 'FAIL', out: r.out };
   },
-  async collect({ session, robot = true, skipMissing = false }) {
+  async collect({ session, robot = true, skipMissing, x5Part, again }) {
     const dir = sessionDir(session);
     collecting = { session, log: [], started: Date.now() };
     const heartbeat = setInterval(() => {
@@ -467,7 +614,7 @@ export const actions = {
         Math.floor((Date.now() - collecting.started) / 1000), collecting.log.at(-1));
     }, 15000);
     try {
-      return await collect(dir, robot, collecting, skipMissing === true);
+      return await collect(dir, robot, collecting, { skipMissing: skipMissing === true, x5Part: x5Part === true, again: again === true });
     } catch (e) {
       console.log('[Collect %s] Check failed. See Wizard for details.', session);
       return { ok: false, error: e.message, log: collecting.log };
@@ -529,6 +676,7 @@ export const actions = {
     if (!meta) throw new Error(`No session.json in ${session}.`);
     const NAME = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$/, to = { site: String(site || '').trim(), floor: String(floor || '').trim(), route: String(route || '').trim() };
     for (const [k, v] of Object.entries(to)) if (!NAME.test(v)) throw new Error(`The ${k} must be 1-40 letters, digits, spaces, dots, dashes or underscores.`);
+    if (siteProblem(to.site)) throw new Error(siteProblem(to.site));
     const from = { site: meta.site || '', floor: meta.floor || '', route: meta.route || '' };
     if (from.site === to.site && from.floor === to.floor && from.route === to.route) return { ok: true, out: 'Nothing changed.' };
     if (/-mapping$/.test(from.route) || /-mapping$/.test(to.route)) throw new Error('This is a mapping run: its map is kept in the map library under its floor, so its site and floor are not changed here.');
@@ -558,9 +706,30 @@ export const actions = {
     return { ok: true, out: out.join('\n') };
   },
 
+  // A site name that can't be used never opened as a site, so no findings or maps are filed under it: only the sessions
+  // change, mapping runs too.
+  async renameSite({ from, to }) {
+    if (!from || !siteProblem(from)) throw new Error('Change this site in Process and view, under Site, floor and route.');
+    if (siteProblem(to)) throw new Error(siteProblem(to));
+    const mine = listSessions().filter(s => s.site === from), out = [];
+    const at = proc.proc && mine.some(s => s.name === proc.session) ? 'this computer' : mine.map(s => processedBy(s.dir)?.host).find(Boolean);
+    if (at) throw new Error(`One of these sessions is being processed on ${at}: change the site once that has finished.`);
+    if (mappingBusy()) throw new Error('Return to Map the floor and finish mapping first.');
+    const { buildSite, writeJsonAtomic } = await import('../lib/site.mjs');
+    for (const { dir } of mine) {
+      const f = join(dir, 'session.json'), meta = readJson(f), was = { site: meta.site, floor: meta.floor || '', route: meta.route || '' };
+      if (meta.run?.mapping && !meta.run.mapping.name) meta.run.mapping.prefix = mapPrefix(dir);   // the robot still has it under the old name
+      writeJsonAtomic(f, { ...meta, site: to, siteHistory: [...(meta.siteHistory || []), { at: new Date().toISOString(), from: was, to: { ...was, site: to } }] });
+    }
+    out.push(`${mine.length} session${mine.length === 1 ? '' : 's'} moved from ${from} to ${to}.`);
+    if (mine.some(s => s.viewer)) try { buildSite(to, { sessionsDir: SESSIONS, sitesDir: SITES, log: () => { } }); } catch (e) { out.push(`Site ${to} is not rebuilt yet: ${e.message}`); }
+    return { ok: true, out: out.join('\n') };
+  },
+
   async newSession({ name, site, floor, route }) {
     if([name, site, floor, route].some(x=>x && (typeof x!=='string'||/^--/.test(x.trim())||/[\\/\x00-\x1f]/.test(x)||x.trim()==='..')))throw new Error('Use a name without path separators or control characters.');
     if (!name || !name.trim()) throw new Error('Type a short name for the run.');
+    if (site && site.trim() && siteProblem(site.trim())) throw new Error(siteProblem(site.trim()));
     const args = [join(PIPE, 'new-session.mjs'), name.trim(), '--no-open'];
     for (const [k, v] of Object.entries({ site, floor, route })) if (v && v.trim()) args.push('--' + k, v.trim());
     const r = await run(process.execPath, args, { timeoutMs: 60000 });
@@ -580,21 +749,25 @@ export const actions = {
       if (attempt && !attempt.name) return { ok: false, out: 'Finish mapping and check the result in Map the floor first.' };
       const pre = mapPrefix(dir), l = await ssh(`ls -t ${MAPS}`);
       if (l.code !== 0) return { ok: false, out: 'robot not reachable\n' + l.out };
-      const name = l.out.split('\n').map(x => x.trim()).find(n => n.startsWith(pre + '-') && SAFE_NAME.test(n) && (!attempt || attempt.name === n));
+      const name = l.out.split('\n').map(x => x.trim()).find(n => SAFE_NAME.test(n) && (attempt ? attempt.name === n : n.startsWith(pre + '-')));
       if (!name) return { ok: false, out: `no map named ${pre}-<date>-<time> on the robot yet (mapping not started with -n ${pre}, or not stopped yet)` };
       const done = await ssh(MAP_FILES.map(file => 'test -s ' + MAPS + '/' + name + '/' + file).join(' && ') + ' && echo DONE');
       if (!/^DONE$/m.test(done.out)) return { ok: false, out: `${name} is not finished yet (no grid or point cloud): stop mapping first (sudo drmap stop_mapping)` };
       a = { ok: true, name };
     } else a = await actions.activeMap();
     if (!a.ok || !SAFE_NAME.test(a.name)) return { ok: false, out: 'Could not read the active map name.\n' + a.out };
+    // the map that was loaded when the run started: another one can be active by now
+    const used = !isMapping(dir) && (runOf(dir).unsure ? await findPath(session) : runOf(dir)).map;
+    if (used && SAFE_NAME.test(used)) a = { ok: true, name: used };
     const remote = `${MAPS}/${a.name}`;
     const cnt = await ssh(`find ${remote} -type f -printf '%s\\n' | awk '{s+=$1} END {print NR, s}'`);
+    if (used && !/^[1-9]/m.test(cnt.out)) return { ok: false, out: `${used}, the map of this run, is not on the robot.\n${cnt.out}` };
     const scp = await device.download(remote, robot);
     const local = join(robot, a.name);
     const [ln, lb] = existsSync(local) ? walk(local) : [0, 0];
     const [rn, rb] = (cnt.out.trim().split(/\s+/).map(Number));
     const ok = scp.code === 0 && ln === rn && lb === rb && ln > 0;
-    const out = `${isMapping(dir) ? 'New map' : 'Active map'}: ${a.name}\nRobot:  ${rn} files, ${rb} bytes\nLaptop: ${ln} files, ${lb} bytes  (${local})\n` +
+    const out = `${isMapping(dir) ? 'New map' : 'Map'}: ${a.name}\nRobot:  ${rn} files, ${rb} bytes\nLaptop: ${ln} files, ${lb} bytes  (${local})\n` +
       `${ok ? 'MATCH - copy complete.' : 'MISMATCH or error - press Copy again.'}\n${scp.out}`;
     return { ok, name: a.name, local, out };
   },
@@ -606,25 +779,28 @@ export const actions = {
     const dir = sessionDir(session), out = [], res = {};
     if (isMapping(dir)) return { ok: false, parts: {}, error: 'Map a floor does not record cameras or X5. Use Map the floor, then Collect the map.' };
     if (!await reach()) return { ok: false, unreachable: true, parts: {}, out: `Robot not reachable (${hostOf() || 'robot.local.json not configured'}), laptop Wi-Fi: ${await wlanSsid() || 'not connected'}. Nothing was started.\nJoin the robot Wi-Fi next to the robot and press Start all recording again.` };
-    const sp = await robotSpace();
+    const [sp, other] = await Promise.all([robotSpace(), stillRecording(session)]);
+    if (other) return other;
     if (sp.freeMB !== null && sp.freeMB < MIN_FREE_MB) return { ok: false, lowSpace: true, parts: {}, out: `Not enough space on the robot: ${sp.text}. Nothing was started.\nCopy the last run's files in (Collect the files), or delete set-aside attempts in ~/robot360_cams/discarded and ~/robot360_bags/discarded.` };
     out.push(`ROBOT STORAGE: ${sp.text}`);
     // mapping run: no path recording (the new map holds the mapping path); the run's window starts here instead
-    const mapping = isMapping(dir), bag = mapping ? { ok: true, out: 'not needed: a mapping run has its own path in the new map' } : await actions.bagStart({ session });
+    const mapping = isMapping(dir), bag = mapping ? { ok: true, out: 'not needed: a mapping run has its own path in the new map' } : await startPath(session);
     if (mapping) setRun(dir, { started: new Date().toISOString(), stopped: null, bag: false });
     else res.bag = bag.ok;
     out.push(`POSE RECORDING: ${mapping ? 'not needed (mapping run: the new map has the path)' : bag.ok ? 'started' : 'FAILED'}\n${bag.out.trim()}`);
     const c = await cams.start({ cams: 'front,rear' }).catch(e => ({ ok: false, out: e.message }));
+    const times = camTimes(c.out), known = camsOf(runOf(dir));
+    if (!bag.ok && !runOf(dir).unsure && (times.length ? times.some(t => !known.includes(t)) : c.ok)) newStart(dir);      // cameras only
     res.cams = c.ok; out.push(`ROBOT CAMERAS: ${c.ok ? 'front + rear recording on the robot' : 'FAILED'}\n${(c.out || '').trim()}`);
     if (c.ok) setRun(dir, { cams: ['front', 'rear'] });
     if (!mapping && (bag.ok || c.ok)) { out.push(await navLogStart(dir)); nosInfo(dir); }
     // remember this attempt's files on the robot, so "discard this attempt" touches exactly these and nothing else:
     // the bag folder (STARTED <dir>) and the camera parts <cam>_t<robot epoch>_pNN (from the status line)
-    setRun(dir, { bagDir: (bag.out.match(/^STARTED (\S+)/m) || [])[1] || null, camsT: (c.out || '').match(/_t(\d{9,11})_p\d+\.mkv\.part/)?.[1] || null });
+    setCams(dir, c.out);
     if (bag.ok || c.ok) { recording.setRobot(session); await recording.rememberNetwork(); }
     const b = x5 ? await bleX5('start') : null;
     if (b?.ok) {
-      res.x5 = true; recording.setX5(true); setRun(dir, { x5Started: new Date().toISOString(), x5File: null });
+      res.x5 = true; recording.setX5(true); x5On(dir);
       ble.hold(4 * 3600);     // keep the link (and its keep-alive) while it lasts; it drops when the robot walks out of range
       out.push(`X5: ${b.out}`);
     } else if (x5) {
@@ -635,7 +811,7 @@ export const actions = {
           const st = await o.state(), sp = await o.getOptions(['remainingSpace', 'totalSpace']).catch(() => null);   // card space: not every camera reports it
           return { st, sp: sp?.results?.options || null };
         });
-        res.x5 = true; recording.setX5(true); setRun(dir, { x5Started: new Date().toISOString(), x5File: null });
+        res.x5 = true; recording.setX5(true); x5On(dir);
         // the X5 reports card space in KB, not bytes (8 Dec: remainingSpace 228234240, totalSpace 249806848 on a 256 GB card)
         const kb = v => Number.isFinite(v) ? v * 1024 : NaN, free = kb(r.out.sp?.remainingSpace), total = kb(r.out.sp?.totalSpace);
         const card = Number.isFinite(free) ? `, card ${gb(free)} free${Number.isFinite(total) ? ` of ${gb(total)}` : ''}` : '';
@@ -649,28 +825,40 @@ export const actions = {
     // Stop only when the robot answers: stopping the X5 and then failing to reach the robot would leave the run half
     // stopped. Out of range nothing is lost, everything keeps recording.
     if (!await reach()) return { ok: false, unreachable: true, parts: {}, out: `Robot not reachable yet (${hostOf() || 'robot.local.json not configured'}), laptop Wi-Fi: ${await wlanSsid() || 'not connected'}. Nothing was stopped: the robot and the X5 keep recording.\nWait until the top bar shows "robot connected", then press Stop all recording again.` };
+    const up = await ssh('true', 20000);
+    if (up.code !== 0) return { ok: false, unreachable: true, parts: {}, out: `The robot did not answer. Nothing was stopped: the robot and the X5 keep recording.\n${up.out}` };
     const b = x5 ? await bleX5('stop') : null;
     if (b?.ok) {
-      res.x5 = true; recording.setX5(false); if (b.file) setRun(dir, { x5File: basename(b.file) });
+      res.x5 = true; recording.setX5(false); x5Off(dir, b.file);
       ble.hold(0); out.push(`X5: ${b.out}`);
     } else if (x5) {
       if (b) out.push(`X5: ${bleNote(b)}`);
       try {
         const r = await withX5s(o => o.stopVideo());
         const res0 = r.out?.results || {}, file = [].concat(res0._localFileUrls || res0.fileUrls || res0.fileUrl || [])[0];
-        res.x5 = true; recording.setX5(false); if (file) setRun(dir, { x5File: basename(file) });
+        res.x5 = true; recording.setX5(false); x5Off(dir, file);
         out.push(`X5: stopped${file ? `, file ${basename(file)}` : ''}\n${r.log.join('\n')}`);
       } catch (e) { res.x5 = false; out.push(`X5: FAILED - ${e.message}${e.log ? '\n' + e.log.join('\n') : ''}\nPress stop on the camera itself.`); }
     }
     // after the X5 hop the laptop needs a moment to be back on the robot Wi-Fi
     for (let i = 0; i < 10 && !await reach(); i++) await new Promise(r => setTimeout(r, 3000));
+    if (!runOf(dir).camsT) {       // the start didn't say which camera files are its own: ask before they are closed
+      const now = (await cams.status().catch(() => null))?.out;
+      const own = camsOf(runOf(dir)), times = camTimes(now);      // files of the start before it can still go on
+      if (times.some(t => !own.includes(t)) && !startedBy(session, r => times.some(t => camsOf(r).includes(t)))) setCams(dir, now);
+    }
     const c = await cams.stop({ cams: 'front,rear' }).catch(e => ({ ok: false, out: e.message }));
     res.cams = c.ok; out.push(`ROBOT CAMERAS: ${c.ok ? 'stopped' : 'FAILED'}\n${(c.out || '').trim()}`);
     if (isMapping(dir)) { setRun(dir, { stopped: new Date().toISOString() }); if (c.ok) recording.setRobot(null); return { ok: Object.values(res).every(Boolean), parts: res, out: out.join('\n\n') }; }
     const bag = await actions.bagStop({ session });
     const bagIdle = !bag.ok && /^NOT RUNNING/m.test(bag.out);   // never started, or already stopped: nothing to stop
     res.bag = bag.ok || bagIdle; out.push(`POSE RECORDING: ${bag.ok ? 'stopped' : bagIdle ? 'was not running' : 'FAILED'}\n${bag.out.trim()}`);
-    if (c.ok && res.bag) { recording.setRobot(null); const n = await navLogStop(); if (n) out.push(n); }
+    if (c.ok && res.bag) {
+      // it was off already, for example when the answer to the first Stop got lost: the run ended by now
+      const { started, stopped } = runOf(dir);
+      if (started && !stopped && !startedBy(session, r => r.started > started)) setRun(dir, { stopped: new Date().toISOString() });
+      recording.setRobot(null); const n = await navLogStop(); if (n) out.push(n);
+    }
     return { ok: Object.values(res).every(Boolean), parts: res, out: out.join('\n\n') };
   },
   // Interrupted run: stop everything, then set this attempt's robot files aside (keep) or delete them (del), the
@@ -679,44 +867,48 @@ export const actions = {
   async runDiscard({ session, del = false }) {
     const dir = sessionDir(session);
     if (!await reach()) return { ok: false, unreachable: true, out: `Robot not reachable yet (${hostOf() || 'robot.local.json not configured'}). Nothing was stopped or discarded: the robot and the X5 keep recording.\nWhen the top bar shows "robot connected", press it again.` };
-    const stop = await actions.runStop({ session });
+    const listed = runOf(dir), stop = await actions.runStop({ session });
+    if (stop.unreachable) return stop;
     if (!stop.parts?.cams || !(stop.parts?.bag || isMapping(dir))) return { ok: false, out: `Could not stop everything, so nothing was discarded.\n\n${stop.out}` };
     const r0 = (readJson(join(dir, 'session.json')) || {}).run || {};
-    const D = r0.bagDir && /^\/home\/[A-Za-z0-9._-]+\/robot360_bags\/[A-Za-z0-9._-]+$/.test(r0.bagDir) ? r0.bagDir : null;
-    const T = /^\d{9,11}$/.test(r0.camsT || '') ? r0.camsT : null;
+    const D = BAG_DIR.test(r0.bagDir || '') ? r0.bagDir : null;
+    const T = /^\d{9,11}$/.test(r0.camsT || '') ? r0.camsT : null, Ts = T ? camsOf(r0).filter(t => t >= T) : [];   // a camera started again has its own time
     if (!D && !T) return { ok: false, out: `Stopped, but this attempt's robot files are not known (no bag folder or camera time in session.json), so nothing was discarded.\n\n${stop.out}` };
     const C = cams.REMOTE, B = '~/robot360_bags';
     const sh = `${device.elevate()}; C=${C}; B=${B}; ` + (del
       // \${C:?}: the shell stops instead of running rm/mv if C were ever empty; T and D are checked above (digits / bag path)
-      ? `${T ? `ls "\${C:?}"/*_t${T}_p* 2>/dev/null | sed 's/^/deleting /'; rm -f "\${C:?}"/*_t${T}_p*; ` : ''}${D ? `echo "deleting ${D}"; SU rm -rf "${D}" "${D}.log"; ` : ''}`
-      : `mkdir -p "\${C:?}"/discarded "\${B:?}"/discarded; ${T ? `ls "\${C:?}"/*_t${T}_p* 2>/dev/null | sed 's/^/moving /'; mv "\${C:?}"/*_t${T}_p* "\${C:?}"/discarded/ 2>/dev/null; ` : ''}${D ? `echo "moving ${D}"; SU mv "${D}" "${D}.log" "\${B:?}"/discarded/; ` : ''}`) +
+      ? `${Ts.map(t => `ls "\${C:?}"/*_t${t}_p* 2>/dev/null | sed 's/^/deleting /'; rm -f "\${C:?}"/*_t${t}_p*; `).join('')}${D ? `echo "deleting ${D}"; SU rm -rf "${D}" "${D}.log"; ` : ''}`
+      : `mkdir -p "\${C:?}"/discarded "\${B:?}"/discarded; ${Ts.map(t => `ls "\${C:?}"/*_t${t}_p* 2>/dev/null | sed 's/^/moving /'; mv "\${C:?}"/*_t${t}_p* "\${C:?}"/discarded/ 2>/dev/null; `).join('')}${D ? `echo "moving ${D}"; N="\${B:?}"/discarded/${basename(D)}; i=2; T=$N; while [ -e "$T" ]; do T=\${N}_$i; i=$((i+1)); done; SU mv "${D}" "$T"; SU mv "${D}.log" "$T.log"; ` : ''}`) +
       `echo DONE; df -h $C | tail -1`;
     const r = await ssh(`echo ${Buffer.from(sh).toString('base64')} | base64 -d | bash`, 60000), ok = /^DONE$/m.test(r.out);   // base64: no quoting surprises
-    const disc = { at: new Date().toISOString(), deleted: !!del, bagDir: D, camsT: T, x5File: r0.x5File || null };
-    setRun(dir, { discarded: [...(r0.discarded || []), disc], started: null, stopped: null, bagDir: null, camsT: null, x5File: null, x5Started: null });
+    const disc = { at: new Date().toISOString(), deleted: !!del, started: r0.started || null, bagDir: D, camsT: T, x5File: r0.x5File || null };
+    if (ok) setRun(dir, { discarded: [...(r0.discarded || []), disc], ...lastStart(r0), bagDirs: bagsOf(r0).filter(d => d !== D), camsTs: camsOf(r0).filter(t => !Ts.includes(t)) });
     // X5: kept on the card when the attempt is set aside; deleted (this clip and its .lrv only) when the operator chose delete
     let x5 = '';
     const m = (r0.x5File || '').match(/^VID_(\d{8}_\d{6})_\d{2}_(\d{3})\./);
-    if (r0.x5File && !del) x5 = `\nThe X5 clip ${r0.x5File} stays on the X5 card and will not be copied.`;
+    if (r0.x5File && !(del && (listed.x5File || listed.x5Started))) x5 = `\nThe X5 clip ${r0.x5File} stays on the X5 card and will not be copied.`;
     else if (r0.x5File && !m) x5 = `\nX5: clip name ${r0.x5File} not recognised, so it was left on the card: delete it on the camera.`;
     else if (m) {
       try {
         const same = new RegExp(`^(VID|LRV)_${m[1]}_\\d{2}_${m[2]}\\.(mp4|insv|lrv)$`, 'i');
         const x = await withX5s(async (o) => {
-          const pick = (await o.listAll()).filter(e => same.test(e.name || ''));
+          const all = await o.listAll(), pick = all.filter(e => same.test(e.name || ''));
           if (!pick.length) return { names: [], left: [] };
           await o.deleteClips(pick.map(e => e.fileUrl));
           const names = pick.map(e => e.name), left = (await o.listAll()).filter(e => names.includes(e.name)).map(e => e.name);
-          return { names, left };
+          const long = (Date.now() - Date.parse(r0.x5Started || r0.started || '')) / 1000;
+          return { names, left, others: onX5Card(dir, r0.x5File, long, all.map(e => e.name).filter(Boolean)).filter(n => !same.test(n)) };
         });
-        x5 = x.out.left.length ? `\nX5: could not delete ${x.out.left.join(', ')}: delete on the camera.` : `\nX5: ${x.out.names.length ? `deleted ${x.out.names.join(', ')} from the card (checked: gone)` : `${r0.x5File} was not on the card any more`}.`;
+        x5 = x.out.left.length ? `\nX5: could not delete ${x.out.left.join(', ')}: delete on the camera.` : `\nX5: ${x.out.names.length ? `deleted ${x.out.names.join(', ')} from the card (checked: gone)` : `${r0.x5File} was not on the card any more`}.${x.out.others?.length ? ` The X5 recorded longer than one file: delete ${x.out.others.join(', ')} on the camera too.` : ''}`;
       } catch (e) { x5 = `\nX5: not deleted (${e.message}): delete ${r0.x5File} on the camera.`; }
     }
     return { ok, out: `${del ? 'DELETED' : 'SET ASIDE'} this attempt's robot files${del ? '' : ` (in ${C}/discarded and ${B}/discarded on the robot)`}.${x5}\n\n${r.out.trim()}\n\n--- stop ---\n${stop.out}` };
   },
   async camsStart({ session }) {
-    const dir = sessionDir(session), c = await cams.start({ cams: 'front,rear' }).catch(e => ({ ok: false, out: e.message }));
-    if (c.ok) { setRun(dir, { cams: ['front', 'rear'], camsT: (c.out || '').match(/_t(\d{9,11})_p\d+\.mkv\.part/)?.[1] || null }); recording.setRobot(session); }
+    const dir = sessionDir(session), other = await stillRecording(session);
+    if (other) return other;
+    const c = await cams.start({ cams: 'front,rear' }).catch(e => ({ ok: false, out: e.message }));
+    if (c.ok) { setRun(dir, { cams: ['front', 'rear'] }); setCams(dir, c.out); recording.setRobot(session); }
     return { ok: c.ok, out: c.out };
   },
   async camsStop() { const c = await cams.stop({ cams: 'front,rear' }).catch(e => ({ ok: false, out: e.message })); return { ok: c.ok, out: c.out }; },
@@ -724,36 +916,43 @@ export const actions = {
   // what the current start recorded, shown before Cancel/Redo deletes or sets it aside
   async runAttempt({ session }) {
     const r = (readJson(join(sessionDir(session), 'session.json')) || {}).run || {};
-    return { ok: true, bagDir: r.bagDir || null, camsT: r.camsT || null, camsUtc: r.camsT ? new Date(Number(r.camsT) * 1000).toISOString() : null, x5Started: r.x5Started || null, x5File: r.x5File || null };
+    return { ok: true, bagDir: r.bagDir || null, camsT: r.camsT || null, camsUtc: r.camsT ? new Date(Number(r.camsT) * 1000).toISOString() : null, camsUnknown: !r.camsT && !!r.started, x5Started: r.x5Started || null, x5File: r.x5File || null, unsure: !!r.unsure };
   },
   async runStatus() {
+    const was = recording.robot();
     // the X5 too when Bluetooth reaches it (no Wi-Fi hop here: the robot stays reachable)
     const [b, c, x] = await Promise.all([actions.bagStatus(), cams.status({ cams: 'front,rear' }).catch(e => ({ ok: false, running: {}, out: e.message })), bleX5('status')]);
     const running = { bag: !!b.running, front: !!c.running?.front, rear: !!c.running?.rear, x5: x.ok ? x.recording : null };
     const x5line = x.ok ? `X5: ${x.out}` : `X5: not reached over Bluetooth (${x.error}): look for its red light, or Check X5`;
     if (!b.ok && !c.ok && /^ssh:/m.test(`${b.out}\n${c.out}`)) return { ok: false, reachable: false, running, out: `Robot not reachable (no answer from ${hostOf() || 'robot.local.json not configured'}): is the laptop on the robot Wi-Fi?\n\n${b.out}\n${c.out || ''}` };
+    if (b.ok && c.ok && !running.bag && !running.front && !running.rear && recording.robot() === was && !INFLIGHT.has('runStart')) recording.setRobot(null);      // ended without Stop here
     const sp = await robotSpace();
     return { ok: b.ok && c.ok, reachable: true, running, space: sp, out: `robot storage: ${sp.text}\npose recording: ${running.bag ? 'RUNNING' : 'not running'}${NAVLOG ? `\nnavigation (read-only log): ${navText(NAVLOG.state())}` : ''}\nfront camera: ${running.front ? 'RUNNING' : 'not running'}\nrear camera: ${running.rear ? 'RUNNING' : 'not running'}\n${x5line}\n\n${b.out}\n${c.out || ''}` };
   },
 
   // ---- on-board pose recording (runbook section 9, approved by team): ros2 bag record on the NOS, detached so a
   // Wi-Fi drop can't stop it. Only starts/stops that one recording process under ~/robot360_bags; no settings change.
-  async bagStart({ session }) {
-    const dir = sessionDir(session);
-    const r = await ssh(bagScript('start', session), 60000), ok = /^STARTED /m.test(r.out);
-    if (ok) setRun(dir, { started: new Date().toISOString(), stopped: null, bagDir: (r.out.match(/^STARTED (\S+)/m) || [])[1] || null });   // the run's window: files are matched to it
-    return { ok, out: r.out };
-  },
+  async bagStart({ session }) { sessionDir(session); return await stillRecording(session) || startPath(session); },
   async bagStatus() { const r = await ssh(bagScript('status'), 40000); return { ok: r.code === 0, running: /^RUNNING /m.test(r.out), out: r.out }; },
   async bagStop({ session = undefined } = {}) {
-    const r = await ssh(bagScript('stop'), 90000), ok = /^STOPPED /m.test(r.out);
-    if (ok && session) setRun(sessionDir(session), { stopped: new Date().toISOString() });
+    const r = await ssh(bagScript('stop'), 90000), ok = /^STOPPED /m.test(r.out), bagDir = /^SIZE .*?(\S+)$/m.exec(r.out)?.[1];
+    if (session) {
+      const dir = sessionDir(session), run = runOf(dir), other = startedBy(session, r => bagsOf(r).includes(bagDir)), stopped = ok && { stopped: new Date().toISOString() };
+      // the answer to Start can be lost: Stop says which folder it was
+      const found = !run.bagDir && namedAfter(session, bagDir) && !bagsOf(run).includes(bagDir) && { bagDir, bagDirs: bagsOf({ ...run, bagDir }), unsure: null };
+      if (other) { if (ok) setRun(sessionDir(other), stopped); } else if (ok || found) setRun(dir, { ...found, ...stopped, map: run.map || (ok ? mapIn(r.out) : null) });
+    }
     return { ok, out: r.out };
   },
   async bagCopy({ session }) {
     const dir = sessionDir(session), robot = join(dir, 'robot'); mkdirSync(robot, { recursive: true });
-    const st = await ssh(bagScript('last'), 40000);
-    const m = st.out.match(/^LAST (\S+) (\d+) (\d+)/m);
+    let run = runOf(dir); if (!bagsOf(run).includes(run.bagDir)) run = await findPath(session);
+    const mine = run.bagDir;
+    if (!mine && bagsOf(run).length) return { ok: false, out: `The last start of this run has no path recording.${run.before?.length ? ' Start over goes back to the start before it.' : ''}` };
+    const st = await ssh(bagScript('last', mine || session), 40000);
+    const m = st.out.match(/^LAST (\S+) (\d+) (\d+)/m), other = m && m[1] !== mine && startedBy(session, r => bagsOf(r).includes(m[1]));
+    if (other) return { ok: false, out: `The last on-board recording was started in session ${other}.` };
+    if (m && mine && m[1] !== mine) return { ok: false, out: `${basename(mine)}, the path recording of this run, is not on the robot.` };
     if (!m || !SAFE_NAME.test(basename(m[1]))) return { ok: false, out: 'No finished on-board recording found.\n' + st.out };
     const scp = await device.download(m[1], robot);
     const local = join(robot, basename(m[1])), [ln, lb] = existsSync(local) ? walk(local) : [0, 0];
@@ -811,15 +1010,16 @@ export const actions = {
     return { ok: true, dir: DOWNLOADS, list };
   },
   // ---- processing and viewing (on the PC that has the files and ffmpeg: the processing computer) ----
-  async processStart({ session, redo, force, only }) {     // only: 'stitch' = the Stitch step's button
+  // only: 'stitch' = the Stitch step's button. skipMissing: go on without typed files that are not there.
+  async processStart({ session, redo, force, only, skipMissing }) {
     const dir = sessionDir(session);
     if (proc.proc) throw new Error(`Already processing ${proc.session}.`);
-    const lk = readJson(join(dir, 'processing.json'));
-    if (!force && lk && lk.host !== os.hostname() && Date.now() - Date.parse(lk.started) < 3 * 3600e3)
+    const lk = !force && processedBy(dir);
+    if (lk)
       return { ok: false, otherHost: lk.host, error: `${lk.host} started processing this session at ${new Date(lk.started).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}. Two laptops on the same session would overwrite each other's results.` };
     writeFileSync(join(dir, 'processing.json'), JSON.stringify({ host: os.hostname(), started: new Date().toISOString() }));
     only = only === 'stitch' ? 'stitch' : null;
-    const args = [join(PIPE, 'process-session.mjs'), dir, '--no-wait', ...(redo ? ['--redo', only ? 'stitch' : 'all'] : []), ...(only ? ['--only', 'stitch'] : [])];
+    const args = [join(PIPE, 'process-session.mjs'), dir, '--no-wait', ...(redo ? ['--redo', only ? 'stitch' : 'all'] : []), ...(only ? ['--only', 'stitch'] : []), ...(skipMissing ? ['--skip-missing'] : [])];
     const needSqliteFlag = (await sqliteSupport()) === 'flag' && !process.execArgv.includes('--experimental-sqlite');
     const nodeArgs = [...(needSqliteFlag ? ['--experimental-sqlite', '--no-warnings'] : []), ...process.execArgv];
     const p = spawn(process.execPath, [...nodeArgs, ...args], { windowsHide: true, cwd: PIPE });
@@ -847,17 +1047,17 @@ export const actions = {
     // (the X5 has no battery over Bluetooth, 8 Dec); withX5s switches the X5 Wi-Fi on over Bluetooth first if it is off
     const b = ['status', 'start', 'stop', 'check'].includes(op) ? await bleX5(op === 'check' ? 'status' : op) : { ok: false };
     if (b.ok && op !== 'check') {
-      if (op === 'start') { recording.setX5(true); if (dir) setRun(dir, { x5Started: new Date().toISOString(), x5File: null }); }
-      if (op === 'stop' && dir && b.file) setRun(dir, { x5File: basename(b.file) });
+      if (op === 'start') { recording.setX5(true); if (dir) x5On(dir); }
+      if (op === 'stop' && dir) x5Off(dir, b.file);
       return { ok: true, out: `${b.out}${op === 'status' ? '\n(card space is only reported over the X5 Wi-Fi)' : ''}` };
     }
     const note = op === 'check' && b.ok ? `Bluetooth: ${b.out}\n` : b.error ? bleNote(b) + '\n' : '';
     try {
       const r = await withX5s(async (osc) => {
-        if (op === 'start') { await osc.startVideo(); recording.setX5(true); if (dir) setRun(dir, { x5Started: new Date().toISOString(), x5File: null }); return 'X5 recording started'; }
+        if (op === 'start') { await osc.startVideo(); recording.setX5(true); if (dir) x5On(dir); return 'X5 recording started'; }
         if (op === 'stop') {
           const s = await osc.stopVideo(); recording.setX5(false); const res0 = s?.results || {}, urls = [].concat(res0._localFileUrls || res0.fileUrls || res0.fileUrl || []);
-          if (dir && urls[0]) setRun(dir, { x5File: basename(urls[0]) });
+          if (dir) x5Off(dir, urls[0]);
           return `X5 stopped: ${urls.map(u => basename(u)).join(', ') || 'no file named'}`;
         }
         const [i, st] = [await osc.info(), await osc.state()];
@@ -877,7 +1077,7 @@ export const actions = {
   },
   // Start today fresh: list (x5 false = skip the X5 card, no Wi-Fi hop), then delete exactly the ticked items that are
   // still today's and still there (listed again first)
-  async freshList({ x5 = true } = {}) { return freshScan({ x5 }); },
+  async freshList({ x5 = true } = {}) { const { robot, ...list } = await freshScan({ x5 }); return list; },
   async freshDelete({ ids }) {
     const want = new Set([].concat(ids || []));
     if (!want.size) return { ok: false, error: 'Nothing ticked.' };
@@ -901,7 +1101,9 @@ export const actions = {
       const lost = (i.sources || []).filter(s => devGo.has(s));
       if (lost.length) kept.push(`NOT deleted (no verified copy): session ${i.name}: its originals ${lost.map(s => s.replace(/^x5:/, '')).join(', ')} are being deleted from the ${lost.some(s => s.startsWith('x5:')) ? 'X5 card' : 'robot'}`);
       else {
-        const dir = join(SESSIONS, i.name);
+        // looked at again just before: a session deleted a moment ago may have held the other copy of its map
+        const dir = join(SESSIONS, i.name), now = await extrasOf(i.name, true), left = [...now.only, ...(await mapsLeft(dir, now.maps, scan.robot || new Map(), { needMd5: true })).lost];
+        if (left.length) { kept.push(`NOT deleted (no verified copy): session ${i.name}: no other copy of ${left.join(', ')}`); continue; }
         rmSync(dir, { recursive: true, force: true });
         out.push((existsSync(dir) ? 'NOT deleted' : 'deleted') + ': session ' + i.name + ' (' + gb(i.size) + ')');
       }
@@ -932,7 +1134,7 @@ export const actions = {
   async checkFiles({ session }) { return checkFiles(sessionDir(session)); },
   // before Process: what this computer has (ffmpeg, space, the SDK, up-to-date code) and whether Drive has the whole session
   async preflight({ session }) {
-    const dir = sessionDir(session), f = folderStatus(dir), row = (name, ok, detail, need = true) => ({ name, ok, detail, need });
+    const dir = sessionDir(session), f = inspectFolders(dir, job, { skipMissing: true }), row = (name, ok, detail, need = true) => ({ name, ok, detail, need });
     const tool = async t => { const r = await run(t, ['-version'], { timeoutMs: 20000 }); return r.code === 0 ? r.out.split('\n')[0].slice(0, 60) : null; };
     const [ff, fp, sq] = await Promise.all([tool('ffmpeg'), tool('ffprobe'), sqliteSupport()]);
     let sdk = null, sdkErr = ''; try { sdk = findStitcher(); } catch (e) { sdkErr = e.message; }
@@ -1009,6 +1211,16 @@ export const actions = {
     appendFileSync(p, `\n--- ${localStamp()} (capture wizard) ---\n${body}\n`);
     return { ok: true, file: p };
   },
+  // the Wizard's own notes, oldest first (lines added by hand stay in the file and are not listed)
+  async readNotes({ session }) {
+    const p = join(sessionDir(session), 'extras', 'notes.txt'), notes = [];
+    const parts = (existsSync(p) ? readFileSync(p, 'utf8') : '').replace(/\r\n/g, '\n').split(/^--- (.+) \(capture wizard\) ---$/m);
+    for (let i = 1; i < parts.length; i += 2) {       // [before, time, text, time, text, …]
+      const typed = /^Notes: ([\s\S]+)/m.exec(parts[i + 1]), again = /^Run redone at: .*(?:\nReason: (.+))?/m.exec(parts[i + 1]);
+      if (typed || again) notes.push({ at: parts[i], text: typed ? typed[1].trim() : 'Run started over' + (again[1] ? ': ' + again[1] : '') });
+    }
+    return { ok: true, notes };
+  },
 };
 export const INFLIGHT = new Map();   // which ones: action name -> how many
 // Only work that a restart would cut off halfway holds up Update & restart and Quit (team: "its for dangerous
@@ -1016,9 +1228,9 @@ export const INFLIGHT = new Map();   // which ones: action name -> how many
 // just drops their answer (the page reloads); anything not listed here (copies, collect, new session, map changes,
 // recording start/stop, the X5, which may switch this computer's Wi-Fi) still holds it up.
 const HARMLESS = new Set(['check', 'activeMap', 'robotMaps', 'mapPicture', 'camsStatus', 'runStatus', 'runAttempt', 'bagStatus', 'viewerLink',
-  'lastResult', 'openResult', 'outside', 'freshList', 'checkFolders', 'checkFiles', 'preflight', 'checkExport', 'open', 'recentVideos']);
+  'lastResult', 'openResult', 'outside', 'freshList', 'checkFolders', 'checkFiles', 'preflight', 'checkExport', 'open', 'recentVideos', 'readNotes']);
 const RISKY_NAME = { collect: 'collecting the files', copyIn: 'a copy into the session', bagCopy: 'copying the robot recording', copyMap: 'copying the map',
-  x5: 'an X5 command (it can switch this computer to the X5 Wi-Fi)', newSession: 'creating a session', editSession: 'changing a session',
+  x5: 'an X5 command (it can switch this computer to the X5 Wi-Fi)', newSession: 'creating a session', editSession: 'changing a session', renameSite: 'changing a site name',
   freshDelete: 'deleting files', runStart: 'starting the recording', runStop: 'stopping the recording', runDiscard: 'setting a run aside',
   camsStart: 'starting the cameras', camsStop: 'stopping the cameras', bagStart: 'starting the robot recording', bagStop: 'stopping the robot recording',
   processStart: 'starting processing', processStop: 'stopping processing', mapSave: 'saving a map', mapUse: 'switching the map', mapAlign: 'aligning a map',

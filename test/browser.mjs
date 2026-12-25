@@ -1632,7 +1632,7 @@ try {
       await shot(collection, 'collection-choice')
       await collection.getByRole('button', { name: 'Collect everything else' }).click()
       await collection.getByText('Everything else is in the session').waitFor()
-      assert.match(await collection.locator('#collectBox').innerText(), /Process still needs this file/)
+      assert.match(await collection.locator('#collectBox').innerText(), /The Process step asks about this file again/)
       await writeFile(choiceFile, '{}')
       await collection.getByRole('button', { name: 'Check again' }).click()
       await collection.getByText('All files of the run are in the session').waitFor()

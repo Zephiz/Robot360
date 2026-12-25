@@ -1,8 +1,22 @@
 # What's new in Robot360
 
+## 25 Dec 2026
+
+- **Collect** copies every X5 file of a walk over 30 minutes, from the card or over the X5 Wi-Fi. The camera starts a new file about every 30 minutes, and Collect used to take only one. If some can't be found, look again or choose **Go on with this part**. Not tried on a real walk over 30 minutes yet.
+- **Process** can start for a walk over an hour. The check before it adds the X5 files up. It used to compare the first file with the whole walk and stopped there. If a file of the walk is missing, the check says so, and the view shows the part that is there.
+- **Process** asks when a file named in `session.json` is not there, as Collect does. Put the file back or correct its path, or choose **Process without it**. The page says what is used instead, and the QA report notes it.
+
 ## 24 Dec 2026
 
 - **field.robot360.dev** offers the robot's certificate as a download, with the steps for Android and iPhone. A phone needs it once, so its browser can check that it's really the robot. Not tried on a real phone yet.
+- **Wizard** keeps ticks, results and notes with the session they belong to. Opening another session or starting a new run no longer shows the previous run's.
+- **Which run?** no longer loses the click or Tab after you type, and Enter starts the run. If what you typed doesn't match the open session, the page says so. Recording and every later step use the open session.
+- **Notes for this run** are saved when you leave the step or the page, and saved notes are listed under the box.
+- **Collect** pauses when you open another session. The top of the page names the paused run and how much is missing. Choose **Resume** there to go on, or × to stop collecting it. A run collected later gets its own recordings and the map it was recorded on, not those of the run after it.
+- **Stop all recording** goes to the run that is being recorded. If another session is open, the page asks first and opens the right one. **Start all recording** waits until the run before it is stopped. After a second start in the same session, **Start over** goes back to the recording before it.
+- **Start today fresh** ticks a session only after checking its recordings on the X5 card and the robot. It keeps a session whose notes, measurements, map or other files exist nowhere else, and one that is not collected yet.
+- **Site names** with spaces or special characters are saved in a form Robot360 can open, such as Warehouse_A for "Warehouse A". An older session with such a name no longer stops Robot360 from opening. Step 1 of the Wizard offers to correct it.
+- **Wizard** on a new PC recognises the team's robot from the workspace settings. Press **Check robot** once on a PC that has worked with the robot before. It saves the robot's key there for the others.
 
 ## 23 Dec 2026
 

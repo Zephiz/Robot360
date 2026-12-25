@@ -18,7 +18,8 @@
     "bench": "node tools/bench.mjs",
     "bench:cloud": "node tools/bench-cloud.mjs",
     "test:compat": "node tools/compat.mjs",
-    "check": "npm run build && npm run lint && npm run typecheck && npm test && npm run test:compat && npm run test:browser && npm run bench"
+    "test:wizard": "node test/wizard-browser.mjs",
+    "check": "npm run build && npm run lint && npm run typecheck && npm test && npm run test:compat && npm run test:browser && npm run test:wizard && npm run bench"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

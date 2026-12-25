@@ -15,7 +15,7 @@ import http from 'node:http'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { validName } from '../../core/inspections.mjs'
+import { siteProblem, validName } from '../../core/inspections.mjs'
 import { controller } from '../capture/controller.mjs'
 import {
   DATA_ROOT,
@@ -54,14 +54,15 @@ const arg = (n) => {
     v = i > 0 ? process.argv[i + 1] : undefined
   return v && !v.startsWith('--') ? v : undefined
 }
-const sites = workspaceMissing() ? [] : listSites(SESSIONS, SITES)
+// A session can hold a site name that can't be used. Robot360 opens without it, and Wizard offers to correct it.
+const sites = workspaceMissing() ? [] : listSites(SESSIONS, SITES).filter(validName)
 const SITE =
   arg('--site') ||
   process.env.R360_SITE ||
   selectedSite ||
   connection?.site ||
   (sites.length === 1 ? sites[0] : null)
-if (SITE && !validName(SITE)) throw new Error('Invalid site name.')
+if (SITE && siteProblem(SITE)) throw new Error(siteProblem(SITE))
 const PORT = Number(arg('--port') || process.env.PORT || 8370)
 const HOST = '127.0.0.1'
 

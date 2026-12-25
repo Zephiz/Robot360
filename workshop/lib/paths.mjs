@@ -182,6 +182,13 @@ export const DATA_ROOT = resolve(
 )
 checkWorkspace(DATA_ROOT)
 export const DATA_SOURCE = shared ? 'shared' : 'local'
+// Where deleted sessions go from: only Google Drive has a trash that keeps them.
+export const dataPlace = (root = DATA_ROOT, team = shared) =>
+  /[\\/](My Drive|Google Drive|Shared drives|\.shortcut-targets-by-id)( \([^\\/]*\))?([\\/]|$)/i.test(root)
+    ? 'Google Drive'
+    : team
+      ? 'Shared folder'
+      : 'This PC'
 export const SESSIONS = join(DATA_ROOT, 'sessions')
 export function workspaceMissing() {
   if (!shared) return false

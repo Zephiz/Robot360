@@ -20,7 +20,7 @@ import { join, dirname, resolve } from 'node:path';
 import { md5File } from './freshguard.mjs';
 import { fileURLToPath } from 'node:url';
 import { DATA_ROOT } from './paths.mjs';
-import { robotSsh, robotCameraUrl, robotHost } from './setup.mjs';
+import { robotSsh, robotCameraUrl, robotHost, refused } from './setup.mjs';
 import { run, probe, FFMPEG, FFPROBE } from './util.mjs';
 
 export const REMOTE = '~/robot360_cams';
@@ -31,7 +31,7 @@ export const CAMS = {
 
 function ssh(cmd, opts) {
   const { target, options, env } = robotSsh(DATA_ROOT);
-  return run('ssh', [...options, target, cmd], { ...opts, env });
+  return run('ssh', [...options, '--', target, cmd], { ...opts, env }).then(refused);
 }
 
 // Recorder loop, runs on nos as user `user` (no root, no install: plain bash + the robot's own ffmpeg 4.2).
@@ -123,15 +123,17 @@ function framePts(file) {           // all frame times (s since the first frame)
 
 // Copies every closed recording (.mkv) from the robot into the session, checks it, writes robot\cams.json, and deletes
 // the robot copy of each file that passed (unless keepRobotCopy). A recording still running is left alone.
-export async function copy(sessionDir, { keepRobotCopy = false, log = () => {} } = {}) {
+// skip(start time in the file name): who recorded it ('session b'), if this session did not
+export async function copy(sessionDir, { keepRobotCopy = false, log = () => {}, skip = (_t) => '' } = {}) {
   if (!sessionDir || !existsSync(sessionDir)) throw new Error(`No such session folder: ${sessionDir}`);
   const list = await ssh(`B=${REMOTE}; cd $B 2>/dev/null || exit 0; for f in *_t*_p*.mkv; do [ -f "$f" ] || continue; P=\${f%.mkv}; ` +
     `echo "FILE $f $(stat -c %s $f) $(md5sum < $f | cut -c1-32) $(cat $P.launch 2>/dev/null || echo -) $(cat $P.end 2>/dev/null || echo -) ` +
     `$(grep -m1 -o "start: [0-9.]*" $P.log 2>/dev/null | cut -d" " -f2 || echo -)"; done`, { timeoutMs: 300000 });
   if (list.code !== 0) return { ok: false, files: [], out: `Could not reach the robot (${robotHost(DATA_ROOT) || 'host not set'}).\n${list.out}` };
-  const items = [...list.out.matchAll(/^FILE (\S+) (\d+) ([0-9a-f]{32}) (\S+) (\S+) (\S*)$/gm)]
+  const all = [...list.out.matchAll(/^FILE (\S+) (\d+) ([0-9a-f]{32}) (\S+) (\S+) (\S*)$/gm)]
     .map(m => ({ name: m[1], bytes: +m[2], md5: m[3], launch: +m[4] || null, end: +m[5] || null, first: +m[6] || null }));
-  if (!items.length) return { ok: true, files: [], out: 'No finished camera recordings on the robot.' };
+  const owners = new Set(), items = all.filter(it => { const s = skip(/_t(\d+)_p/.exec(it.name)?.[1]); if (s) owners.add(s); return !s; });
+  if (!items.length) return { ok: true, files: [], out: owners.size ? `The camera recordings on the robot were started in ${[...owners].join(', ')}.` : 'No finished camera recordings on the robot.' };
 
   const camsJson = join(sessionDir, 'robot', 'cams.json');
   const index = existsSync(camsJson) ? JSON.parse(readFileSync(camsJson, 'utf8')) : { note: '', files: [] };
@@ -145,7 +147,7 @@ export async function copy(sessionDir, { keepRobotCopy = false, log = () => {} }
     log(`copying ${it.name} (${(it.bytes / 1e6).toFixed(1)} MB)`);
     const t0 = Date.now();
     const { target, options, env } = robotSsh(DATA_ROOT);
-    const scp = await run('scp', [...options, '-q', `${target}:${REMOTE}/${it.name}`, '.'], { cwd: dest, env, timeoutMs: 1800000 });
+    const scp = await run('scp', [...options, '-q', '--', `${target}:${REMOTE}/${it.name}`, '.'], { cwd: dest, env, timeoutMs: 1800000 });
     const secs = (Date.now() - t0) / 1000;
     const lb = existsSync(local) ? statSync(local).size : -1, lm = lb === it.bytes ? await md5File(local) : '';
     const dec = lm === it.md5 ? await decodeCheck(local) : { ok: false, first: 'not checked (copy mismatch)' };

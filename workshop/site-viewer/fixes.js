@@ -1,3 +1,4 @@
+/* global ST */
 // Known problems and what to do about them. Under every failed result the wizard shows a "Try this" line from here and,
 // where it is safe, a button that does the fix. The first entries that match the result text win (most specific first).
 // Fixed list, no guessing: it works offline on site, and each new problem we meet gets one entry here.
@@ -5,11 +6,13 @@
 //   test:  regular expression, matched against the result's headline and its details
 //   boxes: optional, only for these result boxes (ready, x5ready, run, bag, cams, x5start, discard, session, export, notes,
 //          copy, process, alert)
-//   try:   what to do, in plain words (HTML allowed)
+//   try:   what to do, in plain words (HTML allowed). A function gets the result text, for a refusal that says it itself
 //   fix:   optional [label, code] for a button; code runs in the page (this = the button). Fix buttons only check things,
 //          open a step or start a recording part: never robot motion, never a delete.
 const FIXES = [
   // ---- robot connection ----
+  { g: 'robot', test: /Host key verification failed|HOST IDENTIFICATION HAS CHANGED/i,
+    try: () => { const login = ST.login || 'ssh user@robot-address'; return 'No password was sent. Do one of these:<br> <b>With internet:</b> on a PC that works with this robot, press <b>Update & restart</b>, then <b>Check robot</b>. Let Drive sync, then try again here.<br> <b>Next to the robot, on its own Wi-Fi</b> (also when it is new or was installed again): in PowerShell run <code>ssh-keygen -R ' + login.split('@').pop() + '</code>, then <code>' + login + '</code>, and answer <code>yes</code>.'; } },
   { g: 'robot', test: /Robot not reachable yet: nothing stopped/i,
     try: 'Nothing is lost: the robot and the X5 keep recording. Wait until the top bar shows <b>robot connected</b> (walk to the robot if it stays away), then press <b>Stop all recording</b> again.' },
   { g: 'robot', test: /Robot not reachable|robot did not answer|Robot not reachable yet/i,
@@ -57,11 +60,16 @@ const FIXES = [
   { g: 'x5', test: /battery and card not read/i,
     try: 'The X5 answered over Bluetooth, but its Wi-Fi was not reached, so battery and card are unknown. Look at the battery on the X5 screen, or press Check X5 again.',
     fix: ['Check X5 again', "doX5(this,'check','x5ready')"] },
+  { g: 'x5', test: /other files of this X5 recording are not on the card/i,
+    try: 'They were deleted, or this is not the X5 card of this walk. Put the right card in the X5 or in a card reader and check again, or go on with the part that is here.',
+    fix: ['Go to Collect', "goStep('collect')"] },
   { g: 'x5', test: /is not on the X5 card/i,
     try: 'The clip is not on the card the wizard expected: put the X5 card in a card reader, and the clip is matched by its time.',
     fix: ['Go to Collect', "goStep('collect')"] },
 
   // ---- recording parts ----
+  { g: 'parts', test: /is still recording session/i,
+    try: 'Open that session under <b>Continue</b> and press <b>Stop all recording</b> there. Then start this run.' },
   { g: 'parts', test: /Could not stop everything, so nothing was discarded/i,
     try: 'Press <b>Is it recording?</b> to see which part still runs, stop that part on its row (One part at a time), then try again.',
     fix: ['Is it recording?', "doRun(this,'runStatus','run')"] },
@@ -110,13 +118,22 @@ const FIXES = [
     fix: ['Stitch again', 'doStitch(this)'] },
 
   // ---- session files (Check files, step 5) ----
+  { g: 'file', test: /session\.json: can't be read|session\.json can't be read/i,
+    try: 'Something in <code>session.json</code> is typed wrong. Write paths with <code>/</code> or <code>\\\\</code>, for example <code>D:/X5/VID_1.insv</code>, and keep the quotes and commas. Then press <b>Re-check</b> in the Process step.',
+    fix: ['Re-check', "goStep('process');runChecks(true)"] },
+  { g: 'file', test: /session\.json inputs\.\w+ (not found|has no)|the path in session\.json leads nowhere/i,
+    try: 'This session names a file that is not there. Put it back or correct its path in <code>session.json</code>, then press <b>Check again</b> in the Process step. It also says what Process can do without it.',
+    fix: ['Check again', "goStep('process');runChecks(true)"] },
   { g: 'file', test: /ffprobe not found/i,
     try: 'ffmpeg is missing on this computer: run <code>winget install Gyan.FFmpeg</code>, then close and reopen the wizard.' },
   { g: 'file', test: /empty file \(0 bytes\)|still copying|still downloading/i,
     try: 'Google Drive may still be bringing this file to this computer (look at the Drive icon in the taskbar). When it has finished, press <b>Re-check</b> in the Process step. If it stays bad, copy it in again from where it was recorded.',
     fix: ['Re-check', 'runChecks(true)'] },
   { g: 'file', test: /does not decode|damaged/i,
-    try: 'The file is cut short or damaged. Copy it in again from where it was recorded (X5 card, robot or controller), then press <b>Re-check</b> in the Process step. Keep the original until the copy checks out.',
+    try: 'The file is cut short or damaged. Take it out of the session folder and copy it in again from where it was recorded (X5 card, robot or controller), then press <b>Re-check</b> in the Process step. Keep the original until the copy checks out.',
+    fix: ['Go to Collect', "goStep('collect')"] },
+  { g: 'file', test: /files of this X5 recording are missing/i,
+    try: 'The X5 starts a new file every 30 minutes, and not all files of this walk are here. Put the X5 card in a card reader (or keep the X5 near this computer), then open <b>Collect the files</b>: it copies the others. If they are gone, you can still process the part that is here.',
     fix: ['Go to Collect', "goStep('collect')"] },
   { g: 'file', test: /much shorter than the path recording/i,
     try: 'This video stopped long before the path recording ended, or it is a different clip. Check the camera was recording the whole route; if the right clip is elsewhere, put it in this session folder instead.' },
@@ -137,6 +154,7 @@ const FIXES = [
   { g: 'session', test: /Pick (a|the) session first|No such session/i,
     try: 'Start this run in step 1, or pick today\'s session there.',
     fix: ['Go to step 1', 'go(0)'] },
+  { g: 'session', test: /The site name ".*" can't be used/i, try: 'Correct the site in step 1, then press Start this run.', fix: ['Go to step 1', 'go(0)'] },
   { g: 'session', test: /Type a short name/i, try: 'Type a short name for the run in step 1, then press Start this run.', fix: ['Go to step 1', 'go(0)'] },
   { g: 'session', test: /was made on .*not today/i, try: 'Start a new session for today in step 1, unless you really mean to add to that old one.', fix: ['Go to step 1', 'go(0)'] },
 
@@ -152,6 +170,7 @@ const FIXES = [
     try: 'Stitch the 360 video first (the Stitch step), then press it again.',
     fix: ['Go to Stitch', "goStep('stitch')"] },
 ];
+const tryText = (f, text) => typeof f.try === 'function' ? f.try(String(text || '')) : f.try;
 // shown for a failure that is not in the list
 const FIX_UNKNOWN = 'Not a known problem yet. Open Details and press it once more. If it fails again, copy the Details into the chat so it gets added here.';
 
@@ -163,8 +182,8 @@ function fixesFor(text, box) {
 // the "Try this" block under a failed result (cls bad or warn)
 function fixHtml(text, box) {
   const m = fixesFor(text, box);
-  const rows = m.length ? m.map((f, i) => `<div>${f.try}${f.fix ? ` <button class="b" onclick="${f.fix[1].replace(/"/g, '&quot;')}">${f.fix[0]}</button>` : ''}</div>`).join('') : `<div>${FIX_UNKNOWN}</div>`;
+  const rows = m.length ? m.map((f, i) => `<div>${tryText(f, text)}${f.fix ? ` <button type="button" class="b" onclick="${f.fix[1].replace(/"/g, '&quot;')}">${f.fix[0]}</button>` : ''}</div>`).join('') : `<div>${FIX_UNKNOWN}</div>`;
   return `<div class="fix"><b>Try this</b>${rows}</div>`;
 }
 // plain text for alert() boxes
-function fixText(text, box) { const m = fixesFor(text, box); return m.length ? '\n\nTry this: ' + m.map(f => f.try.replace(/<[^>]+>/g, '')).join('\n') : ''; }
+function fixText(text, box) { const m = fixesFor(text, box); return m.length ? '\n\nTry this: ' + m.map(f => tryText(f, text).replace(/<[^>]+>/g, '')).join('\n') : ''; }

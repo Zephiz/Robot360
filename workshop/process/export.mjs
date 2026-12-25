@@ -32,7 +32,7 @@ import { PART_DIR, clearOldParts, fmtT, freeBytes, gb, mb, part } from './run.mj
 const CLEAR_TURN = 1.3
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-async function waitForExport(sess, cfg) {
+async function waitForExport(sess, cfg, flag) {
   const dir = join(sess, 'export')
   let last = null
   log(`\nWaiting for the stitched export to appear in ${dir}`)
@@ -41,7 +41,7 @@ async function waitForExport(sess, cfg) {
   )
   for (;;) {
     await sleep(15000)
-    const f = findInputs(sess, cfg).export
+    const f = findInputs(sess, cfg, { skipMissing: flag('--skip-missing') }).export
     if (!f) continue
     const size = statSync(f).size
     if (last && last.f === f && last.size === size) {
@@ -322,7 +322,7 @@ export async function getExport(run, inp, original) {
       process.exitCode = 2
       return null
     }
-    inp.export = await audit.time('Waiting for Studio', () => waitForExport(sess, cfg))
+    inp.export = await audit.time('Waiting for Studio', () => waitForExport(sess, cfg, flag))
     log('')
     stitchedBy = 'Insta360 Studio'
   }
