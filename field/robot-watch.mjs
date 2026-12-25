@@ -4,8 +4,9 @@
 import { setImmediate as turn, setTimeout as delay } from 'node:timers/promises'
 import { createNavClient, num } from './nav.mjs'
 
-// Motion states of the guide (1.3.1.1). Standing up counts as standing.
-const STANDS = [1, 17]
+// Motion states of the guide (1.3.1.1). A robot that was ready and then stands up was down in between, even if it lay
+// for less time than there is between two reports.
+const [STANDS_UP, READY] = [1, 17]
 const DOWN = { 0: 'that it lies down', 4: 'that it sits' }
 const STOPPED = { 2: 'a soft emergency stop', 3: 'a soft stop (damping)' }
 const MODES = { 0: 'manual mode', 2: 'assist mode' }
@@ -109,7 +110,7 @@ export function createRobotWatch({
     const { motion, hes, sleep } = latest
     if (hes) return 'estop'
     if (sleep || motion in DOWN || motion in STOPPED) return 'lying'
-    return STANDS.includes(motion) ? 'ok' : 'unknown'
+    return [STANDS_UP, READY].includes(motion) ? 'ok' : 'unknown'
   }
 
   // Watches one part of a route, from the tap to its end. Keeps the first stop that it sees, because a robot that
@@ -130,6 +131,7 @@ export function createRobotWatch({
     // the next point before it goes into the dock lies down after that.
     let dock = ''
     let lay = false
+    let ready = tap?.motion === READY
     let cancelling = cancels()
     let stop = null
     let ended = false
@@ -174,13 +176,16 @@ export function createRobotWatch({
         onHeard()
       }
       if (mode === NAVIGATION) navigates = true
-      const stands = STANDS.includes(motion)
+      const stands = [STANDS_UP, READY].includes(motion)
       if (dock === 'out' && lay && stands && !sleep) dock = ''
+      else if (dock) ready = false
       if (motion in DOWN || sleep) lay = true
+      if (motion === READY && !dock) ready = true
       if (hes) fail('the emergency stop button on the robot was pressed in')
       else if (motion in STOPPED) fail(`the robot reported ${STOPPED[motion]}`)
       else if (motion in DOWN || sleep)
         dock || fail(`the robot reported ${motion in DOWN ? DOWN[motion] : 'that it sleeps'}`)
+      else if (motion === STANDS_UP && ready) fail('the robot reported that it stood up again')
       else if (!stands && motion !== tap?.motion)
         fail(`the robot reported a state that Field does not know (${motion})`)
       if (navigates && mode !== NAVIGATION)

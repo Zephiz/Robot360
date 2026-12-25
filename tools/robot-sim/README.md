@@ -37,7 +37,7 @@ A version is `today` (what the robot runs, d2a6df6), `newest` (the Field branch)
 
 The pretend motion computer writes down every command it gets, so a check can compare what Field sent. It also reports its state twice a second, as the guide says, and the page has buttons for what somebody beside the robot can do.
 
-Guesses, because no file or test shows them yet: the robot waits 20 seconds at an obstacle before it gives up, relocation works within 1.5 m and 45 degrees, the robot walks on to its current point when the navigation connection drops or somebody switches to manual mode, a lying robot refuses a point (a switch makes it stand up instead, as newer versions of the robot's software do), standing up takes 2 seconds, and a cancel without a task leaves no trace.
+Guesses, because no file or test shows them yet: the robot waits 20 seconds at an obstacle before it gives up, relocation works within 1.5 m and 45 degrees, the robot walks on to its current point when the navigation connection drops or somebody switches to manual mode, a lying robot refuses a point (a switch makes it stand up instead, as newer versions of the robot's software do), standing up takes 2 seconds, a cancel without a task leaves no trace, and a robot needs 3 seconds into its dock and lies there for 3 seconds before it leaves. Settings in `board/aos.py` turn on more of what nobody has measured, such as a mode that shows late, a task that outlives a stop, lost cancels and late reports.
 
 ## What a passed check proves
 

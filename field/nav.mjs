@@ -125,8 +125,8 @@ export function createNavClient({
   }
 
   function handleFrame(m) {
-    if (!m.ok) return
     onFrame?.(m)
+    if (!m.ok) return
     let key = m.id
     let p = pending.get(key)
     if (!p || p.type !== m.type || p.command !== m.command) {
@@ -533,7 +533,9 @@ export function practiceNavClient({
     async setNavigationMode() {
       return { ok: true }
     },
-    issuePoint(point, value, { signal = null } = {}) {
+    issuePoint(point, value, { signal = null, check = null } = {}) {
+      const held = check?.()
+      if (held) return Promise.reject(Object.assign(new Error(held), { held }))
       if (active) {
         return Promise.resolve({
           ok: false,

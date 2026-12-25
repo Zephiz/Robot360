@@ -76,7 +76,7 @@ Open [field.robot360.dev](https://field.robot360.dev/) online once to cache the 
 
 ### Autonomous routes
 
-Field includes waypoint editing, path import, position and heading initialization, localization status, route progress, **Soft E-stop** and a **Stop route** button at the top of every screen. Waypoints include pass, stop, timed stops and charge. The runner checks the active map, tracking warnings, mapping state and localization. A route can record the path and robot cameras as it runs. Each run is saved with the points reached and its files, and a stopped run can **Continue** from where it left off.
+Field includes waypoint editing, path import, position and heading initialization, localization status, route progress, **Soft E-stop** and a **Stop route** button at the top of every screen. Waypoints include pass, stop, timed stops and charge. The runner checks the active map, tracking warnings, mapping state and localization. A stop at the robot itself, such as the red button or manual mode, ends the route, and the screen says what the robot reported (pretend robot only so far). A route can record the path and robot cameras as it runs. Each run is saved with the points reached and its files, and a stopped run can **Continue** from where it left off.
 
 **A route can continue when the browser disconnects.** If Field itself restarts or crashes, it stops the robot and does not start it again. Simulation and communication tests have passed. Physical route execution and charging still require supervised validation. Keep the physical controller available. [Route details](field/README.md#autonomous-onboard-routes)
 

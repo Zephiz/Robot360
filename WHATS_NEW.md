@@ -2,6 +2,7 @@
 
 ## 25 Dec 2026
 
+- **Field** reads what the robot reports about itself during a route. When somebody stops it there, with the red button, the emergency stop, manual mode or by laying it down, the route ends and the screen says what the robot reported. **Continue** picks it up. **Start route** asks you to stand the robot up first when it lies down. Tested on the pretend robot only.
 - **Field → Start route** and **Continue** can let the AI that watches the front camera slow the robot down. It is off until you tick it, at every start. The AI answers a question at each point, and Field decides: the next points go out at low speed until 10 seconds after the last request. Not on routes for stairs or with a Charge point. Tested on the pretend robot only. Field hides it on the real robot.
 
 ## 24 Dec 2026
