@@ -1348,7 +1348,7 @@ async function discardRun(b, del) {
   if (!toRecording()) return;
   const a = await api('runAttempt', { session: S.session }).catch(() => ({}));
   const list = [a.unsure ? '• what the robot recorded since this start (it did not answer, so the files are looked up)' : null, a.bagDir ? `• robot path recording: ${a.bagDir.split('/').pop()}` : null,
-    a.camsT ? `• robot front and rear camera files started ${new Date(a.camsUtc).toLocaleTimeString('en-GB')} (robot clock)` : null,
+    a.camsT ? `• robot front and rear camera files started ${new Date(a.camsUtc).toLocaleTimeString('en-GB')} (robot clock)` : a.camsUnknown && !a.unsure ? '• robot front and rear camera files of this start, if it has any' : null,
     a.x5File ? `• X5 clip ${a.x5File}${del ? ' and its preview, on the card' : ' (stays on the card)'}` : a.x5Started ? `• the X5 clip started ${new Date(a.x5Started).toLocaleTimeString('en-GB')}${del ? ' and its preview, on the card' : ' (stays on the card)'}` : null].filter(Boolean);
   if (!confirm((del ? 'Stop all recording, then DELETE only this:\n' : 'Stop all recording, then set aside (in a "discarded" folder on the robot, not used) only this:\n') +
     (list.length ? list.join('\n') : '• nothing from this start is known, so it only stops recording') + (del ? '\n\nOther runs are not touched. This cannot be undone.' : ''))) return;

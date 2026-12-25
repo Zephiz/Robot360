@@ -20,9 +20,11 @@ const { spawnSync } = require('child_process'), robot = ${JSON.stringify(robot)}
 const last = process.argv.at(-1), script = /^echo (\\S+) \\| base64 -d \\| bash$/.exec(last)
 const cmd = script ? Buffer.from(script[1], 'base64').toString() : last
 const here = cmd.replaceAll('/home/robot/', robot + '/').replaceAll('/var/opt/robot/data/maps', ${JSON.stringify(maps)})
-const r = spawnSync('bash', ['-c', here], { env: { ...process.env, HOME: robot, PATH: ${JSON.stringify(join(root, 'robotbin') + ':')} + process.env.PATH }, input: process.stdin.isTTY ? '' : require('fs').readFileSync(0), encoding: 'utf8' })
-// a lost answer: the robot did it, but the laptop never hears back. The file names a word of the command.
+// a lost answer: the robot did it, but the laptop never hears back. The file names a word of the command, with ! when
+// the robot never got it.
 const lose = ${JSON.stringify(join(root, 'lose'))}, word = require('fs').existsSync(lose) && require('fs').readFileSync(lose, 'utf8')
+if (word && word[0] === '!' && cmd.includes(word.slice(1))) { console.log('ssh: no route'); process.exit(255) }
+const r = spawnSync('bash', ['-c', here], { env: { ...process.env, HOME: robot, PATH: ${JSON.stringify(join(root, 'robotbin') + ':')} + process.env.PATH }, input: process.stdin.isTTY ? '' : require('fs').readFileSync(0), encoding: 'utf8' })
 if (word && cmd.includes(word)) { console.log('ssh: connection lost'); process.exit(255) }
 process.stdout.write((r.stdout + r.stderr).replaceAll(robot, '/home/robot').replaceAll(${JSON.stringify(maps)}, '/var/opt/robot/data/maps'))
 process.exitCode = r.status
@@ -42,9 +44,24 @@ await put(join(root, 'robotbin/ffmpeg'), recorder("fs.writeFileSync(a.at(-1), a.
 await put(join(root, 'robotbin/sudo'), '#!/bin/bash\nwhile [[ $1 == -* ]]; do [[ $1 == -p ]] && shift; shift; done; exec "$@"\n')
 await put(join(root, 'robotbin/sleep'), '#!/bin/bash\nexec /bin/sleep 0.2\n')
 for (const f of ['ros2', 'ffmpeg', 'sudo', 'sleep']) await chmod(join(root, 'robotbin', f), 0o755)
-for (const f of ['ssh', 'scp']) await chmod(join(root, 'bin', f), 0o755)
+// the X5 over Bluetooth: each recording is a file on the card, drive D: of this made-up PC
+const card = join(root, 'pc', 'D:\\', 'DCIM/Camera01')
+await mkdir(card, { recursive: true })
+await put(join(root, 'bin/py'), `#!${process.execPath}
+if (process.argv[2] === '-c') process.exit(0)
+let clip = null, n = 100
+require('readline').createInterface({ input: process.stdin }).on('line', (line) => {
+  const { id, op } = JSON.parse(line), d = new Date(), p = (v) => String(v).padStart(2, '0'), done = op === 'stop' && clip
+  if (op === 'start') clip = 'VID_' + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '_' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds()) + '_00_' + ++n + '.insv'
+  if (done) { require('fs').writeFileSync(${JSON.stringify(card + '/')} + done, done); clip = null }
+  console.log(JSON.stringify({ id, ok: true, recording: !!clip, out: op, ...(done && { file: done }) }))
+  if (op === 'disconnect') process.exit(0)
+})
+`)
+for (const f of ['ssh', 'scp', 'py']) await chmod(join(root, 'bin', f), 0o755)
 Object.assign(process.env, {
   PATH: join(root, 'bin') + delimiter + process.env.PATH,
+  R360_PYTHON: join(root, 'bin/py'),
   R360_HOME: join(root, 'home'),
   R360_PROJECT: data,
   R360_TEMP: join(root, 'tmp'),
@@ -53,6 +70,15 @@ Object.assign(process.env, {
 const bags = '/home/robot/robot360_bags'
 const session = (name, run) => put(join(data, 'sessions', name, 'session.json'), JSON.stringify({ site: 'office', floor: 'L1', route: 'loop', run: { cams: ['front', 'rear'], ...run } }))
 
+// the login port answers, nothing else of the robot does. The PC's drives are under pc/.
+async function field(t, actions) {
+  const port22 = net.createServer((s) => s.destroy()), real = net.connect, here = process.cwd()
+  await new Promise((done) => port22.listen(0, '127.0.0.1', () => done()))
+  t.mock.method(net, 'connect', (/** @type {any} */ o) => real({ host: '127.0.0.1', port: o.port === 22 ? port22.address().port : 1 }))
+  process.chdir(join(root, 'pc'))
+  t.after(async () => { await lose(''); await actions.runStop({ session: 'after', x5: false }); process.chdir(here); port22.close() })
+}
+const second = () => new Promise((r) => setTimeout(r, 1100)) // camera files are named by the second they start
 const lose = (word) => put(join(root, 'lose'), word)
 const run = async (name) => JSON.parse(await readFile(join(data, 'sessions', name, 'session.json'), 'utf8')).run
 const load = async () => {
@@ -136,16 +162,8 @@ test('a lost answer, a start by mistake and a missing Stop do not mix up runs', 
   for (const map of ['office-l1', 'office-l2']) await put(join(maps, map, 'occ_grid.yaml'), map)
   await open('office-l1')
   for (const name of ['lost', 'twice', 'open', 'after']) await session(name, {})
-  // the login port answers, nothing else of the robot does
-  const port22 = net.createServer((s) => s.destroy()), real = net.connect
-  await new Promise((done) => port22.listen(0, '127.0.0.1', () => done()))
-  t.mock.method(net, 'connect', (/** @type {any} */ o) => real({ host: '127.0.0.1', port: o.port === 22 ? port22.address().port : 1 }))
-  // the X5 card is drive D: of this made-up PC
-  const here = process.cwd(), card = join(root, 'pc', 'D:\\', 'DCIM/Camera01')
-  await mkdir(card, { recursive: true })
-  process.chdir(join(root, 'pc'))
-  t.after(async () => { await lose(''); await actions.runStop({ session: 'after', x5: false }); process.chdir(here); port22.close() })
-  const x5 = false, second = () => new Promise((r) => setTimeout(r, 1100)) // camera files are named by the second they start
+  await field(t, actions)
+  const x5 = false
   const start = (session) => actions.runStart({ session, x5 })
   const stop = async (session) => { const r = await actions.runStop({ session, x5 }); await second(); return r }
   const files = (session, ...p) => readdir(join(data, 'sessions', session, ...p))
@@ -214,4 +232,98 @@ test('a lost answer, a start by mistake and a missing Stop do not mix up runs', 
   await second()
   assert.deepEqual(await files('after', 'x5'), [next])
   assert.deepEqual(await robotDirs('after'), ['after', 'office-l2'])
+})
+
+test('parts started one by one, tries after the run and lost answers leave the run as it was', { skip: process.platform !== 'linux', timeout: 180000 }, async (t) => {
+  const actions = await load(), active = join(maps, 'active')
+  const { sessionExtras } = await import('../workshop/lib/freshguard.mjs')
+  const open = async (map) => { await rm(active, { force: true }); await symlink(join(maps, map), active) }
+  for (const map of ['office-l1', 'office-l2']) await put(join(maps, map, 'occ_grid.yaml'), map)
+  for (const name of ['parts', 'tried', 'over', 'deaf', 'dropped', 'after']) await session(name, { cams: undefined })
+  await field(t, actions)
+  t.after(async () => (await import('../workshop/lib/x5ble.mjs')).op('disconnect'))
+  const files = async (session, ...p) => (await readdir(join(data, 'sessions', session, ...p)).catch(() => [])).filter((f) => !/\.(json|jsonl|txt)$/.test(f)).sort()
+  const collect = async (session) => { await actions.collect({ session }); await second(); await actions.collect({ session }) }
+  const waiting = async (session) => (await sessionExtras(join(data, 'sessions', session))).waiting
+  const all = async (action, session) => { const r = await actions[action]({ session }); assert.equal(r.ok, true, r.out || r.error); await second() }
+
+  // one part after the other; the next floor's map is loaded before the files are collected
+  await open('office-l1')
+  await all('bagStart', 'parts')
+  await all('bagStop', 'parts')
+  await all('camsStart', 'parts')
+  await all('camsStop', 'parts')
+  for (const op of ['start', 'stop']) assert.equal((await actions.x5({ op, session: 'parts' })).ok, true)
+  const clip = (await run('parts')).x5File
+  assert.match(clip, /^VID_/)
+  await open('office-l2')
+  await collect('parts')
+  assert.deepEqual([await files('parts', 'robot'), await files('parts', 'x5')], [['office-l1', 'parts'], [clip]])
+  assert.equal((await files('parts', 'rearcam')).length, 1)
+  assert.deepEqual(await waiting('parts'), [])
+
+  // the X5 and the cameras are tried once more after a whole run: the run keeps its clip, path and map
+  await all('runStart', 'tried')
+  await all('runStop', 'tried')
+  const whole = await run('tried')
+  await all('camsStart', 'tried')
+  await all('camsStop', 'tried')
+  for (const op of ['start', 'stop']) assert.equal((await actions.x5({ op, session: 'tried' })).ok, true)
+  const now = await run('tried')
+  for (const k of ['started', 'stopped', 'bagDir', 'camsT', 'map', 'x5File', 'x5Started']) assert.equal(now[k], whole[k], k)
+  assert.equal(now.camsTs.length, 2)
+  await collect('tried')
+  assert.deepEqual([await files('tried', 'robot'), await files('tried', 'x5')], [['office-l2', 'tried'], [whole.x5File]])
+  assert.deepEqual(await waiting('tried'), [])
+
+  // Stop once more after Start over: there is no recording left to wait for
+  await all('runStart', 'over')
+  assert.equal((await actions.runDiscard({ session: 'over', del: true })).ok, true)
+  await actions.runStop({ session: 'over', x5: false })
+  assert.equal((await run('over')).bagDir, null)
+  assert.deepEqual(await waiting('over'), [])
+  // two attempts set aside: the robot names both folders after the session
+  for (let i = 0; i < 2; i++) {
+    await all('runStart', 'over')
+    assert.equal((await actions.runDiscard({ session: 'over' })).ok, true)
+  }
+  assert.deepEqual((await readdir(join(robot, 'robot360_bags/discarded'))).filter((f) => f.startsWith('over') && !f.endsWith('.log')).sort(), ['over', 'over_2'])
+  assert.ok(!(await readdir(join(robot, 'robot360_bags'))).includes('over'))
+
+  // the cameras record, but their answer is lost: Stop finds the files and Collect copies both
+  await lose('rec.sh front')
+  assert.equal((await actions.runStart({ session: 'deaf', x5: false })).parts.cams, false)
+  await lose('')
+  await second()
+  assert.equal((await run('deaf')).cams, undefined)
+  await all('runStop', 'deaf')
+  await collect('deaf')
+  assert.deepEqual([(await files('deaf', 'frontcam')).length, (await files('deaf', 'rearcam')).length], [1, 1])
+  assert.deepEqual(await waiting('deaf'), [])
+
+  // a second start reaches the X5 but not the robot: the first one counts again, with its own clip
+  await all('runStart', 'dropped')
+  await all('runStop', 'dropped')
+  const kept = await run('dropped')
+  await lose('!robot360_')
+  assert.deepEqual((await actions.runStart({ session: 'dropped' })).parts, { bag: false, cams: false, x5: true })
+  await lose('')
+  await second()
+  await all('runStop', 'dropped')
+  assert.notEqual((await run('dropped')).x5File, kept.x5File)
+  await collect('dropped')
+  assert.deepEqual([await files('dropped', 'x5'), (await run('dropped')).bagDir], [[kept.x5File], kept.bagDir])
+
+  // only the path is started again, the cameras go on: Start over deletes the new path and nothing else
+  await all('runStart', 'after')
+  const both = await run('after')
+  await actions.bagStop({ session: 'after' })
+  await actions.bagStart({ session: 'after' })
+  const asked = await actions.runAttempt({ session: 'after' })
+  assert.notEqual(asked.bagDir, both.bagDir)
+  assert.deepEqual([asked.camsT, asked.x5File || asked.x5Started], [null, null])
+  const gone = await actions.runDiscard({ session: 'after', del: true })
+  assert.match(gone.out, /stays on the X5 card/)
+  assert.deepEqual((await readdir(join(robot, 'robot360_cams'))).filter((f) => f.includes(`_t${both.camsT}_`) && f.endsWith('.mkv')).length, 2)
+  assert.deepEqual([(await run('after')).bagDir, (await run('after')).camsTs], [both.bagDir, both.camsTs])
 })
