@@ -38,7 +38,7 @@ Then start it with `docker compose up --build`, open `http://this-computer:8080`
 | Alert | Level | Who decides |
 | --- | --- | --- |
 | Person or vehicle close in front | Now | Fixed rule |
-| Vehicle coming closer: it grows so fast in the picture that it is here within 3 seconds | Now | Fixed rule |
+| Vehicle coming closer: it grows so fast in the picture that it is here within 3 seconds, also when the robot walks up to a parked one | Now | Fixed rule |
 | Camera can't see: dark, too bright, covered, blurred, late or no picture, or the checks have stopped | Now | Fixed rule |
 | Check the camera: the picture doesn't change, or part of it is covered | Look | Fixed rule |
 | Person or vehicle close at the side, animal in view | Look | Fixed rule |

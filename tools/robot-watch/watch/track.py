@@ -43,7 +43,8 @@ class Track:
     @property
     def here_in(self):
         """Seconds until it is here if it goes on growing in the picture like in the last second, or None. No distance is needed for this."""
-        p = [(t, math.log(max(h, 1))) for t, h in self.heights if self.last - t <= 1.2]
+        p = [(t, math.log(max(h, 1))) for t, h in self.heights if self.last - t <= 2.5]
+        p = [q for i, q in enumerate(p) if self.last - q[0] <= 1.2 or i >= len(p) - 3]  # at least three checks, also when they come slowly
         if len(p) < 3 or p[-1][0] - p[0][0] < .4:
             return None
         mt, mh = sum(t for t, _ in p) / len(p), sum(h for _, h in p) / len(p)

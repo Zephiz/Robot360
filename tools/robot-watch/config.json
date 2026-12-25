@@ -9,7 +9,7 @@
     "vehicles": ["bicycle", "car", "motorcycle", "bus", "truck"],
     "animals": ["cat", "dog", "cow"]
   },
-  "close": {"person_height": 0.45, "person_feet": 0.7, "vehicle_height": 0.35, "vehicle_bottom": 0.72, "vehicle_here_in_s": 3},
+  "close": {"person_height": 0.45, "person_feet": 0.7, "vehicle_height": 0.28, "vehicle_bottom": 0.72, "vehicle_here_in_s": 3},
   "decision": {
     "url": "http://decide:9931/v1/systemone",
     "sure": 0.8,

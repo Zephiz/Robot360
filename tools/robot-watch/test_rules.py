@@ -10,7 +10,7 @@ import rules
 from track import Tracker
 from words import scene_text
 
-NEAR = {'person_height': .45, 'person_feet': .7, 'vehicle_height': .35, 'vehicle_bottom': .72}
+NEAR = {'person_height': .45, 'person_feet': .7, 'vehicle_height': .28, 'vehicle_bottom': .72}
 
 
 def scene(people=(), vehicles=(), animals=()):
