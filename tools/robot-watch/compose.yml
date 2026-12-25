@@ -1,11 +1,13 @@
+# Write WATCH_CODE=your-own-code in a file called .env first.
 # The whole chain on a PC, with a recording in place of the robot's camera. Nothing here can reach a robot.
-#   WATCH_CODE=choose-a-code docker compose up --build      then open http://this-computer:8080 on the phone
+#   docker compose up --build      then open http://this-computer:8080 on the phone
 name: robot-watch
 services:
   camera:
     image: bluenviron/mediamtx:latest-ffmpeg
     volumes: ["./camera/mediamtx.yml:/mediamtx.yml:ro", "./camera/front.mp4:/front.mp4:ro"]
     networks: [inside]
+    restart: unless-stopped
   decide:
     build: ./decide
     volumes: ["./models/Kev-0.8B-Q8_0.gguf:/models/decision.gguf:ro"]

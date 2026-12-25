@@ -1,8 +1,8 @@
 # Robot watch
 
-An experiment. It watches the robot's front camera, finds people, vehicles and helmets, and shows alerts on a phone page. It is view only: nothing in it can move or stop the robot, and it doesn't talk to navigation, movement or Field.
+An experiment. It watches the robot's front camera, finds people, vehicles and helmets, and shows alerts on a phone page. It is view only: nothing in it can move or stop the robot, and it sends nothing to navigation, movement or Field.
 
-**Status:** runs in Docker on a PC with a recording in place of the camera. It has not run on the robot. It is not a safety device.
+**Status:** runs in Docker on a PC with a recording and made-up scenes in place of the camera. It has not run on the robot. It is not a safety device.
 
 ```
 camera or recording → detector → helmet check → fixed rules → alerts with photo and clip → phone page
@@ -25,23 +25,41 @@ The team has all of them ready in the folder `robot-ai-compute`.
 
 ## Run it on a PC
 
+Write your own access code (at least 6 letters or numbers) in a file called `.env` in this folder:
+
 ```
-WATCH_CODE=choose-a-code docker compose up --build
+WATCH_CODE=your-own-code
 ```
 
-Then open `http://this-computer:8080` on a phone in the same network and enter the code.
+Then start it with `docker compose up --build`, open `http://this-computer:8080` on a phone in the same network and enter the code. The page isn't encrypted, so use it only on a Wi-Fi network that you trust.
 
 ## What gives an alert
 
 | Alert | Level | Who decides |
 | --- | --- | --- |
 | Person or vehicle close in front | Now | Fixed rule |
-| Camera can't see: dark, covered, blurred, frozen or no picture | Now | Fixed rule |
+| Vehicle coming closer: it grows so fast in the picture that it is here within 3 seconds | Now | Fixed rule |
+| Camera can't see: dark, too bright, covered, blurred, late or no picture, or the checks have stopped | Now | Fixed rule |
+| Check the camera: the picture doesn't change, or part of it is covered | Look | Fixed rule |
 | Person or vehicle close at the side, animal in view | Look | Fixed rule |
 | Close person without a helmet | Look | Fixed rule on the helmet model |
 | Vehicle and people together, a group has gathered | AI note | Decision model, sure two times in a row |
 
-The decision model can only add notes. When it stops, the rules go on. Limits and questions are in `config.json`.
+The big line on the page always shows what is true now. The list gets one entry for each event. When the same thing comes back within 15 seconds (5 for Now), it counts as the same event. The decision model can only add notes. When it stops, the rules go on. Limits and questions are in `config.json`.
+
+Photos and clips show people. The oldest are deleted when the space is used up (`keep_mb`). To delete them all, for example before the robot leaves a client's site, run `docker compose down -v`.
+
+## An answer for Field, off by default
+
+`GET /ask` on port 8091 tells Field what the camera sees, for example `{"answer":"slower","name":"3f9c0a1be2d4","picture":1234,"age_ms":180}`. It is an answer, never a command: Field asks just before it sends a point and decides by itself. Only fixed rules make the answer, never the decision model.
+
+| Answer | Meaning |
+| --- | --- |
+| `slower` | A person or vehicle is ahead or close, three checks in a row |
+| `wait` | A person is close, three checks in a row |
+| `none` | Nothing to say, or the camera can't see. It never means that the way is free |
+
+`name` is new at each start and `picture` goes up with each checked picture, so Field can tell when an answer is old. To turn it on, set `"on": true` under `ask` in the config, list who may ask in `only_from`, and open the port in the compose file. It is meant for the pretend robot only until it has been tried and approved.
 
 ## What it can't do
 
@@ -49,19 +67,27 @@ The decision model can only add notes. When it stops, the rules go on. Limits an
 - "Close" is judged from the size in the picture. It is not a measured distance, and somebody who sits looks further away.
 - Helmets are only checked on close people, and it takes a moment. Until then the page says "not clear yet".
 - Small, far or half-hidden people are sometimes missed.
+- The delay inside the camera itself isn't known. The program only notices when pictures get later than they were.
+- When it checks fewer than about 2 pictures a second, fast people and vehicles can pass between two checks. The page shows the number.
 
 ## On the robot
 
 `compose.robot.yml` and `config.robot.json` are written for the robot's computer for our own programs and are **not tried yet**. The detector runs there on the AI chip as an INT8 `.rknn` file. Build the images on a PC and copy them over:
 
 ```
+docker buildx build --platform linux/arm64 -t robot-watch-guard:arm64 --load guard
 docker buildx build --platform linux/arm64 -t robot-watch-decide:arm64 --load decide
 docker buildx build --platform linux/arm64 --build-arg CHIP=1 -t robot-watch-watch:arm64 --load watch
 ```
+
+- `guard` holds the network. The program can reach the camera's video and the decision model, and nothing else on the robot or outside it. Phones can reach the page, and only Field can reach the answer.
+- The program keeps to four processor cores that the robot doesn't use for other work, and to a fixed amount of memory.
+- When the checks stop for 30 seconds, the program starts again by itself.
+- Still to check there: that everything comes back after the robot's computer starts again, and `cat /app/compatible` inside `watch`, which must name the RK3588.
 
 Measure the speed on the robot itself. Speeds from a PC say nothing about it.
 
 ## Checks
 
-- `python3 test_rules.py` checks the fixed rules. It needs no camera and no models.
+- `python3 test_rules.py` checks the fixed rules and how people and vehicles are followed. It needs OpenCV and NumPy, but no camera and no models.
 - `python3 quiz_decision_model.py <port> <name> <scenes> w` asks a running decision model questions about made-up scenes and counts the right answers.

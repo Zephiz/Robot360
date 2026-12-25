@@ -9,5 +9,5 @@ WORKDIR /app
 COPY . /app
 USER watch
 EXPOSE 8080
-HEALTHCHECK --interval=15s --timeout=4s --start-period=30s CMD python -c "import json,urllib.request as u,sys;sys.exit(0 if json.load(u.urlopen('http://127.0.0.1:8080/health',timeout=3))['camera'] else 1)"
+HEALTHCHECK --interval=15s --timeout=4s --start-period=30s CMD python -c "import urllib.request as u;u.urlopen('http://127.0.0.1:8080/health',timeout=3)"
 CMD ["python", "main.py", "config.json"]

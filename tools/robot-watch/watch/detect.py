@@ -1,4 +1,6 @@
 """Finds objects in a picture. The same code reads the PC files (.onnx) and the robot's AI chip files (.rknn)."""
+import os
+
 import cv2
 import numpy as np
 
@@ -28,7 +30,9 @@ class Runner:
     def __init__(self, path, threads=2, cores='0'):
         self.chip = path.endswith('.rknn')
         if self.chip:
-            from rknnlite.api import RKNNLite
+            from rknnlite.api import RKNNLite, rknn_runtime
+            if os.path.exists('/app/compatible'):  # Docker hides the usual place of the chip's name, so compose.robot.yml puts it here
+                rknn_runtime.DEVICE_COMPATIBLE_NODE = '/app/compatible'
             self.net = RKNNLite()
             if self.net.load_rknn(path) or self.net.init_runtime(core_mask=getattr(RKNNLite, 'NPU_CORE_' + cores)):
                 raise RuntimeError('the AI chip refused ' + path)
