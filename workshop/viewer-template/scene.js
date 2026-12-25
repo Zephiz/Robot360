@@ -114,7 +114,9 @@ function raycast(o, u) {
   const c1 = rayClusters(o, u, 1), c3 = c1.length ? [] : rayClusters(o, u, 3), alts = [...c1, ...c3];
   const lazyWide = () => { if (!c3.length && c1.length) c3.push(...rayClusters(o, u, 3)); return [...c1, ...c3]; };
   // a wall the ray only grazes doesn't block the line of sight: take the first surface the ray really meets behind it
-  const hit = alts.find(c => !c.graze) || alts[0];
+  // nor do the few loose points the mapping left where the robot now stands: something real within a metre has many more
+  const real = c => c.t > 1 || lazyWide().some(w => Math.abs(w.t - c.t) < 0.3 && w.n >= 15);
+  const hit = alts.find(c => !c.graze && real(c)) || alts.find(real) || alts[0];
   if (alts.length) return { t: hit.t, n: hit.n, graze: !!hit.graze, src: 'lidar', alts: lazyWide };
   const uz = u[2];
   if (uz < -0.03) { const t = (CAM.floorZ - o.z) / uz; if (t > 0.3 && t < 20) return { t, n: 1, src: 'plane', alts: () => [] }; }
@@ -156,14 +158,15 @@ function surfaceNormal(pts, cam) {   // plane fit of the lidar points around the
 // rays above it go on to the wall behind, and half a second later the outline had slid off it. When an outline goes from
 // the floor up past the camera's height and everything above the floor is well behind its foot, it stands upright there.
 function standing(cam, us, pts) {
-  const high = pts.filter(p => p[2] > CAM.floorZ + 0.3), behind = Math.min(...high.map(p => Math.hypot(p[0] - cam.x, p[1] - cam.y)));
+  const away = p => Math.hypot(p[0] - cam.x, p[1] - cam.y), up = cam.z - CAM.floorZ;
   const feet = us.filter((u, k) => pts[k][2] < CAM.floorZ + 0.15 && u[2] < -0.03);
-  if (pts.length < 3 || !high.length || !feet.length || Math.max(...us.map(u => u[2])) <= 0) return null;
+  if (pts.length < 3 || !feet.length || Math.max(...us.map(u => u[2])) <= 0) return null;
   // the foot: the lowest corner's ray on the floor, at the height the camera stands on (the lidar floor can sag far off)
-  const u0 = feet.reduce((a, b) => b[2] < a[2] ? b : a), t0 = (CAM.floorZ - cam.z) / u0[2], foot = [u0[0] * t0, u0[1] * t0], near = Math.hypot(...foot), up = cam.z - CAM.floorZ;
+  const u0 = feet.reduce((a, b) => b[2] < a[2] ? b : a), t0 = -up / u0[2], foot = [u0[0] * t0, u0[1] * t0], near = Math.hypot(...foot);
+  const high = pts.filter(p => p[2] > CAM.floorZ + 0.3 && away(p) > 0.6 * near), behind = Math.min(...high.map(away));   // nearer: something in front
   // Not when it may as well be on the wall behind: a loose outline around a far door also begins on the floor in front of
   // it, so the foot has to be 5 degrees below the foot of that wall. Nor when it runs along a wall from the floor up.
-  if (t0 < 0.3 || behind < 1.25 * near + 0.5 || Math.atan2(up, near) - Math.atan2(up, behind) < 5 * D2R) return null;
+  if (t0 < 0.3 || !high.length || behind < 1.25 * near + 0.5 || Math.atan2(up, near) - Math.atan2(up, behind) < 5 * D2R) return null;
   if (high.every(p => alongSurface([cam.x + foot[0], cam.y + foot[1], CAM.floorZ], p))) return null;
   // upright, facing the camera
   const nx = us.reduce((s, u) => s + u[0], 0), ny = us.reduce((s, u) => s + u[1], 0), reach = foot[0] * nx + foot[1] * ny, ts = us.map(u => reach / (u[0] * nx + u[1] * ny));
