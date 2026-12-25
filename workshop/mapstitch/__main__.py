@@ -111,7 +111,7 @@ def lines(report):
         ('match_gap_cm', 'cm typical gap at the matches'), ('hidden_match_cm', 'cm typical error on hidden matches'),
         ('hidden_place_cm', 'cm typical error with one whole place hidden'),
     ):
-        if report[key] is not None:
+        if report[key] is not None and (report['matched_pieces'] or key == 'matched_pieces'):
             out.append(f'  {report[key]} {label}')
     return out
 
