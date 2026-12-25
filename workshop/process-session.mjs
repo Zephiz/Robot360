@@ -13,7 +13,7 @@ import { createInterface } from 'node:readline/promises'
 import { lock } from '../core/store.mjs'
 import { sqliteSupport } from './lib/bag.mjs'
 import { SESSIONS } from './lib/paths.mjs'
-import { findInputs, matchingPreview, missingInputs } from './lib/session-inputs.mjs'
+import { findInputs, matchingPreview } from './lib/session-inputs.mjs'
 import { FFMPEG, FFPROBE, log, probe, warn } from './lib/util.mjs'
 import { readX5Info, recordingOf } from './lib/x5-recording.mjs'
 import { x5Visit } from './lib/x5-visit.mjs'
@@ -229,15 +229,16 @@ async function main() {
   log(`Robot360 pipeline - session ${run.id}`)
 
   run.head('Finding the recordings')
-  const skipMissing = flag('--skip-missing')
-  const inp = findInputs(sess, run.cfg, { skipMissing, only: opt('--only') })
-  const left = skipMissing ? missingInputs(sess, run.cfg) : []
-  if (left.length)
+  const inp = findInputs(sess, run.cfg, {
+    skipMissing: flag('--skip-missing'),
+    only: opt('--only'),
+  })
+  if (inp.left.length)
     run.check(
       'Missing files',
       'warn',
-      `not used: ${left.map((m) => `${m.file} (${m.key})`).join(', ')}`,
-      `session.json names these files, but they are not there. Process was told to go on: it ${without(left)}.`,
+      `not used: ${inp.left.map((m) => `${m.file} (${m.key})`).join(', ')}`,
+      `session.json names these files, but they are not there. Process was told to go on: it ${without(inp.left)}.`,
     )
   readRecording(run, inp)
   if (opt('--only') === 'stitch') {

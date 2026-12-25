@@ -32,7 +32,7 @@ import { PART_DIR, clearOldParts, fmtT, freeBytes, gb, mb, part } from './run.mj
 const CLEAR_TURN = 1.3
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-async function waitForExport({ sess, cfg, flag }) {
+async function waitForExport(sess, cfg, flag) {
   const dir = join(sess, 'export')
   let last = null
   log(`\nWaiting for the stitched export to appear in ${dir}`)
@@ -311,7 +311,7 @@ export async function stitchOnly(run, inp) {
 // export in export\ is always used as it is.
 // Returns null when the export is still to be made in Studio.
 export async function getExport(run, inp, original) {
-  const { sess, flag, audit, check, head } = run
+  const { sess, cfg, flag, audit, check, head } = run
   head('Getting the stitched 360 export')
   let { stitchedBy } = await sdkStitch(run, inp)
   if (!inp.export) {
@@ -322,7 +322,7 @@ export async function getExport(run, inp, original) {
       process.exitCode = 2
       return null
     }
-    inp.export = await audit.time('Waiting for Studio', () => waitForExport(run))
+    inp.export = await audit.time('Waiting for Studio', () => waitForExport(sess, cfg, flag))
     log('')
     stitchedBy = 'Insta360 Studio'
   }

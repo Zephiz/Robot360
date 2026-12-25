@@ -153,7 +153,9 @@ function findInputs(sess, cfg, { skipMissing = false, only = undefined } = {}) {
       `${stop}\nPut the file back or correct its path in session.json. To go on without it, add --skip-missing.`,
     )
   const cams = join(sess, 'robot', 'cams.json')
-  return { ...sources, camsJson: existsSync(cams) ? readJson(cams) : null }
+  // left: what Process goes on without
+  const left = skipMissing ? missingInputs(sess, cfg) : []
+  return { ...sources, left, camsJson: existsSync(cams) ? readJson(cams) : null }
 }
 
 // The cams.json entry for a robot-camera file, matched by file name. Its robot-clock time of the first frame (UTC epoch s)

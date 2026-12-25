@@ -359,16 +359,6 @@ function runWindow(dir) {
   const to = Math.min(Date.parse(r.stopped || '') || Math.max(from, Math.min(Date.now(), next - 240000)), next - 60000);
   return { from, to, known: !!r.started };
 }
-const nameTime = name => {            // VID_20261207_111225 / 2026-12-07-11-12-14 -> ms (this PC's time zone), or null
-  const m = /(\d{4})-?(\d{2})-?(\d{2})[-_ T](\d{2})[-_:]?(\d{2})[-_:]?(\d{2})/.exec(name);
-  return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime() : null;
-};
-// The X5's clock can be minutes off, so its own file name decides whenever the run has one. Another clip from about
-// the same time is not a substitute.
-export function pickX5Clip(found, w, name) {
-  if (name) return found.find(f => f.name.toLowerCase() === name.toLowerCase());
-  return found.filter(f => { const t = nameTime(f.name); return t && t >= w.from - 180000 && t <= w.to + 60000; }).sort((a, b) => b.size - a.size)[0];
-}
 // The X5 starts a new file every 29 min 59 s and names only one of them when it stops. The others have the numbers beside
 // it on the card. seconds: how long the X5 can have recorded.
 function onX5Card(dir, name, seconds, names) {
@@ -381,6 +371,16 @@ function restOnX5Card(dir, { x5, x5More }, names) {
   return all.filter((n, i) => !here.includes(clipName(n)) && (i > all.indexOf(last) ? x5More.after : x5More.before));
 }
 const x5CardLacks = new Set();       // sessions whose missing X5 files were not on the card
+const nameTime = name => {            // VID_20261207_111225 / 2026-12-07-11-12-14 -> ms (this PC's time zone), or null
+  const m = /(\d{4})-?(\d{2})-?(\d{2})[-_ T](\d{2})[-_:]?(\d{2})[-_:]?(\d{2})/.exec(name);
+  return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime() : null;
+};
+// The X5's clock can be minutes off, so its own file name decides whenever the run has one. Another clip from about
+// the same time is not a substitute.
+export function pickX5Clip(found, w, name) {
+  if (name) return found.find(f => f.name.toLowerCase() === name.toLowerCase());
+  return found.filter(f => { const t = nameTime(f.name); return t && t >= w.from - 180000 && t <= w.to + 60000; }).sort((a, b) => b.size - a.size)[0];
+}
 const fmtTime = ms => new Date(ms).toLocaleTimeString('en-GB', { hour12: false });
 
 // ---------- collect: everything of the run into the session, by itself ----------

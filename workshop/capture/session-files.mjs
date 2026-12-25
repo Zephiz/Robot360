@@ -50,17 +50,6 @@ function spaceRows(dir, f) {
     stream: onDriveStream(dir),
   })
 }
-// The visit's X5 files in recording order, and whether the recording has more of them. A file that can't be read yet says
-// nothing about others.
-function x5Files(dir, sources) {
-  if (!sources.insv) return { files: [], more: null }
-  try {
-    const { clips, more } = x5Visit(dir, sources)
-    return { files: clips.map((c) => c.file), more }
-  } catch {
-    return { files: sources.insvFiles || [sources.insv], more: null }
-  }
-}
 function folderStatus(dir, activeJob = null) {
   const meta = readJson(join(dir, 'session.json')) || {}
   const runInfo = meta.run || {}
@@ -358,6 +347,17 @@ const restOf = (files, { before, after }) =>
     .filter(Boolean)
     .join(', and ') +
   '. The 360 view shows only the part that is here.'
+// The visit's X5 files in recording order, and whether the recording has more of them. A file that can't be read yet says
+// nothing about others.
+function x5Files(dir, sources) {
+  if (!sources.insv) return { files: [], more: null }
+  try {
+    const { clips, more } = x5Visit(dir, sources)
+    return { files: clips.map((c) => c.file), more }
+  } catch {
+    return { files: sources.insvFiles || [sources.insv], more: null }
+  }
+}
 const fmtDur = (s) =>
   Math.floor(s / 60) + ' min ' + String(Math.round(s % 60)).padStart(2, '0') + ' s'
 // The rows say what Process has when it goes on without the typed files that are missing. issues: those files, so the
