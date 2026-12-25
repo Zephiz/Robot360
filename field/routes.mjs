@@ -306,6 +306,8 @@ export function createRouteRunner({
   let halting = null
   // Watches the robot from the tap on Start to the end of the route
   let guard = null
+  // The connection over which Field last looked at the robot before a point
+  let lookedOver
   // The number of a point is never used twice, so a late answer about an earlier one cannot end this one
   let leg = 0
   let motion = null
@@ -580,6 +582,7 @@ export function createRouteRunner({
 
   // True when the robot may get its next point. Otherwise the run ends here, and Continue can pick it up.
   async function clearToGo(name, from) {
+    lookedOver = nav.connections
     const why = await whyNot(from)
     if (stopRequested || stoppedThere() || !why) return true
     const text = `${why}, so Field did not send it to ${name}.`
@@ -618,9 +621,12 @@ export function createRouteRunner({
   // cancel any more, because the robot may already do something for somebody else.
   // `atOnce` sends the first one before asking for the task. Returns 'gone', 'open' or, without an answer, 'silent'.
   async function letGo(number, atOnce) {
-    const until = performance.now() + 2500
+    let until = performance.now() + 2500
     let next = atOnce ? 0 : performance.now() + 500
     let last = 'silent'
+    // After a silence, the point can still be on its way inside the robot and arrive after all cancels
+    let silent = late?.point === number
+    let look = 0
     // A cancel after the next point would stop that one
     while (leg === number && performance.now() < until) {
       if (performance.now() >= next) {
@@ -628,7 +634,19 @@ export function createRouteRunner({
         next = performance.now() + 500
       }
       const task = await nav.queryNavState(1000).catch(() => null)
-      if (task && !underWay(task, number)) return 'gone'
+      if (task && !underWay(task, number)) {
+        const others = task.point !== number && underWay(task, task.point)
+        if (!silent || others || (look && performance.now() > look)) return 'gone'
+        // So one more cancel goes out at once, and another one a second later
+        if (!look) {
+          look = performance.now() + 1500
+          until = Math.max(until, look + 500)
+          next = 0
+        } else next = Math.max(next, look - 500)
+      } else {
+        look = 0
+        silent ||= !task
+      }
       last = task ? 'open' : 'silent'
       await delay(100)
     }
@@ -733,7 +751,7 @@ export function createRouteRunner({
     for (
       let wait = waitMs;
       asking === own && (open || performance.now() < until);
-      wait = stopAgainMs
+      wait = open ? 0 : stopAgainMs
     ) {
       await delay(wait, null, { ref: false })
       if (asking !== own) return
@@ -771,20 +789,28 @@ export function createRouteRunner({
     const part = run.parts.at(-1)
     const metres = distance(lastPose, point)
     question = new AbortController()
-    const { answer, slow } = await ask(question.signal)
+    const { answer, old, slow } = await ask(question.signal)
     question = null
     if (stopRequested || guard?.stop) return point
-    // Comes after the point, so that writing it down does not hold up the robot
+    // Comes after the point, so that writing it down does not hold up the robot. The next save takes it along, because
+    // a slow disk would hold up a Stop.
     setImmediate(() => {
       const silent = !answer
-      const asked = ['slower', 'wait'].includes(answer)
-      if (asked) pushLog(`The AI asked to go slower. The robot goes to ${name} at low speed.`)
+      const slowly = `The robot goes to ${name} at low speed.`
+      if (answer === 'slower') pushLog(`The AI asked to go slower. ${slowly}`)
+      else if (answer === 'wait')
+        pushLog(`The AI asked to wait. Field does not do that yet. ${slowly}`)
       else if (slow) pushLog(`Still at low speed to ${name}, as the AI asked a moment ago.`)
-      if (silent && !part.ai.silent) pushLog(`The AI did not answer before ${name}.`)
-      if (slow && !stopRequested) run.pointStatus = 'going slowly, as the AI asked'
-      if (!asked && !slow && silent === part.ai.silent) return
+      if (silent && !part.ai.silent)
+        pushLog(
+          old
+            ? `The AI had only an old picture before ${name}.`
+            : `The AI did not answer before ${name}.`,
+        )
+      if (slow && !stopRequested)
+        run.pointStatus =
+          (name === 'the route' ? 'returning to the route' : 'going') + ' slowly, as the AI asked'
       part.ai.silent = silent
-      persistRun()
     })
     return slow ? { ...point, speed: SPEED.LOW, limitMs: slowLimitMs(metres) } : point
   }
@@ -803,15 +829,13 @@ export function createRouteRunner({
       }
       guard?.walk(number, point.kind === POINT_KIND.CHARGE)
     }
-    // Runs in the same step that sends the point, also when the connection had to be opened first
-    const check =
-      guard &&
-      (() => {
-        const held = stopRequested ? 'stop' : guard.look()
-        if (!held) begin()
-        return held
-      })
-    if (!guard) begin()
+    // Runs in the same step that sends the point, also when the connection had to be opened for it
+    const check = () => {
+      const renewed = nav.connections !== lookedOver
+      const held = stopRequested ? 'stop' : renewed ? 'link' : guard ? guard.look() : ''
+      if (!held) begin()
+      return held
+    }
     const res = await nav
       .issuePoint({ ...run.route.defaults, ...point }, number, {
         signal,
@@ -875,6 +899,7 @@ export function createRouteRunner({
         if (waited) continue
         const went = await goTo(next, name, signal)
         if (went !== 'held' || halted()) return went
+        if (!(await clearToGo(name.replace('P', 'p')))) return false
       }
     }
     let from = part.pose
@@ -1345,7 +1370,8 @@ export function createRouteRunner({
       if (stopRequested) throw new FieldError('Stopped before the robot moved.')
 
       // Asked again at every start and every continue
-      const why = wanted === true && (ai ? noAi(next.route) : 'No AI is set up on this robot.')
+      const why =
+        wanted === true && (ai ? ai.off || noAi(next.route) : 'No AI is set up on this robot.')
       openPart(next, { choice, pose, via, text, warning: mapInfo.warning, aiOn: why === '' })
       if (why) pushLog(why)
       execute(choice, ({ signal }) =>
@@ -1477,7 +1503,7 @@ export function createRouteRunner({
     if (!ai || !route) return null
     const legs = [from, ...route.points.slice(done)].filter(Boolean)
     const longest = legs.slice(1).map((p, i) => distance(legs[i], p))
-    return { off: noAi(route), longest: Math.round(Math.max(0, ...longest)) }
+    return { off: ai.off || noAi(route), longest: Math.round(Math.max(0, ...longest)) }
   }
 
   // What Start would do from where the robot stands now. Moves nothing.

@@ -22,10 +22,11 @@ const STANDS = { MotionState: 17, HES: 0, ControlUsageMode: 1, Sleep: 0 }
 async function standIn(t, { walkMs = 60 } = {}) {
   const robot = {
     ...{ walkMs, reports: true, switches: true, takesCancel: true, told: [] },
-    ...{ x: 0, task: { Value: 0, Status: IDLE, ErrorCode: 0 } },
+    ...{ x: 0, lost: 0, task: { Value: 0, Status: IDLE, ErrorCode: 0 } },
     state: { ...STANDS },
   }
   const listeners = new Set()
+  const others = new Set()
   let walking = null
   let held = []
   const report = setInterval(() => {
@@ -43,16 +44,27 @@ async function standIn(t, { walkMs = 60 } = {}) {
   }
   const server = net.createServer((s) => {
     const read = new Deframer()
+    others.add(s)
     s.on('error', () => {})
-    s.on('close', () => listeners.delete(s))
-    s.on('data', (chunk) => {
-      for (const { type, command, id, items } of read.push(chunk)) {
+    s.on('close', () => [listeners, others].forEach((all) => all.delete(s)))
+    const take = (messages) => {
+      for (const message of messages) {
+        const { type, command, id, items } = message
         const answer = (value) => s.write(encode(type, command, id, value))
-        if (type === 100) listeners.add(s)
-        else if (type !== 1007) robot.told.push({ type, value: items.Value })
+        if (type === 1003 && robot.sticks) robot.hangs ||= []
+        if (type === 100) {
+          others.delete(s)
+          listeners.add(s)
+          continue
+        }
+        if (robot.hangs) {
+          robot.hangs.push({ type, act: () => take([message]) })
+          continue
+        }
+        if (type !== 1007) robot.told.push({ type, value: items.Value })
         if (type === 1007 && command === 1) answer(robot.task)
         if (type === 1007 && command === 2)
-          answer({ Location: 0, PosX: robot.x, PosY: 0, PosZ: 0, Yaw: 0 })
+          answer({ Location: robot.lost, PosX: robot.x, PosY: 0, PosZ: 0, Yaw: 0 })
         if (type === 1101) {
           if (robot.switches) robot.state.ControlUsageMode = 1
           answer({ ErrorCode: 0 })
@@ -70,8 +82,18 @@ async function standIn(t, { walkMs = 60 } = {}) {
           walking = { timer, answer }
         }
       }
-    })
+    }
+    s.on('data', (chunk) => take(read.push(chunk)))
   })
+  // The connection for the commands breaks, the one for the reports stays
+  robot.cut = () => others.forEach((s) => s.destroy())
+  // Its program goes on after a hang, and takes the point last of all
+  robot.wake = () => {
+    const held = robot.hangs
+    robot.hangs = null
+    for (const last of [false, true])
+      for (const { type, act } of held) if (last === (type === 1003)) act()
+  }
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(() => {
@@ -87,7 +109,7 @@ async function standIn(t, { walkMs = 60 } = {}) {
   })
 }
 
-async function env(t, { points, times, ...robotOptions } = {}) {
+async function env(t, { points, times, link, ...robotOptions } = {}) {
   const robot = await standIn(t, robotOptions)
   const root = mkdtempSync(join(tmpdir(), 'robot360-watch-'))
   const dirs = { maps: join(root, 'maps'), tracks: join(root, 'tracks') }
@@ -95,10 +117,13 @@ async function env(t, { points, times, ...robotOptions } = {}) {
   writeFileSync(join(dirs.maps, MAP, 'occ_grid.yaml'), 'resolution: 0.05\norigin: [-2, -2, 0]\n')
   symlinkSync(join(dirs.maps, MAP), join(dirs.maps, 'active'), 'junction')
   const open = []
+  const watched = {}
   // Field starts again with the same files
   const boot = () => {
-    const nav = createNavClient(robot.at)
+    const nav = createNavClient({ ...robot.at, ...link })
     const watch = createRobotWatch({ ...robot.at, ...TIMES, ...times })
+    const { watchRoute } = watch
+    watch.watchRoute = (options) => (watched.guard = watchRoute(options))
     open.push(nav, watch)
     return createRouteRunner({
       ...{ configDir: join(root, 'config'), dirs, nav, watch },
@@ -120,7 +145,7 @@ async function env(t, { points, times, ...robotOptions } = {}) {
   })
   const start = (more) => runner.startRoute(route.id, { confirmed: true, ...more })
   const last = () => runner.statusSnapshot().run
-  return { robot, runner, route, boot, start, last }
+  return { robot, runner, route, boot, start, last, watched }
 }
 
 async function until(test) {
@@ -238,6 +263,48 @@ test('a point that the robot itself gives up counts as a stop at the robot', asy
   assert.match(e.last().lastError, /^Route ended on the way to point 1: .*soft stop or a fall/)
   assert.equal(e.last().status, 'stopped')
   assert.equal(e.robot.cancels(), 0)
+})
+
+test('a point that waited inside the robot is cancelled when it comes after all', async (t) => {
+  const e = await env(t, { walkMs: 60000, link: { quietMs: 200, stuckMs: 100 } })
+  // The program of the robot stops working at the first point
+  e.robot.sticks = true
+  await e.start()
+  await e.runner.settled()
+  e.robot.sticks = false
+  assert.match(e.last().unconfirmed, /may still be walking/)
+  assert.equal(e.robot.points(), 0)
+  e.robot.wake()
+  await until(() => e.robot.points() === 1)
+  const came = performance.now()
+  await until(() => e.robot.task.ErrorCode === CANCELLED)
+  assert.ok(performance.now() - came < 1500, `${performance.now() - came} ms`)
+  await until(() => !e.last().unconfirmed)
+})
+
+test('a new connection to the robot needs a new look before the next point', async (t) => {
+  for (const happens of ['', 'lost', 'stop']) {
+    const e = await env(t)
+    await e.start()
+    await waits(e)
+    // Breaks at the last moment, when Field has looked at everything
+    const { hold } = e.watched.guard
+    e.watched.guard.hold = async (given) => {
+      const late = await hold(given)
+      if (e.robot.points() === 1 && !e.cut) {
+        e.cut = true
+        e.robot.cut()
+        await delay(20)
+        if (happens === 'lost') e.robot.lost = 1
+        if (happens === 'stop') void e.runner.stopRoute()
+      }
+      return late
+    }
+    await e.runner.settled()
+    assert.equal(e.cut, true)
+    assert.equal(e.robot.points(), happens ? 1 : 2)
+    assert.equal(e.last().status, { '': 'completed', lost: 'failed', stop: 'stopped' }[happens])
+  }
 })
 
 test('Stop on the phone stays the reason', async (t) => {

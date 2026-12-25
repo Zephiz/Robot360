@@ -148,6 +148,8 @@ function confirmRouteStart(route, parent) {
     let info = await getRouteApi('start', { id: route.id })
     if (token !== panel.generation) return
     const status = el('div')
+    // Right above the button, so that nobody can tap it with a new warning out of sight
+    const warned = el('div')
     const mapHost = el('div', '', 'small-map')
     const record = recordChoice(info.recorders)
     const ai = aiChoice(info.ai)
@@ -158,7 +160,9 @@ function confirmRouteStart(route, parent) {
       status,
       ...unfinished(info.run, parent),
       mapHost,
-      ...[record.box, ai.box, go].map(control),
+      ...[record.box, ai.box].map(control),
+      warned,
+      control(go),
       cancel,
     )
     let grid = null
@@ -224,8 +228,8 @@ function confirmRouteStart(route, parent) {
           'p',
           `${route.points.length} points, ${Math.round(routeLengthM(route.points))} m. Check that the way is clear and that the arrow on the map is where the robot stands. Keep the physical E-stop ready.`,
         ),
-        ...[blocked, ...warnings].filter(Boolean).map(caution),
       )
+      warned.replaceChildren(...[blocked, ...warnings].filter(Boolean).map(caution))
       go.textContent = warnings.length ? 'Start route anyway' : 'Start route now'
       block(!!blocked)
       record.update(info.recorders)

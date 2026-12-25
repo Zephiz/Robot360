@@ -107,6 +107,7 @@ export function createNavClient({
   if (!net.isIPv4(host)) throw new Error('Robot navigation host must be an IPv4 address.')
   let sock = null
   let connecting = null
+  let connections = 0
   let nextId = Math.floor(Math.random() * 1000)
   const pending = new Map()
 
@@ -180,6 +181,7 @@ export function createNavClient({
       s.once('connect', () => {
         clearTimeout(to)
         sock = s
+        connections++
         settled()
         resolve(s)
       })
@@ -440,6 +442,10 @@ export function createNavClient({
   }
 
   return {
+    // How often the connection was opened. What the robot said before the last time may be old.
+    get connections() {
+      return connections
+    },
     heartbeat,
     queryPose,
     queryNavState,

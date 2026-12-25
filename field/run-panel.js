@@ -228,10 +228,12 @@ export function aiChoice(first) {
   words.append(more)
   label.append(tick, words)
   box.append(el('legend', 'AI'), label)
+  // A tap that was meant for something else must not tick it
+  const block = steady(tick)
   function update(ai) {
     box.hidden = !ai
     if (!ai) return
-    tick.disabled = !!ai.off
+    block(!!ai.off)
     if (ai.off) tick.checked = false
     more.textContent =
       ai.off ||
@@ -287,14 +289,6 @@ export function runBanner(info, { parent, onOpenRoute, onRefresh, onLive }) {
     }
     card.append(rows)
   }
-  if (running && run.parts.at(-1)?.unwatched) card.append(el('p', noReports, 'caution'))
-  const ai = running && run.parts.at(-1)?.ai
-  if (ai)
-    card.append(
-      ai.silent
-        ? el('p', 'The AI did not answer at the last point.', 'caution')
-        : el('small', 'The AI may slow the robot at each point.'),
-    )
   if (pose) {
     const { ok, silent, text } = poseSummary(pose)
     const at = `x ${pose.x.toFixed(2)} m, y ${pose.y.toFixed(2)} m`
@@ -381,6 +375,15 @@ export function runBanner(info, { parent, onOpenRoute, onRefresh, onLive }) {
     actions.append(clear)
   }
   if (actions.childNodes.length) card.append(actions)
+  // Below the buttons, because these lines come and go while somebody may want to stop the robot
+  if (running && run.parts.at(-1)?.unwatched) card.append(el('p', noReports, 'caution'))
+  const ai = running && run.parts.at(-1)?.ai
+  if (ai)
+    card.append(
+      ai.silent
+        ? el('p', 'The AI gave no good answer at the last point.', 'caution')
+        : el('small', 'The AI may slow the robot at each point.'),
+    )
   if (!running) {
     const more = line(button('Run details', () => runDetail(run.runId, parent)))
     if (run.parts.length) more.prepend(button('View run', () => viewRun(run.runId, parent)))
@@ -736,6 +739,8 @@ function continueRun(id, parent) {
     if (token !== panel.generation) return
     const { run } = info
     const status = el('div')
+    // Right above the button, so that nobody can tap it with a new warning out of sight
+    const warned = el('div')
     const mapHost = el('div')
     const record = recordChoice(info.recorders, run.parts.at(-1)?.record)
     const ai = aiChoice(info.ai)
@@ -744,7 +749,7 @@ function continueRun(id, parent) {
     const go = button(label, start, '')
     const block = steady(go)
     const cancel = button('Cancel', parent)
-    body.append(status, mapHost, ...[record.box, ai.box, go].map(control), cancel)
+    body.append(status, mapHost, ...[record.box, ai.box].map(control), warned, control(go), cancel)
     let grid = null
     // What to read before the tap does not wait for the map
     draw()
@@ -843,8 +848,8 @@ function continueRun(id, parent) {
               ' Confirm the way is clear and keep the physical E-stop ready.',
           ),
         )
-      for (const text of [blocked, ...warnings].filter(Boolean)) nodes.push(caution(text))
       status.replaceChildren(...nodes)
+      warned.replaceChildren(...[blocked, ...warnings].filter(Boolean).map(caution))
       go.textContent = warnings.length ? 'Continue anyway' : label
       block(!!blocked)
       record.update(info.recorders)

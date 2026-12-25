@@ -137,8 +137,9 @@ test('a stop is only reported as done when the robot confirms it, and Field keep
   }
   const answers = () => Object.assign(e.nav, { cancelTask, queryNavState })
   // Like the real client, giving up on a point says nothing about the robot
-  e.nav.issuePoint = (point, value, { signal }) =>
+  e.nav.issuePoint = (point, value, { signal, check }) =>
     new Promise((resolve, reject) => {
+      check()
       const stop = () => reject(Object.assign(new Error('Cancelled'), { aborted: true }))
       signal.addEventListener('abort', stop, { once: true })
     })
@@ -184,7 +185,8 @@ test('a stop is only reported as done when the robot confirms it, and Field keep
 
   // The connection drops on the way to a point
   answers()
-  e.nav.issuePoint = async () => {
+  e.nav.issuePoint = async (point, value, { check }) => {
+    check()
     deaf()
     throw new Error('Robot protocol connection closed.')
   }
@@ -316,7 +318,8 @@ function stubborn(e) {
     queryNavState: async () => ({ status: robot.stands ? 0 : (robot.status ?? 3) }),
     cancelTask: async () => ({ ok: !!++robot.cancels }),
     softStop: async () => robot.soft,
-    issuePoint: (point, value, { signal }) => {
+    issuePoint: (point, value, { signal, check }) => {
+      check()
       robot.numbers.push(value)
       if (robot.answer) return Promise.resolve(robot.answer)
       return new Promise((resolve, reject) => {
@@ -584,7 +587,8 @@ test('a point that the robot takes after its connection was given up is stopped'
   t.after(end)
   robot.stands = true
   let point
-  e.nav.issuePoint = async (to, value) => {
+  e.nav.issuePoint = async (to, value, { check }) => {
+    check()
     point = value
     throw Object.assign(Error('no answer from the robot for 15 seconds'), { dropped: true })
   }

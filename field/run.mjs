@@ -21,7 +21,7 @@ import { createNavClient, practiceNavClient } from './nav.mjs'
 import { createRobotWatch } from './robot-watch.mjs'
 import { createRouteRunner } from './routes.mjs'
 import { readJson, writeAtomic } from './runs.mjs'
-import { aiWatch } from './ai.mjs'
+import { aiFrom } from './ai.mjs'
 import { fieldCapture, practiceCapture } from './capture.mjs'
 import { helperLink, practiceX5, x5Camera } from './x5.mjs'
 import { serveField } from './server.mjs'
@@ -162,6 +162,8 @@ function liveX5() {
   })
 }
 const x5 = practice ? x5Camera(practiceX5({ battery: null, details: PRACTICE_DETAILS })) : liveX5()
+const ai = aiFrom(process.env.FIELD_AI)
+if (ai?.off) console.error(ai.off)
 const routes = createRouteRunner({
   configDir: practice ? null : config,
   nav,
@@ -169,7 +171,7 @@ const routes = createRouteRunner({
   capture: practice ? practiceCapture({ x5 }) : fieldCapture({ recording, x5 }),
   sessions,
   // Off until somebody sets its address in /etc/robot360-field.conf
-  ai: process.env.FIELD_AI ? { watch: aiWatch(process.env.FIELD_AI) } : null,
+  ai,
   watch: practice ? null : createRobotWatch(robotAt),
   practice,
 })
