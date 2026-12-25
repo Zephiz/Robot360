@@ -94,11 +94,13 @@ function folderStatus(dir, activeJob = null, { skipMissing = false } = {}) {
   // One file of a recording over 30 minutes is not all of it
   const x5Here = safeList(join(dir, 'x5')).map((e) => clipName(e.name))
   const x5 = mapping ? { files: [], more: null, bad: [] } : x5Files(dir, sources)
+  // session.json can list the files itself (run.x5Files, a route that was stopped and continued)
+  const x5More = runInfo.x5Files?.length ? null : x5.more
   const x5Coming =
     x5Active &&
-    (x5.more ||
+    (x5More ||
       (activeJob.files || []).some((f) => /^VID_/i.test(f) && !x5Here.includes(clipName(f))))
-  const x5Whole = hasInsv && !x5Coming && !x5.more
+  const x5Whole = hasInsv && !x5Coming && !x5More
   const x5Failed = !!(
     activeJob &&
     activeJob.state === 'failed' &&
@@ -114,7 +116,7 @@ function folderStatus(dir, activeJob = null, { skipMissing = false } = {}) {
     ? x5.files.map((f) => basename(f)).join(', ') +
       (x5Coming
         ? ` · ${x5Progress}`
-        : x5.more
+        : x5More
           ? x5.bad.length
             ? ` · ${unread(x5.bad)}`
             : ' · the recording has more files that are not here yet'
@@ -183,7 +185,7 @@ function folderStatus(dir, activeJob = null, { skipMissing = false } = {}) {
           true,
           (hasInsv ? x5Coming : x5Active)
             ? { active: true }
-            : hasInsv && x5.more
+            : hasInsv && x5More
               ? { part: true } // Collect can go on with the files that are here
               : !hasInsv && x5WaitingRobot
                 ? { waiting: true }
@@ -263,7 +265,7 @@ function folderStatus(dir, activeJob = null, { skipMissing = false } = {}) {
     insvName: !mapping && insv ? basename(insv) : null,
     insvFile: mapping ? null : insv,
     x5: x5.files,
-    x5More: x5.more,
+    x5More,
     x5Bad: x5.bad,
     issues,
     unresolved,

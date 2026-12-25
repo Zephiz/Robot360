@@ -521,6 +521,7 @@ async function collect(dir, robot, progress, { skipMissing = false, x5Part = fal
   run = runOf(dir); w = runWindow(dir);      // the robot may have said that the last start recorded nothing
   const robotDone = !robotLeft(folderStatus(dir)).length;
   const busy = job && job.state === 'copying';
+  if (again) x5Tried.delete(sess);
   // 2. X5 originals from the card: the VID whose name time falls in the run (X5 recording starts just after the
   //    on-board recording; 3 min slack before for clock differences). Several in the window: the longest one.
   //    Started over Wi-Fi and no card in: download it over the X5 Wi-Fi once everything from the robot is in.
@@ -534,10 +535,8 @@ async function collect(dir, robot, progress, { skipMissing = false, x5Part = fal
     }
     else if (run.x5File) report(`X5: ${run.x5File} downloads over the X5 Wi-Fi once the robot files are in (or put the X5 card in a card reader)`);
     else report(x.found.length ? `X5: card in, but no recording started between ${fmtTime(w.from - 180000)} and ${fmtTime(w.to)} (newest on the card: ${x.found[0].name})` : 'No X5 recording found. Insert the card or connect the X5 by USB.');
-  }
-  //    A recording over 30 minutes goes on in other files: what is here says so, the card has their names.
-  if (again) x5Tried.delete(sess);
-  if (fs.x5More && !left.has('insv') && !busy && !x5Part) {
+  } else if (fs.x5More && !left.has('insv') && !busy && !x5Part) {
+    //    A recording over 30 minutes goes on in other files: what is here says so, the card has their names.
     report('The X5 recording has more files than the ones here. Searching the X5 card for them…');
     const { found } = await actions.findX5(), names = restOnX5Card(dir, fs, found.map(f => f.name)), pick = found.find(f => names.includes(f.name));
     if (pick) { await actions.copyIn({ session: sess, what: 'x5', path: pick.path }); report(`X5: copying ${pick.name}${pick.lrv ? ' + ' + pick.lrv : ''}`); }
