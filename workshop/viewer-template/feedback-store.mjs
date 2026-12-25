@@ -16,7 +16,8 @@
 //   deleted/         an item the person deleted, with its pictures and answer (moved, not erased: it can be put back)
 // Snips kept with + (one item can hold snips from the wizard, the site, the 360 view, compare) wait in
 // <app home>/feedback-kept/<device>/ until the note is sent: on this PC only, not on Drive, one list per device
-// (this PC's browsers share one; a phone has its own), so a snip kept on the wizard is there on the site viewer.
+// (this PC's browsers share one; each guest on a shared link has their own until that link stops), so a snip kept on
+// the wizard is there on the site viewer.
 // Used by viewer-template/serve.mjs (copied with it into each session's viewer, so no imports outside this folder),
 // site-viewer/serve.mjs (including Wizard).
 // The browser side is feedback.js.
@@ -280,9 +281,19 @@ export function dropKept(key, sid) {
   if (existsSync(D)) writeAtomic(join(D, 'kept.json'), JSON.stringify(L, null, 1));
   return L;
 }
+// A link stopped: what its guests kept and never sent goes, and so does anything a guest left behind over a day ago.
+export function forgetGuests(link) {
+  const root = keptRoot();
+  try {
+    for (const name of existsSync(root) ? readdirSync(root) : []) {
+      if (!name.startsWith(link) && !(/^(?:ip|wifi|outside)-/.test(name) && statSync(join(root, name)).mtimeMs < Date.now() - 86400e3)) continue;
+      rmSync(join(root, name), { recursive: true, force: true }); keptBytes.delete(name);
+    }
+  } catch (e) { console.warn('Unsent guest pictures were not cleared:', e.message); }
+}
 
-// What the browser's list shows (no server facts, no context beyond the place).
-const brief = it => ({ id: it.id, number: it.number, numberSuffix: it.numberSuffix, created: it.created, kind: it.kind, note: it.note, name: it.name, image: !!it.image, attachments: it.attachments.length, status: it.status,
+// What the browser's list shows (no server facts but the link it came through, no context beyond the place).
+const brief = it => ({ id: it.id, number: it.number, numberSuffix: it.numberSuffix, created: it.created, kind: it.kind, note: it.note, name: it.name, via: (it.server && it.server.via) || null, image: !!it.image, attachments: it.attachments.length, status: it.status,
   pics: [...(it.image ? [it.image] : []), ...it.attachments], imageName: it.image || null,
   picInfo: Object.fromEntries(it.attachments.map(a => { const { context, ...f } = (it.pictures && it.pictures[a]) || {}; return [a, f]; })),   // not the stored context
   captions: Object.fromEntries([...(it.image && it.imageCaption ? [[it.image, it.imageCaption]] : []), ...it.attachments.filter(a => it.pictures && it.pictures[a] && it.pictures[a].caption).map(a => [a, it.pictures[a].caption])]),
@@ -302,7 +313,7 @@ const brief = it => ({ id: it.id, number: it.number, numberSuffix: it.numberSuff
 // guest: the device key of someone on a shared link. They can send and keep their own snips, nothing else.
 // dir: () => folder, or null when there is no data folder (the reply says so and nothing is written)
 // network: who a guest's limits are counted for (outside.mjs). Counted since the program started, except items.
-export const GUEST_LIMITS = { items: 20, each: 40e6, bytes: 200e6 };   // notes in an hour and bytes from one network; bytes from all guests
+export const GUEST_LIMITS = { items: 20, each: 40e6, bytes: 200e6 };   // notes in an hour and bytes from one network; bytes from all guests (sent, and again for what waits)
 const sent = new Map(), sentBytes = new Map(), keptBytes = new Map(); let guestBytes = 0;   // by network, but keptBytes by device
 const refuse = m => Object.assign(new Error(m), { code: 429 });
 const weight = bytes => Math.max(bytes, 10e3);   // a small note still takes room and attention
@@ -315,12 +326,14 @@ function guestSent(network, bytes) {
   sent.set(network, [...(sent.get(network) || []), Date.now()]);
   sentBytes.set(network, (sentBytes.get(network) || 0) + weight(bytes)); guestBytes += weight(bytes);
 }
-// Kept snips count only while they wait, so keeping and removing them uses nothing up. What waits for one network has the same limit.
+// Kept snips count only while they wait, so keeping and removing them uses nothing up. What waits has the same limits.
 function keptRoom(network, device, bytes) {
-  let waiting = bytes; for (const [k, v] of keptBytes) if (v.network === network && k !== device) waiting += v.bytes;
-  if (waiting + keptSize(device) > GUEST_LIMITS.each) throw refuse('Too many pictures are waiting to be sent from your network. Send or remove some first.');
+  let own = weight(bytes) + keptSize(device), all = own;
+  for (const [k, v] of keptBytes) if (k !== device) { all += v.bytes; if (v.network === network) own += v.bytes; }
+  if (own > GUEST_LIMITS.each) throw refuse('Too many pictures are waiting to be sent from your network. Send or remove some first.');
+  if (all > GUEST_LIMITS.bytes) throw refuse('This link takes no more pictures for now. Send your note without them.');
 }
-const keptSize = device => listKept(device).reduce((n, s) => n + statSync(join(keptDir(device), s.id + '.jpg')).size, 0);
+const keptSize = device => listKept(device).reduce((n, s) => n + weight(statSync(join(keptDir(device), s.id + '.jpg')).size), 0);
 function countKept(network, device) { const bytes = keptSize(device); if (bytes) keptBytes.set(device, { network, bytes }); else keptBytes.delete(device); }
 export async function feedbackApi(req, res, url, { dir, server = {}, noDir = '', guest = '', network = guest }) {
   const p = url.pathname;

@@ -27,7 +27,7 @@ This creates a real public link. Start it only when the material is approved.
 
 1. In **Share → Outside this network**, choose **View only**, enter a long password and choose **Share outside this network**.
 2. Turn off Wi-Fi on the phone, open the link on mobile data and enter the password. Check that the moment and direction match.
-3. Check that a note cannot be saved.
+3. Check that a note cannot be saved. Send a test feedback, and check on the PC that **Team feedback** lists it with **outside link**.
 4. Choose **Stop sharing outside**, then reload the phone. The page must not open.
 5. Open **Phone or tablet** and choose **Stop phone sharing**. Opening Share starts that link too.
 6. Delete the test note and the test feedback.

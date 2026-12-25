@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import http, { createServer as createHttp } from 'node:http'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -305,7 +305,7 @@ test('feedback from shared links has a limit for each network and one for all', 
   const dir = await mkdtemp(join(tmpdir(), 'robot360-feedback-'))
   t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5 }))
   const server = createHttp((req, res) =>
-    feedbackApi(req, res, new URL(req.url, 'http://local'), { dir, guest: 'made-up', network: req.headers['x-from'] }),
+    feedbackApi(req, res, new URL(req.url, 'http://local'), { dir, guest: 'made-up-' + req.headers['x-from'], network: req.headers['x-from'] }),
   ).listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(() => server.close())
@@ -326,14 +326,78 @@ test('feedback from shared links has a limit for each network and one for all', 
   assert.deepEqual([await from('one', 1), await from('one', 1), await from('one', 1)], [200, 200, 429])
   assert.deepEqual([await from('two', 20e3), await from('three', 1)], [200, 429])
   // Pictures that wait count only while they wait.
-  Object.assign(GUEST_LIMITS, { each: 500, bytes: 200e6 })
+  Object.assign(GUEST_LIMITS, { each: 25e3, bytes: 35e3 })
   const image = 'data:image/jpeg;base64,' + Buffer.concat([picture, Buffer.alloc(200)]).toString('base64')
   for (let i = 0; i < 5; i++) {
     assert.equal((await limited('four', '/kept', { image })).status, 200)
     assert.equal((await limited('four', '/kept', {}, 'DELETE')).status, 200)
   }
-  assert.equal((await limited('four', '/kept', { image })).status, 200)
-  assert.equal((await limited('four', '/kept', { image })).status, 429)
+  const keep = async (who) => (await limited(who, '/kept', { image })).status
+  assert.deepEqual([await keep('four'), await keep('four'), await keep('four')], [200, 200, 429])
+  assert.deepEqual([await keep('five'), await keep('six')], [200, 429], 'all guests together have a limit too')
+})
+
+test('a guest on a view-only outside link sends feedback, and unsent pictures stay with that browser', async (t) => {
+  const { url, root, send } = await site(t)
+  const start = async () => {
+    await send('/api/outside', { action: 'start', edit: false })
+    const on = await until(async () => {
+      const state = await (await fetch(url + '/api/outside')).json()
+      return state.phase === 'on' && state
+    })
+    return 'http://127.0.0.1:' + on.gatePort
+  }
+  const gate = await start()
+  const origin = gate.replace('http:', 'https:')
+  // Two people in one office: the same address, two browsers.
+  const person = async () => {
+    const page = await ask(gate, '/run/First/', { headers: { 'cf-connecting-ip': '203.0.113.9' } })
+    assert.equal(page.status, 200)
+    const cookie = page.headers['set-cookie'][0]
+    assert.match(cookie, /^r360me=[0-9a-f]{32}; Path=\/; HttpOnly; SameSite=Lax; Secure$/)
+    return (method, path, body, headers = {}) =>
+      ask(gate, path, {
+        method,
+        headers: { cookie: cookie.split(';')[0], origin, 'cf-connecting-ip': '203.0.113.9', ...headers },
+        body: body && JSON.stringify(body),
+      })
+  }
+  const [one, two] = [await person(), await person()]
+  const image = 'data:image/jpeg;base64,' + picture.toString('base64')
+  assert.equal((await one('POST', '/api/feedback/kept', { image, info: { caption: 'Mine' } })).status, 200)
+  assert.equal((await one('PATCH', '/api/feedback/kept/k1', { caption: 'Still mine' })).status, 200)
+  assert.equal(JSON.parse((await one('GET', '/api/feedback/kept')).text).kept[0].caption, 'Still mine')
+  assert.deepEqual(JSON.parse((await two('GET', '/api/feedback/kept')).text).kept, [])
+  assert.equal((await two('GET', '/api/feedback/kept/k1.jpg')).status, 404)
+
+  const sent = await two('POST', '/api/feedback', { note: 'From outside', kind: 'question' })
+  assert.deepEqual(Object.keys(JSON.parse(sent.text)).sort(), ['id', 'number', 'ok'])
+  const elsewhere = { origin: 'https://example.com' }
+  assert.equal((await two('POST', '/api/feedback', { note: 'Another page' }, elsewhere)).status, 403)
+  const { id } = JSON.parse(sent.text)
+  for (const [method, path] of [
+    ['GET', '/api/feedback'],
+    ['PUT', '/api/feedback/' + id],
+    ['DELETE', '/api/feedback/' + id],
+    ['PUT', '/run/First/api/notes'],
+    ['PUT', '/run/First/api/measurements'],
+    ['POST', '/api/issues'],
+    ['POST', '/api/outside'],
+    ['POST', '/api/build'],
+  ])
+    assert.equal((await two(method, path, method !== 'GET' && { note: 'x' })).status, 403, method + ' ' + path)
+  const { items } = await (await fetch(url + '/api/feedback')).json()
+  assert.deepEqual(
+    items.map((i) => [i.note, i.via]),
+    [['From outside', 'outside link']],
+  )
+
+  // Stopping the link clears what its guests never sent, and leaves this computer's own.
+  await send('/api/feedback/kept', { image })
+  const waiting = () => readdir(join(root, 'home', 'feedback-kept'))
+  assert.equal((await waiting()).length, 2)
+  await send('/api/outside', { action: 'stop' })
+  assert.deepEqual(await waiting(), ['this-pc'])
 })
 
 test('an offline report carries every comment and picture, with the visit each came from', async (t) => {

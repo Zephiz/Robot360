@@ -133,7 +133,7 @@ async function api(req, res, url, visitor) {
   if (
     await feedbackApi(req, res, url, {
       dir: FEEDBACK,
-      server: () => ({ app: 'site viewer', site: state.id, code: CODE }),
+      server: () => ({ app: 'site viewer', site: state.id, code: CODE, ...(visitor && { via: visitor.via }) }),
       guest: visitor?.device,
       network: visitor?.network,
     })
@@ -371,10 +371,8 @@ async function handle(req, res, visitor = null) {
         'Content-Type': 'text/javascript; charset=utf-8',
         'Cache-Control': 'no-store',
       })
-      const flags = `window.__robot360ViewOnly=${!visitor.edit};window.__robot360Guest=${visitor.feedback ? "'send'" : true};`
-      return res.end(
-        flags + (visitor.feedback ? readFileSync(join(TEMPLATE, 'feedback.js'), 'utf8') : ''),
-      )
+      const flags = `window.__robot360ViewOnly=${!visitor.edit};window.__robot360Guest=true;`
+      return res.end(flags + readFileSync(join(TEMPLATE, 'feedback.js'), 'utf8'))
     }
     if (p.startsWith('/api/')) return await api(req, res, url, visitor)
     let m = /^\/run\/([^/]+)\/?(.*)$/.exec(p)

@@ -3,20 +3,18 @@ import { networkInterfaces } from 'node:os'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { json } from '../viewer-template/http.mjs'
+import { forgetGuests } from '../viewer-template/feedback-store.mjs'
 import { network, outsideStatus, startOutside, stopOutside } from '../viewer-template/outside.mjs'
 
 // Guest listeners dispatch only viewer routes. No proxy into the host's capture APIs.
 // Guests may send feedback and keep their own unsent pictures. What the team sent stays on the host.
-export function viewerRoute(path, method, edit, feedback = edit) {
+export function viewerRoute(path, method, edit) {
   if (/\\|%|[\x00-\x1f]|(?:^|\/)\.\.?(?:\/|$)/.test(path)) return false
   const read = method === 'GET' || method === 'HEAD'
   if (/^\/api\/feedback(?:\/|$)/.test(path))
-    return (
-      feedback &&
-      (path === '/api/feedback'
-        ? method === 'POST'
-        : /^\/api\/feedback\/kept(?:\/k\d+(?:\.jpg)?)?$/.test(path))
-    )
+    return path === '/api/feedback'
+      ? method === 'POST'
+      : /^\/api\/feedback\/kept(?:\/k\d+(?:\.jpg)?)?$/.test(path)
   if (!read && !edit) return false
   if (
     read &&
@@ -60,8 +58,12 @@ export function sharing(handle, title, findAddresses = addresses) {
     lanEdit = false,
     turn = Promise.resolve(),
     urls = []
+  // Unsent pictures belong to one browser on one link: people in one office can share an address.
+  const mark = randomBytes(4).toString('hex')
+  const wifi = `wifi-${mark}-`
+  const away = `outside-${mark}-`
   const status = () => ({ lan: !!urls.length, lanEdit, urls, outside: outsideStatus() })
-  const guest = (req, res, { edit, feedback, device, from, scheme }) => {
+  const guest = (req, res, { edit, link, from, scheme }) => {
     const deny = (viewOnly = false) => {
       if (viewOnly) {
         req.resume()
@@ -76,15 +78,30 @@ export function sharing(handle, title, findAddresses = addresses) {
     } catch {
       return deny()
     }
-    if (!viewerRoute(path, req.method, edit, feedback))
-      return deny(!edit && viewerRoute(path, req.method, true, feedback))
+    if (!viewerRoute(path, req.method, edit))
+      return deny(!edit && viewerRoute(path, req.method, true))
     if (
       !['GET', 'HEAD'].includes(req.method) &&
       (!req.headers.origin || req.headers.origin !== scheme + '://' + req.headers.host)
     )
       return deny()
     res.setHeader('X-Robots-Tag', 'noindex')
-    return handle(req, res, { edit, feedback, device, network: network(from) })
+    let browser = /(?:^|;\s*)r360me=([0-9a-f]{32})(?:;|$)/.exec(req.headers.cookie || '')?.[1]
+    if (!browser) {
+      browser = randomBytes(16).toString('hex')
+      // Only on pages and feedback, never on a file that something on the way could store for others.
+      if (/(?:\/|\.html)$|^\/api\/feedback/.test(path))
+        res.setHeader(
+          'Set-Cookie',
+          `r360me=${browser}; Path=/; HttpOnly; SameSite=Lax${scheme === 'https' ? '; Secure' : ''}`,
+        )
+    }
+    return handle(req, res, {
+      edit,
+      device: link + browser,
+      network: network(from),
+      via: link === wifi ? 'Wi-Fi link' : 'outside link',
+    })
   }
   async function startLan(edit) {
     hosts = findAddresses()
@@ -119,8 +136,7 @@ export function sharing(handle, title, findAddresses = addresses) {
         return res.end('Scan the current QR code in Robot360.')
       }
       const from = String(req.socket.remoteAddress)
-      const device = 'ip-' + from.replace(/[^0-9a-fA-F]/g, '-')
-      return guest(req, res, { edit, feedback: true, device, from, scheme: 'http' })
+      return guest(req, res, { edit, link: wifi, from, scheme: 'http' })
     })
     server.listen(0, loopback ? '127.0.0.1' : '0.0.0.0')
     await once(server, 'listening')
@@ -135,6 +151,7 @@ export function sharing(handle, title, findAddresses = addresses) {
   function stopLan() {
     lan?.close()
     lan?.closeAllConnections()
+    if (lan) forgetGuests(wifi)
     lan = null
     lanEdit = false
     urls = []
@@ -172,12 +189,12 @@ export function sharing(handle, title, findAddresses = addresses) {
     return startOutside({
       target: (req, res, canEdit) => {
         const from = String(req.headers['cf-connecting-ip'] || 'unknown')
-        const device = 'outside-' + from.replace(/[^0-9a-fA-F]/g, '-').slice(0, 60)
-        return guest(req, res, { edit: canEdit, feedback: canEdit, device, from, scheme: 'https' })
+        return guest(req, res, { edit: canEdit, link: away, from, scheme: 'https' })
       },
       title,
       password: String(password || ''),
       edit: edit === true,
+      onStop: () => forgetGuests(away),
     })
   }
   return {
