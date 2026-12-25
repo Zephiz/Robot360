@@ -94,6 +94,15 @@ struct ClipsScreen: View {
     .clipped()
   }
 
+  /// The name stands above its switch, because three names and switches do not fit next to each other.
+  private func choice(_ name: String, _ isOn: Binding<Bool>) -> some View {
+    VStack(spacing: 4) {
+      Text(name).font(.footnote).accessibilityHidden(true)
+      Toggle(name, isOn: isOn).labelsHidden()
+    }
+    .frame(maxWidth: .infinity)
+  }
+
   private var timeline: some View {
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 8) {
@@ -134,13 +143,12 @@ struct ClipsScreen: View {
       }
       .buttonStyle(.bordered)
       .disabled(!model.canPick)
-      HStack(spacing: 16) {
-        Toggle("Seam fix", isOn: $model.seamFix)
-        Toggle("Steady", isOn: $model.steady)
-        if model.preview != nil { Toggle("Use .lrv", isOn: $model.usePreview) }
+      HStack {
+        choice("Seam fix", $model.seamFix)
+        choice("Steady", $model.steady)
+        if model.preview != nil { choice("Use .lrv", $model.usePreview) }
       }
-      .font(.footnote)
-      .frame(height: 44)
+      .frame(height: 56)
       .disabled(!model.canChange)
       HStack {
         Picker("Export size", selection: $model.width) {
