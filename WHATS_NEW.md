@@ -5,6 +5,15 @@
 - **Install Field on robot.cmd** now puts one fixed version of Field on the robot, the newest that is ready for a supervised test (4d0c920). Before, it took an old draft. To install another version, add its commit after the command.
 - **Robot simulator.cmd** starts with the version last confirmed on the real robot (8e8ec9a), or with the one that the installer puts on it.
 
+- **Tapping a note on a phone** only opens it. The same tap could also press something on the note's card, such as another severity.
+- **Outlines** around something tall that came after the map was made, such as a ladder, stay on it while the robot moves. They slid off to the wall behind it. Outlines you already drew stay where they are.
+- **Top view** and **Free view** lead back to the same moment and direction when you didn't move there. When you did, the 360 view opens at the closest moment, says so and has a button to go back.
+- **Measure** starts at once on older visits. The page stood still for a second or more.
+- **Share → Copy link to this view** copies the Wi-Fi or outside link of this moment when sharing is on. When it isn't, the menu says that the link opens on this computer only.
+- **The Feedback button** moves aside when it would cover something you can press, such as **Post** on a phone or the **×** of its own bar on a tablet.
+- **The speed menu** opens over the list of measurements, and Esc closes it.
+- **The front camera** no longer stays black when a visit opens in a window behind another one.
+
 ## 24 Dec 2026
 
 - **field.robot360.dev** offers the robot's certificate as a download, with the steps for Android and iPhone. A phone needs it once, so its browser can check that it's really the robot. Not tried on a real phone yet.

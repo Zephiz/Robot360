@@ -48,6 +48,12 @@ async function open(address, options = {}) {
 }
 const shot = (page, name) => shots && page.screenshot({ path: join(shots, 'viewer-' + name + '.png') })
 // What can be pressed and is hidden behind the Feedback button. It goes over everything, so it must lie beside them.
+async function besideFeedback(page, what) {
+  let under
+  await page.waitForTimeout(500) // the button looks again up to 0.1 s after a change
+  for (let k = 0; k < 20 && (under = await underFeedback(page)).length; k++) await page.waitForTimeout(100)
+  assert.deepEqual(under, [], what)
+}
 const underFeedback = (page) =>
   page.evaluate(() => {
     const own = document.querySelector('#fbBtnBox') || document.querySelector('#fbBtn'),
@@ -85,11 +91,10 @@ try {
       const box = document.querySelector('#noteCard textarea').getBoundingClientRect()
       return [box.x + box.width / 2, box.y + box.height / 2]
     })
+    await besideFeedback(phone, 'the Feedback button lies beside what the card has')
     await shot(phone, 'phone-card')
-    assert.deepEqual(await underFeedback(phone), [], 'the Feedback button lies beside what the card has')
     await phone.locator('#noteCard').evaluate((card) => card.scrollTo(0, card.scrollHeight))
-    await phone.waitForTimeout(300)
-    assert.deepEqual(await underFeedback(phone), [], 'also at the end of the card, over Post and Done')
+    await besideFeedback(phone, 'also at the end of the card, over Post and Done')
     await phone.locator('#noteCard').getByRole('button', { name: 'Cancel' }).click()
     await phone.evaluate(([x, y]) => {
       const N = window.__notes
@@ -110,8 +115,8 @@ try {
       const tablet = await open(path, { viewport: { width: 820, height: 1180 }, hasTouch: true })
       await tablet.locator('#fbBtn').tap()
       await tablet.locator('.fb-choose .fb-bar').waitFor()
+      await besideFeedback(tablet, 'the Feedback button lies beside its own bar')
       await shot(tablet, 'tablet-feedback-' + (path === run ? '360' : 'site'))
-      assert.deepEqual(await underFeedback(tablet), [], 'the Feedback button lies beside its own bar')
       await tablet.locator('.fb-choose .fb-bar button[title*="Close"]').tap()
       await tablet.locator('.fb-ov').waitFor({ state: 'detached' })
       await tablet.close()
@@ -142,8 +147,7 @@ try {
       const M = window.__measure
       for (let k = 0; k < 4; k++)
         M.doc.items.push({ ...{ id: 'm' + k, num: k + 1, a: [3, 6, 0], b: [3, 6, 1], frame: 0, view: '360', label: '' }, created: new Date().toISOString() })
-      M.openPanel()
-      M.refreshList()
+      M.select('m0')
     })
     await page.locator('#msPanel').waitFor()
     await page.click('#speedBtn')
@@ -151,13 +155,15 @@ try {
     for (const speed of await page.locator('#speedMenu button').all()) await speed.click({ trial: true, timeout: 2000 })
     await page.keyboard.press('Escape')
     await page.locator('#speedMenu').waitFor({ state: 'hidden' })
+    await page.evaluate(() => window.__measure.select(null))
 
     // Top view and back: the same moment and direction. After looking at another spot there: the moment closest to it,
     // looking down at it as the cloud did, and a way back.
     const at = () => page.evaluate(() => { const V = window.__viewer; return [V.st.frame, Math.round(V.viewMapHeading()), Math.round(V.st.pitch)] })
-    const top = (x) => page.evaluate((to) => {
+    const top = (x) => page.evaluate(async (to) => {
       const C = window.__cloud
       C.show(true)
+      await new Promise((drawn) => window.requestAnimationFrame(() => window.requestAnimationFrame(drawn)))
       C.overview(89.5)
       if (to) Object.assign(C.cam, { tx: to, ty: 1.4 })
       C.show(false)
@@ -178,8 +184,10 @@ try {
     const copied = async (p, name) => {
       await p.click('#shareBtn')
       await p.getByRole('button', { name, exact: true }).click()
+      await p.locator('.tl-link').waitFor()
       const text = await p.locator('.tl-link').innerText(),
         link = await p.locator('.tl-link input').inputValue()
+      await shot(p, 'link-' + name.replaceAll(' ', '-'))
       await p.click('#shareBtn')
       return { text, link }
     }
@@ -188,7 +196,7 @@ try {
     await page.evaluate(() => fetch('/api/share', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"action":"start"}' }))
     const shared = await copied(page, 'Copy link to this view')
     assert.match(shared.link, /\/run\/visit\/\?join=.+#view=3\.00,40\.0,-5\.0/)
-    assert.match(shared.text, /same Wi-Fi/)
+    assert.match(shared.text, /same Wi-Fi, until you stop sharing. It opens the other visits too\./)
     const guest = await open(shared.link)
     assert.equal(await guest.evaluate(() => window.__viewer.st.frame), 30)
     assert.match((await copied(guest, 'Copy link to this view')).text, /people who already opened the shared link/)

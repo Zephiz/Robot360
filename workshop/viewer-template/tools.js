@@ -119,19 +119,17 @@ function askReach() {
   reach = window.R360Share ? R360Share.reach() : Promise.resolve({ who: 'anyone', url: path => location.origin + path });
   return reach.then(r => { linkItem.firstChild.textContent = r.who === 'here' ? 'Copy link for this computer' : 'Copy link to this view'; return r; });
 }
-const LINK_FOR = {
-  here: 'Other people cannot open this link.',
-  guests: 'This link only works for people who already opened the shared link.',
-  wifi: 'For people on the same Wi-Fi, until you stop sharing.',
-  password: 'For anyone who has the password you set for the outside link.',
-  anyone: '',
-};
+const SHARED_WITH = { wifi: 'For people on the same Wi-Fi', outside: 'For anyone who has it', password: 'For people who also have the password you set' };
+function linkFor(who, edit) {
+  if (SHARED_WITH[who]) return `${SHARED_WITH[who]}, until you stop sharing. It opens the other visits too${edit ? ', and they can edit notes' : ''}.`;
+  return { here: 'Other people cannot open this link.', guests: 'This link only works for people who already opened the shared link.' }[who] || '';
+}
 async function copyLink() {
-  const { who, url: address } = await (reach || askReach()), url = address(viewPath()); let ok = false;
+  const { who, edit, url: address } = await (reach || askReach()), url = address(viewPath()); let ok = false;
   try { await navigator.clipboard.writeText(url); ok = true; } catch { }
   if (!ok) { const ta = mk('textarea'); ta.value = url; ta.style.cssText = 'position:fixed;opacity:0'; document.body.append(ta); ta.select(); try { ok = document.execCommand('copy'); } catch { } ta.remove(); }
   history.replaceState(null, '', '#' + viewHash());
-  linkIn.value = url; linkNote.textContent = LINK_FOR[who]; linkShare.classList.toggle('hidden', who !== 'here' || networkItem.hidden);
+  linkIn.value = url; linkNote.textContent = linkFor(who, edit); linkShare.classList.toggle('hidden', who !== 'here' || networkItem.hidden);
   share.menu.classList.remove('hidden'); share.b.classList.add('on'); networkPanel.classList.add('hidden'); picked(); linkBox.classList.remove('hidden'); placeMenu(share.menu); linkIn.focus(); linkIn.select(); linkIn.scrollLeft = 0;
   toast(ok ? who === 'here' ? 'Link copied. It opens on this computer only' : 'Link copied: it opens this run at this moment, looking this way' : 'Copy the link from the box (select it and copy)');
 }

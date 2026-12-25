@@ -31,9 +31,11 @@
   // Who can open a copied link, and the address that works for them: the outside link when it is on, else the Wi-Fi one.
   const reach = async () => {
     const state = location.protocol === 'https:' ? null : await api().catch(() => null)
-    if (state?.outside?.phase === 'on')
-      return { who: state.outside.password ? 'password' : 'anyone', url: (path) => state.outside.url + path }
-    if (state?.urls?.length) return { who: 'wifi', url: (path) => onWifi(state.urls[0], path) }
+    if (state?.outside?.phase === 'on') {
+      const { url: origin, password, edit } = state.outside
+      return { who: password ? 'password' : 'outside', edit, url: (path) => origin + path }
+    }
+    if (state?.urls?.length) return { who: 'wifi', edit: state.lanEdit, url: (path) => onWifi(state.urls[0], path) }
     const url = (path) => location.origin + path
     if (state?.visitor) return { who: 'guests', url }
     return { who: /^(127\.|localhost$|\[::1\]$)/.test(location.hostname) ? 'here' : 'anyone', url }

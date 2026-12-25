@@ -349,7 +349,7 @@ function coveredBtn() {   // is the button on screen but something of the page's
 }
 // Where the copy goes: over the button, unless something to press lies there ("Post" of a note on a phone, the marking
 // bar's x on a tablet). Then the nearest spot with nothing to press, and it stays there until that is no longer so.
-const CONTROLS = 'button, a[href], input, select, textarea, summary, label, [role=button], #timeline, #map';
+const CONTROLS = 'button, a[href], input, select, textarea, summary, label, [role=button], #timeline, #map, .fb-bartop';
 let spot = null;   // where the copy went, while its own place is taken
 function freeSpot(x, y, w, h) {
   const EDGE = 6, taken = [];
@@ -399,7 +399,8 @@ function paintFloat() {
   floatBtn.style.left = at.x + 'px'; floatBtn.style.top = at.y + 'px';
 }
 // look again whenever the page changes (a menu opens or closes, a dialog, a resize or scroll), at most every 100 ms;
-// changes Feedback makes itself (its box, the copy, its toasts, the button's count) don't count
+// changes Feedback makes itself (the copy, its toasts, the button's count) don't count, but those in its open box do: the
+// copy moves aside for a button that comes up there
 let lookSoon = 0;
 function look() {
   if (lookSoon) return;
@@ -409,7 +410,7 @@ function look() {
     paintFloat();
   }, 100);
 }
-const ours = n => n && n.nodeType === 1 && !!n.closest('[data-feedback-ignore]');
+const ours = n => n && n.nodeType === 1 && !!n.closest('[data-feedback-ignore]') && !(ov && ov.contains(n));
 new MutationObserver(recs => {
   if (recs.some(r => !ours(r.target) && (r.type !== 'childList' || [...r.addedNodes, ...r.removedNodes].some(n => n.nodeType === 1 && !ours(n))))) look();
 }).observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'hidden', 'open', 'style', 'inert'] });

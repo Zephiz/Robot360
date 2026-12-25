@@ -1904,3 +1904,4 @@ try {
   release()
   await rm(root, { force: true, recursive: true, maxRetries: 5 })
 }
+await import('./viewer-browser.mjs') // reported faults of the 360 viewer, on their own building and server
