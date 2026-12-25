@@ -462,13 +462,13 @@ function tick(now) {
 // Linked: the follower shows its own run at the leader's place. While the leader plays, the follower plays too, at a
 // rate that keeps it there (its robot may have driven faster or slower); a big gap is closed with a jump.
 // Returns the leader's own rate when the two can't keep up at the chosen speed, else nothing.
-let pace = newPace(), slowT = 0;
+let pace = newPace(), slowT = 0, slowTo = null;
 const setRate = (p, rate) => { if (p.video.playbackRate !== rate) p.video.playbackRate = rate; };
 function showPace(now) {
   const to = view.locked && playing(panes[view.leader]) ? slowedTo(pace, view.speed) : null, el = $('slow');
-  if (to !== null && !el.hidden && now - slowT < 700) return;
-  slowT = now; el.hidden = to === null;
-  if (to !== null) el.textContent = to ? `Playing at ${to}× to keep both videos together` : 'Waiting for the other video';
+  if (to === slowTo || (to && slowTo && now - slowT < 3000)) return;   // no number that keeps changing over the pictures
+  slowT = now; slowTo = to; el.hidden = to === null;
+  if (to !== null) el.textContent = to ? `Playing at about ${to}× to keep both videos together` : 'Waiting for the other video';
 }
 function follow(now) {
   const rate = followNow(now);

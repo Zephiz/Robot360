@@ -163,6 +163,15 @@ test('the leader waits for a slow jump, and a move by hand does not count as spe
   assert.equal(paceLeader(newPace(), 1000, { ...side, loaded: false }), 0)
 })
 
+test('the speed message moves in steps', () => {
+  const about = (actual, chosen) => slowedTo({ actual }, chosen)
+  assert.deepEqual(
+    [3.1, 2.7, 1.9, 0.72, 0.31, 0.06].map((v) => about(v, 4)),
+    [3, 2.5, 2, 0.75, 0.25, 0.25],
+  )
+  assert.deepEqual([about(0.02, 1), about(0.9, 1), about(null, 1), about(0.42, 0.5)], [0, null, null, null])
+})
+
 test('another date shows the nearest frame of the pass being watched, not one up to 25 cm behind', () => {
   const t = drive(0.5, 60)
   for (const prev of [180, 199, 200, 204, 220]) assert.equal(matchPass(t, 10, 0, prev).frame, 200)

@@ -176,8 +176,14 @@ window.R360Link = (() => {
     return hold ? 0 : chosen * Math.max(0.1, Math.floor(pace.share * 20 + 1e-6) / 20);
   }
 
-  // What to tell the person: the real speed when it is clearly below the chosen one, 0 when it stands still, else null.
-  const slowedTo = (pace, chosen) => pace.actual !== null && pace.actual < 0.85 * chosen ? Math.round(pace.actual * 10) / 10 : null;
+  // What to tell the person: about the real speed when it is clearly below the chosen one, 0 when it stands still, else
+  // null. In steps of 0.5 above 1x and 0.25 below, so the number does not keep changing.
+  function slowedTo({ actual }, chosen) {
+    if (actual === null || actual >= 0.85 * chosen) return null;
+    if (actual < 0.05) return 0;
+    const step = actual > 1 ? 0.5 : 0.25, about = Math.max(step, Math.round(actual / step) * step);
+    return about < chosen ? about : null;
+  }
 
   return { SAME_SPOT_M, NEAR_SPOT_M, matchFrame, matchPass, newLink, linkTo, placeOf, keepUp, trailOf, JUMP_S, newPace, restPace, paceLeader, slowedTo };
 })();

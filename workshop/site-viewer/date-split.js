@@ -34,7 +34,7 @@ window.makeDateSplit = ({ V, say, parseRunDate, goRun, runs }) => {
   let gl = null, uRes = null, uYaw = null, uPitch = null, uTan = null, uReady = null, uGain = null, uGamma = null;
   let vidTex = null, vidReady = false, stillTex = null, stillFrame = -1, stillTimer = 0, stillAbort = null, maxTex = 4096;
   let lastVfc = 0, useRaf = false;
-  let link = newLink(matchPass), vidFrame = -1, seekT = 0, seekTime = 0, pace = newPace(), paceFor = 1, slowT = 0;   // vidFrame: the frame in vidTex
+  let link = newLink(matchPass), vidFrame = -1, seekT = 0, seekTime = 0, pace = newPace(), paceFor = 1, slowT = 0, slowTo = null;   // vidFrame: the frame in vidTex
   const trackCache = new Map();
 
   const peers = () => {
@@ -177,10 +177,11 @@ void main(){
       slow = slowedTo(pace, V.speed);
     } else restPace(pace);
     if (V.pv.playbackRate !== rate) V.pv.playbackRate = rate;
-    if (!trk || rDist > SAME_SPOT_M || now - slowT < 700) return;   // another message is showing
-    slowT = now;
+    if (!trk || rDist > SAME_SPOT_M) return;   // another message is showing
+    if (slow && slowTo && now - slowT < 3000) return;   // no number that keeps changing over the pictures
+    slowT = now; slowTo = slow;
     notice.classList.toggle('hidden', slow === null);
-    if (slow !== null) notice.textContent = slow ? `Playing at ${slow}× to keep both dates together` : 'Waiting for the other date';
+    if (slow !== null) notice.textContent = slow ? `Playing at about ${slow}× to keep both dates together` : 'Waiting for the other date';
   }
   function draw() {
     if (!on || !gl) return;
