@@ -986,7 +986,8 @@ export const actions = {
     return { ok: true, dir: DOWNLOADS, list };
   },
   // ---- processing and viewing (on the PC that has the files and ffmpeg: the processing computer) ----
-  async processStart({ session, redo, force, only }) {     // only: 'stitch' = the Stitch step's button
+  // only: 'stitch' = the Stitch step's button. skipMissing: go on without typed files that are not there.
+  async processStart({ session, redo, force, only, skipMissing }) {
     const dir = sessionDir(session);
     if (proc.proc) throw new Error(`Already processing ${proc.session}.`);
     const lk = !force && processedBy(dir);
@@ -994,7 +995,7 @@ export const actions = {
       return { ok: false, otherHost: lk.host, error: `${lk.host} started processing this session at ${new Date(lk.started).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}. Two laptops on the same session would overwrite each other's results.` };
     writeFileSync(join(dir, 'processing.json'), JSON.stringify({ host: os.hostname(), started: new Date().toISOString() }));
     only = only === 'stitch' ? 'stitch' : null;
-    const args = [join(PIPE, 'process-session.mjs'), dir, '--no-wait', ...(redo ? ['--redo', only ? 'stitch' : 'all'] : []), ...(only ? ['--only', 'stitch'] : [])];
+    const args = [join(PIPE, 'process-session.mjs'), dir, '--no-wait', ...(redo ? ['--redo', only ? 'stitch' : 'all'] : []), ...(only ? ['--only', 'stitch'] : []), ...(skipMissing ? ['--skip-missing'] : [])];
     const needSqliteFlag = (await sqliteSupport()) === 'flag' && !process.execArgv.includes('--experimental-sqlite');
     const nodeArgs = [...(needSqliteFlag ? ['--experimental-sqlite', '--no-warnings'] : []), ...process.execArgv];
     const p = spawn(process.execPath, [...nodeArgs, ...args], { windowsHide: true, cwd: PIPE });

@@ -115,6 +115,9 @@ const FIXES = [
     fix: ['Stitch again', 'doStitch(this)'] },
 
   // ---- session files (Check files, step 5) ----
+  { g: 'file', test: /session\.json inputs\.\w+ (not found|has no)/i,
+    try: 'This session names a file that is not there. Put it back or correct its path in <code>session.json</code>, then press <b>Check again</b> in the Process step. It also says what Process can do without it.',
+    fix: ['Check again', "goStep('process');runChecks(true)"] },
   { g: 'file', test: /ffprobe not found/i,
     try: 'ffmpeg is missing on this computer: run <code>winget install Gyan.FFmpeg</code>, then close and reopen the wizard.' },
   { g: 'file', test: /empty file \(0 bytes\)|still copying|still downloading/i,

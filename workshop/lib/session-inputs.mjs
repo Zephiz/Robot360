@@ -52,9 +52,10 @@ export function matchingPreview(insv, x5) {
   return null
 }
 
-// The Wizard can inspect an incomplete copy. Processing rejects any unresolved override.
+// The Wizard can inspect an incomplete copy. Processing stops at any unresolved override, until the person decides to go
+// on without it (skipMissing): then what the session folder has is used, as if that path was never typed.
 // An explicit path always wins, even when a different file is available locally.
-export function sessionSources(sess, cfg) {
+export function sessionSources(sess, cfg, { skipMissing = false } = {}) {
   const inputs = cfg.inputs || {}
   const issues = []
   const unresolved = []
@@ -70,15 +71,19 @@ export function sessionSources(sess, cfg) {
         unresolved.push(key)
       }
     }
-    if (value) explicit[key] = paths
+    if (value && !(skipMissing && !paths.length)) explicit[key] = paths
   }
   const choose = (key, fallback) => (explicit[key] ? explicit[key][0] || null : fallback() || null)
   const robot = join(sess, 'robot')
   const x5 = join(sess, 'x5')
-  const map = findMapDir(choose('map', () => robot))
+  let map = findMapDir(choose('map', () => robot))
   if (explicit.map?.length && !map) {
     issues.push('session.json inputs.map has no occ_grid.yaml: ' + explicit.map[0])
     unresolved.push('map')
+    if (skipMissing) {
+      delete explicit.map
+      map = findMapDir(robot)
+    }
   }
   const insv = choose('insv', () => {
     // A Wi-Fi original can be an MP4 containing the same two lens streams and motion trailer.
@@ -92,6 +97,7 @@ export function sessionSources(sess, cfg) {
   return {
     issues,
     unresolved,
+    typed: explicit,
     map,
     insv,
     insvFiles: explicit.insv || null,
@@ -104,9 +110,48 @@ export function sessionSources(sess, cfg) {
   }
 }
 
-function findInputs(sess, cfg) {
-  const { issues, unresolved: _unresolved, ...sources } = sessionSources(sess, cfg)
-  if (issues.length) throw new Error(issues[0])
+// Each typed path that leads nowhere, and what Process does when it goes on without it. `without` is null when there is
+// nothing else to use for a file Process needs.
+export function missingInputs(sess, cfg) {
+  const { issues, unresolved, ...used } = sessionSources(sess, cfg, { skipMissing: true })
+  if (!issues.length) return []
+  const names = (files) => files.map((f) => basename(f)).join(', ')
+  const other = (file, none = null) => (file ? `uses ${basename(file)}` : none)
+  const path = used.bags.length
+    ? `uses the path recording ${names([...new Set(used.bags.map((f) => dirname(f)))])}`
+    : used.poselog.length
+      ? `uses the pose log ${names(used.poselog)}`
+      : /-mapping$/.test(cfg.route || '') && used.map
+        ? 'uses the path saved with the map'
+        : null
+  const without = {
+    map: other(used.map),
+    insv: used.insvFiles ? `uses ${names(used.insvFiles)}` : other(used.insv),
+    lrv: other(used.lrv, 'does not check the timing with the X5 preview'),
+    frontcam: other(used.frontcam, 'makes a view with no front camera'),
+    rearcam: other(used.rearcam, 'makes a view with no rear camera'),
+    export: other(used.export, used.insv && 'stitches the X5 video again'),
+    bag: path,
+    poselog: path,
+  }
+  return issues.map((text, i) => ({
+    key: unresolved[i],
+    text,
+    file: basename(text.slice(text.indexOf(': ') + 2)),
+    without: unresolved[i] in without ? without[unresolved[i]] : 'does not use it',
+  }))
+}
+
+// only 'stitch': the Stitch step needs the X5 video alone, so the other paths don't matter there.
+function findInputs(sess, cfg, { skipMissing = false, only = undefined } = {}) {
+  const { issues, unresolved, ...sources } = sessionSources(sess, cfg, { skipMissing })
+  const stop = issues.find(
+    (_, i) => only !== 'stitch' || ['insv', 'export'].includes(unresolved[i]),
+  )
+  if (stop && !skipMissing)
+    throw new Error(
+      `${stop}\nPut the file back or correct its path in session.json. To go on without it, add --skip-missing.`,
+    )
   const cams = join(sess, 'robot', 'cams.json')
   return { ...sources, camsJson: existsSync(cams) ? readJson(cams) : null }
 }

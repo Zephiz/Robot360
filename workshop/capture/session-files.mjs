@@ -1,6 +1,6 @@
 import { readFileSync, existsSync, readdirSync, statSync, statfsSync } from 'node:fs'
 import { MAP_FILES } from './mapping.mjs'
-import { sessionSources } from '../lib/session-inputs.mjs'
+import { missingInputs, sessionSources } from '../lib/session-inputs.mjs'
 import { join, basename, dirname } from 'node:path'
 import { workDir, onDriveStream } from '../lib/paths.mjs'
 import { run } from '../lib/util.mjs'
@@ -360,14 +360,17 @@ const restOf = (files, { before, after }) =>
   '. The 360 view shows only the part that is here.'
 const fmtDur = (s) =>
   Math.floor(s / 60) + ' min ' + String(Math.round(s % 60)).padStart(2, '0') + ' s'
+// The rows say what Process has when it goes on without the typed files that are missing. issues: those files, so the
+// person can decide (missingInputs).
 async function checkFiles(dir) {
   const meta = readJson(join(dir, 'session.json')) || {}
-  const sources = sessionSources(dir, meta)
-  const { map, insv, lrv, frontcam, rearcam, export: exportFile, bags, poselog, issues } = sources
+  const sources = sessionSources(dir, meta, { skipMissing: true })
+  const { map, insv, lrv, frontcam, rearcam, export: exportFile, bags, poselog } = sources
+  const issues = missingInputs(dir, meta)
+  const left = (key) => issues.some((m) => m.key === key)
   const run0 = meta.run || {},
     rows = []
   const row = (name, ok, detail, need = true) => rows.push({ name, ok, detail, need })
-  for (const issue of issues) row('Session input', false, issue)
   if (!map) row('Map', false, 'missing: the map was not copied from the robot')
   else {
     const pcd = join(map, 'full_cloud.pcd')
@@ -468,12 +471,14 @@ async function checkFiles(dir) {
     run0.cams
       ? 'missing: the robot front camera video was not copied from the robot'
       : 'missing: send the front camera video from the controller (ShareMe)',
+    !left('frontcam'),
   )
   if (run0.cams)
     await vid(
       'Rear camera',
       [rearcam],
       'missing: the robot rear camera video was not copied from the robot',
+      !left('rearcam'),
     )
   if (exportFile) await vid('Stitched 360 video', [exportFile], '', false)
   else
@@ -485,7 +490,7 @@ async function checkFiles(dir) {
         : 'not yet: Process stitches it once the X5 360 video is here',
       false,
     )
-  return { ok: rows.every((r) => r.ok || !r.need), rows }
+  return { ok: !issues.length && rows.every((r) => r.ok || !r.need), rows, issues }
 }
 
 function lastResult(dir) {

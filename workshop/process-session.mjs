@@ -1,6 +1,7 @@
 // Robot360 - turn one recording session into a 360 viewer with a QA report.
-// usage: node process-session.mjs [session folder] [--redo all|stitch,transcode,front,body,calib,cloud] [--stitch 4k|8k|studio] [--no-wait] [--only stitch]
+// usage: node process-session.mjs [session folder] [--redo all|stitch,transcode,front,body,calib,cloud] [--stitch 4k|8k|studio] [--no-wait] [--only stitch] [--skip-missing]
 //   --only stitch: only the stitched 360 export, decode-checked (the wizard's Stitch step).
+//   --skip-missing: go on without files that session.json names but that are not there (the wizard's Process without it).
 //   With no export in export\, the Insta360 MediaSDK stitches one (4K unless --stitch 8k; --stitch studio waits for Studio).
 //   Without a folder it lists the sessions in the data folder (see lib/paths.mjs) and asks which one.
 //   Slow steps are remembered in work\steps.json and skipped next time unless their inputs changed (or --redo).
@@ -12,7 +13,7 @@ import { createInterface } from 'node:readline/promises'
 import { lock } from '../core/store.mjs'
 import { sqliteSupport } from './lib/bag.mjs'
 import { SESSIONS } from './lib/paths.mjs'
-import { findInputs, matchingPreview } from './lib/session-inputs.mjs'
+import { findInputs, matchingPreview, missingInputs } from './lib/session-inputs.mjs'
 import { FFMPEG, FFPROBE, log, probe, warn } from './lib/util.mjs'
 import { readX5Info, recordingOf } from './lib/x5-recording.mjs'
 import { x5Visit } from './lib/x5-visit.mjs'
@@ -70,10 +71,13 @@ async function chooseSession() {
   return list[k - 1]
 }
 
+const without = (left) =>
+  [...new Set(left.map((m) => m.without || `has no other ${m.key}`))].join(', ')
+
 // The X5 files this run uses, in recording order.
 function readRecording(run, inp) {
   const { check, sess } = run
-  const route = routeParts(sess, run.cfg)
+  const route = routeParts(sess, { ...run.cfg, inputs: inp.typed })
   if (route) return readParts(run, inp, route)
   if (!inp.insv) return
   const rec = x5Visit(sess, inp, (file, e) =>
@@ -225,7 +229,16 @@ async function main() {
   log(`Robot360 pipeline - session ${run.id}`)
 
   run.head('Finding the recordings')
-  const inp = findInputs(sess, run.cfg)
+  const skipMissing = flag('--skip-missing')
+  const inp = findInputs(sess, run.cfg, { skipMissing, only: opt('--only') })
+  const left = skipMissing ? missingInputs(sess, run.cfg) : []
+  if (left.length)
+    run.check(
+      'Missing files',
+      'warn',
+      `not used: ${left.map((m) => `${m.file} (${m.key})`).join(', ')}`,
+      `session.json names these files, but they are not there. Process was told to go on: it ${without(left)}.`,
+    )
   readRecording(run, inp)
   if (opt('--only') === 'stitch') {
     run.audit.stage('Stitch and verify')

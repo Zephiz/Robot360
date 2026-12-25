@@ -64,6 +64,60 @@ test('Collect pauses on a missing typed path and can collect everything else', a
   assert.equal(fixed.status.ok, true)
 })
 
+test('Process says what it does without a missing typed file, and goes on when told to', async () => {
+  const { findInputs, missingInputs } = await import('../workshop/lib/session-inputs.mjs')
+  const { checkFiles } = await import('../workshop/capture/session-files.mjs')
+  const files = ['robot/map/occ_grid.yaml', 'robot/bag/path.db3', 'x5/VID_20261224_100000_00_001.insv']
+  const choice = async (name, inputs, meta) => {
+    const dir = await session(name, files, { inputs, run: { cams: true }, ...meta })
+    const cfg = JSON.parse(await readFile(join(dir, 'session.json'), 'utf8'))
+    return { dir, cfg, without: missingInputs(dir, cfg).map((m) => [m.key, m.file, m.without]) }
+  }
+  const lost = {
+    map: 'gone/map', insv: 'gone/VID_9.insv', lrv: 'gone/a.lrv', frontcam: 'gone/front.mp4',
+    rearcam: 'gone/rear.mkv', export: 'gone/360.mp4', bag: 'gone/bag.db3',
+  }
+  const { dir, cfg, without } = await choice('all-gone', lost)
+  assert.deepEqual(without, [
+    ['map', 'map', 'uses map'],
+    ['insv', 'VID_9.insv', 'uses VID_20261224_100000_00_001.insv'],
+    ['lrv', 'a.lrv', 'does not check the timing with the X5 preview'],
+    ['frontcam', 'front.mp4', 'makes a view with no front camera'],
+    ['rearcam', 'rear.mkv', 'makes a view with no rear camera'],
+    ['export', '360.mp4', 'stitches the X5 video again'],
+    ['bag', 'bag.db3', 'uses the path recording bag'],
+  ])
+  assert.throws(() => findInputs(dir, cfg), /inputs\.map not found: .*\n.*--skip-missing/)
+  const found = findInputs(dir, cfg, { skipMissing: true })
+  assert.equal(found.map, join(dir, 'robot/map'))
+  assert.equal(found.insv, join(dir, 'x5/VID_20261224_100000_00_001.insv'))
+  assert.deepEqual([found.frontcam, found.export, found.bags.length, { ...found.typed }], [null, null, 1, {}])
+
+  // the check before Process has the same files, and the cameras left out are no longer asked for
+  const checked = await checkFiles(dir)
+  const row = (name) => checked.rows.find((r) => r.name.startsWith(name))
+  assert.equal(checked.ok, false)
+  assert.deepEqual(checked.issues, missingInputs(dir, cfg))
+  assert.match(row('X5 360 video').detail, /VID_20261224_100000_00_001/)
+  assert.deepEqual([row('Front camera').need, row('Rear camera').need], [false, false])
+
+  // one of two typed files, and what nothing here can replace
+  const some = await choice('some-gone', { insv: ['x5/VID_20261224_100000_00_001.insv', 'gone/VID_2.insv'], bag: 'gone/bag.db3' })
+  assert.equal(some.without[0][2], 'uses VID_20261224_100000_00_001.insv')
+  await rm(join(some.dir, 'robot'), { recursive: true })
+  assert.equal(missingInputs(some.dir, some.cfg)[1].without, null)
+  const typed = { ...findInputs(some.dir, some.cfg, { skipMissing: true }).typed }
+  assert.deepEqual(typed, { insv: [join(some.dir, 'x5/VID_20261224_100000_00_001.insv')] })
+
+  // a typed folder that holds no map
+  const noGrid = await choice('no-grid', { map: 'x5' })
+  assert.deepEqual(noGrid.without, [['map', 'x5', 'uses map']])
+
+  // stitching needs the X5 video and nothing else
+  assert.equal(findInputs(noGrid.dir, noGrid.cfg, { only: 'stitch' }).insv, join(noGrid.dir, 'x5/VID_20261224_100000_00_001.insv'))
+  assert.throws(() => findInputs(dir, cfg, { only: 'stitch' }), /inputs\.insv not found/)
+})
+
 test('correcting a site name keeps an unconfirmed map and waits for another computer', async () => {
   const run = { mapping: { before: [] } }
   const dir = await session('accent', [], { site: 'Zürich', route: 'l3-mapping', run })

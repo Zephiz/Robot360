@@ -489,7 +489,7 @@ function drawCollect() {
   const issues = COL.status.issues;
   const choice = unknownRobot(lines) + (!issues?.length ? '' : `<div class="warnbox">${issues.map(esc).join('<br>')}<br>${COL.paused
     ? 'Collecting is paused. Put the file back or correct its path in session.json, then check again. You can also collect everything else now.'
-    : 'Collecting everything else. Process still needs this file or a corrected path.'}
+    : 'Collecting everything else. The Process step asks about this file again and says what it can do without it.'}
     <div class="row"><button class="b" onclick="startCollect()">Check again</button>${COL.paused ? '<button class="b primary" onclick="continueCollect()">Collect everything else</button>' : ''}</div></div>`);
   const headline = searching || (COL.paused ? 'Your choice is needed' : done ? issues?.length ? 'Everything else is in the session' : (mapOnly ? 'Map collected and saved' : 'All files of the run are in the session')
     : copying && mineJob.stage ? mineJob.stage : 'Collecting… (checks every 5 s)');
@@ -669,10 +669,10 @@ function body(s) {
       return `<div id="sessList"></div>${editSiteHtml(run)}
           <details class="how" ${S.howOpen ? 'open' : ''} ontoggle="S.howOpen = this.open; save()"><summary class="note">How it works</summary><div class="note">${HOW_PROCESS}</div></details>
           ${S.session ? `<div class="label">Checks</div>${checksHtml(chk)}` : ''}
-          <div class="row"><button class="b primary" onclick="doProcess(this,false)" ${gate ? '' : 'disabled'} title="${gate ? '' : run ? 'Processing is running' : 'Waits for the checks to pass'}">Process</button>
-          <button class="b" onclick="doProcess(this,true)" ${gate ? '' : 'disabled'} title="Process ignores what it saved from earlier runs of this session: it stitches the 360 video again and redoes every stage (about 20-30 min). For a result that looks wrong or after an update that changes results. Notes and measurements are kept; the X5 and robot recordings are only read.">Process from scratch</button>
+          <div class="row"><button class="b primary" onclick="doProcess(this,false)" ${gate ? '' : 'disabled'} title="${gate ? '' : run ? 'Processing is running' : chk.ready ? 'Waits for your choice above' : 'Waits for the checks to pass'}">Process</button>
+          <button class="b" onclick="doProcess(this,true)" ${!run && chk.ready ? '' : 'disabled'} title="Process ignores what it saved from earlier runs of this session: it stitches the 360 video again and redoes every stage (about 20-30 min). For a result that looks wrong or after an update that changes results. Notes and measurements are kept; the X5 and robot recordings are only read.">Process from scratch</button>
           ${mine && Pr.running ? '<button class="b stop" onclick="api(\'processStop\')">Stop</button>' : ''}</div>
-          ${S.session && !run && !chk.pass && !chk.busy && chk.done ? `<details class="err"><summary>Process anyway (not recommended)</summary><div class="note">Only if a check is wrong about a file you know is fine.</div><div class="row"><button class="b" onclick="doProcess(this,false,true)">Process anyway</button></div></details>` : ''}
+          ${S.session && !run && !chk.ready && !chk.busy && chk.done ? `<details class="err"><summary>Process anyway (not recommended)</summary><div class="note">Only if a check is wrong about a file you know is fine.</div><div class="row"><button class="b" onclick="doProcess(this,false,true)">Process anyway</button></div></details>` : ''}
           ${S.folderHtml || ''}<div id="procBox"></div>
           <div class="label">Results</div><div class="row"><button class="b primary" onclick="openRes('viewer', this)">Open 360 viewer</button><button class="b" onclick="openRes('site', this)">Open site</button>
           <button class="b" onclick="openRes('viewerFolder', this)">Viewer folder (to share)</button><button class="b" onclick="openRes('report', this)">QA report</button></div>
@@ -1103,14 +1103,17 @@ async function checkExport(op) {
 }
 async function doProcess(b, redo, anyway) {
   if (!S.session) return alert('Pick the session first.');
+  const missing = checksState().issues, skipMissing = !!missing.length;     // the person saw the choice in missingHtml
+  if (redo && skipMissing && !confirm('Files named in session.json are missing:\n• ' + missing.map(m => m.text).join('\n• ') + '\n\nProcess from scratch without them?')) return;
   const f = await api('checkFolders', { session: S.session });
-  S.folderHtml = f.ok ? '' : `<div class="warnbox"><b>Not everything is in the session yet:</b>${statusTable(f)}</div>`; save();
+  S.folderHtml = f.ok || (skipMissing && f.rows.every(r => r.ok || !r.need || r.unresolved)) ? '' : `<div class="warnbox"><b>Not everything is in the session yet:</b>${statusTable(f)}</div>`; save();
   const path = f.rows.find(r => r.name.startsWith('robot\\ path'));
-  if (!isMap() && path && !path.ok && !confirm('There is no on-board recording in this session, so the robot path would be wrong. Process anyway?')) return render();
+  const otherPath = skipMissing && path?.unresolved && missing.some(m => /^(bag|poselog)$/.test(m.key) && m.without);
+  if (!isMap() && path && !path.ok && !otherPath && !confirm('There is no on-board recording in this session, so the robot path would be wrong. Process anyway?')) return render();
   const miss = PRE && PRE.session === S.session && PRE.rows ? PRE.rows.filter(x => x.need && !x.ok && !/^Session files/.test(x.name)) : [];
   if (miss.length && !anyway && !confirm('This computer is not ready:\n• ' + miss.map(x => `${x.name}: ${x.detail}`).join('\n• ') + '\n\nProcess anyway?')) return render();
-  let r = await api('processStart', { session: S.session, redo });
-  if (r.otherHost && confirm(r.error + '\n\nProcess on this computer anyway?')) r = await api('processStart', { session: S.session, redo, force: true });
+  let r = await api('processStart', { session: S.session, redo, skipMissing });
+  if (r.otherHost && confirm(r.error + '\n\nProcess on this computer anyway?')) r = await api('processStart', { session: S.session, redo, skipMissing, force: true });
   if (!r.ok && !r.otherHost) alert(r.error + fixText(r.error, 'alert')); await refresh(); render();
 }
 // The button says what it is waiting for until it is done (team, feedback c498: "no proper loading" while Open
@@ -1197,7 +1200,9 @@ function checksState() {
   const fRows = fDone && !f.error ? f.rows.filter(r => r.name !== 'Stitched 360 video') : [];
   const pRows = pDone ? p.rows.filter(r => !/^Session files/.test(r.name)) : [];
   const fOk = fDone && !f.error && fRows.every(r => r.ok || !r.need), pOk = pDone && pRows.every(r => r.ok || !r.need);
-  return { f, p, fRows, pRows, busy: !!(f && f.busy) || !!(p && !p.rows), done: fDone && pDone, pass: fOk && pOk };
+  // typed files that are not there: Process waits for a choice. ready = nothing else is in the way
+  const issues = (fDone && !f.error && f.issues) || [];
+  return { f, p, fRows, pRows, issues, busy: !!(f && f.busy) || !!(p && !p.rows), done: fDone && pDone, ready: fOk && pOk, pass: fOk && pOk && !issues.length };
 }
 function checksHtml(c) {
   if (!c.f && !c.p) return '<div class="note">Checks start by themselves…</div>';
@@ -1213,8 +1218,19 @@ function checksHtml(c) {
   const again = ' <a href="#" class="recheck" onclick="runChecks(true);return false" title="Run the checks again, e.g. after freeing space or once Google Drive has synced">Re-check</a>';
   head = c.busy ? '<div class="waiting spin">Checking…</div>' : c.pass && c.fRows.some(r => r.warn) ? `<div class="verdict warn">You can process this, but look at the line marked ! first${again}</div>`
     : c.pass ? `<div class="verdict ok">Ready to process: the session's files are whole and this computer is ready${again}</div>`
+    : c.ready ? `<div class="verdict warn">Your choice is needed${again}</div>`
     : `<div class="verdict bad">Not ready yet: fix what is marked ✗, then Re-check${again}</div>`;
-  return head + '<table class="st">' + rows + '</table>';
+  return head + (c.busy ? '' : missingHtml(c)) + '<table class="st">' + rows + '</table>';
+}
+// The files named in session.json that are not there, and what Process does without them (as Collect asks)
+function missingHtml({ issues, ready }) {
+  if (!issues.length) return '';
+  const them = issues.length > 1 ? 'them' : 'it';
+  const lost = issues.filter(m => !m.without).map(m => m.key);
+  const instead = [...new Set(issues.map(m => m.without).filter(Boolean))];
+  return `<div class="warnbox">${issues.map(m => esc(m.text)).join('<br>')}<br>Put the file back or correct its path in session.json, then check again.
+    ${lost.length ? `<br>Process needs this file, and there is no other one in the session: ${esc(lost.join(', '))}. Take its line out of session.json if Collect should copy it again.` : `<br>You can also go on without ${them}. Process then ${esc(instead.join(', and '))}.`}
+    <div class="row"><button class="b" onclick="runChecks(true)">Check again</button>${ready ? `<button class="b primary" onclick="doProcess(this,false)">Process without ${them}</button>` : ''}</div></div>`;
 }
 async function runChecks(again) {
   const sess = S.session; if (!sess) return;

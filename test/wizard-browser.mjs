@@ -3,6 +3,7 @@
 // session, notes, collecting, Start today fresh and a site name with a space. Every check runs, then the failures are listed.
 import { mkdtemp, mkdir, rm, readFile, readdir, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
@@ -201,6 +202,53 @@ try {
       await page.waitForFunction(() => document.querySelector('#card .verdict.bad'))
       await page.keyboard.type(' wing')
       assert.deepEqual([await page.locator('#esFloor').inputValue(), await page.locator('#esRoute').inputValue()], ['Ground 3', 'east wing'])
+    })
+
+    // ---- a file named in session.json that is not there ----
+    await check('Process asks what to do about a missing typed file', url, async (w) => {
+      const { page } = w
+      const name = '2026-12-03_typed', dir = join(sessions, name)
+      for (const f of ['occ_grid.yaml', 'occ_grid.pgm', 'full_cloud.pcd']) await put(join(dir, 'robot/map', f))
+      await put(join(dir, 'robot/bag/path.db3'))
+      await put(join(dir, 'robot/bag/metadata.yaml'), 'message_count: 90\nduration:\n  nanoseconds: 2000000000\n')
+      await mkdir(join(dir, 'x5'))
+      execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=64x64:rate=10:duration=2', '-f', 'mp4', join(dir, 'x5/VID_20261203_100000_00_001.insv')])
+      const meta = { site: 'office', floor: 'L2', route: 'l2-loop', created: '2026-12-03T09:00:00Z' }
+      await session(name, { ...meta, inputs: { frontcam: 'gone/front.mp4' } })
+      await page.route('**/api/capture/preflight', (r) => r.fulfill({ json: { ok: true, rows: [{ name: 'ffmpeg', ok: true, need: true, detail: 'made up' }] } }))
+      await page.route('**/api/capture/processStart', (r) => r.fulfill({ json: { ok: true } }))
+      const button = (label) => page.locator('#card').getByRole('button', { name: label, exact: true })
+      await page.reload()
+      await w.pick(name)
+      await w.step('Process and view')
+      await page.getByText('Your choice is needed').waitFor()
+      const box = page.locator('#card .warnbox', { hasText: 'inputs.frontcam not found' })
+      assert.match(await box.innerText(), /go on without it\. Process then makes a view with no front camera\./)
+      assert.deepEqual([await button('Process').isEnabled(), await button('Process anyway').count()], [false, 0])
+      await shot(page, 'process-choice')
+      await button('Process without it').click()
+      await page.waitForFunction(() => document.querySelector('#procBox'))
+      const started = () => w.calls.filter((c) => c.action === 'processStart').map((c) => [!!c.body.redo, c.body.skipMissing])
+      await page.waitForTimeout(500)
+      assert.deepEqual([started(), w.dialogs], [[[false, true]], []])
+      await button('Process from scratch').click()
+      await page.waitForTimeout(500)
+      assert.match(w.dialogs.at(-1), /front\.mp4[\s\S]*from scratch without them/)
+      assert.deepEqual(started()[1], [true, true])
+      // the file is back
+      await session(name, meta)
+      await put(join(dir, 'frontcam/front.mp4'), await readFile(join(dir, 'x5/VID_20261203_100000_00_001.insv')))
+      await button('Check again').click()
+      await page.getByText('Ready to process').waitFor()
+      assert.ok(await button('Process').isEnabled())
+      // nothing in the session can take the place of the map
+      await session(name, { ...meta, inputs: { map: 'gone/map' } })
+      await rm(join(dir, 'robot/map'), { recursive: true })
+      await page.locator('.recheck').click()
+      await page.getByText('Process needs this file, and there is no other one in the session: map.').waitFor()
+      assert.equal(await button('Process without it').count(), 0)
+      await shot(page, 'process-choice-needed')
+      await w.pick('2026-12-01_office_l2_route')
     })
 
     // ---- ticks and results belong to one session ----

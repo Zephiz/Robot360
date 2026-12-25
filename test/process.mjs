@@ -34,8 +34,8 @@ const env = {
   R360_OFFLINE: '1',
 }
 
-function start(visit) {
-  const args = ['workshop/process-session.mjs', visit, '--no-wait']
+function start(visit, options = []) {
+  const args = ['workshop/process-session.mjs', visit, '--no-wait', ...options]
   const child = spawn(process.execPath, args, {
     env,
     detached: process.platform !== 'win32',
@@ -47,8 +47,8 @@ function start(visit) {
     stream.on('data', (chunk) => (run.log += chunk))
   return run
 }
-async function processed(visit) {
-  const run = start(visit)
+async function processed(visit, ...options) {
+  const run = start(visit, options)
   const [code] = await run.closed
   return { code, log: run.log }
 }
@@ -108,7 +108,11 @@ try {
   near(tour.rows.at(-4), -400, 3, 'end x')
   near(tour.rows.at(-3), -260, 8, 'end y')
   assert.deepEqual(readdirSync(parts), [], 'the temp folder is empty afterwards')
-  assert.deepEqual((await sessionExtras(visit)).only, [], 'Start today fresh can still clear this visit')
+  assert.deepEqual(
+    (await sessionExtras(visit)).only,
+    [],
+    'Start today fresh can still clear this visit',
+  )
   console.log('Route, timing, camera height and floor match the made-up visit')
 
   // The X5 starts a new file every 30 minutes. The same visit in two files must give the same answers.
@@ -182,6 +186,29 @@ try {
   assert.equal(again.frames, tour.frames)
   near(again.camera.cz, tour.camera.cz, 0.03, 'camera height the second time')
   console.log('A stopped run keeps the old result, and the next run clears up and completes')
+
+  // session.json names files that are gone: Process stops, or goes on with what is here when it is told to.
+  const cfg = json(join(visit, 'session.json')),
+    typed = { frontcam: 'gone/front.mkv', export: 'gone/360.mp4' }
+  writeFileSync(join(visit, 'session.json'), JSON.stringify({ ...cfg, inputs: typed }))
+  ;({ code, log } = await processed(visit))
+  assert.equal(code, 1, log)
+  assert.match(
+    log,
+    /ERROR: session\.json inputs\.frontcam not found: .*front\.mkv\n.*--skip-missing/,
+  )
+  ;({ code, log } = await processed(visit, '--skip-missing'))
+  assert.equal(code, 0, log)
+  const left = json(join(visit, 'session.json'))
+  assert.deepEqual(left.inputs, typed, 'the typed paths stay for the day the files are back')
+  assert.match(left.processed.inputs.frontcam, /frontcam/)
+  assert.match(left.processed.inputs.export, /visit_360\.mp4$/)
+  assert.match(
+    readFileSync(join(visit, 'qa/report.html'), 'utf8'),
+    /Missing files[\s\S]*?front\.mkv \(frontcam\)/,
+  )
+  assert.equal(tourOf(visit).frames, tour.frames)
+  console.log('Files that are gone stop Process until it is told to go on without them')
 } finally {
   rmSync(root, { recursive: true, force: true, maxRetries: 5 })
 }
