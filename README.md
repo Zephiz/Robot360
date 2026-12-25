@@ -126,7 +126,7 @@ Start with a **copy** of a completed session. Open **Import run** for the inbox 
 
 ## Roadmap
 
-**Phase 0 is done** (signed off on 14 December 2026). UI refinements and field verification continue. The next planned phase checks timing against physical landmarks. The [product vision](VISION.md) describes possibilities beyond the agreed phases. The exact route cut is already implemented. Field checks still open from Phase 0 are listed in [acceptance status](PROGRESS.md#phase-0-migration-review). The [engineering practices from the T3 Code study](docs/engineering.md#engineering-practices) apply throughout the roadmap. Each phase still needs its own evidence.
+**Phase 0 is done** (signed off on 14 December 2026). UI refinements and field verification continue. The next planned phase checks timing against physical landmarks. The [product vision](VISION.md) describes possibilities beyond the agreed phases. The direction for work on site is Field, and the Wizard shrinks towards processing on a PC. The exact route cut is already implemented. Field checks still open from Phase 0 are listed in [acceptance status](PROGRESS.md#phase-0-migration-review). The [engineering practices from the T3 Code study](docs/engineering.md#engineering-practices) apply throughout the roadmap. Each phase still needs its own evidence.
 
 | Phase | What we want to verify |
 | --- | --- |
