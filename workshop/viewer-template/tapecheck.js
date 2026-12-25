@@ -122,6 +122,7 @@ bOpen.title = 'Compare the measurements with a tape measure on site: type the re
 if (msHead) msHead.insertBefore(bOpen, msHead.children[msHead.children.length - 2] || null);   // before CSV, ×
 bOpen.onclick = e => { e.stopPropagation(); pan.classList.contains('hidden') ? open() : close(); };
 bX.onclick = () => close();
+MS.onStep = () => { fit = null; if (!pan.classList.contains('hidden')) render(); };
 
 function open() { fit = null; render(); pan.classList.remove('hidden'); bOpen.classList.add('on'); }
 function close() { pan.classList.add('hidden'); bOpen.classList.remove('on'); }
@@ -155,7 +156,7 @@ function render() {
     inp.onchange = () => {
       const v = parseLen(inp.value);
       if (Number.isNaN(v)) { inp.classList.add('bad'); MS.toast('Type a length like 2.49 (metres), 249 cm or 2490 mm'); return; }
-      inp.classList.remove('bad');
+      inp.classList.remove('bad'); MS.remember('tape length of #' + m.num);
       if (v === null) { delete m.tape_m; delete m.tape_set; } else { m.tape_m = v; m.tape_set = new Date().toISOString(); inp.value = v.toFixed(3); }
       if (MS.doc.calib && MS.doc.calib.on) { const s = stats(); if (s && s.scale) MS.doc.calib.scale = s.scale; else MS.doc.calib.on = false; }
       fit = null; MS.save(); MS.refreshList(); MS.redraw(); paintOff(); paintSummary();
@@ -197,6 +198,7 @@ function paintSummary() {
     lab.append(cb, document.createTextNode(` Correct every length by ×${s.scale.toFixed(4)}${s.scaleHelps ? '' : ' (not needed)'}`));
     lab.title = 'Multiplies every length the ruler shows (and the CSV) by the scale that fits the tape lengths. The ends stay where they are. Off: the map\'s own lengths.';
     cb.onchange = () => {
+      MS.remember(cb.checked ? 'length correction' : 'length correction off');
       MS.doc.calib = cb.checked ? { scale: s.scale, on: true, from: s.n, set: new Date().toISOString() } : { ...(MS.doc.calib || {}), on: false };
       MS.save(); MS.refreshList(); MS.redraw(); render();
       MS.toast(cb.checked ? `Every length now ×${s.scale.toFixed(4)} (fitted to ${s.n} tape lengths)` : 'Lengths are the map\'s own again');

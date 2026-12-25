@@ -43,6 +43,8 @@ import { APP, codeVersion, feedbackApi, feedbackDir } from '../viewer-template/f
 import { json, sendFile } from '../viewer-template/http.mjs'
 import { notReady, portable, withNav } from './report-page.mjs'
 import { HERE, TEMPLATE, bodyJson, html, inside } from './respond.mjs'
+import { rowsOnto } from '../lib/mapframe.mjs'
+import { mapRoutes } from './map-routes.mjs'
 import { mobileVideo, runRoutes } from './run-routes.mjs'
 import { sharing } from './sharing.mjs'
 import { openSite } from './site-data.mjs'
@@ -77,7 +79,8 @@ const wizard = station(SITE, state.load)
 
 if (!shared) mkdirSync(state.id ? state.snapshots : SITES, { recursive: true })
 const extract = stillStore(state.dir, (id) => state.runs.get(id))
-const runRoute = runRoutes({ state, extract })
+const runRoute = runRoutes({ state, extract }),
+  maps = mapRoutes(state)
 
 // ---------------------------------------------------------------- api
 const FEEDBACK = feedbackDir(DATA_ROOT),
@@ -198,8 +201,12 @@ async function api(req, res, url, visitor) {
     state.load(true)
     return json(res, 200, state.siteView())
   }
+  if (p.startsWith('/api/maps/')) {
+    if (visitor) return json(res, 403, { error: 'Line the maps up on the host computer.' })
+    return maps(req, res, url)
+  }
   if (p === '/api/issues' && M === 'GET')
-    return json(res, 200, state.issuesView(url.searchParams.get('floor')))
+    return json(res, 200, state.issuesView(url.searchParams.get('floor'), url.searchParams.get('on')))
   let m = /^\/api\/issues\/([A-Za-z0-9_-]{1,64})\/(observe|close|reopen)$/.exec(p)
   if (m && M === 'POST') {
     const b = await bodyJson(req)
@@ -266,6 +273,7 @@ async function api(req, res, url, visitor) {
     return json(res, 200, { ok: true })
   }
   // a run's path for the compare page's playback: per frame x cm, y cm, heading 0.1 deg, robot-forward longitude 0.1 deg
+  // on: 'plan' or a run, whose map the path is wanted on
   if (p === '/api/track' && M === 'GET') {
     const r = state.runs.get(url.searchParams.get('run'))
     if (!r || !r.T) return json(res, 404, { error: 'unknown run' })
@@ -275,7 +283,7 @@ async function api(req, res, url, visitor) {
       run: r.R.id,
       fps: T.fps,
       frames: T.frames,
-      rows: T.rows,
+      rows: rowsOnto(T.rows, state.linkOnto(r.R, url.searchParams.get('on'))),
       dyaw: cam.dyaw || 0,
       mobile: mobileVideo(r) ? `run/${r.R.id}/media/pano_mobile.mp4` : null,
       video: T.video ? `run/${r.R.id}/${T.video}` : null,
@@ -288,20 +296,22 @@ async function api(req, res, url, visitor) {
       y = +url.searchParams.get('y'),
       floor = url.searchParams.get('floor'),
       from = state.runs.get(url.searchParams.get('from'))?.R || null,
-      max = +url.searchParams.get('max') || SAME_SPOT_M
+      max = +url.searchParams.get('max') || SAME_SPOT_M,
+      on = url.searchParams.get('on')
     return json(res, 200, {
       items: state.site.runs
         .filter((R) => R.floor === floor)
         .map((R) => {
           const { T, R: here } = state.runs.get(R.id),
             at = spotOnRun(state.site, here, [x, y], from),
+            turn = state.linkOnto(here, on)?.theta || 0,
             nf = at ? nearestFrame(T, at[0], at[1], max) : { frame: -1, dist: null }
           return {
             run: R.id,
             frame: nf.frame,
             dist: nf.dist,
-            K: nf.frame >= 0 ? +camAt(T, nf.frame).K.toFixed(2) : null,
-            heading: nf.frame >= 0 ? T.rows[4 * nf.frame + 2] / 10 : null,
+            K: nf.frame >= 0 ? +(camAt(T, nf.frame).K + turn).toFixed(2) : null,
+            heading: nf.frame >= 0 ? T.rows[4 * nf.frame + 2] / 10 + turn : null,
           }
         }),
     })

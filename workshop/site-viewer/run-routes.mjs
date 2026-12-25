@@ -1,11 +1,12 @@
 // Everything under /run/<run>/: that run's 360 viewer page, its data and media, and what people save on it.
 // serve.mjs has already decided that the request is allowed.
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { command } from '../../core/media.mjs'
 import { mobilePath } from '../lib/mobile-video.mjs'
+import { fileTag, linksTo, saveMeasurements } from '../lib/mapframe.mjs'
 import { fitReport } from '../lib/qa.mjs'
 import {
   addComment,
@@ -13,6 +14,7 @@ import {
   applyNotesFromRun,
   applyRoomsFromRun,
   loadIssues,
+  mapOfRun,
   notesForRun,
   placementForRun,
   roomsForRun,
@@ -45,15 +47,20 @@ export function runRoutes({ state, extract }) {
     }
     if (rest === '' || rest === 'index.html') {
       // Resolve date links against this run's actual stops before the first media request.
-      // Only emit numbers and known local paths in the inline script.
+      // Only emit numbers, map names and known local paths in the inline script.
+      const on = mapOfRun(r.R, r.T),
+        floor = state.site.floors.find((f) => f.id === r.R.floor)
       const opening = {
+        maps: on ? { on, links: linksTo(floor, on) } : null, // where an earlier map's measurements go on this one
         mobile: mobileVideo(r) ? 'media/pano_mobile.mp4' : null,
         video: r.T.video === 'media/pano_4k.mp4' ? r.T.video : null,
         thumbs: r.T.thumbs?.dir === 'data/thumbs',
         stops: r.R.stops.map((q) => [Number(q.x), Number(q.y), Number(q.frame)]),
       }
       const page = readFileSync(join(TEMPLATE, 'index.html'), 'utf8')
-        .replace('/* site opening */ null', () => JSON.stringify(opening))
+        .replace('/* site opening */ null', () =>
+          JSON.stringify(opening).replaceAll('<', '\\u003c'),
+        )
         .replace(/<script src="([a-z0-9_-]+\.js)"><\/script>/g, (_, file) =>
           CORE.has(file) ? inline(file) : `<script src="/_tpl/${file}"></script>`,
         )
@@ -127,7 +134,12 @@ export function runRoutes({ state, extract }) {
       if (!body || !Array.isArray(body.items))
         return json(res, 400, { error: 'expected {items: [...]}' })
       const out = await state.withIssues((doc) => applyNotesFromRun(state.site, doc, r.R, body))
-      return json(res, 200, { ok: true, count: body.items.length, ...out })
+      // The picture goes with its issue, and only once the issue is gone for every visit.
+      for (const id of out.removed)
+        if (/^[\w-]{1,64}$/.test(id)) rmSync(join(state.snapshots, id + '.jpg'), { force: true })
+      // A page that says what it changed gets the notes back as they are now, with everyone's changes.
+      const now = body.edited && notesForRun(state.site, loadIssues(state.dir), r.R, r.T)
+      return json(res, 200, { ok: true, count: body.items.length, ...out, notes: now || undefined })
     }
     const cm = /^api\/notes\/([A-Za-z0-9_-]{1,64})\/comment$/.exec(rest)
     if (cm && req.method === 'POST') {
@@ -135,7 +147,7 @@ export function runRoutes({ state, extract }) {
       const out = await state.withIssues((doc) => {
         const it = doc.items.find((x) => x.id === cm[1])
         if (!it) throw Object.assign(new Error('no such note'), { code: 404 })
-        const comment = addComment(it, { run: r.R.id, by: b.by, text: b.text })
+        const comment = addComment(it, { run: r.R.id, by: b.by, text: b.text, id: b.id })
         return { comment, item: it }
       })
       return json(res, 200, { ok: true, ...out })
@@ -143,14 +155,8 @@ export function runRoutes({ state, extract }) {
     if (rest === 'api/measurements') {
       // measurements stay with their run (viewer/data/measurements.json), as in a single-run viewer
       const F = join(r.viewer, 'data', 'measurements.json')
-      const etag = () =>
-        '"' +
-        createHash('sha256')
-          .update(existsSync(F) ? readFileSync(F) : '')
-          .digest('hex') +
-        '"'
       if (req.method === 'GET') {
-        res.setHeader('ETag', etag())
+        res.setHeader('ETag', fileTag(F))
         return existsSync(F)
           ? sendFile(req, res, F, 'application/json', 'no-store', false) // this route's ETag, not the file's
           : json(res, 200, { version: 1, items: [] })
@@ -159,11 +165,17 @@ export function runRoutes({ state, extract }) {
         const data = await bodyJson(req)
         if (!data || !Array.isArray(data.items))
           return json(res, 400, { error: 'expected {items: [...]}' })
-        if (req.headers['if-match'] && req.headers['if-match'] !== etag())
-          return json(res, 412, { error: 'Measurements changed in another tab.' })
-        writeJsonAtomic(F, data, { backup: true })
-        res.setHeader('ETag', etag())
-        return json(res, 200, { ok: true, count: data.items.length })
+        const saved = saveMeasurements(F, data, req.headers['if-match'], (file, doc) =>
+          writeJsonAtomic(file, doc, { backup: true }),
+        )
+        if (saved.refused)
+          return json(res, 412, {
+            error: 'Someone else saved these measurements.',
+            already: saved.already,
+          })
+        res.setHeader('ETag', saved.tag)
+        // moved: the visit was processed on another map since this page was opened
+        return json(res, 200, { ok: true, count: data.items.length, moved: !!saved.moved })
       }
     }
     if (rest === 'api/camera') {
@@ -275,16 +287,22 @@ export function runRoutes({ state, extract }) {
     if (preview)
       return sendFile(req, res, preview, undefined, 'private, max-age=300, must-revalidate')
     let m = /^api\/snapshot\/([A-Za-z0-9_-]{1,64})\.jpg$/.exec(rest)
-    if (m && req.method === 'PUT') {
-      mkdirSync(state.snapshots, { recursive: true })
-      writeFileSync(join(state.snapshots, m[1] + '.jpg'), await readBody(req, 8e6))
-      return json(res, 200, { ok: true })
-    }
-    if (m && req.method === 'DELETE') {
-      try {
-        unlinkSync(join(state.snapshots, m[1] + '.jpg'))
-      } catch {}
-      return json(res, 200, { ok: true })
+    if (m && ['PUT', 'DELETE'].includes(req.method)) {
+      // An issue has one picture, taken in the visit that raised it. Another visit may fill in a missing one, but never
+      // replaces it, and nobody removes it while the issue is there.
+      const issue = loadIssues(state.dir).items.find((it) => it.id === m[1])
+      if (req.method === 'DELETE') {
+        if (!issue) rmSync(join(state.snapshots, m[1] + '.jpg'), { force: true })
+        return json(res, 200, { ok: true, kept: !!issue })
+      }
+      const body = await readBody(req, 8e6)
+      const kept =
+        !!issue && issue.firstRun !== r.R.id && existsSync(state.snapFile(r, m[1] + '.jpg'))
+      if (!kept) {
+        mkdirSync(state.snapshots, { recursive: true })
+        writeFileSync(join(state.snapshots, m[1] + '.jpg'), body)
+      }
+      return json(res, 200, { ok: true, kept })
     }
     m = /^data\/snapshots\/([A-Za-z0-9_-]{1,64}\.jpg)$/.exec(rest)
     if (m) return sendFile(req, res, state.snapFile(r, m[1]), 'image/jpeg')

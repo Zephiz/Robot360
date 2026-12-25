@@ -277,8 +277,9 @@ function goRun(r) {
   V.pv.pause();
   say('Opening ' + r.label + '…', 6000);
   if (R && r.alignment !== R.alignment) { location.href = `/run/${encodeURIComponent(r.id)}/`; return; }
-  const h = here();
-  location.href = `/run/${encodeURIComponent(r.id)}/#at=${h.x.toFixed(3)},${h.y.toFixed(3)},${h.az.toFixed(1)},${h.pitch.toFixed(1)},${h.fov.toFixed(0)}`;
+  // the same place on the other visit's own map
+  const h = here(), { onMap } = window.R360Link, [x, y, az] = onMap(r.fromPlan, ...onMap(R?.toPlan, h.x, h.y, h.az));
+  location.href = `/run/${encodeURIComponent(r.id)}/#at=${x.toFixed(3)},${y.toFixed(3)},${az.toFixed(1)},${h.pitch.toFixed(1)},${h.fov.toFixed(0)}`;
 }
 let farCache = { frame: -1 };
 async function updateFar(force = false) {   // mark runs that never passed within APPROX_SPOT of where we are now
@@ -433,6 +434,7 @@ async function act(it, what, extra) {
       for (const k of ['status', 'updated', 'history', 'observations', 'closed', 'comments']) {
         if (k in j.item) n[k] = j.item[k];
       }
+      window.__notes.synced(n);
       window.__notes.render(); V.drawMap();
       if (window.__notes.refreshCard) window.__notes.refreshCard(n.id);
     }
@@ -468,6 +470,7 @@ function drawStops(ctx) {   // the route's stops on the viewer's floor plan
   if (!S) return; const F = S.floors.find(f => f.id === R.floor), Rt = F.routes.find(x => x.id === R.route); if (!Rt) return;
   const rot = (V.mv && V.mv.rot ? -V.mv.rot : 0) * Math.PI / 180;
   for (const s of R.routeStops || Rt.stops) {   // routeStops: this run is on another map than the floor's
+    if (!('x' in s)) continue;   // no place on this map
     const X = V.msx(s.x), Y = V.msy(s.y), hit = R.stops.some(q => q.n === s.n);
     ctx.save(); ctx.translate(X, Y); if (rot) ctx.rotate(rot);
     ctx.beginPath(); ctx.arc(0, 0, 6.5, 0, 7); ctx.fillStyle = hit ? 'rgba(79,179,255,.9)' : 'rgba(255,107,90,.9)'; ctx.fill();

@@ -11,8 +11,11 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, existsSync, readdirSync, mkdirSync, copyFileSync, renameSync } from 'node:fs';
 import { join, basename, dirname, isAbsolute } from 'node:path';
-import { chain, linkBetween, moveNote, movePoint, SAME } from './mapframe.mjs';
-import { alignFor, SAFE } from './maplib.mjs';
+import { whileLocked } from './filelock.mjs';
+import { chain, invert, linkBetween, moveNote, movePoint, SAME } from './mapframe.mjs';
+import { alignFor, mapDate, readFloor, SAFE } from './maplib.mjs';
+import { coversFloor, keepPlan, readPlan } from './plan.mjs';
+import { changedSince, editsOf, keepInline, latest, nextNum, noteSave, pickEdits, POSITION } from '../viewer-template/notes-merge.mjs';
 
 export const STOP_MATCH_M = 0.5;   // a run's stop is the same stop as the route's when within this distance
 export const SAME_SPOT_M = 0.5;    // "same spot" across runs anywhere on the path
@@ -102,12 +105,13 @@ export function camAt(T, i) {
 }
 
 // ---------------------------------------------------------------- sessions of a site
-export function siteSessions(sessionsDir, siteId) {
+// assume: { session: { site, floor, route } } as they would be after a change that is not saved yet
+export function siteSessions(sessionsDir, siteId, assume = {}) {
   if (!existsSync(sessionsDir)) return [];
   const out = [];
   for (const d of readdirSync(sessionsDir, { withFileTypes: true })) {
     if (!d.isDirectory() || d.name.startsWith('_') || d.name.startsWith('.')) continue;
-    const dir = join(sessionsDir, d.name), sess = readJson(join(dir, 'session.json'), null);
+    const dir = join(sessionsDir, d.name), saved = readJson(join(dir, 'session.json'), null), sess = saved && { ...saved, ...assume[d.name] };
     if (!sess || (siteId && sess.site !== siteId)) continue;
     out.push({ id: d.name, dir, sess });
   }
@@ -130,6 +134,7 @@ export const mapOfRun = (R, T) => trackMap(T) || R.map;
 // now. A run that Process moved since then was named just before it moved (nameRunMap).
 function nameMaps(old, runs) {
   const mapOf = id => (old.runs || []).find(q => q.id === id)?.map || runs.find(q => q.id === id)?.map || null;
+  for (const q of old.runs || []) q.map ||= mapOf(q.id);   // a site from before December 2026 did not name them
   for (const F of old.floors || []) {
     F.map ||= mapOf(F.planRun);
     for (const q of (F.routes || []).flatMap(x => x.stops || [])) q.map ||= mapOf(q.firstRun) || F.map;
@@ -153,9 +158,11 @@ export function nameRunMap(dir, id, map, floorZ = null) {
     if (n) writeJsonAtomic(f, old, { backup: true });
   }
   if (!existsSync(join(dir, 'issues.json'))) return;
-  const doc = loadIssues(dir); n = 0;
-  doc.items.filter(q => q.firstRun === id).forEach(name);
-  if (n) writeJsonAtomic(join(dir, 'issues.json'), doc, { backup: true });
+  whileLocked(join(dir, 'issues.json'), () => {
+    const doc = loadIssues(dir); n = 0;
+    doc.items.filter(q => q.firstRun === id).forEach(name);
+    if (n) writeJsonAtomic(join(dir, 'issues.json'), doc, { backup: true });
+  });
 }
 // The same map under two folder names: the same plan picture in the same place.
 const planKey = r => { try { const { res, origin, w, h, png } = r.T.map; return JSON.stringify([res, origin, w, h]) + createHash('sha256').update(readFileSync(join(r.viewer, png))).digest('hex'); } catch { return null; } };
@@ -170,26 +177,98 @@ function floorMaps(root, siteId, F, o, runs) {
   }
   const own = maps[F.map]?.floorZ, plan = name => { const r = runs.find(q => q.map === name); return r && planKey(r); };
   const samePlan = name => { const k = plan(name); return !!k && k === plan(F.map); };
+  const safe = [siteId, F.id].every(v => SAFE.test(v)), wrong = new Set(safe ? readFloor(root, siteId, F.id).aligns.filter(a => a.takenBack && !a.accepted).flatMap(a => [a.from, a.to]) : []);
   for (const [name, m] of Object.entries(maps)) {
-    const a = [siteId, F.id].every(v => SAFE.test(v)) ? alignFor(root, siteId, F.id, name, F.map) : null;
+    const a = safe ? alignFor(root, siteId, F.id, name, F.map) : null;
     if (name === F.map) m.link = SAME;
     else if (samePlan(name)) m.link = SAME;
     else if (a) Object.assign(m, { link: { theta: a.theta, tx: a.tx, ty: a.ty, dz: Number.isFinite(own) && Number.isFinite(m.floorZ) ? +(own - m.floorZ).toFixed(3) : 0 }, rms: a.rms, ...(a.via.length ? { via: a.via } : {}) });
-    else { m.link = linkBetween(o, name, F.map); if (m.link && Number.isFinite(o.maps?.[name]?.rms)) m.rms = o.maps[name].rms; }
+    else if (!wrong.has(name) || !wrong.has(F.map)) { m.link = linkBetween(o, name, F.map); if (m.link && Number.isFinite(o.maps?.[name]?.rms)) m.rms = o.maps[name].rms; }
   }
   return maps;
 }
 export const floorName = id => /^L(-?\d+)$/i.test(id) ? `Level ${id.slice(1)}` : /^G$/i.test(id) ? 'Ground floor' : id;
 
-const lineUp = (site, floor, from, to) => `In Wizard, Map a floor, line the two maps up and accept the result (or run node workshop/maps.mjs align ${site} ${floor} --from ${from} --to ${to})`;
+// The newest map that is lined up with the floor's and shows all of it becomes the floor's plan (Hafiz, Q145). A map of
+// only a part, or one whose picture can't be read, does not. Returns the run whose plan it is, or null to keep the plan.
+function newestFull(F, here) {
+  const runOn = map => here.find(q => q.map === map), age = map => mapDate(map) || runOn(map).start, now = runOn(F.map);
+  const newer = now ? [...new Set(here.map(q => q.map))].filter(map => map !== F.map && F.maps[map].link && F.maps[map].link !== SAME && age(map) > age(F.map)).sort((a, b) => age(b).localeCompare(age(a))) : [];
+  for (const map of newer) {
+    try {
+      const walked = here.filter(q => F.maps[q.map].link).flatMap(q => { const L = linkBetween(F, q.map, map), step = Math.max(1, Math.round(q.T.fps || 1)); return Array.from({ length: Math.ceil(q.T.frames / step) }, (_, i) => movePoint(L, [q.T.rows[4 * i * step] / 100, q.T.rows[4 * i * step + 1] / 100])); });
+      const next = runOn(map); if (coversFloor(readPlan(next.viewer, next.T.map), readPlan(now.viewer, now.T.map), linkBetween(F, F.map, map), walked)) return next;
+    } catch { /* no picture to judge by */ }
+  }
+  return null;
+}
+// Makes run r's map the floor's own: every link now leads to it.
+function planOn(F, r) {
+  const back = invert(F.maps[r.map].link), rms = F.maps[r.map].rms || 0, was = F.map;
+  for (const [name, m] of Object.entries(F.maps)) if (name !== r.map && m.link) { const { theta, tx, ty, dz } = chain(m.link, back); Object.assign(m, { link: { theta, tx, ty, dz }, rms: +Math.hypot(m.rms || 0, rms).toFixed(3) }); delete m.via; }
+  Object.assign(F.maps[r.map], { link: SAME }); delete F.maps[r.map].rms; delete F.maps[r.map].via;
+  Object.assign(F, { map: r.map, ...planFrom(r) }); return was;
+}
+const planFrom = r => ({ planRun: r.id, plan: { ...r.T.map, png: `run/${r.id}/${r.T.map.png}` } });
+// Two maps of a floor each had their own stops until they were lined up: one place is then one stop, with its first number.
+function joinStops(F, Rt) {
+  const out = [];
+  for (const s of Rt.stops) {
+    const same = out.find(q => q.map !== s.map && (q.tp == null || s.tp == null || q.tp === s.tp) && (!q.name || !s.name || q.name === s.name) && (() => { const L = linkBetween(F, s.map, q.map); if (!L) return false; const [x, y] = movePoint(L, [s.x, s.y]); return Math.hypot(x - q.x, y - q.y) <= STOP_MATCH_M; })());
+    if (!same) out.push(s); else { same.name ||= s.name; same.tp ??= s.tp; }
+  }
+  Rt.stops = out;
+}
+// What people drew and named on a floor is never thrown away. When the last visit of its map leaves the floor, it waits
+// in site.past, and it comes back with the next visit of that map.
+const tagged = o => ({ ...o, rooms: (o.rooms || []).map(q => ({ map: o.map, ...q })), routes: (o.routes || []).map(x => ({ ...x, stops: (x.stops || []).map(q => ({ map: o.map, ...q })) })) });
+// adds stops to a route, each under a number that is still free there
+function addStops(Rt, stops) {
+  for (const q of stops) { const taken = Rt.stops.some(x => x.n === q.n); Rt.stops.push(taken ? { ...q, n: Math.max(...Rt.stops.map(x => x.n)) + 1 } : q); }
+}
+function comeBack(o, id, here, past) {
+  const used = new Set(here.map(q => q.map)), out = tagged({ rooms: [], routes: [], ...o });
+  for (const p of past.filter(q => q.id === id)) {
+    if (!o.id) { out.name ||= p.name; if (used.has(p.map)) { out.map ||= p.map; out.maps ||= p.maps; } }
+    out.rooms.push(...p.rooms.filter(q => used.has(q.map) && !out.rooms.some(x => x.id === q.id)));
+    for (const x of p.routes) {
+      const stops = x.stops.filter(q => used.has(q.map)); if (!stops.length) continue;
+      let Rt = out.routes.find(y => y.id === x.id); if (!Rt) out.routes.push(Rt = { ...x, stops: [] });
+      addStops(Rt, stops);
+    }
+  }
+  return out;
+}
+function leftBehind(old, floors) {
+  const out = [], sameName = (a, b) => !a.name || a.name === b.name;
+  const there = (F, q, y) => { const L = q.map === y.map ? SAME : linkBetween(F, q.map, y.map); if (!L) return false; const [x, z] = movePoint(L, [q.x, q.y]); return Math.hypot(x - y.x, z - y.y) <= STOP_MATCH_M; };
+  const kept = q => floors.some(F => F.routes.some(x => x.stops.some(y => sameName(q, y) && there(F, q, y))));
+  for (const o of [...(old.past || []), ...(old.floors || [])].map(tagged)) {
+    const rooms = o.rooms.filter(q => !floors.some(F => F.rooms.some(x => x.id === q.id)));
+    const routes = o.routes.map(x => ({ ...x, stops: x.stops.filter(q => !kept(q)) })).filter(x => x.stops.some(q => q.name));
+    const named = o.name && o.name !== floorName(o.id) && !floors.some(F => F.id === o.id);
+    if (!rooms.length && !routes.length && !named) continue;
+    let p = out.find(q => q.id === o.id); if (!p) out.push(p = { id: o.id, rooms: [], routes: [] });
+    Object.assign(p, { name: o.name, map: o.map, maps: o.maps });
+    p.rooms = [...p.rooms.filter(q => !rooms.some(x => x.id === q.id)), ...rooms];
+    for (const x of routes) {
+      const Rt = p.routes.find(y => y.id === x.id); if (!Rt) { p.routes.push(x); continue; }
+      addStops(Rt, x.stops.filter(q => !Rt.stops.some(y => y.map === q.map && sameName(q, y) && Math.hypot(y.x - q.x, y.y - q.y) <= STOP_MATCH_M)));
+    }
+  }
+  return out;
+}
+
+const LINE_UP = 'Line the two maps up on the Site page.';
 
 // ---------------------------------------------------------------- build
-export function buildSite(siteId, { sessionsDir = undefined, sitesDir = undefined, mapsDir = join(dirname(sitesDir), 'maps'), log = console.log } = {}) {
+// check: only say whether the site can be built (it throws why not), for the filing in `assume` when that is given
+export function buildSite(siteId, { check = false, assume = {}, sessionsDir = undefined, sitesDir = undefined, mapsDir = join(dirname(sitesDir), 'maps'), log = console.log } = {}) {
   if(!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(siteId))throw new Error('Invalid site name.');
   const dir = join(sitesDir, siteId), old = readJson(join(dir, 'site.json'), {});
   const site = { version: 1, id: siteId, name: old.name || siteId, built: new Date().toISOString(), floors: [], runs: [], visits: [], skipped: [] };
   const oldFloor = id => (old.floors || []).find(f => f.id === id);
-  const sessions = siteSessions(sessionsDir, siteId);
+  const sessions = siteSessions(sessionsDir, siteId, assume);
   const runs = [];
   for (const { id, dir: sdir, sess } of sessions) {
     const viewer = join(sdir, (sess.processed && sess.processed.viewer) || 'viewer'), T = readTour(viewer);
@@ -205,38 +284,53 @@ export function buildSite(siteId, { sessionsDir = undefined, sitesDir = undefine
   }
   runs.sort((a, b) => a.start.localeCompare(b.start) || a.id.localeCompare(b.id));
   const mapWas = nameMaps(old, runs);
+  // Someone corrected a visit's floor (or site): what was found on a map that only such visits used goes with them.
+  // Their old floor is then free to take the map of the visits that stay.
+  const wasOn = id => (old.runs || []).find(q => q.id === id)?.floor, elsewhere = new Set(siteSessions(sessionsDir, null, assume).filter(q => q.sess.site && q.sess.site !== siteId).map(q => q.id));
+  const refiled = id => elsewhere.has(id) || runs.some(q => q.id === id && q.floor !== wasOn(id));
+  const leftWith = (floor, map) => {
+    const had = (old.runs || []).filter(q => q.floor === floor && q.map === map);
+    return had.length > 0 && had.every(q => refiled(q.id)) && !runs.some(q => q.floor === floor && q.map === map);
+  };
+  const strip = o => { const stays = q => !leftWith(o.id, q.map || o.map);
+    return { ...o, rooms: (o.rooms || []).filter(stays), routes: (o.routes || []).map(x => ({ ...x, stops: (x.stops || []).filter(stays) })) }; };
+  const moved = [];   // floors that get another map as their plan: [floor, the map before]
+  const cameFrom = r => { const F = wasOn(r.id) !== r.floor && oldFloor(wasOn(r.id)); return F && leftWith(F.id, r.map) ? F : null; };
   // floors: each floor has one map its plan is drawn on, the same one from build to build. Runs on another map of the
   // floor join it once the two maps are lined up and accepted.
   for (const r of runs) {
     let F = site.floors.find(f => f.id === r.floor);
     if (!F) {
-      const o = oldFloor(r.floor) || {}, here = runs.filter(q => q.floor === r.floor), base = here.find(q => o.map && q.map === o.map) || r;
-      F = { id: r.floor, name: o.name || floorName(r.floor), map: base.map, maps: {}, planRun: base.id, plan: { ...base.T.map, png: `run/${base.id}/${base.T.map.png}` }, routes: [],
-        rooms: (o.rooms || []).map(q => ({ map: o.map, ...q })) };   // rooms: named areas drawn in the viewer
+      const here = runs.filter(q => q.floor === r.floor), o = comeBack(strip(oldFloor(r.floor) || {}), r.floor, here, old.past || []), base = here.find(q => o.map && q.map === o.map) || r;
+      F = { id: r.floor, name: o.name || floorName(r.floor), map: base.map, maps: {}, ...planFrom(base), routes: [], rooms: o.rooms };   // rooms: named areas drawn in the viewer
       F.maps = floorMaps(mapsDir, siteId, F, o, here);
-      if (o.map && !linkBetween(F, o.map, F.map) && ((o.rooms || []).length || (o.routes || []).some(x => x.stops?.length)))
-        throw new Error(`Floor ${F.id} was on map ${o.map} and its visits are now on ${F.map}. ${lineUp(siteId, F.id, o.map, F.map)}, then refresh. Nothing was changed.`);
+      const full = newestFull(F, here); if (full) moved.push([F.id, planOn(F, full)]);
       F._old = o; site.floors.push(F);
     }
-    if (!linkBetween(F, r.map, F.map)) { site.skipped.push({ id: r.id, map: r.map, reason: `ran on map ${r.map}, but the plan of floor ${F.id} is map ${F.map}. ${lineUp(siteId, F.id, r.map, F.map)}, then refresh` }); r.skip = true; continue; }
+    // A visit whose map is not lined up with the plan is listed like the others, and says so. It has no place on the plan.
+    r.apart = !linkBetween(F, r.map, F.map);
+    const past = cameFrom(r);
+    for (const q of past?.rooms || []) if ((q.map || past.map) === r.map && !F.rooms.some(x => x.id === q.id)) F.rooms.push({ ...q, map: r.map });
     let Rt = F.routes.find(x => x.id === r.route);
-    if (!Rt) { const o = (F._old.routes || []).find(x => x.id === r.route) || {}; Rt = { id: r.route, name: o.name || r.route, stops: (o.stops || []).map(s => ({ map: F._old.map, ...s })) }; F.routes.push(Rt); }
+    if (!Rt) { const o = (F._old.routes || []).find(x => x.id === r.route) || {}; Rt = { id: r.route, name: o.name || r.route, stops: (o.stops || []).map(s => ({ ...s })) }; joinStops(F, Rt); F.routes.push(Rt); }
     // match this run's stops to the route's stops: task point number first, else nearest within STOP_MATCH_M
-    const found = findStops(r.T), used = new Set(), matched = [], at = stopsOnMap(F, Rt, r.map);   // the route's stops on this run's map
+    const found = findStops(r.T), used = new Set(), matched = [], at = stopsOnMap(F, Rt, r.map, runs);   // the route's stops on this run's map
     for (const s of found) {
       let rs = s.tp !== null ? Rt.stops.find(q => q.tp === s.tp && !used.has(q.n)) : null;
-      if (!rs) { let bd = STOP_MATCH_M; for (const q of Rt.stops) { const p = at.get(q), d = Math.hypot(p.x - s.x, p.y - s.y); if (!used.has(q.n) && d <= bd) { bd = d; rs = q; } } }
+      if (!rs) { let bd = STOP_MATCH_M; for (const q of Rt.stops) { const p = at.get(q), d = p ? Math.hypot(p.x - s.x, p.y - s.y) : Infinity; if (!used.has(q.n) && d <= bd) { bd = d; rs = q; } } }
       // a hold right after one at the same place (within 5 s: it shuffled and stood still again) is the same stop, not a
       // new one (two holds 2 cm apart made stop 3 a copy of stop 2). A loop back to a stop later is a new visit.
       if (!rs && s.tp === null) { const m = matched.find(q => Math.hypot(q.x - s.x, q.y - s.y) <= STOP_MATCH_M && s.from - q.to <= 5); if (m) { m.to = Math.max(m.to, s.to); continue; } }
-      if (!rs) { rs = { n: Rt.stops.reduce((m, q) => Math.max(m, q.n), 0) + 1, name: '', x: s.x, y: s.y, map: r.map, tp: s.tp, firstRun: r.id }; Rt.stops.push(rs); at.set(rs, rs); }
+      if (!rs && r.apart) continue;   // new stops only from visits that have a place on the plan
+      if (!rs) { const named = past && past.routes.flatMap(x => x.stops || []).find(q => q.name && (q.map || past.map) === r.map && Math.hypot(q.x - s.x, q.y - s.y) <= STOP_MATCH_M);
+        rs = { n: Rt.stops.reduce((m, q) => Math.max(m, q.n), 0) + 1, name: named?.name || '', x: s.x, y: s.y, map: r.map, tp: s.tp, firstRun: r.id }; Rt.stops.push(rs); at.set(rs, rs); }
       if (rs.tp == null && s.tp != null) rs.tp = s.tp;
       used.add(rs.n);
-      matched.push({ n: rs.n, frame: s.frame, t: s.t, from: s.from, to: s.to, x: s.x, y: s.y, heading: s.heading, d: +Math.hypot(at.get(rs).x - s.x, at.get(rs).y - s.y).toFixed(3) });
+      matched.push({ n: rs.n, frame: s.frame, t: s.t, from: s.from, to: s.to, x: s.x, y: s.y, heading: s.heading, d: at.get(rs) ? +Math.hypot(at.get(rs).x - s.x, at.get(rs).y - s.y).toFixed(3) : null });
     }
     for (const e of cutEnds(r.T)) {
       let rs = null, bd = STOP_MATCH_M;
-      for (const q of Rt.stops) { const p = at.get(q), d = Math.hypot(p.x - e.x, p.y - e.y); if (!used.has(q.n) && d <= bd) { bd = d; rs = q; } }
+      for (const q of Rt.stops) { const p = at.get(q), d = p ? Math.hypot(p.x - e.x, p.y - e.y) : Infinity; if (!used.has(q.n) && d <= bd) { bd = d; rs = q; } }
       if (!rs) continue;
       used.add(rs.n);
       matched.push({ n: rs.n, ...e, d: +bd.toFixed(3) });
@@ -244,17 +338,18 @@ export function buildSite(siteId, { sessionsDir = undefined, sitesDir = undefine
     r.stops = matched.sort((a, b) => a.n - b.n);
   }
   for (const F of site.floors) delete F._old;
-  const kept = runs.filter(r => !r.skip);
-  for (const r of kept) {
+  for (const r of runs) {
     const F = site.floors.find(f => f.id === r.floor), Rt = F.routes.find(x => x.id === r.route), P = r.sess.processed || {};
     const vj = readJson(join(r.viewer, 'data', 'viewer.json'), {});
     site.runs.push({ id: r.id, label: runLabel(r.start), start: r.start, end: addSeconds(r.start, r.T.duration), duration: +r.T.duration.toFixed(1),
       title: r.T.title, kind: r.T.kind || 'Mapping', floor: r.floor, route: r.route, map: r.map,
+      ...(r.apart ? { apart: { map: r.map, plan: planFrom(r).plan } } : {}),   // not lined up with the floor's plan: its own is shown
       verdict: P.verdict || null, report: P.report || null, master: !!stillSource(r.viewer, vj, r.T).master,
       stops: r.stops, stopsReached: r.stops.length, stopsTotal: Rt.stops.length });
   }
   // stops total is known only once every run is in: a stop first seen on a later run counts as missed on earlier ones
-  for (const R of site.runs) R.stopsTotal = site.floors.find(f => f.id === R.floor).routes.find(x => x.id === R.route).stops.length;
+  // (of the stops that have a place on its map, or that the robot's task points name)
+  for (const R of site.runs) R.stopsTotal = R.stops.length + missedStops(site, R).length;
   // inspections: runs recorded close together (one visit), across floors
   for (const R of site.runs) {
     const v = site.visits.at(-1);
@@ -262,15 +357,20 @@ export function buildSite(siteId, { sessionsDir = undefined, sitesDir = undefine
     else site.visits.push({ start: R.start, end: R.end, runs: [R.id] });
   }
   if (old.name) site.name = old.name;
-  const removed = (old.runs || []).filter(before => !site.runs.some(run => run.id === before.id));
-  const why = removed.map(run => ({ id: run.id, ...site.skipped.find(q => q.id === run.id) })), apart = why.find(q => q.map);
-  if (apart) throw new Error(`The site was not refreshed and nothing was changed. ${why.filter(q => q.map).map(q => q.id).join(', ')}: recorded on another map than the plan of the floor. ${apart.id} ${apart.reason}.`);
-  if (removed.length) throw new Error('Local runs are missing or incompatible. Restore them before refreshing: ' + why.map(q => q.id + (q.reason ? ` (${q.reason})` : '')).join(', '));
+  const removed = (old.runs || []).filter(before => !elsewhere.has(before.id) && !site.runs.some(run => run.id === before.id));
+  const why = removed.map(run => ({ id: run.id, ...site.skipped.find(q => q.id === run.id) }));
+  if (removed.length) throw Object.assign(new Error('Local runs are missing or incompatible. Restore them before refreshing: ' + why.map(q => q.id + (q.reason ? ` (${q.reason})` : '')).join(', ')), { visits: why.map(q => q.id) });
+  const past = leftBehind(old, site.floors); if (past.length) site.past = past;
+  if (check) return site;
+  // a design model placed before positions named their map belongs to the plan it was placed on
+  for (const [id, map] of moved) { const f = join(dir, 'bim', id, 'align.json'), a = readJson(f, null); if (a && Number.isFinite(a.theta) && !a.map) writeJsonAtomic(f, { ...a, map }); }
+  for (const r of runs) if (r.map && SAFE.test(r.map)) keepPlan(join(dir, 'plans'), r.map, r.viewer, r.T.map);
   writeJsonAtomic(join(dir, 'site.json'), site, { backup: true });
-  const imp = importNotes(dir, site, kept, mapWas);
+  const imp = whileLocked(join(dir, 'issues.json'), () => importNotes(dir, site, runs, mapWas));
   log(`Site ${siteId}: ${site.runs.length} run${site.runs.length === 1 ? '' : 's'} on ${site.floors.length} floor${site.floors.length === 1 ? '' : 's'}` +
     (site.skipped.length ? `, ${site.skipped.length} skipped` : '') + (imp ? `, ${imp} note${imp === 1 ? '' : 's'} imported as issues` : ''));
   for (const F of site.floors) for (const Rt of F.routes) log(`  ${F.name} / ${Rt.name}: ${Rt.stops.length} stops; runs ${site.runs.filter(r => r.floor === F.id && r.route === Rt.id).map(r => `${r.label} (${r.stopsReached}/${r.stopsTotal})`).join(', ')}`);
+  for (const R of site.runs.filter(q => q.apart)) log(`  ${R.id}: its map ${R.map} is not lined up with the plan of ${R.floor} (${floorOf(site, R.floor).map}). ${LINE_UP}`);
   for (const s of site.skipped) log(`  skipped ${s.id}: ${s.reason}`);
   return site;
 }
@@ -308,8 +408,24 @@ function importNotes(dir, site, runs, mapWas) {
 
 // ---------------------------------------------------------------- positions on a run's own map
 const onMap = (F, q, to) => linkBetween(F, q.map || F.map, to);
-const stopsOnMap = (F, Rt, map) => new Map(Rt.stops.map(s => { const L = onMap(F, s, map), [x, y] = L ? movePoint(L, [s.x, s.y]) : [s.x, s.y]; return [s, { ...s, x: +x.toFixed(3), y: +y.toFixed(3) }]; }));
-export const routeStops = (F, Rt, map = F.map) => [...stopsOnMap(F, Rt, map).values()];
+// A stop of a map that is not lined up with this one is where a run on this map reached it (a task point has the same
+// number on both). null: no such run either.
+function stopsOnMap(F, Rt, map, runs = []) {
+  const here = runs.filter(r => r.floor === F.id && r.route === Rt.id && r.stops);
+  const reached = s => { for (const r of here) { const q = r.stops.find(x => x.n === s.n), L = q && linkBetween(F, r.map, map); if (L) return [L, q]; } return []; };
+  return new Map(Rt.stops.map(s => { const own = onMap(F, s, map), [L, q] = own ? [own, s] : reached(s); if (!L) return [s, null]; const [x, y] = movePoint(L, [q.x, q.y]); return [s, { ...s, x: +x.toFixed(3), y: +y.toFixed(3) }]; }));
+}
+export const routeStops = (F, Rt, map = F.map, runs = []) => [...stopsOnMap(F, Rt, map, runs).values()].filter(Boolean);
+// The stops of its route that a run did not reach. One without a place on the run's map is not known to be missed.
+export const missedStops = (site, R) => { const F = floorOf(site, R.floor), Rt = F.routes.find(x => x.id === R.route); return [...stopsOnMap(F, Rt, R.map, site.runs)].filter(([q, p]) => p && !R.stops.some(x => x.n === q.n)).map(([q]) => q); };
+// What people saved on maps that are not lined up with the floor's plan: [{ map, rooms, stops, issues }]
+export function offPlan(F, items, runs) {
+  const out = new Map(), add = (q, what) => { const map = q.map; if (!map || linkBetween(F, map, F.map)) return; if (!out.has(map)) out.set(map, { map, rooms: 0, stops: 0, issues: 0 }); out.get(map)[what]++; };
+  for (const q of F.rooms || []) add(q, 'rooms');
+  for (const Rt of F.routes) for (const [q, placed] of stopsOnMap(F, Rt, F.map, runs)) if (!placed) add(q, 'stops');
+  for (const q of items) if (q.floor === F.id && (q.world || q.robot)) add(q, 'issues');
+  return [...out.values()];
+}
 // a point given on run `from`'s map (or the floor's), on run R's map
 export function spotOnRun(site, R, p, from = null) {
   const F = floorOf(site, R.floor), L = linkBetween(F, from ? from.map : F.map, R.map);
@@ -320,10 +436,12 @@ export const roomsForRun = (F, R) => (F.rooms || []).map(q => (q.map || F.map) =
 // Rooms saved from run R: one that was not moved keeps its stored corners and its own map.
 export function applyRoomsFromRun(F, R, items) {
   const sent = new Map(roomsForRun(F, R).map(q => [q.id, q])), had = new Map((F.rooms || []).map(q => [q.id, q]));
+  // rooms of a map that is not lined up with this one were not shown there, so they are not gone
+  const hidden = (F.rooms || []).filter(q => !sent.has(q.id) && !items.some(x => x?.id === q.id));
   F.rooms = items.filter(q => q && q.id && Array.isArray(q.pts) && q.pts.length >= 3).map(q => {
     const id = String(q.id).slice(0, 32), name = String(q.name || '').trim().slice(0, 60), pts = q.pts.map(p => [+p[0], +p[1]]);
     return sent.has(id) && JSON.stringify(sent.get(id).pts) === JSON.stringify(pts) ? { ...had.get(id), name } : { id, name, pts, map: R.map };
-  });
+  }).concat(hidden);
   return F.rooms;
 }
 // The design model's placement (theta, tx, ty, tz) on run R's map, or null when its map cannot be reached from there.
@@ -345,7 +463,7 @@ export const DEFAULT_CATEGORIES = [
 export function loadIssues(dir) {
   const d = readJson(join(dir, 'issues.json'), {items:[]});
   if(!Array.isArray(d?.items))throw new Error('Invalid issues file. Restore a backup before editing.');
-  return { version: 1, categories: d.categories && d.categories.length ? d.categories : DEFAULT_CATEGORIES.map(c => ({ ...c })), items: Array.isArray(d.items) ? d.items : [], imported: d.imported || {} };
+  return { version: 1, categories: d.categories && d.categories.length ? d.categories : DEFAULT_CATEGORIES.map(c => ({ ...c })), items: Array.isArray(d.items) ? d.items : [], imported: d.imported || {}, ...(d.saves ? { saves: d.saves } : {}) };
 }
 export const OBS_STATES = ['present', 'gone', 'not visible'];
 export const OBS_LABEL = { present: 'still there', gone: 'gone', 'not visible': 'not visible', 'not checked': 'not checked yet', new: 'new this run', closed: 'closed' };
@@ -391,12 +509,15 @@ export function reopenIssue(it, { run, by, note }) {
   (it.history = it.history || []).push({ at, field: 'status', from: it.status, to: 'Open', by: String(by).trim(), run, note: String(note || '').trim(), was: it.closed });
   it.status = 'Open'; it.closed = null; it.updated = at;
 }
-export function addComment(it, { run, by, text }) {
+// id: given by the page, so that a comment it sends again after a lost answer is not added twice
+export function addComment(it, { run, by, text, id = null }) {
   const e = OBSERVE_ERR(by); if (e) throw Object.assign(new Error(e), { code: 400 });
   const msg = String(text || '').trim();
   if (!msg) throw Object.assign(new Error('write a comment first'), { code: 400 });
+  const own = /^c[a-z0-9]{8,40}$/.test(id || '') ? id : null, had = own && (it.comments || []).find(c => c.id === own);
+  if (had) return had;
   const at = new Date().toISOString();
-  const c = { id: 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), at, by: String(by).trim().slice(0, 80), text: msg.slice(0, 2000), ...(run ? { run } : {}) };
+  const c = { id: own || 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), at, by: String(by).trim().slice(0, 80), text: msg.slice(0, 2000), ...(run ? { run } : {}) };
   (it.comments = Array.isArray(it.comments) ? it.comments : []).push(c);
   it.updated = at;
   return c;
@@ -404,8 +525,7 @@ export function addComment(it, { run, by, text }) {
 
 // Fields a viewer may change on an issue raised in another run (geometry and frame stay with the run that raised it)
 const SHARED_FIELDS = ['category', 'status', 'severity', 'notes', 'author', 'title', 'assignee', 'due'];
-const SITE_FIELDS = ['site', 'floor', 'firstRun', 'observations', 'history', 'comments', 'closed', 'map', 'was', 'placedFrom'];
-const POSITION = ['anchor', 'world', 'dirs', 'robot', 'view', 'frame', 't'];
+const SITE_FIELDS = ['id', 'num', 'siteState', 'fromRun', 'site', 'floor', 'firstRun', 'observations', 'history', 'comments', 'closed', 'map', 'was', 'placedFrom'];
 // The 360 viewer's notes file, as seen from run R: issues on its floor raised in R or earlier. World-pinned issues from
 // earlier runs get this run's nearest frame and a view that points at them; moment-only ones show only in their own run.
 export function notesForRun(site, doc, R, T) {
@@ -427,21 +547,27 @@ export function notesForRun(site, doc, R, T) {
     }
     items.push(n);
   }
-  return { version: 1, title: T.title, video: T.video, categories: doc.categories, items };
+  return { version: 1, title: T.title, video: T.video, categories: doc.categories, items, ...(doc.saves ? { saves: doc.saves } : {}) };
 }
 // A save from run R's viewer: new notes become issues raised in R; edits to earlier issues change only the shared
 // fields; a note deleted in R is removed only if R raised it and no other run has looked at it. body.removed lists the
-// notes the page deleted; without it (a page from before it was sent) a missing note counts as deleted.
-export function applyNotesFromRun(site, doc, R, body) {
+// notes the page deleted; without it (a page from before it was sent) a missing note counts as deleted. body.edited and
+// body.added say what the page changed itself (viewer-template/notes-merge.mjs). Answers what was deleted, which notes
+// could not be deleted, which fields someone else changed later, and where this save replaced someone else's change.
+export function applyNotesFromRun(site, doc, R, sent) {
+  const body = latest(sent, doc.saves);
   const seenIds = new Set(doc.items.filter(it => issueInRun(site, it, R) && (it.firstRun === R.id || (it.anchor === 'world' && it.world && it.world.c))).map(it => it.id));
-  const now = new Date().toISOString(), incoming = new Map();
+  const now = new Date().toISOString(), incoming = new Map(), edits = editsOf(body), lost = [], replaced = [];
+  const saves = noteSave(doc.saves, body.save); if (saves) doc.saves = saves;
   for (const c of body.categories || []) if (c && c.name && !doc.categories.some(x => x.name === c.name)) doc.categories.push({ name: String(c.name), color: c.color });
   for (const n of body.items || []) {
     if (!n || !n.id) continue; incoming.set(n.id, n);
     const it = doc.items.find(x => x.id === n.id);
     if (!it) {
-      const clean = { ...n }; delete clean.siteState; delete clean.fromRun; delete clean.placedFrom;
-      if (doc.items.some(x => x.num === clean.num)) clean.num = doc.items.reduce((m, x) => Math.max(m, x.num || 0), 0) + 1;
+      const isNew = !edits || edits.added.has(n.id);
+      if (!isNew && !edits.fields[n.id]) continue;   // someone else deleted it, and this page did not touch it
+      const clean = { ...n }; if (!isNew) clean.snapshot = keepInline(n.snapshot); delete clean.siteState; delete clean.fromRun; delete clean.placedFrom;
+      if (doc.items.some(x => x.num === clean.num)) clean.num = nextNum(doc.items);
       doc.items.push({ ...clean, map: R.map, site: site.id, floor: R.floor, firstRun: R.id, observations: [],
         comments: Array.isArray(clean.comments) ? clean.comments : [],
         history: [{ at: now, field: 'raised', from: null, to: R.id, by: clean.author || null }],
@@ -455,11 +581,18 @@ export function applyNotesFromRun(site, doc, R, body) {
     // this run was processed again on another map: the viewer was sent a moved copy. Unless someone moved the note there,
     // its saved position stays; if they did, the new position is on this map and the history keeps the old one.
     const shown = own ? issueOnMap(site, it, R.map) : it;
-    const placed = shown !== it && newer && ['world', 'dirs'].some(k => JSON.stringify(shown[k]) !== JSON.stringify(n[k]));
+    // a new note whose answer got lost on the way is sent as new again: read like a page that says nothing
+    const pick = edits && !(edits.added.has(n.id) && !edits.fields[n.id])
+      ? pickEdits(shown, n, edits.fields[n.id], k => own ? !SITE_FIELDS.includes(k) : SHARED_FIELDS.includes(k)) : null;
+    if (pick && pick.lost.length) lost.push({ id: it.id, num: it.num, fields: pick.lost });
+    if (pick && pick.replaced.length) replaced.push({ id: it.id, num: it.num, fields: pick.replaced });
+    const moved = k => pick ? pick.take.includes(k) : newer && JSON.stringify(shown[k]) !== JSON.stringify(n[k]);
+    const placed = shown !== it && (moved('world') || moved('dirs'));
     const keep = shown !== it && !placed ? POSITION : [];
     if (placed) { (it.history = it.history || []).push({ at: now, field: 'points', from: { map: it.map, world: it.world || null }, to: 'moved', by: null, run: R.id }); it.map = R.map; if (!n.world) delete it.world; }
-    const fields = !newer ? (own ? ['snapshot', 'snapVer'].filter(k => k in n) : [])
-      : own ? Object.keys(n).filter(k => !SITE_FIELDS.includes(k) && !keep.includes(k) && k !== 'siteState' && k !== 'fromRun') : [...SHARED_FIELDS.filter(k => k in n), 'updated'];
+    const fields = pick ? [...new Set([...pick.take, ...(placed ? POSITION.filter(k => k in n) : []), ...(pick.take.length && newer ? ['updated'] : [])])]
+      : !newer ? (own ? ['snapshot', 'snapVer'].filter(k => k in n) : [])
+      : own ? Object.keys(n).filter(k => !SITE_FIELDS.includes(k) && !keep.includes(k)) : [...SHARED_FIELDS.filter(k => k in n), 'updated'];
     const TRACKED = ['category', 'status', 'severity', 'notes', 'author', 'assignee', 'due'];
     const norm = v => v == null ? '' : v;
     let ptsMoved = placed;
@@ -475,15 +608,16 @@ export function applyNotesFromRun(site, doc, R, body) {
       if (k === 'status' && n[k] !== 'Closed' && it.closed) it.closed = null;
       it[k] = n[k];
     }
+    if (own && ptsMoved) delete it.cutAway;   // placed again, on a picture that is in the video
   }
-  const removed = [], deleted = Array.isArray(body.removed) ? new Set(body.removed) : null;
+  const removed = [], kept = [], deleted = Array.isArray(body.removed) ? new Set(body.removed) : null;
   doc.items = doc.items.filter(it => {
     if (!seenIds.has(it.id) || incoming.has(it.id) || (deleted && !deleted.has(it.id))) return true;
-    const canDelete = it.firstRun === R.id && !(it.observations || []).some(o => o.run !== R.id);
-    if (canDelete) removed.push(it.id);
+    const canDelete = it.firstRun === R.id && !(it.observations || []).some(o => o.run !== R.id) && !changedSince(it, body.seen);
+    (canDelete ? removed : kept).push(it.id);
     return !canDelete;
   });
-  return { removed };
+  return { removed, kept, lost, replaced };
 }
 
 // ---------------------------------------------------------------- still / video source of a run
@@ -515,15 +649,15 @@ export function renderReport(site, doc, runId, { base = '/', evidence = null, co
   const issueRow = ({ it, v }, extra) => {
     const cmts = Array.isArray(it.comments) ? it.comments : [], shown = complete ? cmts : cmts.slice(-3), early = cmts.length - shown.length;
     const cmtHtml = cmts.length ? `<div class="dim">${early ? `+${early} earlier comment${early === 1 ? '' : 's'} · ` : ''}${shown.map(said).join(complete ? '<br>' : ' · ')}</div>` : '';
-    return `<tr><td>${thumb(it)}</td><td><a href="${base}run/${esc(R.id)}/#note=${it.num}">#${it.num}</a></td><td>${esc(it.category)}<div class="dim">${esc(SEV[(it.severity || 1) - 1] || '')}</div></td>
+    return `<tr><td>${thumb(it)}</td><td><a href="${base}run/${esc(R.id)}/#note=${it.num}&amp;id=${encodeURIComponent(it.id)}">#${it.num}</a></td><td>${esc(it.category)}<div class="dim">${esc(SEV[(it.severity || 1) - 1] || '')}</div></td>
     <td>${esc(it.notes || '')}${it.author ? `<div class="dim">noted by ${esc(it.author)}</div>` : ''}${cmtHtml}</td>${extra(it, v)}</tr>`;
   };
   const table = (title, list, head, extra, empty) => `<h2>${title} <span class="n">${list.length}</span></h2>` + (list.length ? `<table class="iss"><tr><th>Picture</th><th>#</th><th>Category</th><th>Note</th>${head}</tr>${list.map(x => issueRow(x, extra)).join('')}</table>` : `<p class="dim">${empty}</p>`);
   const pending = open.filter(x => x.v.state === 'not checked').length;
-  const missing = Rt.stops.filter(s => !R.stops.some(q => q.n === s.n)).map(s => s.name || 'Stop '+s.n);
-  const checks = [missing.length ? 'Missed · '+missing.join(', ') : '', pending ? pending+' open issues still need a check' : '', R.verdict && /warn|fail/i.test(R.verdict) ? 'Review processing checks' : ''].filter(Boolean);
+  const missed = missedStops(site, R), missing = missed.map(s => s.name || 'Stop '+s.n);
+  const checks = [R.apart ? `The map of this visit (${R.map}) is not lined up with the floor plan (${F.map}) yet, so its stops and earlier issues can't be placed` : '', missing.length ? 'Missed · '+missing.join(', ') : '', pending ? pending+' open issues still need a check' : '', R.verdict && /warn|fail/i.test(R.verdict) ? 'Review processing checks' : ''].filter(Boolean);
   const stopRows = Rt.stops.map(s => { const m = R.stops.find(q => q.n === s.n);
-    return `<tr class="${m ? '' : 'miss'}"><td>${s.n}</td><td>${s.name ? esc(s.name) : '<span class="dim">not named</span>'}</td><td>${m ? 'reached' : '<b>missed</b>'}</td><td>${m ? fmtT(m.t) : ''}</td><td>${m ? (m.d * 100).toFixed(0) + ' cm' : ''}</td>
+    return `<tr class="${missed.includes(s) ? 'miss' : ''}"><td>${s.n}</td><td>${s.name ? esc(s.name) : '<span class="dim">not named</span>'}</td><td>${m ? 'reached' : missed.includes(s) ? '<b>missed</b>' : 'not known'}</td><td>${m ? fmtT(m.t) : ''}</td><td>${m && m.d !== null ? (m.d * 100).toFixed(0) + ' cm' : ''}</td>
       <td>${m ? `<a href="${base}compare.html?run=${esc(R.id)}&stop=${s.n}"><img class="th" src="${base}thumb/${esc(R.id)}/${m.frame}.jpg" alt=""></a>` : ''}</td></tr>`; }).join('');
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(site.name)} · ${esc(F.name)} · ${esc(R.label)} - run report</title>
 <style>
@@ -552,7 +686,7 @@ ${complete ? ' @media print, (min-width: 641px) { .th { width: 240px; height: 13
 <div class="when">${esc(R.label)} · ${esc(R.kind)} run · ${fmtDur(R.duration)}</div>
 <div class="bar"><a href="${base}">Site page</a><a href="${base}run/${esc(R.id)}/">Open this run in the 360 viewer</a><a href="javascript:print()">Print / save as PDF</a></div>
 <div class="tiles">
-<div class="tile${R.stopsReached < R.stopsTotal ? ' warn' : ''}"><div class="k">Stops reached</div><div class="v">${R.stopsReached} of ${R.stopsTotal}</div></div>
+<div class="tile${R.stopsReached < R.stopsTotal ? ' warn' : ''}"><div class="k">Stops reached</div><div class="v">${R.apart && !R.stopsTotal ? 'Not known' : `${R.stopsReached} of ${R.stopsTotal}`}</div></div>
 <div class="tile"><div class="k">New issues</div><div class="v">${fresh.length}</div></div>
 <div class="tile${open.some(x => x.v.state === 'not checked') ? ' warn' : ''}"><div class="k">Still open</div><div class="v">${open.length}</div></div>
 <div class="tile"><div class="k">Closed this run</div><div class="v">${closed.length}</div></div>
@@ -561,7 +695,7 @@ ${checks.length ? `<div class="review"><strong>Follow up</strong> ${checks.map(e
 <h2>Run</h2><table class="facts">
 <tr><td>Start - end</td><td>${esc(R.start.replace('T', ' '))} - ${esc(R.end.slice(11, 16))} (${fmtDur(R.duration)})</td></tr>
 <tr><td>Kind</td><td>${esc(R.kind)} run${prev ? `, previous run on this route ${esc(prev.label)}` : ', first run on this route'}</td></tr>
-<tr><td>Map</td><td>${esc(R.map || evidence?.mapSource || 'Unconfirmed')}${F.map && R.map && F.map !== R.map ? `. Lined up with ${esc(F.map)}, the map of the floor plan${F.maps?.[R.map]?.rms ? ` (walls agree within about ${Math.round(F.maps[R.map].rms * 100)} cm)` : ''}` : ''}</td></tr>
+<tr><td>Map</td><td>${esc(R.map || evidence?.mapSource || 'Unconfirmed')}${R.apart ? `. Not lined up with ${esc(F.map)}, the map of the floor plan` : F.map && R.map && F.map !== R.map ? `. Lined up with ${esc(F.map)}, the map of the floor plan${F.maps?.[R.map]?.rms ? ` (walls agree within about ${Math.round(F.maps[R.map].rms * 100)} cm)` : ''}` : ''}</td></tr>
 ${evidence ? `<tr><td>Source</td><td>${esc(evidence.still || 'Unavailable')}${evidence.front ? ' · front camera' : ''}${evidence.rear ? ' · rear camera' : ''}${evidence.cut ? ' · clip '+Number(evidence.cut.from).toFixed(2)+'–'+Number(evidence.cut.to).toFixed(2)+' s' : ''}</td></tr>` : ''}
 <tr><td>Processing check</td><td>${R.verdict ? esc(R.verdict) : 'not recorded'}${qa && R.report ? ` · <a href="${base}run/${esc(R.id)}/session/${esc(R.report)}">QA report</a>` : ''}</td></tr>
 <tr><td>Point cloud</td><td>${evidence && !evidence.hasCloud ? 'Unavailable' : 'Mapping run · '+esc(evidence?.mapped?.slice(0,10) || R.map || 'date unknown') + (R.kind === 'Route' ? '. Measurements describe the mapping day. Changes since then may be absent.' : '')}</td></tr>
@@ -570,7 +704,7 @@ ${evidence?.lengths?.length ? `<h2>Saved measurements <span class="n">${evidence
 <table><tr><th>Ruler</th><th>Label</th><th>Distance</th><th>Estimated precision</th></tr>
 ${evidence.lengths.map(m=>`<tr><td>#${esc(m.num)}</td><td>${esc(m.label || '—')}${m.map ? `<div class="dim">on the earlier map ${esc(m.map)}</div>` : ''}</td><td>${esc(m.length)} m</td><td>${m.error === null ? 'Unknown' : '±'+esc(m.error)+' cm'}</td></tr>`).join('')}</table>
 <p class="dim">Estimates exclude map error. Verify critical dimensions on site.</p>` : ''}
-<h2>Stops <span class="n">${R.stopsReached} / ${R.stopsTotal}</span></h2>
+<h2>Stops${R.apart && !R.stopsTotal ? '' : ` <span class="n">${R.stopsReached} / ${R.stopsTotal}</span>`}</h2>
 ${Rt.stops.length ? `<table class="stops"><tr><th>Stop</th><th>Name</th><th>Status</th><th>Video time</th><th>From the stop</th><th>Still</th></tr>${stopRows}</table>` : '<p class="dim">No stops on this route yet.</p>'}
 ${table('New this run', fresh, '<th>Status</th>', it => `<td>${esc(it.status)}</td>`, 'No new issues raised in this run.')}
 ${table('Still open', open, '<th>This run</th><th>Open for</th>', (it, v) => `<td class="state ${v.state === 'not checked' ? 'warn' : ''}">${esc(OBS_LABEL[v.state] || v.state)}${v.obs ? `<div class="dim">by ${esc(v.obs.by)}${v.obs.note ? ': ' + esc(v.obs.note) : ''}</div>` : ''}</td><td>${v.daysOpen} day${v.daysOpen === 1 ? '' : 's'}<div class="dim">since ${esc((runOf(site, it.firstRun) || {}).label || '?')}</div></td>`, 'Nothing carried over from earlier runs.')}

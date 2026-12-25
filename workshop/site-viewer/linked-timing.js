@@ -110,5 +110,12 @@ window.R360Link = (() => {
     return { rate: clamp(rate, 0.25, 4) };
   }
 
-  return { SAME_SPOT_M, NEAR_SPOT_M, matchFrame, matchPass, newLink, linkTo, placeOf, keepUp };
+  // A place and a direction on another map of the floor. L: the link between the two maps, or nothing for the same map.
+  function onMap(L, x, y, az = 0) {
+    if (!L) return [x, y, az];
+    const c = Math.cos(L.theta * Math.PI / 180), s = Math.sin(L.theta * Math.PI / 180);
+    return [c * x - s * y + L.tx, s * x + c * y + L.ty, ((az + L.theta) % 360 + 540) % 360 - 180];
+  }
+
+  return { onMap, SAME_SPOT_M, NEAR_SPOT_M, matchFrame, matchPass, newLink, linkTo, placeOf, keepUp };
 })();

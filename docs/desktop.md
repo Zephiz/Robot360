@@ -143,7 +143,7 @@ node workshop/pcd-to-las.mjs "copied/cloud.pcd" "new-output.las"
 node workshop/bim.mjs import "copied/design.ifc" --site SITE --floor FLOOR
 ```
 
-Inspect the map overlay before `node workshop/maps.mjs accept SITE FLOOR OLD NEW`. Acceptance records an alignment in the map library. The ordinary viewer still requires a common map. The workshop supports multi-run site reports, comments, measurements, full LAS, floor rooms, issue history, screenshots, display controls and model placement. Use simple alphanumeric site and floor identifiers. Avoid concurrent edits to workshop documents. Keep them backed up.
+Inspect the map overlay before `node workshop/maps.mjs accept SITE FLOOR OLD NEW`. Acceptance records an alignment in the map library. You can also line maps up from the warning on the **Site** page. The workshop supports multi-run site reports, comments, measurements, full LAS, floor rooms, issue history, screenshots, display controls and model placement. Use simple alphanumeric site and floor identifiers. Avoid concurrent edits to workshop documents. Keep them backed up.
 
 The Node cloud check accepts float32 XYZ binary and ASCII up to 64 MiB for ASCII input. It reports extents, repeated origins and intensity range. For a top view, outliers and compressed PCD, the optional Python utility accepts `python workshop/pcd_check.py cloud.pcd --report` or `--save top.png`. Inspect uncompressed data before fitting. The processor keeps the decoded cloud in memory.
 

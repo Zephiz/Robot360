@@ -534,24 +534,40 @@ export const actions = {
     if (/-mapping$/.test(from.route) || /-mapping$/.test(to.route)) throw new Error('This is a mapping run: its map is kept in the map library under its floor, so its site and floor are not changed here.');
     if (proc.proc && proc.session === session) throw new Error('This session is being processed: change it once that has finished.');
     const { buildSite, writeReports, loadIssues, writeJsonAtomic } = await import('../lib/site.mjs');
-    const out = [];
+    const { whileLocked } = await import('../lib/filelock.mjs');
+    const out = [], at = { sessionsDir: SESSIONS, sitesDir: SITES, log: () => { } }, sites = [...new Set([from.site, to.site].filter(Boolean))];
     // the run's own issues: those it raised that no other run has looked at follow it; others stay where they are
-    if (from.site) {
-      const sdir = join(SITES, from.site), doc = loadIssues(sdir), mine = doc.items.filter(it => it.firstRun === session);
-      if (mine.length && from.site !== to.site) throw new Error(`${mine.length} issue(s) of site ${from.site} were raised in this run, so it can't move to another site here. Change the floor or route only.`);
-      if (mine.length && from.floor !== to.floor) {
-        let moved = 0, kept = 0;
-        for (const it of mine.filter(it => it.floor === from.floor)) if ((it.observations || []).every(o => o.run === session) && !(it.closed && it.closed.run !== session)) { it.floor = to.floor; moved++; } else kept++;
-        if (moved) writeJsonAtomic(join(sdir, 'issues.json'), doc, { backup: true });
-        out.push(`${moved} issue(s) raised in this run moved to ${to.floor}${kept ? `; ${kept} stay on ${from.floor}, because other runs there have marked them` : ''}.`);
-      }
+    const list = from.site && join(SITES, from.site), mine = doc => doc.items.filter(it => it.firstRun === session);
+    const goes = it => it.floor === from.floor && (it.observations || []).every(o => o.run === session) && !(it.closed && it.closed.run !== session);
+    const raised = list ? mine(loadIssues(list)) : [];
+    if (raised.length && from.site !== to.site) throw new Error(`${raised.length} issue(s) of site ${from.site} were raised in this run, so it can't move to another site here. Change the floor or route only.`);
+    // Can the sites be built with this change? Nothing is saved before that is known. A site that could not be built
+    // before either is no reason to refuse, unless it is about this run or the site is new: the change may be one of
+    // several that mend it.
+    const blocked = (id, assume) => { try { buildSite(id, { ...at, check: true, assume }); return null; } catch (e) { return e; } };
+    for (const id of sites) {
+      const why = blocked(id, { [session]: to });
+      if (why && (why.visits?.includes(session) || (id === to.site && !existsSync(join(SITES, id))) || !blocked(id, {}))) throw new Error(`Not moved to ${[to.site, to.floor, to.route].join(' / ')}: ${why.message}`);
     }
-    writeJsonAtomic(f, { ...meta, ...to, siteHistory: [...(meta.siteHistory || []), { at: new Date().toISOString(), from, to }] });
+    const refile = (test, floor) => whileLocked(join(list, 'issues.json'), () => {
+      const doc = loadIssues(list), moving = mine(doc).filter(test);
+      for (const it of moving) it.floor = floor;
+      if (moving.length) writeJsonAtomic(join(list, 'issues.json'), doc, { backup: true });
+      return moving.map(it => it.id);
+    });
+    let moved = [];
+    if (raised.length && from.floor !== to.floor) {
+      moved = refile(goes, to.floor); const kept = raised.filter(it => it.floor === from.floor && !goes(it)).length;
+      out.push(`${moved.length} issue(s) raised in this run moved to ${to.floor}${kept ? `; ${kept} stay on ${from.floor}, because other runs there have marked them` : ''}.`);
+    }
+    try { writeJsonAtomic(f, { ...meta, ...to, siteHistory: [...(meta.siteHistory || []), { at: new Date().toISOString(), from, to }] }); }
+    catch (e) { if (moved.length) refile(it => moved.includes(it.id), from.floor); throw e; }
     out.unshift(`Saved: ${[to.site, to.floor, to.route].join(' / ')} (was ${[from.site, from.floor, from.route].filter(Boolean).join(' / ') || 'not set'}).`);
-    for (const id of [...new Set([from.site, to.site].filter(Boolean))]) {
+    for (const id of sites) {
       try {
-        const S = buildSite(id, { sessionsDir: SESSIONS, sitesDir: SITES, log: () => { } }); writeReports(join(SITES, id), S, loadIssues(join(SITES, id)));
+        const S = buildSite(id, at); writeReports(join(SITES, id), S, loadIssues(join(SITES, id)));
         const R = S.runs.find(r => r.id === session), sk = S.skipped.find(r => r.id === session);
+        if (id === to.site && R?.apart) out.push(`Its map ${R.map} is not lined up with the plan of ${R.floor} (${S.floors.find(F => F.id === R.floor).map}) yet. The visit is on the Site page with its own plan until you line them up there.`);
         out.push(`Site ${id} rebuilt: ${S.runs.length} run(s)${id === to.site ? (R ? `, this run is on ${(S.floors.find(F => F.id === R.floor) || {}).name || R.floor}` : sk ? `, this run is left out: ${sk.reason}` : ', this run is not in it') : ''}.`);
       } catch (e) { out.push(`Site ${id} not rebuilt: ${e.message} (robot360 site build ${id})`); }
     }

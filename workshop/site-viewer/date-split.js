@@ -269,7 +269,7 @@ void main(){
     notice.textContent = `Loading ${r.label}…`; notice.classList.remove('hidden');
     let t = trackCache.get(r.id);
     if (!t) {
-      t = await fetch(`/api/track?run=${encodeURIComponent(r.id)}`).then(x => x.ok ? x.json() : null).catch(() => null);
+      t = await fetch(`/api/track?run=${encodeURIComponent(r.id)}&on=${encodeURIComponent(runs().here.id)}`).then(x => x.ok ? x.json() : null).catch(() => null);
       if (t) trackCache.set(r.id, t);
     }
     if (!on || rightRun?.id !== r.id) return;

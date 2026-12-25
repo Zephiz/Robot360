@@ -230,7 +230,7 @@ function noteRowsInView() {
 function measuresInView() {
   if (!MS || !NT) return [];
   const W = innerWidth, H = innerHeight, on = p => { const q = SC.project(p); return q && q[0] >= 0 && q[1] >= 0 && q[0] <= W && q[1] <= H; };
-  return MS.doc.items.filter(m => m.a && m.b && (on(m.a.p || m.a) || on(m.b.p || m.b)));
+  return [...MS.doc.items, ...MS.placed].filter(m => m.a && m.b && (on(m.a.p || m.a) || on(m.b.p || m.b)));
 }
 function table(head, rows) {
   const t = mk('table'), tr = mk('tr'); for (const h of head) tr.append(mk('th', '', h)); t.append(tr);
@@ -250,7 +250,7 @@ async function printView() {
     table(['#', 'Category', 'Status', 'Severity', 'Description', 'Noted by', 'Assigned to', 'Due'], notes.map(n => [n.num, n.category, n.status, `${n.severity}`, n.notes || '', n.author || '', n.assignee || '', n.due || ''])));
   const ms = measuresInView();
   if (ms.length) nodes.push(mk('h3', '', `Measurements in this view (${ms.length})`),
-    table(['Label', 'Length', 'Horizontal', 'Height difference'], ms.map(m => { const a = m.a.p || m.a, b = m.b.p || m.b, q = MS.parts(a, b); return [m.label || '#' + m.num, `${q.d.toFixed(2)} m`, `${q.h.toFixed(2)} m`, `${q.v.toFixed(2)} m`]; })));
+    table(['Label', 'Length', 'Horizontal', 'Height difference'], ms.map(m => { const q = MS.partsOf(m); return [(m.label || '#' + m.num) + (m.was ? ' (from the earlier map)' : ''), `${q.d.toFixed(2)} m`, `${q.h.toFixed(2)} m`, `${q.v.toFixed(2)} m`]; })));
   if (!notes.length && !ms.length) nodes.push(mk('div', 'ps-dim', 'No notes or measurements in this view.'));
   nodes.push(mk('div', 'ps-foot', 'Robot360. Positions are on the robot\'s own map (metres).'));
   await printSheet(nodes, { landscape: true });

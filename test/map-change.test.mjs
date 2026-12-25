@@ -19,9 +19,10 @@ import {
   routeStops,
   spotOnRun,
 } from '../workshop/lib/site.mjs'
-import { chain, invert, movePoint } from '../workshop/lib/mapframe.mjs'
+import { chain, invert, linksTo, movePoint, settleMeasurements } from '../workshop/lib/mapframe.mjs'
 import { alignFor } from '../workshop/lib/maplib.mjs'
 import { keepFindings } from '../workshop/process/findings.mjs'
+import { saveImage } from '../workshop/lib/util.mjs'
 
 const A = 'demo-L1-20260101-090000',
   B = 'demo-L1-20260201-090000',
@@ -128,8 +129,18 @@ test('a visit on a new map joins the floor once the maps are lined up, and sees 
     saved = withCrack(f)
   f.visit('second', B, '2026-02-02')
   const apart = f.build()
-  assert.equal(apart.runs.length, 1)
-  assert.match(apart.skipped[0].reason, /maps.mjs align demo L1 --from .*0201.* --to .*0101/)
+  assert.deepEqual(
+    apart.runs.map((r) => [r.id, r.apart?.map]),
+    [
+      ['first', undefined],
+      ['second', B],
+    ],
+    'listed, and marked as not lined up',
+  )
+  assert.deepEqual([apart.skipped, apart.floors[0].routes[0].stops.length], [[], 2])
+  // its page does not show the finding at a wrong place, and saving from there leaves it as it is
+  const lost = notesForRun(apart, loadIssues(f.site), apart.runs[1], f.tour('second')).items
+  assert.ok(lost.every((n) => !n.world))
 
   f.accept([A, B])
   const site = f.build(),
@@ -180,7 +191,8 @@ test('a visit processed again on another map keeps its findings', (t) => {
   const f = floor(t),
     saved = withCrack(f)
   f.visit('first', B, '2026-01-02')
-  assert.throws(f.build, /line the two maps up/)
+  const apart = f.build().floors[0]
+  assert.deepEqual([apart.map, routeStops(apart, apart.routes[0]).length], [B, 2])
   assert.equal(JSON.stringify(loadIssues(f.site).items[0]), saved)
 
   f.accept([A, B])
@@ -297,19 +309,45 @@ test('Process sets measurements of the earlier map aside, and brings them back w
   let [m, n] = process(B)
   assert.deepEqual(m.items, [])
   assert.equal(m.calib, undefined, 'a tape correction belongs to its map')
-  assert.deepEqual(m.earlier, [{ map: A, calib: measurements.calib, items: measurements.items }])
+  const { link, ...kept } = m.earlier[0]
+  assert.deepEqual(kept, { map: A, calib: measurements.calib, items: measurements.items })
+  close(movePoint(link, [3, 0, 0]), movePoint(between(A, B), [3, 0, 0]), 0.002, 'where to draw it')
+  assert.equal(link.rms, 0.03)
   close(n.world.c, movePoint(FRAME[B], SPOT), 0.002, 'note')
   assert.match(checks[0][3], /moved with the accepted alignment/)
   ;[m, n] = process(C)
   assert.equal(checks[1][1], 'warn')
   assert.equal(n.anchor, 'moment')
   assert.equal(m.earlier.length, 1)
+  assert.equal(m.earlier[0].link, undefined, 'no alignment, so no place on this map')
+  assert.deepEqual(m.earlier[0].items, measurements.items)
   ;[m, n] = process(A)
   assert.deepEqual([m.items, m.calib, m.earlier], [measurements.items, measurements.calib, []])
   assert.deepEqual(n.world, crack(A).world)
   assert.equal(n.was, undefined)
   process(A)
   assert.equal(checks.length, 3, 'the same map again changes nothing')
+})
+
+test('measurements of an earlier map get their place when the maps are lined up later, or in two steps', (t) => {
+  const f = floor(t),
+    p = [3, 1, 0.4]
+  f.visit('first', A, '2026-01-02')
+  f.visit('second', B, '2026-02-02')
+  f.accept()
+  assert.deepEqual(linksTo(f.build().floors[0], B), {})
+  f.accept([B, A])
+  const { [A]: link, ...others } = linksTo(f.build().floors[0], B)
+  assert.deepEqual(others, {})
+  assert.equal(link.rms, 0.03)
+  close(movePoint(link, p), movePoint(between(A, B), p), 0.002, 'after a refresh')
+
+  const items = [{ id: 'm1', num: 1, a: p, b: [0, 0, 0] }]
+  let doc = settleMeasurements({ version: 1, items }, A, B, { ...between(A, B), rms: 0.03 })
+  doc = settleMeasurements(doc, B, C, { ...between(B, C), rms: 0.04 })
+  assert.deepEqual(doc.earlier[0].items, items)
+  close(movePoint(doc.earlier[0].link, p), movePoint(between(A, C), p), 1e-9, 'two maps later')
+  assert.equal(doc.earlier[0].link.rms, 0.05)
 })
 
 // What a site saved before anything named its map looks like: every name is null or missing.
@@ -337,14 +375,16 @@ test('a site saved without map names gets them, and says so when its visits are 
   f.visit('second', B, '2026-02-02')
   f.accept([A, B])
   f.build()
-  const before = forgetMaps(f)
+  forgetMaps(f)
   f.accept([A, B, false])
-  assert.throws(
-    f.build,
-    /nothing was changed\. second: recorded on another map.*maps\.mjs align demo L1 --from .*0201.* --to .*0101/,
+  assert.deepEqual(
+    f.build().runs.map((r) => [r.map, !!r.apart]),
+    [
+      [A, false],
+      [B, true],
+    ],
   )
-  assert.equal(readFileSync(join(f.site, 'site.json'), 'utf8'), before.site)
-  assert.equal(readFileSync(join(f.site, 'issues.json'), 'utf8'), before.issues)
+  assert.equal(loadIssues(f.site).items[0].map, A)
 
   f.accept([A, B])
   const site = f.build(),
@@ -422,13 +462,112 @@ test('one map kept under two folder names is one map', (t) => {
     const { data } = f.visit(id, map, '2026-01-02')
     writeFileSync(join(data, 'map.png'), plan)
   }
-  const site = f.build()
   assert.deepEqual(
-    site.runs.map((r) => r.id),
-    ['first', 'second'],
+    f.build().runs.map((r) => [r.id, !!r.apart]),
+    [
+      ['first', false],
+      ['second', false],
+      ['third', true],
+    ],
   )
+})
+
+// The made-up floor's plan on a map: 12 x 8 m, walls around it. shown: how much of its length the robot saw.
+function drawPlan(data, tour, map, shown = 12) {
+  const res = 0.1,
+    origin = [-25, -25],
+    w = 500,
+    px = Buffer.alloc(w * w, 205),
+    back = invert(FRAME[map])
+  for (let v = 0; v < w; v++)
+    for (let u = 0; u < w; u++) {
+      const [x, y] = movePoint(back, [
+        origin[0] + (u + 0.5) * res,
+        origin[1] + (w - 1 - v + 0.5) * res,
+      ])
+      if (x < -0.2 || y < -0.2 || x > Math.min(shown, 12.2) || y > 8.2) continue
+      px[v * w + u] = x < 0 || y < 0 || x > 12 || y > 8 ? 0 : 254
+    }
+  saveImage(join(data, 'map.png'), w, w, px, 1)
+  tour.map = { png: 'data/map.png', res, origin, w, h: w }
+  writeFileSync(join(data, 'track.js'), 'window.TOUR = ' + JSON.stringify(tour) + ';')
+}
+test('the newest lined-up map that shows the whole floor is the plan', (t) => {
+  const f = floor(t)
+  withCrack(f)
+  const add = (id, map, day, shown) => {
+    const { data, tour } = f.visit(id, map, day)
+    drawPlan(data, tour, map, shown)
+  }
+  add('first', A, '2026-01-02')
+  f.accept([A, B])
+  // a new map of a part of the floor does not replace the whole one
+  add('second', B, '2026-02-02', 9)
+  assert.equal(f.build().floors[0].map, A)
+  add('second', B, '2026-02-02')
+  const site = f.build(),
+    [F] = site.floors,
+    [stop] = routeStops(F, F.routes[0])
+  assert.deepEqual([F.map, F.planRun, F.routes[0].stops.length], [B, 'second', 2])
+  close([stop.x, stop.y], movePoint(FRAME[B], [2, 3]), 0.02, 'the first stop on the new plan')
+  const [note] = loadIssues(f.site).items
+  assert.equal(note.map, A, 'saved positions are not rewritten')
+  close(issueOnMap(site, note, F.map).world.c, movePoint(FRAME[B], SPOT), 0.002, 'crack')
+  // without the library the floor keeps its plan and its links
+  rmSync(f.mapsDir, { recursive: true })
+  const copy = f.build()
+  assert.deepEqual([copy.floors[0].map, copy.runs.map((r) => !!r.apart)], [B, [false, false]])
+  // a third map that is not lined up changes nothing for the others
+  add('third', C, '2026-03-02')
+  const apart = f.build()
   assert.deepEqual(
-    site.skipped.map((q) => q.id),
-    ['third'],
+    [apart.floors[0].map, apart.runs.map((r) => !!r.apart)],
+    [B, [false, false, true]],
   )
+})
+
+test('rooms of a map that is not lined up survive saving from another visit', (t) => {
+  const f = floor(t)
+  f.visit('first', A, '2026-01-02')
+  f.visit('second', B, '2026-02-02')
+  const site = f.build(),
+    F = site.floors[0],
+    pts = [
+      [0, 0],
+      [4, 0],
+      [4, 5],
+    ]
+  applyRoomsFromRun(F, site.runs[0], [{ id: 'plant', name: 'Plant', pts }])
+  assert.deepEqual(roomsForRun(F, site.runs[1]), [])
+  applyRoomsFromRun(F, site.runs[1], [{ id: 'store', name: 'Store', pts }])
+  assert.deepEqual(F.rooms.map((q) => [q.id, q.map]).sort(), [
+    ['plant', A],
+    ['store', B],
+  ])
+  // one that is shown is still deleted by leaving it out
+  applyRoomsFromRun(F, site.runs[1], [])
+  assert.deepEqual(
+    F.rooms.map((q) => q.id),
+    ['plant'],
+  )
+})
+
+test('a note whose moment was cut out says so until someone places it again', (t) => {
+  const f = floor(t)
+  withCrack(f)
+  const site = f.build(),
+    doc = loadIssues(f.site),
+    cutAway = { x5: 900, shown: 100 }
+  doc.items[0].cutAway = cutAway
+  const [note] = notesForRun(site, doc, site.runs[0], f.tour('first')).items
+  assert.deepEqual(note.cutAway, cutAway)
+  const at = (day) => `2026-03-0${day}T00:00:00Z`
+  applyNotesFromRun(site, doc, site.runs[0], {
+    items: [{ ...note, notes: 'Wider', updated: at(1) }],
+  })
+  assert.deepEqual([doc.items[0].notes, doc.items[0].cutAway], ['Wider', cutAway])
+  applyNotesFromRun(site, doc, site.runs[0], {
+    items: [{ ...note, dirs: [[5, 10]], updated: at(2) }],
+  })
+  assert.equal(doc.items[0].cutAway, undefined)
 })

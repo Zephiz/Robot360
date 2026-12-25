@@ -182,7 +182,8 @@ function renderVisits() {   // one card per calendar day (Hafiz 14 Dec), then a 
         // the floor is the heading above the run
         l1.append(mk('b', '', `${R.kind} run`), mk('span', 'dim', ` · ${Rt.name} · ${fmtDur(R.duration)}`));
         const l2 = mk('div', 'l2'), stat = (txt, cls, tip) => { const c = mk('span', 'chip ' + (cls || ''), txt); if (tip) c.title = tip; l2.append(c); };
-        stat(`Stops ${R.stopsReached}/${R.stopsTotal}`, R.stopsReached < R.stopsTotal ? 'warn' : '', R.stopsReached < R.stopsTotal ? `${R.stopsTotal - R.stopsReached} stop(s) missed` : 'Every stop of the route reached');
+        if (R.apart) stat('Map not lined up', 'warn', 'This visit ran on another map than the floor plan. Select it to line the two up.');
+        if (!R.apart || R.stopsTotal) stat(`Stops ${R.stopsReached}/${R.stopsTotal}`, R.stopsReached < R.stopsTotal ? 'warn' : '', R.stopsReached < R.stopsTotal ? `${R.stopsTotal - R.stopsReached} stop(s) missed` : 'Every stop of the route reached');
         if (I.new) stat(`${I.new} new`, 'new', 'Issues first noted in this run');
         if (I.open) stat(`${I.open} open`, 'present', 'Issues from earlier runs still open in this run');
         if (I.unchecked) stat(`${I.unchecked} not checked`, 'notchecked', 'Open issues nobody has marked for this run yet (Inspection in its 360 view)');
@@ -226,7 +227,8 @@ async function selectFloor(id,run) {
     u.searchParams.set('floor',id); u.searchParams.set('run',selected.id);
     history.replaceState(null,'',u);
   }
-  const fresh=await fetch('/api/issues?floor=' + encodeURIComponent(id)).then(r => r.json());
+  const own=selected?.apart;   // not lined up with the floor's plan: shown on its own
+  const fresh=await fetch('/api/issues?floor=' + encodeURIComponent(id) + (own ? '&on=' + encodeURIComponent(selected.id) : '')).then(r => r.json());
   if(attempt!==loadId)return;
   issues=fresh;
   const cats = $('catFilter'), cur = cats.value; cats.innerHTML = '<option value="">All categories</option>';
@@ -237,7 +239,7 @@ async function selectFloor(id,run) {
   const L=selected?.toPlan, c=L&&Math.cos(L.theta*Math.PI/180), s=L&&Math.sin(L.theta*Math.PI/180);
   if(L)for(let i=0;i<track.rows.length;i+=4){const x=track.rows[i], y=track.rows[i+1]; track.rows[i]=c*x-s*y+100*L.tx; track.rows[i+1]=s*x+c*y+100*L.ty;}
   tour=track; planImg=null;
-  const img = new Image(); img.onload = () => { if(attempt!==loadId)return; planImg = recolor(img); drawPlan(); }; img.src = F.plan.png;
+  const img = new Image(); img.onload = () => { if(attempt!==loadId)return; planImg = recolor(img); drawPlan(); }; img.src = (own || F).plan.png;
   renderFocus(); renderStops(); renderIssues(); drawPlan();
 }
 function renderFocus(){
@@ -247,7 +249,7 @@ function renderFocus(){
   const summary=mk('div','focus-copy'), actions=mk('div','buttons');
   const title=mk('h2','',dayLabel(r.start)+' · '+r.start.slice(11,16));
   summary.append(mk('div','eyeline',r.route+'   /   '+r.kind+' inspection'),title);
-  const facts=[r.stopsReached+' of '+r.stopsTotal+' stops', r.still, r.hasCloud?'Cloud '+(r.mapped?.slice(0,10)||'available'):null].filter(Boolean);
+  const facts=[r.apart && !r.stopsTotal ? null : r.stopsReached+' of '+r.stopsTotal+' stops', r.still, r.hasCloud?'Cloud '+(r.mapped?.slice(0,10)||'available'):null].filter(Boolean);
   summary.append(mk('div','hint',facts.join('   ·   ')));
   function add(label,url,style=''){
     const a=mk('a','sv-btn '+style,label); a.href=url; actions.append(a);
@@ -256,6 +258,59 @@ function renderFocus(){
   if(r.issues.unchecked)add('Review '+r.issues.unchecked+' unchecked','/run/'+r.id+'/?inspect=1');
   if(r.verdict && r.report)add('QA · '+r.verdict,'/run/'+r.id+'/session/qa/report.html',r.verdict==='warn'?'caution':'');
   box.append(summary,actions);
+  renderMaps(box,r);
+}
+
+// ---------------- maps that are not lined up with the floor plan ----------------
+const COUNTED = [['issues','issue'],['rooms','room'],['stops','stop']];
+function renderMaps(box,r) {
+  const F=floorOf(floor), host=!window.__robot360Guest;
+  const strip=(cls,title,text,from,label)=>{
+    const el=mk('div','map-note '+cls), copy=mk('div');
+    if(title)copy.append(mk('b','',title));
+    copy.append(mk('div','',text)); el.append(copy);
+    if(host) { const b=mk('button','sv-btn'+(cls==='warn'?' on':' small'),label); b.onclick=()=>lineUpPanel(el,from,F.map); el.append(b); }
+    box.append(el);
+  };
+  if(r.apart)strip('warn','The map of this visit is not lined up with the floor plan',
+    'The visit is shown on its own plan. Its stops and the findings of other visits get their place once the two maps are lined up.',r.map,'Line up the maps');
+  else if(r.map && r.map!==F.map && F.maps?.[r.map]?.link)strip('','','This visit ran on another map, lined up with the floor plan.',r.map,'Check');
+  for(const o of F.offPlan) {
+    if(o.map===r.map)continue;
+    const what=COUNTED.filter(([k])=>o[k]).map(([k,name])=>o[k]+' '+name+(o[k]===1?'':'s')), one=what.length===1&&/^1 /.test(what[0]);
+    strip('warn',what.join(', ').replace(/, ([^,]*)$/,' and $1')+(one?' is':' are')+' not on this plan',
+      'Placed on another map ('+o.map+') that is not lined up with this plan. Nothing is deleted.',o.map,'Line up the maps');
+  }
+}
+const VERDICT={good:['ok','The walls match. Look at the picture, then accept.'],check:['warn','Only part of the walls match. Look at the picture carefully.'],
+  poor:['warn','Poor match. These may be two different floors, or much has changed.']};
+async function lineUpPanel(strip,from,to) {
+  const id=floor, panel=mk('div','map-panel'), query='floor='+encodeURIComponent(id)+'&from='+encodeURIComponent(from)+'&to='+encodeURIComponent(to);
+  strip.replaceWith(panel);
+  const act=(label,fn,style='')=>{ const b=mk('button','sv-btn '+style,label); b.onclick=fn; return b; };
+  const row=(...b)=>{ const e=mk('div','buttons'); e.append(...b); return e; };
+  const close=act('Cancel',()=>renderFocus());
+  const say=(cls,text)=>mk('div','map-say '+cls,text);
+  const send=async(what,done,a)=>{ panel.querySelectorAll('button').forEach(b=>b.disabled=true);
+    try { await post('/api/maps/'+what,{floor:id,from:a.from,to:a.to}); await load(false); toast(done); }
+    catch(e) { panel.querySelectorAll('button').forEach(b=>b.disabled=false); toast('Could not save: '+e.message); } };
+  const fit=async()=>{
+    panel.replaceChildren(mk('b','','Lining up the two floor plans…'),say('','This takes about a minute. You can keep using the page.'));
+    try { show((await post('/api/maps/align',{floor:id,from,to})).align); }
+    catch(e) { panel.replaceChildren(mk('b','','The maps could not be lined up'),say('warn',e.message),row(act('Try again',fit),close)); }
+  };
+  function show(a) {
+    if(!a)return panel.replaceChildren(mk('b','','Line up the maps'),
+      say('','Robot360 compares the walls on the two floor plans and shows you the result. Nothing changes until you accept it.'),row(act('Start',fit,'on'),close));
+    const [cls,text]=a.accepted?['ok','These maps are lined up.']:VERDICT[a.verdict]||VERDICT.check, sure=a.verdict==='good';
+    const img=mk('img'); img.alt='The walls of one map in pink over the other map'; img.src='/api/maps/picture?'+new URLSearchParams({floor:id,from:a.from,to:a.to,v:a.at});
+    panel.replaceChildren(mk('b','',a.accepted?'Lined up':'Is this right?'),say(cls,text+(a.ambiguous?' Another position fits almost as well.':'')),img,
+      say('dim','One map is grey and black. The walls of the other map are pink, and '+Math.round(a.inliers*100)+'% of them lie on a black wall. Walls with only one colour are what changed.'),
+      a.accepted ? row(act('Not right, take it back',()=>send('undo','The maps are no longer lined up',a)),act('Close',()=>renderFocus()))
+        : row(act(sure?'Accept':'Accept anyway',()=>send('accept','The maps are lined up',a),sure?'on':'caution'),act('Try again',fit),close));
+  }
+  try { const r=await fetch('/api/maps/align?'+query), j=await r.json(); if(!r.ok)throw new Error(j.error); show(j.align?.takenBack?null:j.align); }
+  catch(e) { panel.replaceChildren(mk('b','','The maps could not be lined up'),say('warn',e.message),row(close)); }
 }
 function recolor(img) {   // same colours as the 360 viewer's floor plan
   const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; const x = c.getContext('2d'); x.drawImage(img, 0, 0);
@@ -286,8 +341,8 @@ function recolor(img) {   // same colours as the 360 viewer's floor plan
   x.putImageData(d, 0, 0); return c;
 }
 function drawPlan() {
-  const F = floorOf(floor), P = F.plan, cv = $('plan'), ctx = cv.getContext('2d');
-  const stops = F.routes.flatMap(r => r.stops), pts = [...stops.map(s => [s.x, s.y])];
+  const F = floorOf(floor), own = selected?.apart, P = (own || F).plan, cv = $('plan'), ctx = cv.getContext('2d');
+  const routes = own ? [{ id: selected.route, stops: selected.routeStops }] : F.routes.map(r => ({ id: r.id, stops: r.stops.filter(s => 'x' in s) })), stops = routes.flatMap(r => r.stops), pts = [...stops.map(s => [s.x, s.y])];
   if (tour) for (let i = 0; i < tour.frames; i += 15) pts.push([tour.rows[4 * i] / 100, tour.rows[4 * i + 1] / 100]);
   for (const it of issues.items) { const c = it.world && it.world.c; if (c) pts.push([c[0], c[1]]); }
   if (!pts.length) pts.push([P.origin[0] + P.w * P.res / 2, P.origin[1] + P.h * P.res / 2]);
@@ -316,7 +371,7 @@ function drawPlan() {
     ctx.beginPath(); ctx.arc(X, Y, 5, 0, 7); ctx.fillStyle = col; ctx.fill(); ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5; ctx.stroke();
     pins.push({ X, Y, it });
   }
-  for (const Rt of F.routes) for (const s of Rt.stops) {
+  for (const Rt of routes) for (const s of Rt.stops) {
     const X = sx(s.x), Y = sy(s.y);
     ctx.beginPath(); ctx.arc(X, Y, 10, 0, 7); ctx.fillStyle = selected?.route===Rt.id && !selected.stops.some(q=>q.n===s.n) ? '#ffba66' : '#4fb3ff'; ctx.fill(); ctx.strokeStyle = '#001522'; ctx.lineWidth = 2; ctx.stroke();
     ctx.fillStyle = '#001522'; ctx.font = 'bold 11px Segoe UI'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(s.n, X, Y + .5);
@@ -352,7 +407,7 @@ $('plan').addEventListener('click', ev => {
   }
   const fr = S.runs.filter(r => r.floor === floor && (!p.route || r.route === p.route));
   if (p.stop) { const R = fr.includes(selected) ? selected : fr.filter(r => r.stops.some(q => q.n === p.stop.n)).at(-1); if (R) location.href = `compare.html?run=${encodeURIComponent(R.id)}&stop=${p.stop.n}`; }
-  else location.href = `run/${p.it.latestRun}/#note=${p.it.num}`;
+  else location.href = `run/${p.it.latestRun}/#note=${p.it.num}&id=${encodeURIComponent(p.it.id)}`;
 });
 addEventListener('resize', () => { if (S && floor) drawPlan(); });   // (a phone turning before the site has loaded)
 
@@ -374,7 +429,8 @@ function renderStops() {   // a card per stop: the latest run's picture (number 
     el.append(pic);
     if(selected?.route===Rt.id) {
       const found=selected.stops.find(q=>q.n===s.n);
-      el.append(mk('div',found?'coverage':'coverage missed',found?`Reached · ${fmtDur(found.t)} · ${Math.round(found.d*100)} cm from stop`:'Missed this run'+(R?' · other visit shown':'')));
+      const other=R?' · other visit shown':'';
+      el.append(mk('div',found||!selected.missed.includes(s.n)?'coverage':'coverage missed',found?`Reached · ${fmtDur(found.t)}`+(found.d===null?'':` · ${Math.round(found.d*100)} cm from stop`):(selected.missed.includes(s.n)?'Missed this run':'Not known: map not lined up')+other));
     }
     const inp = mk('input', 'name'); inp.type = 'text'; inp.placeholder = 'Name this stop'; inp.value = s.name || ''; inp.title = 'Typed once, shown on every run (for example: plant room door)'; inp.setAttribute('aria-label', `Name of stop ${s.n}`);
     inp.onchange = async () => { try { await post('/api/stop-name', { floor, route: Rt.id, stop: s.n, name: inp.value }); s.name = inp.value.trim(); toast(`Stop ${s.n} named`); } catch (e) { toast('Could not save: ' + e.message); } };
@@ -392,6 +448,7 @@ function renderStops() {   // a card per stop: the latest run's picture (number 
   if (!box.children.length) box.append(mk('div', 'empty', 'No stops found yet (the robot never held still for 2 s).'));
 }
 
+const drafts = {};   // comments being written, per issue
 function renderIssueDrawer(it) {
   const row = mk('tr', 'iss-det'), td = mk('td'); td.colSpan = 5;
   const box = mk('div', 'iss-detbox'), cmts = Array.isArray(it.comments) ? it.comments : [], hist = historyRows(it);
@@ -415,7 +472,11 @@ function renderIssueDrawer(it) {
     const name = mk('input', 'iss-cby'); name.type = 'text'; name.placeholder = 'Your name'; name.autocomplete = 'off';
     const text = mk('input', 'iss-ctxt'); text.type = 'text'; text.placeholder = 'Add a comment…';
     const postBtn = mk('button', 'small pri', 'Post');
-    name.oninput = () => name.classList.remove('need');
+    // The list is drawn again on every filter, tab and save, so a half-written comment is kept apart from it.
+    const draft = drafts[it.id] = drafts[it.id] || { by: '', text: '' };
+    name.value = draft.by; text.value = draft.text;
+    name.oninput = () => { draft.by = name.value; name.classList.remove('need'); };
+    text.oninput = () => { draft.text = text.value; };
     const submit = async () => {
       const by = name.value.trim(), msg = text.value.trim();
       if (!by) { name.classList.add('need'); name.focus(); toast('Type your name first'); return; }
@@ -423,6 +484,7 @@ function renderIssueDrawer(it) {
       postBtn.disabled = true;
       try {
         await post(`/api/issues/${encodeURIComponent(it.id)}/comment`, { run: it.latestRun, by, text: msg });
+        delete drafts[it.id];
         issues = await fetch('/api/issues?floor=' + encodeURIComponent(floor)).then(r => r.json());
         renderIssues();
         toast('Comment added');
@@ -466,10 +528,11 @@ function renderIssues() {
     const noImg = why => { const n = mk('span', 'noimg', 'no picture'); n.title = why; return n; };
     if (it.snapshot) { const img = mk('img'); img.src = `run/${it.firstRun}/${it.snapshot}?v=${it.snapVer || 0}`; img.loading = 'lazy'; img.alt = ''; img.onerror = () => img.replaceWith(noImg(`The picture file is missing: sites\\${S.id}\\snapshots\\${it.id}.jpg`)); th.append(img); } else th.append(noImg('This issue was saved without a picture'));
     const d = mk('td', 'what'), top = mk('div', 'h');
-    const a = mk('a', 'num', '#' + it.num); a.href = `run/${it.latestRun}/#note=${it.num}`; a.title = 'Open at this issue in the latest run';
+    const a = mk('a', 'num', '#' + it.num); a.href = `run/${it.latestRun}/#note=${it.num}&id=${encodeURIComponent(it.id)}`; a.title = 'Open at this issue in the latest run';
     const c = mk('span', 'dot'); c.style.background = catCol(it.category);
     top.append(a, c, mk('b', '', it.category), mk('span', 'dim', ` · ${SEV[(it.severity || 1) - 1] || ''} · ${it.status}`)); d.append(top);
     if (it.notes) d.append(mk('div', 'txt', it.notes)); if (it.author) d.append(mk('div', 'dim', 'noted by ' + it.author));
+    if (it.cutAway?.shown === it.frame) d.append(mk('div', 'dim', 'Its moment was cut out of the video. It opens at the nearest picture.'));
     if (it.closed) d.append(mk('div', 'dim', `closed ${it.closed.by ? 'by ' + it.closed.by : '(no name typed)'}${it.closed.note ? ': ' + it.closed.note : ''}`));
     const fs = mk('td', 'first', it.firstLabel); if (it.lastSeen && it.lastSeen !== it.firstLabel) fs.append(mk('div', 'dim', 'last seen ' + it.lastSeen));
     const per = mk('td', 'per'); for (const p of it.perRun) { const ch = mk('span', 'chip ' + (STATE_CLS[p.state] || '')); ch.append(mk('span', 'r', p.label.split(' ').slice(0, 3).join(' ')), STATE_LBL[p.state] || p.state); ch.title = p.by ? `marked by ${p.by}${p.note ? ': ' + p.note : ''}` : ''; per.append(ch); }

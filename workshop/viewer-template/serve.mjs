@@ -21,13 +21,14 @@
 //   folder is the one this session is in (<data>/sessions/<run>/viewer), else R360_PROJECT / the usual one
 // usage: node serve.mjs [--open] [--local-only] [--port N] [--notes-dir DIR] [--session NAME]   env: PORT, MASTER_8K (path to the 8K export), NOTES_DIR
 import http from 'node:http';
-import { createReadStream, statSync, existsSync, mkdirSync, readdirSync, unlinkSync, renameSync, readFileSync, writeFileSync } from 'node:fs';
+import { createReadStream, statSync, existsSync, mkdirSync, readdirSync, unlinkSync, renameSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, normalize, dirname, sep, isAbsolute, basename } from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { sendFile as streamFile, json, readBody } from './http.mjs';
 
+import { mergeNotes } from './notes-merge.mjs';
 import { previewFile, turnPart } from './preview.mjs';
 import { feedbackApi, feedbackDir, codeVersion, APP, appHome } from './feedback-store.mjs';
 
@@ -206,6 +207,12 @@ const FEEDBACK = await (async () => {
 const CODE = codeVersion(VIEW.pipeline && existsSync(VIEW.pipeline) ? VIEW.pipeline : ROOT);
 const feedbackServer = () => ({ app: '360 viewer', session: (() => { try { return basename(dirname(DATA)); } catch { return ''; } })(), viewer: DATA, code: CODE, template: ROOT });
 
+const notesOnDisk = () => existsSync(NOTES) ? JSON.parse(readFileSync(NOTES, 'utf8')) : null;
+function writeNotes(doc) {   // the previous version is kept as .bak.json
+  if (existsSync(NOTES)) writeFileSync(NOTES.replace(/\.json$/, '.bak.json'), readFileSync(NOTES));
+  const tmp = NOTES + '.tmp'; writeFileSync(tmp, JSON.stringify(doc, null, 1)); renameSync(tmp, NOTES);
+}
+const dropPicture = id => { if (/^[A-Za-z0-9_-]{1,64}$/.test(id)) rmSync(join(SNAPS, id + '.jpg'), { force: true }); };
 async function notesApi(req, res, url) {
   try {
 
@@ -217,15 +224,9 @@ async function notesApi(req, res, url) {
     if (url.pathname === '/api/notes' && req.method === 'PUT') {
       const body = await readBody(req, 20e6); const data = JSON.parse(body.toString('utf8'));
       if (!data || !Array.isArray(data.items)) return json(res, 400, { error: 'expected {items: [...]}' });
-      if (Array.isArray(data.removed)) {   // a note this page neither has nor removed was added in another tab: keep it
-        const settled = new Set([...data.removed, ...data.items.map(n => n && n.id)]);
-        const saved = existsSync(NOTES) ? JSON.parse(readFileSync(NOTES, 'utf8')).items : [];
-        data.items.push(...(Array.isArray(saved) ? saved : []).filter(n => n && n.id && !settled.has(n.id)));
-        delete data.removed;
-      }
-      if (existsSync(NOTES)) writeFileSync(NOTES.replace(/\.json$/, '.bak.json'), readFileSync(NOTES));   // keep the previous version
-      const tmp = NOTES + '.tmp'; writeFileSync(tmp, JSON.stringify(data, null, 1)); renameSync(tmp, NOTES);
-      return json(res, 200, { ok: true, count: data.items.length });
+      const merged = mergeNotes(notesOnDisk(), data);
+      writeNotes(merged.doc); merged.removed.forEach(dropPicture);
+      return json(res, 200, { ok: true, count: data.items.length, removed: merged.removed, kept: merged.kept, lost: merged.lost, replaced: merged.replaced, ...(data.edited ? { notes: merged.doc } : {}) });
     }
     const nc = /^\/api\/notes\/([A-Za-z0-9_-]{1,64})\/comment$/.exec(url.pathname);
     if (nc && req.method === 'POST') {
@@ -237,22 +238,26 @@ async function notesApi(req, res, url) {
       const doc = JSON.parse(readFileSync(NOTES, 'utf8'));
       const it = Array.isArray(doc.items) ? doc.items.find(x => x.id === nc[1]) : null;
       if (!it) return json(res, 404, { error: 'no such note' });
+      const own = /^c[a-z0-9]{8,40}$/.test(data.id || '') ? data.id : null, had = own && (it.comments || []).find(c => c.id === own);
+      if (had) return json(res, 200, { ok: true, comment: had, item: it });   // sent again after a lost answer
       const at = new Date().toISOString();
-      const comment = { id: 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), at, by: by.slice(0, 80), text: text.slice(0, 2000) };
+      const comment = { id: own || 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), at, by: by.slice(0, 80), text: text.slice(0, 2000) };
       (it.comments = Array.isArray(it.comments) ? it.comments : []).push(comment);
       it.updated = at; doc.updated = at;
-      writeFileSync(NOTES.replace(/\.json$/, '.bak.json'), readFileSync(NOTES));
-      const tmp = NOTES + '.tmp'; writeFileSync(tmp, JSON.stringify(doc, null, 1)); renameSync(tmp, NOTES);
+      writeNotes(doc);
       return json(res, 200, { ok: true, comment, item: it });
     }
     if (url.pathname === '/api/measurements' || url.pathname === '/api/rooms') {   // same file handling as the notes: previous version kept as .bak.json
       const F = join(NOTES_DIR, url.pathname === '/api/rooms' ? 'rooms.json' : 'measurements.json');
-      if (req.method === 'GET') return existsSync(F) ? (res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }), createReadStream(F).pipe(res)) : json(res, 200, { version: 1, items: [] });
+      const etag = () => '"' + createHash('sha256').update(existsSync(F) ? readFileSync(F) : '').digest('hex') + '"';
+      if (req.method === 'GET') { res.setHeader('ETag', etag()); return existsSync(F) ? (res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }), createReadStream(F).pipe(res)) : json(res, 200, { version: 1, items: [] }); }
       if (req.method === 'PUT') {
         const data = JSON.parse((await readBody(req, 5e6)).toString('utf8'));
         if (!data || !Array.isArray(data.items)) return json(res, 400, { error: 'expected {items: [...]}' });
+        if (req.headers['if-match'] && req.headers['if-match'] !== etag()) return json(res, 412, { error: 'Changed in another tab.' });
         if (existsSync(F)) writeFileSync(F.replace(/\.json$/, '.bak.json'), readFileSync(F));
         const tmp = F + '.tmp'; writeFileSync(tmp, JSON.stringify(data, null, 1)); renameSync(tmp, F);
+        res.setHeader('ETag', etag());
         return json(res, 200, { ok: true, count: data.items.length });
       }
     }
@@ -287,7 +292,11 @@ async function notesApi(req, res, url) {
     }
     const m = /^\/api\/snapshot\/([A-Za-z0-9_-]{1,64})\.jpg$/.exec(url.pathname);
     if (m && req.method === 'PUT') { const body = await readBody(req, 8e6); writeFileSync(join(SNAPS, m[1] + '.jpg'), body); return json(res, 200, { ok: true }); }
-    if (m && req.method === 'DELETE') { try { unlinkSync(join(SNAPS, m[1] + '.jpg')); } catch { } return json(res, 200, { ok: true }); }
+    if (m && req.method === 'DELETE') {   // the picture stays as long as its note does
+      const kept = (notesOnDisk()?.items || []).some(n => n && n.id === m[1]);
+      if (!kept) dropPicture(m[1]);
+      return json(res, 200, { ok: true, kept });
+    }
     return json(res, 404, { error: 'unknown api' });
   } catch (e) { return json(res, 500, { error: String(e.message || e) }); }
 }

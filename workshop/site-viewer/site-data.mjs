@@ -3,7 +3,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, sep } from 'node:path'
 import { validName } from '../../core/inspections.mjs'
-import { linkBetween } from '../lib/mapframe.mjs'
+import { invert, linkBetween } from '../lib/mapframe.mjs'
 import { SESSIONS, SITES, shared } from '../lib/paths.mjs'
 import {
   buildSite,
@@ -13,12 +13,15 @@ import {
   issueSummary,
   loadIssues,
   mapOfRun,
+  missedStops,
+  offPlan,
   readTour,
   roomsForRun,
   routeStops,
   stillSource,
   writeJsonAtomic,
 } from '../lib/site.mjs'
+import { whileLocked } from '../lib/filelock.mjs'
 import { APP } from '../viewer-template/feedback-store.mjs'
 
 export function openSite(id) {
@@ -68,12 +71,14 @@ export function openSite(id) {
   let saving = Promise.resolve()
   function withIssues(fn) {
     // one change at a time; atomic write with the previous version kept as issues.bak.json
-    const p = saving.then(() => {
-      const doc = loadIssues(SDIR)
-      const out = fn(doc)
-      writeJsonAtomic(issuesFile, doc, { backup: true })
-      return out
-    })
+    const p = saving.then(() =>
+      whileLocked(issuesFile, () => {
+        const doc = loadIssues(SDIR)
+        const out = fn(doc)
+        writeJsonAtomic(issuesFile, doc, { backup: true })
+        return out
+      }),
+    )
     saving = p.catch(() => {})
     return p
   }
@@ -81,8 +86,18 @@ export function openSite(id) {
     writeJsonAtomic(join(SDIR, 'site.json'), site)
   }
 
+  // From a run's map to the one its places are asked for: 'plan' for the floor's, else a run id. null: not lined up.
+  function linkOnto(R, on) {
+    const F = site.floors.find((f) => f.id === R.floor),
+      to = on === 'plan' ? F.map : runs.get(on)?.R.map
+    return to && to !== R.map ? linkBetween(F, R.map, to) : null
+  }
   function alignmentOf({ R, T }) {
     const grid = T.map || {}
+    // a map that is lined up with the floor's counts as the same map
+    const F = site.floors.find((f) => f.id === R.floor),
+      { res, origin, w, h } = F.plan
+    if (R.map !== F.map && linkOnto(R, 'plan')) return JSON.stringify([F.map, res, origin, w, h])
     const mapId = T.cloudInfo?.map || T.mapId || R.map
     return mapId
       ? JSON.stringify([mapId, grid.res, grid.origin, grid.w, grid.h])
@@ -140,9 +155,11 @@ export function openSite(id) {
     const F = site.floors.find((f) => f.id === R.floor)
     if (R.map === F.map) return {}
     const Rt = F.routes.find((x) => x.id === R.route)
+    const toPlan = linkBetween(F, R.map, F.map)
     return {
-      routeStops: routeStops(F, Rt, R.map).map(({ n, x, y }) => ({ n, x, y })),
-      toPlan: linkBetween(F, R.map, F.map),
+      routeStops: routeStops(F, Rt, R.map, site.runs).map(({ n, x, y }) => ({ n, x, y })),
+      toPlan,
+      fromPlan: toPlan && invert(toPlan),
     }
   }
   function siteView() {
@@ -155,6 +172,7 @@ export function openSite(id) {
         ...R,
         stops: R.stops.map((q) => ({ ...q, K: +camAt(runs.get(R.id).T, q.frame).K.toFixed(2) })),
         issues: issueSummary(site, doc.items, R),
+        missed: missedStops(site, R).map((q) => q.n),
         ...routeOnRun(R),
         video: runs.get(R.id).T.video,
         fps: runs.get(R.id).T.fps,
@@ -165,12 +183,21 @@ export function openSite(id) {
       floors: site.floors.map((F) => ({
         ...F,
         rooms: roomsForRun(F, F),
-        routes: F.routes.map((Rt) => ({ ...Rt, stops: routeStops(F, Rt) })),
+        routes: F.routes.map((Rt) => {
+          const placed = new Map(routeStops(F, Rt, F.map, site.runs).map((q) => [q.n, q]))
+          // a stop without x and y has no place on this plan, and is still listed with its name
+          return {
+            ...Rt,
+            stops: Rt.stops.map(({ x: _x, y: _y, ...q }) => placed.get(q.n) || q),
+          }
+        }),
+        offPlan: offPlan(F, doc.items, site.runs),
         openIssues: doc.items.filter((it) => it.floor === F.id && !it.closed).length,
       })),
     }
   }
-  function issuesView(floor) {
+  // on: a run whose own plan the positions are for, when it is not lined up with the floor's
+  function issuesView(floor, on = null) {
     const doc = loadIssues(SDIR),
       latest = {}
     for (const R of site.runs) latest[R.floor] = R
@@ -179,7 +206,8 @@ export function openSite(id) {
       items: doc.items
         .filter((it) => !floor || it.floor === floor)
         .map((saved) => {
-          const it = issueOnMap(site, saved, site.floors.find((F) => F.id === saved.floor)?.map)
+          const plan = site.floors.find((F) => F.id === saved.floor)?.map
+          const it = issueOnMap(site, saved, runs.get(on)?.R.map || plan)
           const per = site.runs
             .filter((R) => R.floor === it.floor)
             .map((R) => {
@@ -282,6 +310,7 @@ export function openSite(id) {
     siteView,
     issuesView,
     alignmentOf,
+    linkOnto,
     evidence,
     visits,
     snapFile,

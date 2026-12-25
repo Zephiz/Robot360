@@ -8,7 +8,7 @@
 //   robot360 maps accept <site> <floor> <from> <to>      after checking the picture: use that alignment
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, basename } from 'node:path';
-import { MAPS, SESSIONS } from './lib/paths.mjs';
+import { MAPS, SESSIONS, SITES } from './lib/paths.mjs';
 import { findMapDir } from './lib/map.mjs';
 import { saveMap, useMap, alignMaps, acceptAlign, listLibrary } from './lib/maplib.mjs';
 
@@ -54,7 +54,7 @@ try {
     console.log(useMap(MAPS, site, floor, name).out);
   } else if (cmd === 'align') {
     const [site, floor] = args; if (!floor) throw new Error('usage: robot360 maps align <site> <floor> [--from old --to new]');
-    const r = alignMaps(MAPS, site, floor, { from: opt('--from'), to: opt('--to') });
+    const r = alignMaps(MAPS, site, floor, { from: opt('--from'), to: opt('--to'), plans: join(SITES, site, 'plans') });
     console.log(`${r.out}\nPicture: ${r.pictureFile}\nIf it lines up: robot360 maps accept ${site} ${floor} ${r.from} ${r.to}`);
   } else if (cmd === 'accept') {
     const [site, floor, from, to] = args; if (!to) throw new Error('usage: robot360 maps accept <site> <floor> <from> <to>');

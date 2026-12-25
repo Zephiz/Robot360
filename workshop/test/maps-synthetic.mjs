@@ -69,6 +69,13 @@ check('second map saved beside the first, first still in use', s5.ok && F.maps.l
 const u = useMap(LIB, 'test', 'L2', 'test-L2-20261209-101500'); F = readFloor(LIB, 'test', 'L2');
 check('use the new map; floor.bak.json keeps the previous floor.json', u.ok && F.inUse === 'test-L2-20261209-101500' && existsSync(join(LIB, 'test', 'L2', 'floor.bak.json')), u.out);
 
+// a joined map brings how its walks line up with it: nobody lines them up again
+const JOINED = join(SRC, 'test-L3-20261218-090000'), walk = 'test-L3-20261209-101500';
+makeMap(JOINED, SEG, { theta: 0, tx: 0, ty: 0 });
+writeFileSync(join(JOINED, 'recipe.json'), JSON.stringify({ sections: [{ name: 'test-L3-20261203-162418', link: { theta: 0, tx: 0, ty: 0, rms: 0 } }, { name: walk, link: { ...TRUE, rms: 0.04 } }, { name: 'made-before-links' }] }));
+const s6 = saveMap(LIB, JOINED, { site: 'test', floor: 'L3' }), joined = alignFor(LIB, 'test', 'L3', walk, 'test-L3-20261203-162418');
+check('a joined map lines up with its walks, and they with each other', s6.ok && joined?.theta === TRUE.theta && Math.abs(joined.tx - TRUE.tx) < 1e-9 && readFloor(LIB, 'test', 'L3').aligns.length === 2, JSON.stringify(joined));
+
 // alignment: old map -> new map should be the true transform
 const t0 = Date.now(), a = alignMaps(LIB, 'test', 'L2');
 const dth = Math.abs(((a.theta - TRUE.theta + 540) % 360) - 180), dxy = Math.hypot(a.tx - TRUE.tx, a.ty - TRUE.ty);

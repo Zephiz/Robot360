@@ -547,7 +547,8 @@ async function saveSite(btn) {
   if (!confirm(`Change ${S.session} to ${to.site} / ${to.floor} / ${to.route}?`)) return;
   await busy(btn, 'Saving…', async () => {
     const r = await api('editSession', { session: S.session, ...to });
-    await refresh(); setOut('editSite', r.ok ? (r.out.split('\n')[0]) : 'Not changed', r.ok ? 'ok' : 'bad', r.ok ? r.out.split('\n').slice(1).join('\n') : r.error);
+    await refresh(); const lines = r.ok ? r.out.split('\n') : [], apart = lines.filter(x => /not lined up/.test(x));
+    setOut('editSite', r.ok ? [lines[0], ...apart].join(' ') : 'Not changed', r.ok ? (apart.length ? 'warn' : 'ok') : 'bad', r.ok ? lines.slice(1).filter(x => !apart.includes(x)).join('\n') : r.error);
     if (r.ok) { FILES = PRE = null; runChecks(true); }
   });
 }

@@ -12,6 +12,7 @@ import { fitAlign } from './bim.mjs';
 import { saveImage } from './util.mjs';
 import { writeJsonAtomic } from './site.mjs';
 import { SAME, chain, invert } from './mapframe.mjs';
+import { keptPlan } from './plan.mjs';
 
 export const SAFE = /^(?!\.{1,2}$)[A-Za-z0-9._-]+$/;
 const readJson = (f, d = null) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch (e) { if(e.code==='ENOENT')return d; throw e; } };
@@ -106,6 +107,9 @@ export function saveMap(root, src, { site = undefined, floor = undefined, sessio
   const F = readFloor(root, site, floor), first = !F.inUse;
   F.maps = [...F.maps.filter(m => m.name !== name), { name, robotDate: meta.robotDate, savedAt: meta.savedAt, session, madeBy }].sort((a, b) => String(a.robotDate).localeCompare(String(b.robotDate)));
   F.history.push({ at: meta.savedAt, what: 'saved', map: name, session });
+  // a joined map knows how each map in it lines up with it, so nobody has to line those up again
+  for (const { name: from, link } of readJson(join(dest, 'recipe.json'))?.sections || []) if (link && from !== name && SAFE.test(from))
+    F.aligns.push({ from, to: name, theta: link.theta, tx: link.tx, ty: link.ty, rms: link.rms, verdict: 'good', by: 'joined', at: meta.savedAt, accepted: true });
   if (use ?? first) { F.history.push({ at: meta.savedAt, what: 'in use', map: name, was: F.inUse }); F.inUse = name; }
   writeFloor(root, F);
   return { ok: true, status: 'saved', name, dest, info: chk.info, inUse: F.inUse, previous: first ? null : F.maps.filter(m => m.name !== name).at(-1)?.name || null,
@@ -139,8 +143,9 @@ export function listLibrary(root) {
 // steps and slid over the walls of `to` (FFT cross-correlation on a 0.2 m grid), the best few placements are refined
 // with ICP on 0.05-0.1 m wall points, and the one with the most walls on walls wins. p_to = R(theta) p_from + (tx, ty).
 // The fit is a proposal: the overlay picture is for a person to check, and only an accepted alignment is used.
-function wallPoints(dir, cell) {
-  const m = readMap(dir, { needPoses: false }), seen = new Set(), pts = [];
+// source: a map folder, or a plan that was read already (lib/plan.mjs)
+function wallPoints(source, cell) {
+  const m = typeof source === 'string' ? readMap(source, { needPoses: false }) : source, seen = new Set(), pts = [];
   for (let v = 0; v < m.H; v++) for (let u = 0; u < m.W; u++) {
     if (m.px[v * m.W + u] > 50) continue;                       // occupied cells are dark (free 254, unknown 205)
     const x = m.origin[0] + (u + 0.5) * m.res, y = m.origin[1] + (m.H - 1 - v + 0.5) * m.res, k = Math.round(x / cell) + ',' + Math.round(y / cell);
@@ -183,8 +188,8 @@ function icp(mov, nn, T0, iters = 30) {
 }
 function score(mov, nn, T, tol = 0.1) { let hit = 0, sq = 0; for (const p of mov) { const q = apply(T, p), h = nn(q[0], q[1], tol); if (h) { hit++; sq += h.d * h.d; } } return { inliers: hit / mov.length, rms: hit ? Math.sqrt(sq / hit) : null }; }
 
-export function fitMaps(fromDir, toDir, { step = 2, coarse = 0.2 } = {}) {
-  const A = wallPoints(fromDir, 0.1), B = wallPoints(toDir, 0.05);
+export function fitMaps(from, to, { step = 2, coarse = 0.2 } = {}) {
+  const A = wallPoints(from, 0.1), B = wallPoints(to, 0.05);
   if (A.pts.length < 50 || B.pts.length < 50) throw new Error('Too few walls on one of the two floor plans to line them up.');
   // coarse: rasterise `to` once, `from` per angle, correlate with an FFT
   const bb = pts => pts.reduce((b, p) => [Math.min(b[0], p[0]), Math.min(b[1], p[1]), Math.max(b[2], p[0]), Math.max(b[3], p[1])], [Infinity, Infinity, -Infinity, -Infinity]);
@@ -236,14 +241,15 @@ export function drawOverlay(fit, out, S = 2) {
   saveImage(out, W, H, img, 3);
 }
 
-// Fit `from` into `to` for one floor, write the overlay, record it in floor.json (not accepted yet).
-export function alignMaps(root, site, floor, { from = undefined, to = undefined } = {}) {
+// Fit `from` into `to` for one floor, write the overlay, record it in floor.json (not accepted yet). plans: the site's
+// folder of plan pictures, for a map that is not in the library.
+export function alignMaps(root, site, floor, { from = undefined, to = undefined, plans = null } = {}) {
   const fdir = floorDir(root, site, floor), F = readFloor(root, site, floor);
   const byDate = [...F.maps].sort((a, b) => String(a.robotDate).localeCompare(String(b.robotDate)));
   to ||= F.inUse || byDate.at(-1)?.name; from ||= byDate.filter(m => m.name !== to).at(-1)?.name;
   if (!from || !to) throw new Error(`${site} ${floor} needs two maps in the library to line up (has ${F.maps.length}).`);
-  for (const n of [from, to]) if (!SAFE.test(n) || !existsSync(join(fdir, n, 'occ_grid.yaml'))) throw new Error(`${n} is not in the library for ${site} ${floor}.`);
-  const t0 = Date.now(), fit = fitMaps(join(fdir, from), join(fdir, to));
+  const source = n => { const plan = SAFE.test(n) && (existsSync(join(fdir, n, 'occ_grid.yaml')) ? join(fdir, n) : keptPlan(plans, n)); if (!plan) throw new Error(`${n} is not in the library for ${site} ${floor}, and the site has no floor plan of it.`); return plan; };
+  const t0 = Date.now(), fit = fitMaps(source(from), source(to)); mkdirSync(fdir, { recursive: true });
   const pic = `align_${from}__${to}.png`; drawOverlay(fit, join(fdir, pic));
   const verdict = fit.ambiguous ? 'check' : fit.inliers >= 0.6 ? 'good' : fit.inliers >= 0.35 ? 'check' : 'poor';
   const rec = { from, to, theta: fit.theta, tx: fit.tx, ty: fit.ty, inliers: fit.inliers, rms: fit.rms, ambiguous: fit.ambiguous, rival: fit.rival, verdict,
@@ -257,9 +263,17 @@ export function alignMaps(root, site, floor, { from = undefined, to = undefined 
 export function acceptAlign(root, site, floor, from, to) {
   const F = readFloor(root, site, floor), a = [...F.aligns].reverse().find(x => x.from === from && x.to === to);
   if (!a) throw new Error(`No alignment of ${from} to ${to} yet: line them up first.`);
-  F.aligns = F.aligns.filter(x => x === a || !(x.from === from && x.to === to)); a.accepted = true; a.acceptedAt = new Date().toISOString();
+  F.aligns = F.aligns.filter(x => x === a || !((x.from === from && x.to === to) || (x.from === to && x.to === from))); a.accepted = true; delete a.takenBack; a.acceptedAt = new Date().toISOString();
   F.history.push({ at: a.acceptedAt, what: 'alignment accepted', map: from, to }); writeFloor(root, F);
   return { ok: true, out: `Alignment of ${from} to ${to} accepted.`, align: a };
+}
+// An alignment that turned out wrong no longer counts. It stays in the list as a proposal, so it can be looked at again.
+export function takeBackAlign(root, site, floor, from, to) {
+  const F = readFloor(root, site, floor), found = F.aligns.filter(x => x.accepted && ((x.from === from && x.to === to) || (x.from === to && x.to === from)));
+  if (!found.length) throw new Error(`${from} and ${to} are not lined up directly.`);
+  const at = new Date().toISOString(); for (const a of found) Object.assign(a, { accepted: false, takenBack: at });
+  F.history.push({ at, what: 'alignment taken back', map: from, to }); writeFloor(root, F);
+  return { ok: true, out: `${from} and ${to} are no longer lined up.` };
 }
 // The accepted transform from map `from` into map `to`: direct, backwards, or through maps in between (a floor mapped
 // three times has old -> middle -> new). The fewest steps win, because every step adds its own error. null: no way.

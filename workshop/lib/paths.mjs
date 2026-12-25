@@ -222,6 +222,7 @@ export const VIEWER_FILES = [
   'nav.js',
   'notes.css',
   'notes.js',
+  'notes-merge.mjs',
   'pano.js',
   'playback.js',
   'rooms.js',

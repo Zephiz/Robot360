@@ -72,6 +72,7 @@ body.phone-p .ms-bar { top: auto; bottom: calc(var(--barH, 60px) + 4px); left: c
 body.phone-l .ms-bar { top: calc(6px + var(--safeT) + var(--topH, 0px)); left: calc(var(--railW, 52px) + 12px + var(--safeL)); transform: none;
   max-width: calc(100vw - var(--railW, 52px) - var(--planW, 0px) - 36px - var(--safeL) - var(--safeR)); }
 body.phone .ms-toast { max-width: calc(100vw - 24px); }
+body.phone-p:has(#msBar:not(.hidden)) .ms-toast { bottom: calc(var(--barH, 60px) + var(--msBarH, 80px) + 12px); }   /* above the measuring bar */
 /* tape check (tapecheck.js): the viewer's lengths against a tape measure on site */
 .tc-panel { background: rgba(16,18,24,.97); position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 9; width: min(720px, calc(100vw - 24px)); max-height: calc(100dvh - 40px);
   display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 12px 40px #000a; }
@@ -110,6 +111,7 @@ body.phone .ms-toast { max-width: calc(100vw - 24px); }
 #printSheet .ts-blank { display: flex; gap: 10mm; font-size: 11pt; margin-top: 4mm; }
 #printSheet .ts-line { margin: 2px 0 4px; }
 
+.ms-earlier .ms-num { color: #ffb066; }
 .ms-origin { color: #ffcd90; padding: 3px 10px 5px; font: 12px/1.4 "Segoe UI",sans-serif; }
 
 /* ---- side-by-side 360 + point cloud / inline 360 vs 360 split view (cloudview.js & run-panel.js) ---- */

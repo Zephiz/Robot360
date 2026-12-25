@@ -223,7 +223,7 @@ async function inspections() {
     const missing = s.floors
       .find((f) => f.id === r.floor)
       .routes.find((t) => t.id === r.route)
-      .stops.filter((stop) => !r.stops.some((q) => q.n === stop.n))
+      .stops.filter((stop) => r.missed.includes(stop.n))
     row.append(
       make(
         'div',

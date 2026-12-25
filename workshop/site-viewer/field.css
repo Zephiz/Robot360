@@ -117,6 +117,51 @@
 #focus:empty {
   display: none;
 }
+.map-note,
+.map-panel {
+  flex: 1 1 100%;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  color: var(--dim);
+}
+.map-note {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+}
+.map-note > div {
+  flex: 1 1 260px;
+  overflow-wrap: anywhere;
+}
+.map-note b,
+.map-panel b {
+  color: var(--fg);
+}
+.map-note.warn b {
+  color: #ffd18b;
+}
+.map-panel {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+.map-panel img {
+  max-width: 100%;
+  max-height: 60vh;
+  border-radius: 9px;
+  background: #fff;
+}
+.map-say {
+  overflow-wrap: anywhere;
+}
+.map-say.ok {
+  color: var(--ok);
+}
+.map-say.warn {
+  color: #ffd18b;
+}
 .sp-plan {
   min-width: 0;
 }
