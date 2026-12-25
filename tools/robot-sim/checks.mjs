@@ -641,7 +641,7 @@ const checks = [
         ['a soft emergency stop', 'red button', 3200, 'stand up'],
         ['stop button on the robot', 'emergency stop', 600, 'release emergency stop', 'stand up'],
         ['manual mode', 'manual', 600, 'navigation'],
-        ['that it lies down', 'sit', 600, 'stand up'],
+        ['that it sits', 'sit', 600, 'stand up'],
       ]) {
         await standing()
         const before = (await state()).robot.commands
@@ -660,7 +660,7 @@ const checks = [
         await delay(4500)
         const told = await commands(before)
         same(told.filter((c) => c.kind === POINT).length, 1, 'Points')
-        const { robot: now } = await p.ask('/routes?op=continue&id=' + run.runId)
+        const { robot: now } = await p.ask('/routes?op=resume&id=' + run.runId)
         same(now.endedBy?.how, 'stopped', 'What Continue says about the stop')
       }
     },
