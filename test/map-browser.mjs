@@ -662,30 +662,35 @@ async function ownFaults(url, viewer) {
   assert.deepEqual(await saved(), ['Next Width A', 'By a colleague'], 'the copy changes nothing')
 
   // Nobody else saved: what could not be saved comes back whole at the next opening, and is saved.
+  // In the page itself: a request sent while it closes would get past page.route.
   const failing = (what, arrives = false) =>
-    page.route('**/api/measurements', async (r) => {
-      if (r.request().method() !== what) return r.continue()
-      if (arrives) await r.fetch()
-      await r.abort()
-    })
-  const works = () => page.unroute('**/api/measurements')
+    page.evaluate(
+      ([method, sent]) => {
+        const real = window.fetch
+        window.fetch = async (at, more = {}) => {
+          if (at !== 'api/measurements' || (more.method || 'GET') !== method) return real(at, more)
+          if (sent) await real(at, more)
+          throw new TypeError('no connection')
+        }
+      },
+      [what, arrives],
+    )
   await failing('PUT')
   await measure(page, on([6.5, 0, 1.2]), on([6.5, 6, 1.2]), 5)
   await name(two, 'Late ')
   await page.evaluate((id) => window.__measure.remove(id), one.id)
   await page.getByText(/Not saved yet, trying again/).waitFor()
   await page.goto('about:blank')
-  await works()
   await again()
   await idle(page)
   assert.deepEqual(await saved(), ['Late By a colleague', ''])
   // also when the measurements could not be read once, and work that a version before this one had kept
-  await failing('GET')
+  await page.route('**/api/measurements', (r) => r.abort())
   await page.reload()
   await page.waitForFunction(() => window.__measure?.storage === 'browser')
   await name(two, 'Offline ')
   await page.goto('about:blank')
-  await works()
+  await page.unroute('**/api/measurements')
   await again()
   assert.deepEqual(await saved(), ['Offline Late By a colleague', ''])
   await page.evaluate(async () => {
@@ -705,13 +710,12 @@ async function ownFaults(url, viewer) {
     await name(two, 'Mine ')
     await page.getByText(/Not saved yet/).waitFor()
     await page.goto('about:blank')
-    await works()
     await colleague.reload()
     await ready(colleague)
-    await rename(two, 'Corrected')
+    await rename(two, `Corrected ${arrives}`)
     await idle(colleague)
     await again()
-    assert.deepEqual(await saved(), ['Corrected'])
+    assert.deepEqual(await saved(), [`Corrected ${arrives}`])
     if (!arrives) await line.getByText('Delete it').click()
     await idle(page)
   }
@@ -743,19 +747,18 @@ async function ownFaults(url, viewer) {
   await idle(page)
   // It closes with a length that could not be saved. Meanwhile the visit is processed on another map (as Process
   // leaves the file), so at the next opening that length belongs to the earlier map.
-  await page.route('**/api/measurements', (r) => r.abort())
+  await failing('PUT')
   await measure(page, on([7.5, 0, 1.2]), on([7.5, 6, 1.2]), 5)
   await page.getByText(/Not saved yet/).waitFor()
   const all = await doc()
   await page.goto('about:blank')
-  await page.unroute('**/api/measurements')
   settleFindings(viewer, B, 'map_next', null, (file, d) => writeFileSync(file, JSON.stringify(d)))
   await page.goto(`${url}/run/second/`)
   await page.waitForFunction(() => window.__measure?.storage === 'file')
   await page.waitForTimeout(600)
   const file = await (await fetch(`${url}/run/second/api/measurements`)).json()
   assert.deepEqual(file.items, [])
-  assert.deepEqual(file.earlier[0].items, all)
+  assert.deepEqual(file.earlier[0].items, JSON.parse(JSON.stringify(all)))
   assert.equal(file.earlier[0].map, B)
   await page.close()
 }
