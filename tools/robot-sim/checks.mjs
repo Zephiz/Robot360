@@ -740,8 +740,7 @@ export async function check(names, say = console.log) {
     }
     const known = !has.anyStop && KNOWN[c.name]
     result.known = !result.ok && known
-    if (result.ok && known)
-      result.text += ' This is on the list of known faults in checks.mjs.'
+    if (result.ok && known) result.text += ' This is on the list of known faults in checks.mjs.'
     result.seconds = Math.round((Date.now() - began) / 1000)
     results.push(result)
     say(
