@@ -2,7 +2,7 @@
 
 ## 25 Dec 2026
 
-- **Collect** copies every X5 file of a walk over 30 minutes, from the card or over the X5 Wi-Fi. The camera starts a new file about every 30 minutes, and Collect used to take only one. It says so when files of the recording are still missing. Not tried on a real walk over 30 minutes yet.
+- **Collect** copies every X5 file of a walk over 30 minutes, from the card or over the X5 Wi-Fi. The camera starts a new file about every 30 minutes, and Collect used to take only one. If some can't be found, look again or choose **Go on with this part**. Not tried on a real walk over 30 minutes yet.
 - **Process** can start for a walk over an hour. The check before it adds the X5 files up. It used to compare the first file with the whole walk and stopped there. If a file of the walk is missing, the check says so, and the view shows the part that is there.
 - **Process** asks when a file named in `session.json` is not there, as Collect does. Put the file back or correct its path, or choose **Process without it**. The page says what is used instead, and the QA report notes it.
 
