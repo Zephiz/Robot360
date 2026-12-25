@@ -18,6 +18,8 @@ const app = join(import.meta.dirname, '..', 'app.mjs')
 
 function ask(base, path, { method = 'GET', headers = {}, body } = {}) {
   const { hostname, port } = new URL(base)
+  // Node sends a DELETE body without its length, and the server then drops the connection the next request uses.
+  if (body) headers = { ...headers, 'Content-Length': Buffer.byteLength(body) }
   return new Promise((resolve, reject) => {
     const req = http.request({ hostname, port, path, method, headers }, (res) => {
       const parts = []

@@ -57,8 +57,8 @@ const commands = {
 const MENU = `
 Pretend M20 robot, for trying Field without the robot
 
-  1  Start it with the Field that is on the robot today
-  2  Start it with the newest Field
+  1  Start it with the last Field that is confirmed on the real robot
+  2  Start it with the newest Field that is ready for the robot
   3  Install the newest Field over the running one, as on the real robot
   4  Run all checks (about 6 minutes)
   5  Turn it off and empty it
