@@ -1,5 +1,10 @@
 # What's new in Robot360
 
+## 25 Dec 2026
+
+- **Report** lets you choose if the comments go in. Tick **Include comments** at the top and they show on the page, in the downloaded report and in the print. They stay out until you tick it, so a client doesn't get the team's remarks by accident. A download with comments has that in its file name. Notes typed when an issue was checked or closed are part of the report either way.
+- **Report** on a tablet or in half a computer screen shows each issue as a card, with its note beside a larger picture.
+
 ## 24 Dec 2026
 
 - **Report** starts with what matters: the floor plan with a numbered pin for every issue, then new issues, then the ones still open, most severe first. Stops and technical details moved to the end.

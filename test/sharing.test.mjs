@@ -261,7 +261,7 @@ test('a guest gets no link to the QA report, on Site or in Report', async (t) =>
   }
 })
 
-test('an offline report carries every comment and picture, with the visit each came from', async (t) => {
+test('an offline report carries every picture and, when chosen, every comment, with the visit each came from', async (t) => {
   const { root, url, send, joinPhone } = await site(t)
   const put = await fetch(url + '/run/First/api/snapshot/n1.jpg', { method: 'PUT', body: picture })
   assert.ok(put.ok)
@@ -283,13 +283,32 @@ test('an offline report carries every comment and picture, with the visit each c
   assert.equal((await ask(link.origin, '/run/First/api/notes/n1/comment', comment)).status, 200)
   assert.equal(viewerRoute('/run/First/api/notes/n1/comment', 'POST', false), false)
 
-  const report = await ask(link.origin, '/report/Second.html?offline=1', { headers: { cookie } })
-  assert.equal(report.status, 200)
-  for (const { text } of comments) assert.ok(report.text.includes(text), text)
-  assert.match(report.text, /Seen on site/)
-  assert.doesNotMatch(report.text, /earlier comment|no picture|href=|src="(?!data:)/)
-  assert.equal(report.text.match(/1 Jan 12:00 · video 0:02\.0/g).length, 2)
-  assert.match(report.text, /<figure class="plan">.*<img src="data:image\/png;base64,/s)
+  const words = [...comments.map((c) => c.text), 'Seen on site']
+  for (const [more, name] of [
+    ['', 'Second-report.html'],
+    ['&comments=1', 'Second-report-with-comments.html'],
+  ]) {
+    const file = '/report/Second.html?offline=1' + more
+    const report = await ask(link.origin, file, { headers: { cookie } })
+    assert.equal(report.status, 200)
+    assert.equal(report.headers['content-disposition'], `attachment; filename="${name}"`)
+    for (const text of words) assert.equal(report.text.includes(text), !!more, name + ': ' + text)
+    assert.match(report.text, /By the door/)
+    assert.doesNotMatch(report.text, /earlier comment|no picture|href="(?!#i\d)|src="(?!data:)/)
+    assert.equal(report.text.match(/1 Jan 12:00 · video 0:02\.0/g).length, 2)
+    assert.match(report.text, /<figure class="plan">.*<img src="data:image\/png;base64,/s)
+  }
+
+  // The page shows what its download and its print hold, and says how many comments there are.
+  const page = async (path) => (await fetch(url + path)).text()
+  const without = await page('/report/Second')
+  assert.match(without, /<input type="checkbox"[^>]*(?<! checked) onchange=[^>]*> <span>Include <\/span>6 comments</)
+  assert.match(without, /href="\/report\/Second\.html\?offline=1" title="Includes inspection photos\. /)
+  for (const text of words) assert.ok(!without.includes(text), text)
+  const included = await page('/report/Second?comments=1')
+  assert.match(included, /<input type="checkbox"[^>]* checked onchange=/)
+  assert.match(included, /offline=1&amp;comments=1" title="Includes inspection photos and comments\. /)
+  for (const text of words) assert.ok(included.includes(text), text)
 
   // A later visit finds the picture in the visit that raised the issue.
   const kept = join(root, 'sessions/First/viewer/data/snapshots')

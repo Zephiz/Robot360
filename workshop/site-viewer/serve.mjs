@@ -37,6 +37,7 @@ import {
   spotOnRun,
   observe,
   renderReport,
+  reportComments,
   reopenIssue,
 } from '../lib/site.mjs'
 import { APP, codeVersion, feedbackApi, feedbackDir } from '../viewer-template/feedback-store.mjs'
@@ -388,24 +389,33 @@ async function handle(req, res, visitor = null) {
     if (m) {
       const run = state.runs.get(m[1])
       if (!run) return html(res, 404, 'Unknown run')
-      const page = renderReport(state.site, loadIssues(state.dir), m[1], {
+      const issues = loadIssues(state.dir)
+      const offline = url.searchParams.has('offline')
+      // The page shows exactly what its download and print hold. A client reads those, so comments go in only when asked.
+      const comments = {
+        count: reportComments(state.site, issues, m[1]),
+        shown: url.searchParams.has('comments'),
+      }
+      const page = renderReport(state.site, issues, m[1], {
         evidence: state.evidence(run),
         track: run.T,
         plan: !!state.planOf(run.R).file,
-        complete: url.searchParams.has('offline'),
-        qa: !visitor && !url.searchParams.has('offline'),
+        comments: comments.shown ? 'all' : 'none',
+        complete: offline,
+        qa: !visitor && !offline,
       })
-      if (url.searchParams.has('offline')) {
+      if (offline) {
         let report
         try {
           report = await portable(page, m[1], { state, extract })
         } catch (e) {
           return html(res, 500, notReady(m[1], e))
         }
-        res.setHeader('Content-Disposition', 'attachment; filename="' + m[1] + '-report.html"')
+        const name = m[1] + (comments.shown && comments.count ? '-report-with-comments' : '-report')
+        res.setHeader('Content-Disposition', 'attachment; filename="' + name + '.html"')
         return html(res, 200, report)
       }
-      return html(res, 200, withNav(page, m[1], state))
+      return html(res, 200, withNav(page, m[1], state, comments))
     }
     m = /^\/thumb\/([^/]+)\/(\d+)\.jpg$/.exec(p)
     if (m && state.runs.has(m[1])) {

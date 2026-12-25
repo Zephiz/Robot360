@@ -22,7 +22,7 @@ const LEGEND = [
   ['s3', 'High or critical'],
   ['s2', 'Moderate'],
   ['s1', 'Low or minor'],
-  ['done', 'Closed this run'],
+  ['done', 'Closed'],
 ]
 
 // Pins sit on their issue. Where they would cover each other they are pushed apart, inside the drawing.
@@ -121,7 +121,9 @@ export function reportPlan({ plan, src, path = [], stops = [], pins = [] }) {
     last = p
     return true
   })
-  const ranked = [...pins].sort((a, b) => !!a.closed - !!b.closed || b.severity - a.severity)
+  const ranked = [...pins].sort(
+    (a, b) => Number(!!a.closed) - Number(!!b.closed) || b.severity - a.severity,
+  )
   const draw = (kind) => {
     const k = Math.min(SIZES[kind].w / W, SIZES[kind].h / H),
       w = W * k,
@@ -163,6 +165,7 @@ ${small.map(dot).join('')}${placed.map(pin).reverse().join('')}</svg>`,
   const sheet = src
     ? `<img src="${esc(src)}" alt="" style="width:${pct((plan.w * plan.res) / W)};left:${pct((plan.origin[0] - x0) / W)};top:${pct((y1 - plan.origin[1] - plan.h * plan.res) / H)}">`
     : ''
+  /** @type {Set<string>} */
   const kinds = new Set(pins.map((p) => (p.closed ? 'done' : sevClass(p.severity))))
   const key = [
     ...LEGEND.filter(([k]) => kinds.has(k)).map(

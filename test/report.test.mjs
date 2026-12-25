@@ -2,7 +2,7 @@
 // Made-up floor and visits. The report is only written here; test/sharing.test.mjs serves and downloads it.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { renderReport } from '../workshop/lib/site.mjs'
+import { renderReport, reportComments } from '../workshop/lib/site.mjs'
 import { reportPlan, spread } from '../workshop/lib/report-plan.mjs'
 
 const visit = (id, start, more = {}) => ({
@@ -93,6 +93,21 @@ test('a report says when an issue is due but never who it is assigned to', () =>
   assert.doesNotMatch(html, /null|undefined|NaN/)
   // An issue closed on a later visit was still open on this one.
   assert.match(cells(html, 6), /Closed later, 4 Jan 2027/)
+})
+
+test('comments go in as chosen, and only those of issues in the report are counted', () => {
+  const said = (n) => Array.from({ length: n }, (_, i) => ({ by: 'Ben', text: `Word ${i + 1}.` }))
+  const items = [
+    issue(1, { comments: said(5) }),
+    issue(2, { firstRun: 'first', ...closedIn('second'), comments: said(1) }),
+    // closed on the visit before, so not in this report
+    issue(3, { firstRun: 'first', ...closedIn('first'), comments: said(4) }),
+  ]
+  const words = (comments) =>
+    (renderReport(site, { items }, 'second', { track, comments }).match(/Word \d/g) || []).length
+  assert.equal(reportComments(site, { items }, 'second'), 6)
+  assert.deepEqual([words('all'), words('none'), words()], [6, 0, 4])
+  assert.equal(reportComments(site, { items: doc.items }, 'second'), 0)
 })
 
 test('the plan has a pin for every issue, moved onto the map of the plan', () => {

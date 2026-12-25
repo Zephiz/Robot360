@@ -5,7 +5,10 @@ import { readFile } from 'node:fs/promises'
 // The downloaded report must work after this server closes. Only embed images the report owns.
 export async function portable(page, id, { state, extract }) {
   let bytes = 0
-  page = page.replace(/<div class="bar">.*?<\/div>/g, '').replace(/<\/?a(?:\s[^>]*)?>/g, '')
+  // Links to this server go; the pins on the plan still lead to their issue.
+  page = page
+    .replace(/<div class="bar">.*?<\/div>/g, '')
+    .replace(/<a\s(?!href="#)[^>]*>(.*?)<\/a>/gs, '$1')
   const plan = state.planOf(state.runs.get(id).R)
   const urls = new Set([...page.matchAll(/<img [^>]*src="([^"]+)"/g)].map((m) => m[1]))
   for (const url of urls) {
@@ -51,7 +54,7 @@ export function notReady(id, error) {
 }
 // The Robot360 bar (viewer-template/nav.js) on a served run report: ‹ Back · Wizard · Site · 360 · Compare · Report,
 // top left like every other page. The saved copy in sites\<site>\reports keeps its own row of links instead.
-export function withNav(page, id, state) {
+export function withNav(page, id, state, comments) {
   const R = state.site.runs.find((r) => r.id === id)
   if (!R) return page
   const aligned = state.alignmentOf(state.runs.get(id))
@@ -80,17 +83,20 @@ export function withNav(page, id, state) {
   }
   // a white bar across the top like the wizard's: the Robot360 bar on the left, Print on the right (the report's own
   // Print link, moved there); the report's other links are the bar's places, so they are hidden
+  const { count, shown } = comments,
+    here = '/report/' + e(id)
+  const tick = count
+    ? `<label title="Also in the download and the print"><input type="checkbox" autocomplete="off"${shown ? ' checked' : ''} onchange="location.replace(location.pathname + (this.checked ? '?comments=1' : ''))"> <span>Include </span>${count === 1 ? '1 comment' : count + ' comments'}</label>`
+    : ''
   page = page.replace(
     '<div class="bar">',
-    '<div class="bar"><a class="download" href="/report/' +
-      e(id) +
-      '.html?offline=1" title="Includes inspection photos and comments. Share only with authorized recipients.">Download offline report</a>',
+    `<div class="bar">${tick}<a class="download" href="${here}.html?offline=1${shown ? '&amp;comments=1' : ''}" title="Includes inspection photos${count && shown ? ' and comments' : ''}. Share only with authorized recipients.">Download offline report</a>`,
   )
   const js = `<script src="/nav.js"></script><script>(() => { if (!window.R360Nav) return; const top = document.createElement('header'); top.className = 'navrow'; document.body.prepend(top);
   R360Nav.mount(top, { page: 'report', theme: 'light', label: () => ${JSON.stringify(R.label).replace(/</g, '\\u003c')}, links: ${JSON.stringify(links).replace(/</g, '\\u003c')} });
   const bar = document.querySelector('.bar'); if (bar) { const g = document.createElement('span'); g.className = 'grow'; top.append(g, bar); } document.body.classList.add('has-nav'); })();
   window.feedbackContext = () => (${JSON.stringify({ site: state.site.name, run: R.id, where: R.label + ' · run report' }).replace(/</g, '\\u003c')});</script><script src="/feedback.js"></script>`
   const css =
-    '<link rel="stylesheet" href="/feedback.css"><link rel="stylesheet" href="/nav.css"><style>.navrow { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 12px; margin: -32px calc(50% - 50vw) 24px; padding: 10px 14px; background: #fff; border-bottom: 1px solid #dde1e8; } .navrow .grow { flex: 1; } .navrow .bar { margin: 0; } .navrow .bar a[href^="javascript"] { background: #1f7a52; border-color: #1f7a52; color: #fff; font-weight: 600; } .navrow .bar a[href^="javascript"]:hover { background: #196644; } .has-nav .bar a:not([href^="javascript"]):not(.download) { display: none; } .navrow .bar a.download { color:#185573; font-weight:600; } .navrow { flex-wrap:wrap; } @media (max-width: 640px) { .navrow { margin-top: -16px; padding: 8px 14px; } } @media print { .navrow { display: none; } }</style>'
+    '<link rel="stylesheet" href="/feedback.css"><link rel="stylesheet" href="/nav.css"><style>.navrow { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 12px; margin: -32px calc(50% - 50vw) 24px; padding: 10px 14px; background: #fff; border-bottom: 1px solid #dde1e8; } .navrow .grow { flex: 1; } .navrow .bar { margin: 0; } .navrow .bar a[href^="javascript"] { background: #1f7a52; border-color: #1f7a52; color: #fff; font-weight: 600; } .navrow .bar a[href^="javascript"]:hover { background: #196644; } .has-nav .bar a:not([href^="javascript"]):not(.download) { display: none; } .navrow .bar a.download { color:#185573; font-weight:600; } .navrow .bar label { display: inline-flex; align-items: center; gap: 6px; white-space: pre; min-height: 30px; margin-right: 4px; cursor: pointer; } .navrow .bar input { width: 16px; height: 16px; margin: 0; accent-color: #1f7a52; } .navrow { flex-wrap:wrap; } @media (max-width: 640px) { .navrow { margin-top: -16px; padding: 8px 14px; gap: 8px 10px; } .navrow .bar { display: contents; } } @media (max-width: 389px) { .navrow label span { display: none; } } @media print { .navrow { display: none; } }</style>'
   return page.replace('</head>', css + '</head>').replace('</body>', js + '</body>')
 }

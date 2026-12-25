@@ -506,14 +506,21 @@ const fmtDay = d => /^\d{4}-\d\d-\d\d/.test(d || '') ? `${+d.slice(8, 10)} ${MON
 // Read by clients: the findings come first, most severe on top, then the stops, and the technical details last. It shows
 // when a finding is due, never who it is assigned to. track: the visit's track, for the route on the plan (the saved
 // copies are written without it). plan: false when the floor's picture is missing.
-export function renderReport(site, doc, runId, { base = '/', evidence = null, complete = false, qa = true, track = null, plan = true } = {}) {
-  const R = runOf(site, runId); if (!R) return null;
-  const F = site.floors.find(f => f.id === R.floor), Rt = F.routes.find(x => x.id === R.route);
-  const severity = it => Math.max(1, Math.min(5, Math.round(+it.severity) || 1));
+const severity = it => Math.max(1, Math.min(5, Math.round(+it.severity) || 1));
+const commentsOf = it => Array.isArray(it.comments) ? it.comments : [];
+// The issues in the report of run R, by the heading they are under, the most severe first.
+function reportRows(site, doc, R) {
   const rows = doc.items.map(it => ({ it, v: issueInRun(site, it, R) })).filter(x => x.v).sort((a, b) => severity(b.it) - severity(a.it) || a.it.num - b.it.num);
   const isMeas = it => it.category === 'Measurement';
-  const fresh = rows.filter(x => x.v.state === 'new' && !isMeas(x.it)), closed = rows.filter(x => x.v.closedHere && x.v.state !== 'new' && !isMeas(x.it));
-  const open = rows.filter(x => x.v.state !== 'new' && !x.v.closedBefore && !x.v.closedHere && !isMeas(x.it)), meas = rows.filter(x => isMeas(x.it) && x.v.state === 'new');
+  return { fresh: rows.filter(x => x.v.state === 'new' && !isMeas(x.it)), closed: rows.filter(x => x.v.closedHere && x.v.state !== 'new' && !isMeas(x.it)),
+    open: rows.filter(x => x.v.state !== 'new' && !x.v.closedBefore && !x.v.closedHere && !isMeas(x.it)), meas: rows.filter(x => isMeas(x.it) && x.v.state === 'new') };
+}
+export const reportComments = (site, doc, runId) => Object.values(reportRows(site, doc, runOf(site, runId))).flat().reduce((n, x) => n + commentsOf(x.it).length, 0);
+// comments: 'all', 'none', or 'recent' for the last three of each issue
+export function renderReport(site, doc, runId, { base = '/', evidence = null, complete = false, comments = 'recent', qa = true, track = null, plan = true } = {}) {
+  const R = runOf(site, runId); if (!R) return null;
+  const F = site.floors.find(f => f.id === R.floor), Rt = F.routes.find(x => x.id === R.route);
+  const { fresh, open, closed, meas } = reportRows(site, doc, R);
   const prev = site.runs.filter(r => r.floor === R.floor && r.route === R.route && r.start < R.start).at(-1);
   const picture = it => { const s = String(it.snapshot || ''); return !s.startsWith('data:') ? s && `${base}run/${esc(R.id)}/${esc(s)}` : /^data:image\/(?:jpeg|png|webp);base64,[\w+/=]+$/.test(s) ? s : ''; };
   // which visit and moment the picture shows: a carried-over issue keeps the picture from the visit that raised it
@@ -525,8 +532,8 @@ export function renderReport(site, doc, runId, { base = '/', evidence = null, co
     return `<td data-h="Status">${later ? `Closed later, ${fmtDay(later.start)}` : esc(it.status || 'Open')}${it.due && it.status !== 'Closed' ? `<div class="due">Due ${esc(fmtDay(it.due))}</div>` : ''}${v.state !== 'new' && first ? `<div class="dim">open ${v.daysOpen} day${v.daysOpen === 1 ? '' : 's'}, since ${fmtDay(first.start)}</div>` : ''}</td>`; };
   const said = c => `${esc(c.by)}: ${esc(c.text)}`;
   const issueRow = ({ it, v }, extra) => {
-    const cmts = Array.isArray(it.comments) ? it.comments : [], shown = complete ? cmts : cmts.slice(-3), early = cmts.length - shown.length;
-    const cmtHtml = cmts.length ? `<div class="dim">${early ? `+${early} earlier comment${early === 1 ? '' : 's'} · ` : ''}${shown.map(said).join(complete ? '<br>' : ' · ')}</div>` : '';
+    const cmts = comments === 'none' ? [] : commentsOf(it), shown = comments === 'all' ? cmts : cmts.slice(-3), early = cmts.length - shown.length;
+    const cmtHtml = cmts.length ? `<div class="dim">${early ? `+${early} earlier comment${early === 1 ? '' : 's'} · ` : ''}${shown.map(said).join(comments === 'all' ? '<br>' : ' · ')}</div>` : '';
     return `<tr id="i${esc(it.num)}"><td>${thumb(it)}</td><td><a href="${base}run/${esc(R.id)}/#note=${esc(it.num)}">#${esc(it.num)}</a></td><td><b>${esc(it.category)}</b><div><span class="sev ${sevClass(severity(it))}">${sevText(it)}</span></div></td>
     <td>${esc(it.notes || '')}${it.author ? `<div class="dim">noted by ${esc(it.author)}</div>` : ''}${cmtHtml}</td>${extra(it, v)}</tr>`;
   };
@@ -546,6 +553,7 @@ export function renderReport(site, doc, runId, { base = '/', evidence = null, co
     else unplaced.push(`#${it.num}`);
   }
   const drawing = reportPlan({ plan: F.plan, src: plan && F.plan.png ? base + F.plan.png : '', path, pins, stops: routeStops(F, Rt).map(s => ({ x: s.x, y: s.y, name: s.name || 'Stop ' + s.n, missed: !R.stops.some(q => q.n === s.n) })) });
+  const cards = complete ? 1007 : 900;   // the download has larger pictures, so its columns need a wider window
   const beside = [unplaced.length ? `Without a place on the plan: ${esc(unplaced.join(', '))}.` : '', plan ? '' : 'The picture of this floor plan is missing, so the walls are not drawn.'].filter(Boolean).join(' ');
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(site.name)} · ${esc(F.name)} · ${esc(R.label)} - run report</title>
 <style>
@@ -566,13 +574,16 @@ export function renderReport(site, doc, runId, { base = '/', evidence = null, co
  tr[id] { scroll-margin-top: 80px; } tr:target td { background: #fff7e7; }
  tr.miss td { color: #b3261e; } .state { font-weight: 600; } .warn { color: #b3261e; } a { color: #0b62c4; text-decoration: none; } a:hover { text-decoration: underline; }
  .bar { display: flex; gap: 8px; margin: 14px 0 0; flex-wrap: wrap; } .bar a { font-size: 12px; display: inline-flex; align-items: center; height: 30px; padding: 0 12px; border: 1px solid #dde1e8; border-radius: 8px; color: #1b1f27; text-decoration: none; } .bar a:hover { background: #f3f5f8; }
- table.iss td:first-child, table.iss th:first-child { width: 136px; padding-left: 0; } table.iss td:nth-child(2) { width: 40px; } table.iss td:nth-child(3) { width: 120px; } table.iss td[data-h] { width: 130px; } .stops td:first-child, .stops th:first-child { width: 48px; } .stops td:last-child { width: 136px; }
+ table.iss td:first-child, table.iss th:first-child { width: 136px; padding-left: 0; } table.iss td:nth-child(2) { width: 40px; } table.iss td:nth-child(3) { width: 104px; } table.iss td[data-h] { width: 116px; } .stops td:first-child, .stops th:first-child { width: 48px; } .stops td:last-child { width: 136px; }
 ${complete ? ' @media print, (min-width: 641px) { .th { width: 240px; height: 135px; } .none { line-height: 135px; } table.iss td:first-child, table.iss th:first-child { width: 256px; } .stops td:last-child { width: 256px; } }\n' : ''} .foot { margin-top: 32px; padding-top: 12px; border-top: 1px solid #e8ebf0; }
-${PLAN_CSS} @media (max-width: 640px) { body { margin: 16px auto; padding: 0 14px; } .tiles { grid-template-columns: repeat(2, 1fr); } .facts td:first-child { width: 120px; } .th { width: 88px; height: 50px; } td, th { padding: 6px 4px; }
-  /* an issue is a card on a phone: picture, number and severity on top, then the note across the whole width */
-  table.iss, table.iss tbody { display: block; } table.iss tr { display: grid; grid-template-columns: 124px max-content 1fr; gap: 2px 10px; padding: 12px 0; border-bottom: 1px solid #dde1e8; } table.iss tr:first-child { display: none; }
-  table.iss td, table.iss td:first-child, table.iss td:nth-child(n) { width: auto; padding: 0; border: 0; } table.iss td:nth-child(n+4) { grid-column: 1 / -1; margin-top: 4px; } table.iss .th { width: 124px; height: 70px; } table.iss .none { line-height: 70px; }
+${PLAN_CSS} @media (max-width: 640px) { body { margin: 16px auto; padding: 0 14px; } .tiles { grid-template-columns: repeat(2, 1fr); } .facts td:first-child { width: 120px; } .th { width: 88px; height: 50px; } td, th { padding: 6px 4px; } }
+ /* an issue is a card where the columns would squeeze its note. On a phone: picture, number and severity on top, then the note across the whole width */
+ @media (max-width: 640px), screen and (max-width: ${cards}px) { table.iss, table.iss tbody { display: block; } table.iss tr { display: grid; grid-template-columns: 124px max-content 1fr; gap: 2px 10px; padding: 12px 0; border-bottom: 1px solid #dde1e8; } table.iss tr:first-child { display: none; }
+  table.iss td, table.iss td:first-child, table.iss td:nth-child(n) { width: auto; padding: 0; border: 0; } table.iss td:nth-child(n+4) { grid-column: 1 / -1; margin-top: 4px; }
   table.iss td[data-h] { display: grid; grid-template-columns: 64px 1fr; } table.iss td[data-h]::before { content: attr(data-h); color: #687080; font-size: 12px; font-weight: 400; grid-row: 1 / 5; } table.iss td[data-h] > div { grid-column: 2; } }
+ @media (max-width: 640px) { table.iss .th { width: 124px; height: 70px; } table.iss .none { line-height: 70px; } }
+ /* on a tablet everything else stands beside the picture */
+ @media screen and (min-width: 641px) and (max-width: ${cards}px) { table.iss tr { grid-template-columns: 240px max-content 1fr; grid-template-rows: repeat(3, auto) 1fr; column-gap: 16px; } table.iss td:nth-child(n+4) { grid-column: 2 / -1; } table.iss td:first-child { grid-row: 1 / 5; } table.iss .th { width: 240px; height: 135px; } table.iss .none { line-height: 135px; } }
  @media print { .bar { display: none; } body { margin: 0 auto; padding: 0; } a { color: inherit; text-decoration: none; } h2 { break-after: avoid; } tr, .tile { break-inside: avoid; } tr:first-child { break-after: avoid; } .plan .sheet { width: min(100%, calc(var(--w) * .85)); }
   table.iss td, table.iss th { padding-inline: 6px; } table.iss td:nth-child(2) { width: 24px; } table.iss td:nth-child(3) { width: 84px; } table.iss td[data-h] { width: 110px; }${complete ? ' .th { width: 190px; height: 107px; } table.iss td:first-child, table.iss th:first-child, .stops td:last-child { width: 196px; }' : ''} }
 </style></head><body>

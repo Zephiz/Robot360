@@ -261,7 +261,7 @@ async function selectFloor(id,run) {
     if(same)throw e;
     part.style.minHeight='';
     floorSays('Could not load '+name+'.',e.message,again);
-    const r=$('floorState').getBoundingClientRect(); if(r.bottom<0 || r.top>innerHeight)$('floorState').scrollIntoView({block:'center'});
+    const r=$('floorState').getBoundingClientRect(), bar=document.querySelector('.sp-top').getBoundingClientRect(); if(r.top<bar.bottom || r.bottom>innerHeight)$('floorState').scrollIntoView({block:'center'});
     return;
   } finally { clearTimeout(slow); }
   if(attempt!==loadId)return;
