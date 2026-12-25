@@ -1,5 +1,9 @@
 # What's new in Robot360
 
+## 25 Dec 2026
+
+- **Compare** and **360 → Split → Another date** keep both videos at the same place while they play linked. A computer that keeps up plays at the chosen speed. When it can't, both slow down together, and a message shows the real speed. **Lower resolution** brings the speed back up.
+
 ## 24 Dec 2026
 
 - **field.robot360.dev** offers the robot's certificate as a download, with the steps for Android and iPhone. A phone needs it once, so its browser can check that it's really the robot. Not tried on a real phone yet.

@@ -118,10 +118,18 @@ try {
     await page.waitForFunction(() => window.__scene.cloud?.length === 3000)
     await page.keyboard.press('p')
 
-    // The other date fails to load beside this one, then works.
+    // The other date fails to load beside this one, then works. The main video was being held for the date before it.
     await page.route('**/api/track?run=Second', (route) => route.fulfill({ status: 500, json: {} }))
-    await page.evaluate(() => window.__dateSplit.open('Second'))
+    await page.evaluate(() => {
+      const { pv } = window.__viewer
+      window.__viewer.togglePlay()
+      pv.playbackRate = 0
+      return window.__dateSplit.open('Second')
+    })
+    await page.waitForFunction(() => window.__viewer.pv.playbackRate === window.__viewer.speed)
+    await page.waitForTimeout(800)
     await page.getByText(/^Could not load .*try again/).waitFor()
+    await page.evaluate(() => window.__viewer.pv.pause())
     await page.unroute('**/api/track?run=Second')
     await page.evaluate(() => {
       window.__dateSplit.close()

@@ -146,8 +146,9 @@ cv.addEventListener('wheel', ev => { ev.preventDefault(); zoom(ev.deltaY > 0 ? 1
 document.querySelectorAll('.seg button').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
 $('ahead').onclick = lookAhead;
 $('play').onclick = togglePlay;
+let chosenSpeed = 1;   // Another date (date-split.js) may play slower than this to keep two videos together
 function setSpeed(s) {
-  pv.playbackRate = s; $('speedBtn').textContent = `${s}× ▾`;
+  chosenSpeed = pv.playbackRate = s; $('speedBtn').textContent = `${s}× ▾`;
   document.querySelectorAll('#speedMenu button').forEach(b => b.classList.toggle('on', +b.dataset.s === s));
   $('speedMenu').classList.add('hidden'); syncCtrl();
 }
@@ -228,7 +229,7 @@ sizeTl(); updateHud(); requestAnimationFrame(loop);
 // hooks for tests and scripted demos: page coordinates of a moment on the floor plan / timeline
 const mapXY = t => { const i = clampF(Math.round(t * FPS)), r = mapCv.getBoundingClientRect(), [sx, sy] = mapPxToScreen(msx(fx(i)), msy(fy(i))); return { x: r.left + sx, y: r.top + sy }; };
 const timelineXY = t => { const r = tl.getBoundingClientRect(); return { x: r.left + tlX(t), y: r.top + tl.clientHeight / 2 + 4 }; };
-window.__viewer = { canSaveData: !!opening?.mobile, savingData, setDataSaver, playbackStats, firstPicture, frameReady, get drawnFrame() { return drawnFrame; }, get seekId() { return seekId; }, resolveSpot, nearbyFrames, st, pv, ctrl, rearV, seekTime, setMode, setSteady, steadyTrack, setSpeed, mapXY, timelineXY, get stillAvail() { return stillAvail; }, get stillTexFrame() { return stillTexFrame; }, viewLon, viewMapHeading,
+window.__viewer = { canSaveData: !!opening?.mobile, savingData, setDataSaver, playbackStats, firstPicture, frameReady, get drawnFrame() { return drawnFrame; }, get seekId() { return seekId; }, resolveSpot, nearbyFrames, st, pv, ctrl, rearV, seekTime, setMode, setSteady, steadyTrack, setSpeed, get speed() { return chosenSpeed; }, mapXY, timelineXY, get stillAvail() { return stillAvail; }, get stillTexFrame() { return stillTexFrame; }, viewLon, viewMapHeading,
   // used by notes.js
   T, N, FPS, D2R, fx, fy, fh, ffwd, fmt, wrap180, clampF, hooks, cv, mapCv, tl, msx, msy, tlX, kfs, nearestKf,
   get mScale() { return mScale; }, get occRaw() { return occRaw; }, get crop() { return crop; },
