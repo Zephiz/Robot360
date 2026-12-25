@@ -1,0 +1,35 @@
+# The same chain on GOS (10.21.31.104), the robot's computer for our own programs. NOT TRIED ON THE ROBOT YET.
+# It only reads the front camera. It sends nothing to NOS (navigation) or AOS (movement).
+#   WATCH_CODE=choose-a-code docker compose -f compose.robot.yml up -d
+# Put this folder and Docker's own storage on the data partition. The base partition is nearly full.
+name: robot-watch
+services:
+  decide:
+    image: robot-watch-decide:arm64
+    volumes: ["./models/Kev-0.8B-Q8_0.gguf:/models/decision.gguf:ro"]
+    cpuset: "6,7"
+    mem_limit: 2g
+    networks: [inside]
+    read_only: true
+    cap_drop: [ALL]
+    restart: unless-stopped
+  watch:
+    image: robot-watch-watch:arm64
+    environment: ["WATCH_CODE=${WATCH_CODE:?Set WATCH_CODE to an access code of at least 6 letters or numbers}", "TZ=Asia/Kuala_Lumpur"]
+    volumes:
+      - ./config.robot.json:/app/config.json:ro
+      - ./models:/app/models:ro
+      - ./lib/librknnrt.so:/usr/lib/librknnrt.so:ro
+      - /proc/device-tree/compatible:/proc/device-tree/compatible:ro
+      - ./data:/data
+    devices: ["/dev/dri:/dev/dri"]
+    cpuset: "4,5"
+    mem_limit: 2g
+    networks: [inside, phone]
+    ports: ["8080:8080"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+networks:
+  inside: {internal: true}
+  phone: {}

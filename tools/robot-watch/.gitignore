@@ -1,0 +1,6 @@
+camera/*.mp4
+decide/bin/
+models/*
+lib/*
+.env
+__pycache__/

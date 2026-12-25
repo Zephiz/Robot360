@@ -1,0 +1,24 @@
+{
+  "camera": "rtsp://10.21.31.103:8554/video1",
+  "source_note": "",
+  "video_fps": 10,
+  "detector": {"kind": "ppyoloe", "file": "models/ppyoloe_plus_l_640_int8_rk3588.rknn", "cores": "0", "least": 0.5},
+  "helmet": {"file": "models/helmet_r18_416.onnx", "threads": 1, "every_s": 0.5},
+  "watch": {
+    "people": ["person"],
+    "vehicles": ["bicycle", "car", "motorcycle", "bus", "truck"],
+    "animals": ["cat", "dog", "cow"]
+  },
+  "close": {"person_height": 0.45, "person_feet": 0.7, "vehicle_height": 0.4, "vehicle_bottom": 0.72},
+  "decision": {
+    "url": "http://decide:9931/v1/systemone",
+    "sure": 0.8,
+    "rest_s": 5,
+    "watch_for": [
+      {"say": "Vehicle and people together", "ask": "Is a vehicle close to people?"},
+      {"say": "A group has gathered", "ask": "Are four or more people in view?"}
+    ]
+  },
+  "alerts": {"folder": "/data/alerts", "keep_mb": 5000, "before_s": 4, "after_s": 4, "quiet_s": 15},
+  "page": {"port": 8080}
+}
