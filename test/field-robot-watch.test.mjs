@@ -22,7 +22,7 @@ const STANDS = { MotionState: 17, HES: 0, ControlUsageMode: 1, Sleep: 0 }
 async function standIn(t, { walkMs = 60 } = {}) {
   const robot = {
     ...{ walkMs, reports: true, switches: true, takesCancel: true, told: [] },
-    ...{ x: 0, lost: 0, task: { Value: 0, Status: IDLE, ErrorCode: 0 } },
+    ...{ x: 0, lost: 0, links: 0, task: { Value: 0, Status: IDLE, ErrorCode: 0 } },
     state: { ...STANDS },
   }
   const listeners = new Set()
@@ -45,6 +45,7 @@ async function standIn(t, { walkMs = 60 } = {}) {
   const server = net.createServer((s) => {
     const read = new Deframer()
     others.add(s)
+    robot.links++
     s.on('error', () => {})
     s.on('close', () => [listeners, others].forEach((all) => all.delete(s)))
     const take = (messages) => {
@@ -71,7 +72,7 @@ async function standIn(t, { walkMs = 60 } = {}) {
         }
         if (type === 1004) {
           answer({ ErrorCode: 0 })
-          if (robot.takesCancel && walking) robot.end(IDLE, CANCELLED)
+          if (robot.takesCancel && robot.task.Status === WALKS) robot.end(IDLE, CANCELLED)
         }
         if (type === 1003) {
           robot.task = { Value: items.Value, Status: WALKS, ErrorCode: 0 }
@@ -88,11 +89,11 @@ async function standIn(t, { walkMs = 60 } = {}) {
   // The connection for the commands breaks, the one for the reports stays
   robot.cut = () => others.forEach((s) => s.destroy())
   // Its program goes on after a hang, and takes the point last of all
-  robot.wake = () => {
+  robot.wake = (pointAfterMs = 0) => {
     const held = robot.hangs
-    robot.hangs = null
-    for (const last of [false, true])
-      for (const { type, act } of held) if (last === (type === 1003)) act()
+    robot.sticks = robot.hangs = null
+    for (const { type, act } of held) if (type !== 1003) act()
+    setTimeout(() => held.find(({ type }) => type === 1003).act(), pointAfterMs)
   }
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -198,8 +199,14 @@ test('another task, another place and silence end a wait as well', async (t) => 
     [(r) => (r.task.ErrorCode = CANCELLED), /cancelled at the robot/],
     [(r) => (r.x += 0.7), /0\.7 m from where it stood/],
     [(r) => (r.reports = false), /sent no reports\. Maybe nobody stopped it/],
+    // The robot arrived and still has the point, so this one is cancelled
+    [
+      (r) => Object.assign(r.task, { Status: WALKS, ErrorCode: 0 }),
+      /not finished its last point/,
+      1,
+    ],
   ]
-  for (const [change, words] of changes) {
+  for (const [change, words, cancels = 0] of changes) {
     const e = await env(t)
     await e.start()
     await waits(e)
@@ -207,7 +214,25 @@ test('another task, another place and silence end a wait as well', async (t) => 
     change(e.robot)
     await e.runner.settled()
     assert.match(e.last().lastError, words)
-    assert.deepEqual([e.robot.points(), e.robot.cancels()], [1, 0])
+    assert.deepEqual([e.robot.points(), e.robot.cancels()], [1, cancels])
+  }
+})
+
+test('a stop between the tap and the first point ends the route before the robot moves', async (t) => {
+  for (const [change, words] of [
+    [{ Value: 77, Status: WALKS, ErrorCode: 0 }, /before the first point: .*not from this route/],
+    [{ Value: 12, Status: IDLE, ErrorCode: CANCELLED }, /before the first point: .*cancelled/],
+  ]) {
+    const e = await env(t)
+    // Field waits for navigation mode, as it does for slow recorders
+    e.robot.switches = false
+    e.robot.state.ControlUsageMode = 0
+    await e.start()
+    await delay(60)
+    e.robot.task = change
+    await e.runner.settled()
+    assert.match(e.last().lastError, words)
+    assert.deepEqual([e.robot.points(), e.robot.cancels()], [0, 0])
   }
 })
 
@@ -266,20 +291,29 @@ test('a point that the robot itself gives up counts as a stop at the robot', asy
 })
 
 test('a point that waited inside the robot is cancelled when it comes after all', async (t) => {
-  const e = await env(t, { walkMs: 60000, link: { quietMs: 200, stuckMs: 100 } })
-  // The program of the robot stops working at the first point
-  e.robot.sticks = true
-  await e.start()
-  await e.runner.settled()
-  e.robot.sticks = false
-  assert.match(e.last().unconfirmed, /may still be walking/)
-  assert.equal(e.robot.points(), 0)
-  e.robot.wake()
-  await until(() => e.robot.points() === 1)
-  const came = performance.now()
-  await until(() => e.robot.task.ErrorCode === CANCELLED)
-  assert.ok(performance.now() - came < 1500, `${performance.now() - came} ms`)
-  await until(() => !e.last().unconfirmed)
+  for (const wakes of ['later', 'soon']) {
+    const e = await env(t, { walkMs: 60000, link: { quietMs: 200, stuckMs: 100 } })
+    // The program of the robot stops working at the first point
+    e.robot.sticks = true
+    await e.start()
+    if (wakes === 'later') {
+      await e.runner.settled()
+      assert.match(e.last().unconfirmed, /may still be walking/)
+      assert.equal(e.robot.points(), 0)
+      e.robot.wake()
+    } else {
+      // It answers on the next connection, and only then takes the point
+      const { links } = e.robot
+      await until(() => e.robot.links > links)
+      e.robot.wake(300)
+    }
+    await until(() => e.robot.points() === 1)
+    const came = performance.now()
+    await until(() => e.robot.task.ErrorCode === CANCELLED)
+    assert.ok(performance.now() - came < 1500, `${performance.now() - came} ms`)
+    await e.runner.settled()
+    await until(() => !e.last().unconfirmed)
+  }
 })
 
 test('a new connection to the robot needs a new look before the next point', async (t) => {
@@ -431,6 +465,7 @@ test('the next start tells how the last route ended, also after End run and a re
   await e.runner.clearHistory()
   Object.assign(e.robot.state, STANDS)
   await delay(3 * BEAT)
+  assert.equal((await e.runner.previewStart(e.route.id)).robot.endedBy.how, 'stopped')
   const again = e.boot()
   const { endedBy } = (await again.previewStart(e.route.id)).robot
   assert.equal(endedBy.how, 'stopped')
