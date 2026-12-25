@@ -128,8 +128,18 @@ test('a visit on a new map joins the floor once the maps are lined up, and sees 
     saved = withCrack(f)
   f.visit('second', B, '2026-02-02')
   const apart = f.build()
-  assert.equal(apart.runs.length, 1)
-  assert.match(apart.skipped[0].reason, /maps.mjs align demo L1 --from .*0201.* --to .*0101/)
+  assert.deepEqual(
+    apart.runs.map((r) => [r.id, r.apart?.map]),
+    [
+      ['first', undefined],
+      ['second', B],
+    ],
+    'listed, and marked as not lined up',
+  )
+  assert.deepEqual([apart.skipped, apart.floors[0].routes[0].stops.length], [[], 2])
+  // its page does not show the finding at a wrong place, and saving from there leaves it as it is
+  const lost = notesForRun(apart, loadIssues(f.site), apart.runs[1], f.tour('second')).items
+  assert.ok(lost.every((n) => !n.world))
 
   f.accept([A, B])
   const site = f.build(),
@@ -180,7 +190,8 @@ test('a visit processed again on another map keeps its findings', (t) => {
   const f = floor(t),
     saved = withCrack(f)
   f.visit('first', B, '2026-01-02')
-  assert.throws(f.build, /line the two maps up/)
+  const apart = f.build().floors[0]
+  assert.deepEqual([apart.map, routeStops(apart, apart.routes[0]).length], [B, 2])
   assert.equal(JSON.stringify(loadIssues(f.site).items[0]), saved)
 
   f.accept([A, B])
@@ -363,14 +374,16 @@ test('a site saved without map names gets them, and says so when its visits are 
   f.visit('second', B, '2026-02-02')
   f.accept([A, B])
   f.build()
-  const before = forgetMaps(f)
+  forgetMaps(f)
   f.accept([A, B, false])
-  assert.throws(
-    f.build,
-    /nothing was changed\. second: recorded on another map.*maps\.mjs align demo L1 --from .*0201.* --to .*0101/,
+  assert.deepEqual(
+    f.build().runs.map((r) => [r.map, !!r.apart]),
+    [
+      [A, false],
+      [B, true],
+    ],
   )
-  assert.equal(readFileSync(join(f.site, 'site.json'), 'utf8'), before.site)
-  assert.equal(readFileSync(join(f.site, 'issues.json'), 'utf8'), before.issues)
+  assert.equal(loadIssues(f.site).items[0].map, A)
 
   f.accept([A, B])
   const site = f.build(),
@@ -448,13 +461,12 @@ test('one map kept under two folder names is one map', (t) => {
     const { data } = f.visit(id, map, '2026-01-02')
     writeFileSync(join(data, 'map.png'), plan)
   }
-  const site = f.build()
   assert.deepEqual(
-    site.runs.map((r) => r.id),
-    ['first', 'second'],
-  )
-  assert.deepEqual(
-    site.skipped.map((q) => q.id),
-    ['third'],
+    f.build().runs.map((r) => [r.id, !!r.apart]),
+    [
+      ['first', false],
+      ['second', false],
+      ['third', true],
+    ],
   )
 })

@@ -547,7 +547,7 @@ export const actions = {
     const blocked = (id, assume) => { try { buildSite(id, { ...at, check: true, assume }); return null; } catch (e) { return e; } };
     for (const id of sites) {
       const why = blocked(id, { [session]: to });
-      if (why && (why.visits?.includes(session) || !existsSync(join(SITES, id)) || !blocked(id, {}))) throw new Error(`Not moved to ${[to.site, to.floor, to.route].join(' / ')}: ${why.message}`);
+      if (why && (why.visits?.includes(session) || (id === to.site && !existsSync(join(SITES, id))) || !blocked(id, {}))) throw new Error(`Not moved to ${[to.site, to.floor, to.route].join(' / ')}: ${why.message}`);
     }
     const refile = (test, floor) => whileLocked(join(list, 'issues.json'), () => {
       const doc = loadIssues(list), moving = mine(doc).filter(test);
@@ -567,6 +567,7 @@ export const actions = {
       try {
         const S = buildSite(id, at); writeReports(join(SITES, id), S, loadIssues(join(SITES, id)));
         const R = S.runs.find(r => r.id === session), sk = S.skipped.find(r => r.id === session);
+        if (id === to.site && R?.apart) out.push(`Its map ${R.map} is not lined up with the plan of ${R.floor} (${S.floors.find(F => F.id === R.floor).map}) yet. The visit is on the Site page with its own plan until you line them up there.`);
         out.push(`Site ${id} rebuilt: ${S.runs.length} run(s)${id === to.site ? (R ? `, this run is on ${(S.floors.find(F => F.id === R.floor) || {}).name || R.floor}` : sk ? `, this run is left out: ${sk.reason}` : ', this run is not in it') : ''}.`);
       } catch (e) { out.push(`Site ${id} not rebuilt: ${e.message} (robot360 site build ${id})`); }
     }

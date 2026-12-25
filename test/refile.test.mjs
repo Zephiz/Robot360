@@ -61,32 +61,57 @@ const raise = (run, floor) =>
   )
 const runsOn = (site) => Object.fromEntries(site.runs.map((r) => [r.id, r.floor]))
 
-test('a visit cannot move to a floor on another map, and nothing is saved when it is refused', async () => {
+test('a visit can move to a floor on another map, and says that its map is not lined up there', async () => {
   visit('one', 'L1', 'map-a', '02')
   visit('two', 'L2', 'map-b', '03')
   build()
   raise('one', 'L1')
-  const before = [file('one'), join(siteDir, 'issues.json'), join(siteDir, 'site.json')].map((f) =>
-    readFileSync(f, 'utf8'),
-  )
-  let refusal
-  await assert.rejects(move('one', 'L2'), (e) => {
-    refusal = e.message
-    return /Not moved to demo \/ L2 \/ loop.*one ran on map map-a.*map-b/s.test(refusal)
-  })
-  // the Wizard shows the reason itself under the failed result
-  const { fixHtml } = runInNewContext(
-    readFileSync(new URL('../workshop/site-viewer/fixes.js', import.meta.url), 'utf8') +
-      ';({ fixHtml })',
-  )
-  assert.match(fixHtml('Not changed\n' + refusal, 'editSite'), /one ran on map map-a/)
+  const { out } = await move('one', 'L2')
+  assert.match(out, /^Saved: demo \/ L2/)
+  assert.match(out, /map-a is not lined up with the plan of L2 \(map-b\)/)
+  const site = build()
+  assert.deepEqual(runsOn(site), { one: 'L2', two: 'L2' })
   assert.deepEqual(
-    [file('one'), join(siteDir, 'issues.json'), join(siteDir, 'site.json')].map((f) =>
-      readFileSync(f, 'utf8'),
-    ),
-    before,
+    site.runs.map((r) => r.apart?.map),
+    ['map-a', undefined],
   )
-  assert.deepEqual(runsOn(build()), { one: 'L1', two: 'L2' }, 'the site still refreshes')
+  assert.equal(site.runs[0].apart.plan.png, 'run/one/data/map.png')
+  // the floor keeps its own plan and stops. The visit has no place there, so it adds none
+  assert.equal(site.floors[0].map, 'map-b')
+  assert.deepEqual(
+    site.floors[0].routes[0].stops.map((s) => s.map),
+    ['map-b', 'map-b'],
+  )
+  assert.deepEqual([site.runs[0].stopsReached, site.runs[0].stopsTotal], [0, 0])
+  assert.equal(loadIssues(siteDir).items[0].floor, 'L2')
+})
+
+test('what was drawn and named on a floor waits when its visits leave, and comes back with them', async () => {
+  const pts = [
+    [0, 0],
+    [4, 0],
+    [4, 4],
+  ]
+  visit('one', 'L1', 'map-a', '02')
+  visit('two', 'L2', 'map-b', '03')
+  build()
+  const saved = read(join(siteDir, 'site.json')),
+    [L1] = saved.floors
+  L1.name = 'Plant floor'
+  L1.rooms = [{ id: 'r1', name: 'Pump room', map: 'map-a', pts }]
+  L1.routes[0].stops[0].name = 'Pump room door'
+  writeFileSync(join(siteDir, 'site.json'), JSON.stringify(saved))
+  await move('one', 'L1', 'other')
+  assert.deepEqual(runsOn(build()), { two: 'L2' })
+  build() // and it stays through more than one refresh
+  await move('one', 'L1')
+  const site = build(),
+    back = site.floors.find((f) => f.id === 'L1')
+  assert.deepEqual(
+    [back.name, back.rooms, back.routes[0].stops.map((s) => s.name)],
+    ['Plant floor', [{ id: 'r1', name: 'Pump room', map: 'map-a', pts }], ['Pump room door', '']],
+  )
+  assert.equal(site.past, undefined)
 })
 
 test('a visit that was filed on the wrong floor first can be corrected, with what was found on it', async () => {
@@ -109,9 +134,15 @@ test('a visit that was filed on the wrong floor first can be corrected, with wha
   ]
   writeFileSync(join(siteDir, 'site.json'), JSON.stringify(saved))
   raise('wrong', 'L2')
-  // the real visit to that floor stays out, because the wrong one gave the floor its map
+  // the wrong visit gave the floor its map, so the real one has no place on the plan yet
   visit('right', 'L2', 'map-b', '03')
-  assert.deepEqual(runsOn(build()), { wrong: 'L2' })
+  assert.deepEqual(
+    build().runs.map((r) => [r.id, !!r.apart]),
+    [
+      ['wrong', false],
+      ['right', true],
+    ],
+  )
 
   assert.match((await move('wrong', 'L1')).out, /1 issue\(s\) raised in this run moved to L1/)
   const site = build()
@@ -130,16 +161,28 @@ test('a visit that was filed on the wrong floor first can be corrected, with wha
   assert.equal(loadIssues(siteDir).items[0].floor, 'L1')
 })
 
-test('a site that an earlier version left broken can be put right again', async () => {
+test('a floor whose visits were all moved away by hand keeps what was named on it', async () => {
   visit('one', 'L1', 'map-a', '02')
   visit('also', 'L1', 'map-a', '03')
   visit('two', 'L2', 'map-b', '04')
   build()
+  const saved = read(join(siteDir, 'site.json'))
+  saved.floors[0].routes[0].stops[1].name = 'Stairs'
+  writeFileSync(join(siteDir, 'site.json'), JSON.stringify(saved))
   for (const id of ['one', 'also'])
     writeFileSync(file(id), JSON.stringify({ ...read(file(id)), floor: 'L2' }))
-  assert.throws(() => build(), /not refreshed/)
-  assert.match((await move('one', 'L1')).out, /Saved: demo \/ L1.*not rebuilt/s)
-  assert.match((await move('also', 'L1')).out, /Site demo rebuilt: 3 run/)
+  assert.deepEqual(runsOn(build()), { one: 'L2', also: 'L2', two: 'L2' })
+  assert.match((await move('one', 'L1')).out, /Site demo rebuilt: 3 run/)
+  await move('also', 'L1')
+  const site = build()
+  assert.deepEqual(runsOn(site), { one: 'L1', also: 'L1', two: 'L2' })
+  assert.deepEqual(
+    site.floors.map((f) => [f.id, f.map, f.routes[0].stops.map((s) => s.name)]),
+    [
+      ['L1', 'map-a', ['', 'Stairs']],
+      ['L2', 'map-b', ['', '']],
+    ],
+  )
 })
 
 test('a visit can move to another site, and both sites still refresh', async () => {
@@ -163,7 +206,7 @@ test('two visits on the wrong floor can be corrected in either order, also with 
     build()
     for (const id of order)
       writeFileSync(file(id), JSON.stringify({ ...read(file(id)), floor: 'L1' }))
-    assert.throws(() => build(), /not refreshed/)
+    assert.equal(build().runs.length, 3)
     for (const id of order) assert.match((await move(id, 'L2')).out, /^Saved: demo \/ L2/)
     assert.deepEqual(runsOn(build()), { one: 'L1', half: 'L2', half_2: 'L2' })
   }
@@ -173,8 +216,24 @@ test('a visit does not move to a new site whose name cannot be used', async () =
   visit('one', 'L1', 'map-a', '02')
   build()
   const before = readFileSync(file('one'), 'utf8')
-  await assert.rejects(move('one', 'L1', 'head office'), /site name/i)
+  let refusal
+  await assert.rejects(move('one', 'L1', 'head office'), (e) =>
+    /site name/i.test((refusal = e.message)),
+  )
   assert.equal(readFileSync(file('one'), 'utf8'), before)
+  // the Wizard shows the reason itself under the failed result
+  const { fixHtml } = runInNewContext(
+    readFileSync(new URL('../workshop/site-viewer/fixes.js', import.meta.url), 'utf8') +
+      ';({ fixHtml })',
+  )
+  assert.match(fixHtml('Not changed\n' + refusal, 'editSite'), /Invalid site name/)
+})
+
+test('a visit already filed under a site name that cannot be used can be corrected', async () => {
+  visit('one', 'L1', 'map-a', '02')
+  writeFileSync(file('one'), JSON.stringify({ ...read(file('one')), site: 'head office' }))
+  assert.match((await move('one', 'L1')).out, /^Saved: demo \/ L1/)
+  assert.deepEqual(runsOn(build()), { one: 'L1' })
 })
 
 test('a first visit on the wrong floor can be corrected on a site that did not name its maps yet', async () => {
