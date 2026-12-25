@@ -6,7 +6,7 @@
 (() => {
 'use strict';
 window.makeDateSplit = ({ V, say, parseRunDate, goRun, runs }) => {
-  const { SAME_SPOT_M, NEAR_SPOT_M, matchPass, newLink, linkTo, keepUp, trailOf, newPace, restPace, paceLeader, slowedTo, newNote, steadyNote } = window.R360Link;
+  const { SAME_SPOT_M, NEAR_SPOT_M, matchPass, newLink, linkTo, lastFrame, keepUp, trailOf, newPace, restPace, paceLeader, slowedTo, newNote, steadyNote } = window.R360Link;
   const $ = id => document.getElementById(id);
   const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -162,9 +162,10 @@ void main(){
   function keepTogether(now) {
     let rate = V.speed, slow = null;
     if (paceFor !== V.speed) { pace = newPace(); note = newNote(); paceFor = V.speed; }
-    if (trk && link.match && rDist <= NEAR_SPOT_M && !vid.error && vid.readyState >= 1 && !(vid.ended && rf >= trk.frames - trk.fps / 2)) {
-      const shown = vid.paused && !vid.seeking ? Math.floor(vid.currentTime * trk.fps + 1e-3) : vidFrame, loaded = vid.readyState >= 2;
-      const next = keepUp(link, now, { shown, loaded, leadRate: V.pv.playbackRate, seeking: vid.seeking, seekTime });
+    const last = trk ? lastFrame(trk, vid.duration) : 0, finished = trk && (rf >= last || (vid.ended && rf > last - trk.fps / 2));
+    if (trk && link.match && rDist <= NEAR_SPOT_M && !vid.error && vid.readyState >= 1 && !finished) {
+      const loaded = vid.readyState >= 2, shown = vid.paused && !vid.seeking && loaded ? Math.floor(vid.currentTime * trk.fps + 1e-3) : vidFrame;
+      const next = keepUp(link, now, { shown, loaded, leadRate: V.pv.playbackRate, stalled: V.pv.readyState < 3 && pace.moveT > 0 && now - pace.moveT > 200, held: pace.held, seeking: vid.seeking, seekTime });
       if (next?.rate) {
         vid.playbackRate = next.rate;
         if (vid.paused && !vid.ended) vid.play().catch(() => { });
@@ -173,14 +174,17 @@ void main(){
         if (next.seek != null) seekVid((next.seek + 0.5) / trk.fps);
       }
       rate = paceLeader(pace, now, { chosen: V.speed, trail: trailOf(link, shown), leadTime: V.st.frame / V.FPS,
-        seeking: vid.seeking, loaded, followRate: vid.paused ? 0 : vid.playbackRate, followTime: shown / trk.fps });
+        seeking: vid.seeking, loaded: loaded || vidFrame >= 0, followRate: vid.paused ? 0 : vid.playbackRate, followTime: shown / trk.fps });
       slow = slowedTo(pace, V.speed);
-    } else restPace(pace);
+    } else {
+      restPace(pace);
+      if (finished && !vid.ended && !vid.seeking && vid.readyState >= 1 && Math.abs(vid.currentTime * trk.fps - last) > trk.fps) seekVid((last + 0.5) / trk.fps);   // else it plays its last second out
+    }
     if (V.pv.playbackRate !== rate) V.pv.playbackRate = rate;
     if (!trk || rDist > SAME_SPOT_M) return;   // another message is showing
-    slow = steadyNote(note, now, slow, vid.ended || !!vid.error);
+    slow = steadyNote(note, now, slow, finished || !!vid.error);
     notice.classList.toggle('hidden', slow === null);
-    const text = slow === null ? '' : slow ? `Playing at about ${slow}× to keep both dates together` : 'Waiting for the other date';
+    const text = slow === null ? '' : slow ? `Playing at about ${slow}× to keep both dates together` : pace.waited ? 'Waiting for the other date' : 'Loading the video';
     if (text && notice.textContent !== text) notice.textContent = text;
   }
   function draw() {

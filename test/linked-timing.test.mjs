@@ -9,7 +9,7 @@ vm.runInNewContext(
   readFileSync(new URL('../workshop/site-viewer/linked-timing.js', import.meta.url), 'utf8'),
   { window, Math },
 )
-const { matchFrame, matchPass, newLink, linkTo, placeOf, keepUp, trailOf, JUMP_S, newPace, restPace, paceLeader, slowedTo, newNote, steadyNote } =
+const { matchFrame, matchPass, newLink, linkTo, placeOf, lastFrame, keepUp, trailOf, JUMP_S, newPace, restPace, paceLeader, slowedTo, newNote, steadyNote } =
   window.R360Link
 
 // A visit driven along a straight line: metres per second, with a pause of `hold` seconds at the start.
@@ -57,8 +57,8 @@ test('a follower waits for its jump to land, and aims where the leader will be b
   linkTo(link, lead, follow, 100, 20, none)
   const side = { shown: 20, loaded: true, leadRate: 1, seekTime: 0.8 }
   assert.equal(keepUp(link, 1000, { ...side, seeking: true }), null, 'never a second jump over the first')
-  assert.deepEqual({ ...keepUp(link, 1000, side) }, { seek: 206 }, `the leader plays on for ${JUMP_S} s, to 10.3 m, then waits`)
-  assert.deepEqual({ ...keepUp(link, 1200, { ...side, leadRate: 2 }) }, { seek: 210 })
+  assert.deepEqual({ ...keepUp(link, 1000, side) }, { seek: 210 }, `the leader plays on for ${JUMP_S} s and then at half speed, to 10.5 m`)
+  assert.deepEqual({ ...keepUp(link, 1200, { ...side, leadRate: 2 }) }, { seek: 222 })
   const parked = drive(1, 30, { hold: 20 })
   linkTo(link, parked, follow, 50, 40, none)
   assert.deepEqual({ ...keepUp(link, 1400, side) }, { seek: 0 }, 'a leader standing still is not overtaken')
@@ -142,18 +142,22 @@ test('a PC that cannot keep up plays both slower, stays together and says how fa
   }
 })
 
-test('the leader waits for a slow jump, and a move by hand does not count as speed', () => {
+test('the leader slows down for a slow jump, and a move by hand does not count as speed', () => {
   const pace = newPace(),
     side = { chosen: 1, trail: 0, seeking: false, loaded: true, followRate: 1, followTime: 5, leadTime: 5 },
     jump = { ...side, trail: 0.3, seeking: true }
   assert.equal(paceLeader(pace, 1000, side), 1)
-  assert.ok(paceLeader(pace, 1100, jump) > 0)
-  assert.equal(paceLeader(pace, 1400, jump), 0)
-  // a jump that ends with nothing to show is tried again: the wait goes on
-  assert.equal(paceLeader(pace, 1450, { ...jump, seeking: false, loaded: false }), 0)
-  assert.equal(paceLeader(pace, 1500, jump), 0)
-  assert.ok(paceLeader(pace, 1700, side) > 0)
-  paceLeader(pace, 1800, { ...side, leadTime: 2 })
+  assert.equal(paceLeader(pace, 1100, jump), 1)
+  assert.equal(paceLeader(pace, 1400, jump), 0.5)
+  // a jump that ends with nothing to show is tried again: the wait goes on, slower once the gap is wide
+  assert.equal(paceLeader(pace, 1450, { ...jump, seeking: false, loaded: false }), 0.5)
+  assert.equal(paceLeader(pace, 1500, { ...jump, trail: 0.6 }), 0.25)
+  assert.equal(paceLeader(pace, 1550, { ...jump, trail: 0.8 }), 0)
+  assert.equal(paceLeader(pace, 1600, jump), 0.25)
+  for (let now = 1700; now < 3200; now += 100) paceLeader(pace, now, jump)
+  assert.equal(paceLeader(pace, 3200, jump), 0, 'after 2 seconds it stops and waits')
+  assert.ok(paceLeader(pace, 3300, side) > 0)
+  paceLeader(pace, 3400, { ...side, leadTime: 2 })
   assert.equal(slowedTo(pace, 1), null)
   // once the other side has ended nothing slows the leader, and nothing says so
   pace.actual = 0.5
@@ -163,13 +167,57 @@ test('the leader waits for a slow jump, and a move by hand does not count as spe
   assert.equal(paceLeader(newPace(), 1000, { ...side, loaded: false }), 0)
 })
 
+test('no speed is one that Chrome refuses', () => {
+  const pace = newPace(),
+    side = { chosen: 0.25, loaded: true, followRate: 0.25, followTime: 5 }
+  for (let i = 0; i < 400; i++) {
+    const rate = paceLeader(pace, 1000 + i * 50, { ...side, trail: i < 200 ? 0.3 : [0.3, 0.6, 0.8][i % 3], seeking: i > 200 && i % 2 > 0, leadTime: 5 + i / 100 })
+    assert.ok(rate === 0 || rate >= 0.0625, `${rate}`)
+  }
+  assert.ok(pace.share < 0.25, 'it was slow enough to ask for less')
+})
+
+test('a wait is told as a wait, and does not count in the speed after it', () => {
+  const pace = newPace(),
+    note = newNote(),
+    said = []
+  let lead = 0
+  for (let ms = 0; ms < 12000; ms += 50) {
+    const stop = ms >= 5000 && ms < 8000
+    if (!stop) lead += 0.05
+    const trail = stop ? 0.8 : 0
+    paceLeader(pace, 1000 + ms, { chosen: 1, trail, seeking: stop, loaded: true, followRate: 1, followTime: lead, leadTime: lead })
+    const to = steadyNote(note, 1000 + ms, slowedTo(pace, 1), false)
+    if (to !== (said.at(-1)?.to ?? null)) said.push({ ms, to })
+  }
+  assert.deepEqual(
+    said.map(({ to }) => to),
+    [0, null],
+  )
+  assert.ok(said[0].ms <= 6200 && said[1].ms <= 9200, JSON.stringify(said))
+  assert.equal(pace.waited, true)
+  for (let ms = 12000; ms < 14000; ms += 50) paceLeader(pace, 1000 + ms, { chosen: 1, trail: 0, seeking: false, loaded: true, followRate: 1, followTime: lead, leadTime: lead })
+  assert.equal(slowedTo(pace, 1), 0)
+  assert.equal(pace.waited, false, 'nothing held the leader, so its own video is loading')
+})
+
+test('a follower waits beside a leader whose own video is loading', () => {
+  const lead = drive(1, 30),
+    follow = drive(1, 30),
+    link = newLink()
+  linkTo(link, lead, follow, 50, 50, none)
+  const side = { loaded: true, leadRate: 1, stalled: true }
+  assert.deepEqual({ ...keepUp(link, 1000, { ...side, shown: 53 }) }, { pause: true, seek: null }, 'it does not jump back')
+  assert.ok(keepUp(link, 1200, { ...side, shown: 47 }).rate > 0, 'one that is behind still comes up')
+})
+
 test('the speed message moves in steps', () => {
   const about = (actual, chosen) => slowedTo({ actual }, chosen)
   assert.deepEqual(
     [3.1, 2.7, 1.9, 0.72, 0.31, 0.06].map((v) => about(v, 4)),
     [3, 2.5, 2, 0.75, 0.25, 0.25],
   )
-  assert.deepEqual([about(0.02, 1), about(0.9, 1), about(null, 1), about(0.42, 0.5)], [0, null, null, null])
+  assert.deepEqual([about(0.02, 1), about(0.9, 1), about(null, 1), about(0.42, 0.5), about(0.14, 0.25)], [0, null, null, null, 0.15])
 })
 
 test('the speed message does not blink', () => {
@@ -231,6 +279,20 @@ test('visits of unequal length hold their last frame, and a real step back relea
   linkTo(link, long, short, 250, 99, none)
   const past = placeOf(link, short, { frame: 99, ended: true })
   assert.match(past.notice, /This run was not here · 15\.1 m away/)
+})
+
+test('a video file shorter than its route ends at its own last frame', () => {
+  const long = drive(1, 30),
+    cut = drive(1, 30),
+    link = newLink(),
+    side = { frame: 199, ended: true, duration: 20 }
+  assert.equal(lastFrame(cut, NaN), 299)
+  assert.equal(lastFrame(cut, 30.03), 299)
+  linkTo(link, long, cut, 250, 199, none)
+  const past = placeOf(link, cut, side)
+  assert.deepEqual([past.finished, past.last, past.notice], [true, 199, 'Last frame'])
+  linkTo(link, long, cut, 100, 199, none)
+  assert.equal(placeOf(link, cut, side).finished, false)
 })
 
 test('a missed first stop waits on the first frame until the leader has left it', () => {

@@ -69,13 +69,16 @@ window.R360Link = (() => {
     return link.match;
   }
 
-  // What the follower should show: { away, waiting, finished, notice }. side: { frame, ended }
+  // The last frame the video really has. A file cut short ends before its route does. duration: NaN until it is known.
+  const lastFrame = (t, duration) => Math.max(0, Math.min(t.frames, duration > 0 ? Math.round(duration * t.fps) : t.frames) - 1);
+
+  // What the follower should show: { away, waiting, finished, last, notice }. side: { frame, ended, duration }
   function placeOf(link, tf, side) {
-    const m = link.match, away = m.d > SAME_SPOT_M, waiting = link.leadFrame < link.waitUntil, last = tf.frames - 1;
+    const m = link.match, away = m.d > SAME_SPOT_M, waiting = link.leadFrame < link.waitUntil, last = lastFrame(tf, side.duration);
     // play() on an ended element implicitly seeks to zero. Hold through small position fluctuations at the
     // endpoint, but allow a real backwards seek or a replay.
-    const finished = m.frame === last || ((side.ended || side.frame === last) && last - m.frame < tf.fps / 2);
-    return { away: away ? m.d : null, waiting, finished,
+    const finished = m.frame >= last || ((side.ended || side.frame === last) && last - m.frame < tf.fps / 2);
+    return { away: away ? m.d : null, waiting, finished, last,
       notice: away ? `This run was not here · ${m.d.toFixed(1)} m away` : waiting ? 'First frame · Waiting to sync' : finished ? 'Last frame' : '' };
   }
 
@@ -98,8 +101,9 @@ window.R360Link = (() => {
   }
 
   // The follower's next move while its leader plays: { seek } a jump, { pause, seek } hold still, { rate } keep up,
-  // or null for no change yet. side: { shown: the frame on the screen, loaded, leadRate, seeking: a jump is still
-  // under way, seekTime: how many seconds the last jump took }
+  // or null for no change yet. side: { shown: the frame on the screen, loaded, leadRate, stalled: the leader's own video
+  // is loading, held: what paceLeader left in pace.held, seeking: a jump is still under way, seekTime: how many seconds
+  // the last jump took }
   function keepUp(link, now, side) {
     // Another jump now would throw away the one about to land, and a slow computer would never show any of them.
     if (side.seeking || now - link.rateT < 100) return null;
@@ -113,12 +117,14 @@ window.R360Link = (() => {
     while (link.hist.length > 2 && now - link.hist[0].now > 1200) link.hist.shift();
     const h0 = link.hist[0], slope = leadFrame !== h0.lf ? clamp((m.frame - h0.tf) / (leadFrame - h0.lf), 0, 4) : comingSlope(link);
     const err = (m.frame - side.shown) / tf.fps;
-    if (Math.abs(err) > 1.5 || !side.loaded) { link.hist = []; return { seek: aimAhead(link, side.leadRate * Math.min(JUMP_S, side.seekTime || 0)) }; }
+    if (Math.abs(err) > 1.5 || !side.loaded) { link.hist = []; return { seek: aimAhead(link, side.leadRate * leadDuring(side.seekTime || 0)) }; }
+    // A leader that is loading comes back to where it stopped. Wait there, instead of playing on and jumping back.
+    if (side.stalled && err <= 0) { link.hist = []; return { pause: true, seek: null }; }
     // A leader held by paceLeader waits for this side: catch up briskly, and don't jump for a frame or two.
-    const held = side.leadRate === 0;
-    const rate = slope * side.leadRate * tl.fps / tf.fps + (held ? 3 : 1.5) * err;
-    if (rate < 0.12) return { pause: true, seek: Math.abs(err) >= (held ? 0.25 : 1 / tf.fps) ? m.frame : null };
-    return { rate: clamp(rate, 0.25, 4) };
+    const held = side.held || side.stalled;
+    const rate = (side.stalled ? 0 : slope * side.leadRate) * tl.fps / tf.fps + (held ? 3 : 1.5) * err;
+    if (rate < Math.min(0.12, side.leadRate / 2)) return { pause: true, seek: Math.abs(err) >= (held ? 0.25 : 1 / tf.fps) ? m.frame : null };
+    return { rate: clamp(rate, SLOWEST, 4) };
   }
 
   // How far the follower's picture trails the place it belongs, in metres. Not in seconds: while the other robot stood
@@ -131,25 +137,35 @@ window.R360Link = (() => {
   // A PC that can't play both videos in time plays both slower: staying at the same place matters more than the chosen
   // speed. newPace: the leader's share of that speed, how much of its own rate the follower delivers (asked, got: the
   // last second or so), and what the leader really reached.
-  const LATE_M = 0.15, HOLD_M = SAME_SPOT_M, JUMP_S = 0.25;
-  const newPace = () => ({ share: 1, limit: 1, decideT: 0, late: 0, held: false, waitT: 0, asked: 0, got: 0, shown: null, seen: [], actual: null });
+  const LATE_M = 0.15, HOLD_M = SAME_SPOT_M, STOP_M = 0.7, CREEP = 0.25, JUMP_S = 0.25, STUCK_S = 2;
+  const SLOWEST = 0.0625;   // Chrome refuses a lower speed with an error, which would end the drawing for good
+  // The seconds a leader at normal speed plays on during a jump: JUMP_S in full and the rest at half speed, up to 1.
+  const leadDuring = seekTime => Math.min(1, Math.min(JUMP_S, seekTime) + Math.max(0, seekTime - JUMP_S) / 2);
+  const newPace = () => ({ share: 1, limit: 1, decideT: 0, late: 0, held: false, waitT: 0, asked: 0, got: 0, shown: null, seen: [], actual: null, moveT: 0, waited: false });
   // The follower has no part in the playing now, or was moved by hand. What the PC can do is still true.
-  const restPace = pace => Object.assign(pace, { late: 0, held: false, waitT: 0, shown: null, seen: [], actual: null });
+  const restPace = pace => Object.assign(pace, { late: 0, held: false, waitT: 0, shown: null, seen: [], actual: null, moveT: 0 });
 
-  // The rate for the leader now. 0 holds its picture until the follower is back beside it.
-  // side: { chosen: the speed picked, trail: from trailOf, seeking, loaded: as for keepUp, followRate: the follower's
-  // rate, 0 when paused, followTime, leadTime: the place of each picture in its own video, in seconds }
+  // The rate for the leader now. While the follower comes back beside it the leader creeps, so its picture doesn't freeze,
+  // and stops (0) only when the gap grows on or the follower has been loading for STUCK_S.
+  // side: { chosen: the speed picked, trail: from trailOf, seeking, loaded: it has a picture to show, followRate: the
+  // follower's rate, 0 when paused, followTime, leadTime: the place of each picture in its own video, in seconds }
   function paceLeader(pace, now, { chosen, trail, seeking, loaded, followRate, followTime, leadTime }) {
     const last = pace.seen.at(-1);
     if (last && (leadTime < last.at || now - last.now > 1000)) restPace(pace);   // moved by hand, or was paused
     const dt = last && pace.seen.length ? (now - last.now) / 1000 : 0;
+    if (!pace.moveT || leadTime !== last?.at) {
+      if (pace.moveT && now - pace.moveT > 1000) pace.seen = [];   // a wait is told as a wait, not as a slow speed after it
+      pace.moveT = now;
+    }
     pace.seen.push({ now, at: leadTime });
     while (now - pace.seen[0].now > 4000) pace.seen.shift();   // long enough that one short wait is not a slower speed
     const since = pace.seen[0], span = (now - since.now) / 1000;
-    pace.actual = span > 1 ? (leadTime - since.at) / span : null;
+    const before = pace.actual;
+    pace.actual = now - pace.moveT > 1000 ? 0 : span > 1 ? (leadTime - since.at) / span : null;
+    if (pace.actual === 0 && before !== 0) pace.waited = pace.held;   // else the leader's own video is loading
 
-    // The leader plays on for the first JUMP_S of a jump, but not for a side that has nothing to show. One wait can take
-    // several jumps, so it is timed from its start: else each new jump would let the leader slip away a little more.
+    // The leader plays on for the first JUMP_S of a jump and then at half speed, so its picture rarely stops. It doesn't
+    // move for a side that has nothing to show. One wait can take several jumps, so it is timed from its start.
     const waiting = seeking || !loaded;
     if (!waiting) pace.waitT = 0;
     else if (!pace.waitT) pace.waitT = loaded ? now : -Infinity;
@@ -161,7 +177,9 @@ window.R360Link = (() => {
     // A follower that delivers what it is asked for is only closing a gap in the routes. Slowing down is for a PC that can't.
     const short = pace.asked > 0.2 && pace.got < 0.85 * pace.asked;
 
-    const hold = trail > (pace.held ? LATE_M : HOLD_M) || pace.waitT === -Infinity || (waiting && trail > LATE_M && now - pace.waitT > JUMP_S * 1000);
+    const stuck = pace.waitT === -Infinity || (waiting && trail > LATE_M && now - pace.waitT > STUCK_S * 1000);
+    const hold = trail > (pace.held ? LATE_M : HOLD_M) || stuck;
+    const ease = waiting && now - pace.waitT > JUMP_S * 1000 ? 0.5 : 1;
     const slower = () => { pace.limit = pace.share; pace.share = Math.max(0.1, pace.share * 0.8); pace.late = 0; };
     if (hold && !pace.held && short) slower();
     pace.held = hold;
@@ -172,36 +190,37 @@ window.R360Link = (() => {
       // quickly back to just under the speed that was too much, then carefully past it
       else if (!hold && !short) pace.share = Math.min(1, pace.share + (pace.share < 0.9 * pace.limit ? 0.02 : 0.004));
     }
+    if (hold && (stuck || trail > STOP_M)) return 0;
     // steps of 5 percent, so the video is not given a new speed ten times a second
-    return hold ? 0 : chosen * Math.max(0.1, Math.floor(pace.share * 20 + 1e-6) / 20);
+    return Math.max(SLOWEST, chosen * (hold ? CREEP : ease * Math.max(0.1, Math.floor(pace.share * 20 + 1e-6) / 20)));
   }
 
   // What to tell the person: about the real speed when it is clearly below the chosen one, 0 when it stands still, else
-  // null. In steps of 0.5 above 1x and 0.25 below, so the number does not keep changing.
+  // null. In steps of 0.5 above 1x, 0.25 below and 0.05 when 0.25x is chosen, so the number does not keep changing.
   function slowedTo({ actual }, chosen) {
     if (actual === null || actual >= 0.85 * chosen) return null;
     if (actual < 0.05) return 0;
-    const step = actual > 1 ? 0.5 : 0.25, about = Math.max(step, Math.round(actual / step) * step);
+    const step = actual > 1 ? 0.5 : chosen > 0.25 ? 0.25 : 0.05, about = +Math.max(step, Math.round(actual / step) * step).toFixed(2);
     return about < chosen ? about : null;
   }
 
-  // The message on the screen. A slow PC crosses the line between slow and not slow many times a minute, so a message
-  // comes after a second of slow playing, and changes or goes only after 3 seconds. to: from slowedTo, over: the other
-  // visit has ended or nothing plays, so the message goes at once. Returns what to show, null for nothing.
-  const newNote = () => ({ shown: null, sinceT: 0, turnT: 0, askedT: 0 });
+  // The message on the screen. A slow PC crosses the line between slow and not slow many times a minute, so a speed
+  // comes after a second of slow playing, and changes or goes only after 3 seconds. A wait is told at once, because it
+  // counts as one only after a second, and it goes about a second after it is over. to: from slowedTo, over: the other visit
+  // has ended or nothing plays, so the message goes at once. Returns what to show, null for nothing.
+  const kindOf = to => to === null ? 'none' : to ? 'speed' : 'wait';
+  const newNote = () => ({ shown: null, sinceT: 0, kind: 'none', turnT: 0, askedT: 0 });
   function steadyNote(note, now, to, over) {
     if (over || now - note.askedT > 1000) Object.assign(note, newNote());
     note.askedT = now;
     if (over) return null;
-    if ((to === null) === (note.shown === null)) {
-      note.turnT = 0;
-      if (to !== note.shown && now - note.sinceT >= 3000) { note.shown = to; note.sinceT = now; }
-    } else {
-      note.turnT ||= now;
-      if (now - note.turnT >= (to === null ? 3000 : 1000)) { note.shown = to; note.sinceT = now; note.turnT = 0; }
-    }
+    const kind = kindOf(to), was = kindOf(note.shown);
+    if (kind !== note.kind) { note.kind = kind; note.turnT = now; }
+    if (was === 'wait' && kind === 'speed') { note.shown = null; note.turnT = now; return null; }   // the first second after a wait says little
+    const ready = kind === was ? now - note.sinceT >= 3000 : now - note.turnT >= (kind === 'wait' ? 0 : was === 'speed' ? 3000 : 1000);
+    if (to !== note.shown && ready) { note.shown = to; note.sinceT = now; }
     return note.shown;
   }
 
-  return { SAME_SPOT_M, NEAR_SPOT_M, matchFrame, matchPass, newLink, linkTo, placeOf, keepUp, trailOf, JUMP_S, newPace, restPace, paceLeader, slowedTo, newNote, steadyNote };
+  return { SAME_SPOT_M, NEAR_SPOT_M, matchFrame, matchPass, newLink, linkTo, placeOf, lastFrame, keepUp, trailOf, JUMP_S, newPace, restPace, paceLeader, slowedTo, newNote, steadyNote };
 })();

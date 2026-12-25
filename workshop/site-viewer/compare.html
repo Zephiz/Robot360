@@ -466,10 +466,12 @@ let pace = newPace(), note = newNote(), followerDone = false;
 const setRate = (p, rate) => { if (p.video.playbackRate !== rate) p.video.playbackRate = rate; };
 function showPace(now) {
   const over = !view.locked || !playing(panes[view.leader]) || followerDone, el = $('slow');
-  const to = steadyNote(note, now, slowedTo(pace, view.speed), over), text = to === null ? '' : to ? `Playing at about ${to}× to keep both videos together` : 'Waiting for the other video';
+  const to = steadyNote(note, now, slowedTo(pace, view.speed), over), text = to === null ? '' : to ? `Playing at about ${to}× to keep both videos together` : pace.waited ? 'Waiting for the other video' : 'Loading the video';
   if (el.hidden !== !text) el.hidden = !text;
   if (text && el.textContent !== text) el.textContent = text;
 }
+// The leader should play, but its own video has to load first.
+const stalled = (v, now) => v.readyState < 3 && pace.moveT > 0 && now - pace.moveT > 200;
 function follow(now) {
   const rate = followNow(now);
   if (rate === undefined) restPace(pace);   // the other side has ended, is not here or waits: nothing slows the leader
@@ -482,7 +484,7 @@ function followNow(now) {
     const opening = !spot && runById(L.run).stops[0];
     return opening && !runById(F.run).stops.some(q => q.n === opening.n) ? opening : null;
   });
-  const { away, waiting, finished, notice } = placeOf(link, tf, { frame: F.frame, ended: F.video.ended });
+  const { away, waiting, finished, last, notice } = placeOf(link, tf, { frame: F.frame, ended: F.video.ended, duration: F.video.duration });
   F.away = away; followerDone = finished;
   if (F.video.error && F.video.dataset.src === window.R360Video.choose(tf)) return;
   if (away === null && F.miss) F.miss = '';
@@ -495,11 +497,11 @@ function followNow(now) {
     }
   } else if (finished || F.preview || F.video.ended) {
     pausePane(F); link.hist = []; F.preview = false;
-    const target = finished ? tf.frames - 1 : m.frame;
+    const target = finished ? last : m.frame;
     if (F.frame !== target || (F.video.ended && !finished)) seekPane(F, target);
   } else if (playing(L)) {
-    const seeking = F.video.seeking || F.pendingSeek !== null, loaded = F.video.readyState >= 2, shown = playing(F) || seeking ? F.vFrame : F.frame;
-    const next = keepUp(link, now, { shown, loaded, leadRate: L.video.playbackRate, seeking, seekTime: F.seekTime });
+    const seeking = F.video.seeking || F.pendingSeek !== null, loaded = F.video.readyState >= 2, shown = playing(F) || seeking || !loaded ? F.vFrame : F.frame;
+    const next = keepUp(link, now, { shown, loaded, leadRate: L.video.playbackRate, stalled: stalled(L.video, now), held: pace.held, seeking, seekTime: F.seekTime });
     if (next?.rate) {
       F.video.playbackRate = next.rate;
       if (F.video.paused && !F.video.seeking && F.pendingSeek === null && !F.video.ended) F.video.play().catch(() => { });
@@ -508,7 +510,7 @@ function followNow(now) {
       if (next.seek != null) seekPane(F, next.seek);
     }
     return paceLeader(pace, now, { chosen: view.speed, trail: trailOf(link, shown), leadTime: L.frame / tl.fps,
-      seeking: F.video.seeking, loaded, followRate: F.video.paused ? 0 : F.video.playbackRate, followTime: shown / tf.fps });
+      seeking: F.video.seeking, loaded: loaded || F.vFrame >= 0, followRate: F.video.paused ? 0 : F.video.playbackRate, followTime: shown / tf.fps });
   } else {
     link.hist = [];
     if (playing(F)) pausePane(F);
