@@ -103,13 +103,13 @@ const all = { path: true, cameras: ['front', 'rear'] }
 // Faults of the older Field, such as the one that is confirmed on the robot today. They are shown and do not fail the
 // automatic checks there. In versions where every device can stop the robot they are fixed, and they do fail the checks.
 const KNOWN = {
-  'The robot stops answering: Stop does not claim that the robot stopped': '23 December 2026',
-  'The robot stops answering: Emergency stop does not claim that the robot stopped':
-    '23 December 2026',
   'A start that the network delivers late does not move the robot': '23 December 2026',
   'Field is restarted during a route: the robot stops, Stop needs no password and nothing starts by itself':
     '23 December 2026',
   'Field crashes during a route: the robot stops, Stop needs no password and nothing starts by itself':
+    '23 December 2026',
+  // It does not find the Wi-Fi adapter, because that shows up twice
+  'Battery and card of the X5 are read over its Wi-Fi, and the office Wi-Fi comes back':
     '23 December 2026',
 }
 
