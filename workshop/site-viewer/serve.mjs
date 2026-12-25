@@ -40,7 +40,7 @@ import {
   reopenIssue,
 } from '../lib/site.mjs'
 import { APP, codeVersion, feedbackApi, feedbackDir } from '../viewer-template/feedback-store.mjs'
-import { json, sendFile } from '../viewer-template/http.mjs'
+import { json, sendFile, sendText } from '../viewer-template/http.mjs'
 import { notReady, portable, withNav } from './report-page.mjs'
 import { HERE, TEMPLATE, bodyJson, html, inside } from './respond.mjs'
 import { mobileVideo, runRoutes } from './run-routes.mjs'
@@ -366,12 +366,11 @@ async function handle(req, res, visitor = null) {
         })
     }
     if (visitor && (p === '/feedback.js' || p.endsWith('/feedback.js'))) {
-      res.writeHead(200, {
-        'Content-Type': 'text/javascript; charset=utf-8',
-        'Cache-Control': 'no-store',
-      })
       const flags = `window.__robot360ViewOnly=${!visitor.edit};window.__robot360Guest=${visitor.feedback ? "'send'" : true};`
-      return res.end(
+      return sendText(
+        res,
+        200,
+        { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' },
         flags + (visitor.feedback ? readFileSync(join(TEMPLATE, 'feedback.js'), 'utf8') : ''),
       )
     }
