@@ -16,10 +16,11 @@ Use a site that contains only material you may show to others. A link opens the 
 
 ## Offline report on a second device
 
-1. On a visit with an issue, a picture and at least four comments, open **Report → Download offline report**.
+1. On a visit with an issue, a picture and at least four comments, open **Report**, tick **Include comments** and choose **Download offline report**.
 2. Send the file to a second device, or download it on the phone through the link.
 3. Turn on flight mode and open the file.
 4. Check the pictures, every comment, the measurements, and the visit and video time under each picture. Compare one finding with the 360 view on the PC.
+5. Clear the tick, download it again and check that no comment is in it.
 
 ## Outside this network
 

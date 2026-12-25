@@ -48,6 +48,10 @@
 .seg button .n:empty { display: none; }
 /* the plan and its legend */
 .sp-plan { padding: 8px; }
+/* a floor on its way, or one that did not come: nothing of the floor before is left on screen */
+.sp-floor.waiting > :not(.sp-floorbar, #floorState) { display: none; }
+#floorState { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 28px 4px; animation: floor-state .2s .15s both; } #floorState:empty { display: none; } #floorState .sv-btn { margin-top: 6px; } @keyframes floor-state { from { opacity: 0; } }
+#planNote { position: absolute; left: 12px; top: 10px; color: #ffcf8a; font-size: 12px; } #planNote[hidden] { display: none; }
 #plan { display: block; width: 100%; background: #12151b; border-radius: 8px; cursor: default; }
 .sp-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding: 8px 4px 0; font-size: 12px; color: var(--dim); } .sp-legend .grow { flex: 1; }
 .sp-legend span { display: inline-flex; align-items: center; gap: 6px; }

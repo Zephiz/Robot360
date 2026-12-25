@@ -120,6 +120,37 @@ async function feedbackOverMenu(p, opener, menu, name) {
   await p.locator('.fb-ov').waitFor({ state: 'detached' })
   return copy
 }
+// Comments go into the report, its download and its print only while the box is ticked.
+async function reportComments(page, url) {
+  const notes = url + '/run/First/api/notes'
+  const send = (path, method, body) =>
+    fetch(notes + path, { method, headers: { origin: url }, body: JSON.stringify(body) })
+  const issue = { id: 'n1', num: 1, category: 'Crack', severity: 3, status: 'Open' }
+  const place = { dirs: [[0, 0]], frame: 2, t: 0.2, notes: 'Beside the door' }
+  assert.equal((await send('', 'PUT', { items: [{ ...issue, ...place }] })).status, 200)
+  const said = await send('/n1/comment', 'POST', { by: 'Ben', text: 'For the team only' })
+  assert.equal(said.status, 200)
+  await page.setViewportSize({ width: 768, height: 1024 })
+  await page.goto(url + '/report/First')
+  const box = page.getByRole('checkbox', { name: 'Include 1 comment' })
+  const download = page.getByRole('link', { name: 'Download offline report' })
+  const remark = page.getByText('For the team only')
+  const holds = async (yes) => {
+    await (yes ? remark.waitFor() : box.and(page.locator(':not(:checked)')).waitFor())
+    assert.equal(await box.isChecked(), yes)
+    assert.equal(await remark.count(), yes ? 1 : 0)
+    const file = await (await fetch(url + (await download.getAttribute('href')))).text()
+    assert.equal(file.includes('For the team only'), yes)
+  }
+  await holds(false)
+  await box.click()
+  await holds(true)
+  // On a tablet a note keeps room beside its picture.
+  const cell = page.locator('table.iss td:nth-child(4)').first()
+  assert.ok((await cell.boundingBox()).width > 400)
+  await box.click()
+  await holds(false)
+}
 // The run's QA report (Hafiz 14 Dec): every picture loads (a sandboxed page once had them all refused as cross-site),
 // long results wrap so "What it means" keeps its room, and no table runs past the page on a desktop or a phone.
 // A report written before the fix is served with the same layout.
@@ -1856,7 +1887,7 @@ try {
     assert.match(html, /data:image\/jpeg;base64,/)
     assert.match(html, /2\.00 m/)
     assert.match(html, /±5 cm/)
-    assert.doesNotMatch(html, /src="\/|href=/)
+    assert.doesNotMatch(html, /src="\/|href="(?!#i\d)/)
     assert.equal(
       (
         await fetch(url + '/api/station', {
@@ -1872,6 +1903,7 @@ try {
     await page.setViewportSize({ width: 700, height: 800 })
     await page.goto(url + '/report/First.html')
     await feedbackOverMenu(page, '.r360-menu', '.r360-drop')
+    await reportComments(page, url)
     await page.setViewportSize({ width: 1280, height: 800 })
   })
   assert.deepEqual(errors, [])

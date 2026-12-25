@@ -59,7 +59,7 @@ For a local training visit without equipment, use [standalone review](README.md#
 
 - **Compare** supports two visits on a compatible route and map, including routes without stops. Play linked by position or independently, drag either timeline, or use the touch-friendly **Reveal** divider.
 - At a missed stop, the other recording can show a labeled first-frame preview while it waits for a positional match. A warning appears when the nearest match exceeds half a metre. A shorter clip holds its final frame.
-- **Report** brings visit details, inspection findings, photographs and comments together. Print to PDF or download a self-contained HTML report with every comment and picture, marked with the visit and video time each finding came from. Check private evidence before sharing it.
+- **Report** starts with the floor plan, with a numbered pin for every issue, and the findings, most severe first, with their photographs and due dates. Stops and technical details follow. It leaves out who an issue is assigned to. Print to PDF or download a self-contained HTML report with every picture, marked with the visit and video time each finding came from. Tick **Include comments** to put every comment on the page, in the download and in the print. They stay out until you do. Check private evidence before sharing it.
 
 ## Field on the robot
 

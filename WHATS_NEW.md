@@ -1,7 +1,17 @@
 # What's new in Robot360
 
+## 25 Dec 2026
+
+- **Report** lets you choose if the comments go in. Tick **Include comments** at the top and they show on the page, in the downloaded report and in the print. They stay out until you tick it, so a client doesn't get the team's remarks by accident. A download with comments has that in its file name. Notes typed when an issue was checked or closed are part of the report either way.
+- **Report** on a tablet or in half a computer screen shows each issue as a card, with its note beside a larger picture.
+
 ## 24 Dec 2026
 
+- **Report** starts with what matters: the floor plan with a numbered pin for every issue, then new issues, then the ones still open, most severe first. Stops and technical details moved to the end.
+- **Report** shows when an issue is due. It does not show who it is assigned to, so it can go to a client.
+- **Report** on a phone shows each issue as a card with its note across the full width. The downloaded and printed report have the floor plan too.
+- **Site** clears the old floor as soon as you choose another floor or visit. If it can't load, because the connection dropped or sharing was stopped, it says so and has a **Try again** button. The old floor's plan and issues used to stay under the new floor's name.
+- **Site** no longer says "Could not save" when an issue was closed but the page could not refresh.
 - **field.robot360.dev** offers the robot's certificate as a download, with the steps for Android and iPhone. A phone needs it once, so its browser can check that it's really the robot. Not tried on a real phone yet.
 
 ## 23 Dec 2026

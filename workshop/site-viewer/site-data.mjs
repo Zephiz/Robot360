@@ -20,6 +20,7 @@ import {
   writeJsonAtomic,
 } from '../lib/site.mjs'
 import { APP } from '../viewer-template/feedback-store.mjs'
+import { inside } from './respond.mjs'
 
 export function openSite(id) {
   let SITE = id,
@@ -258,6 +259,13 @@ export function openSite(id) {
       .find((file) => existsSync(file))
     return saved || own
   }
+  // The floor plan picture of a visit's floor: the page it is served at, and its file when it is there.
+  function planOf(R) {
+    const { plan, planRun } = site.floors.find((f) => f.id === R.floor)
+    const run = runs.get(planRun),
+      file = run && plan?.png && inside(run.viewer, plan.png.slice(`run/${planRun}/`.length))
+    return { url: '/' + plan?.png, file: file && existsSync(file) ? file : null }
+  }
 
   return {
     get id() {
@@ -285,5 +293,6 @@ export function openSite(id) {
     evidence,
     visits,
     snapFile,
+    planOf,
   }
 }

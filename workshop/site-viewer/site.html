@@ -22,12 +22,13 @@
 <div class="share-panel"></div></dialog>
 <script src="/qr.js"></script><script src="/outside-ui.js"></script><script src="/sharing.js"></script>
 <main class="sp-main">
-  <section class="sp-floor" aria-label="Floor">
+  <section class="sp-floor waiting" id="floorPart" aria-label="Floor">
     <div class="sp-floorbar"><div class="floorTabs" id="floorTabs" role="tablist"></div><span class="dim" id="floorHint"></span></div>
+    <div id="floorState" role="status"></div>
     <div id="focus"></div>
     <div class="floor-grid">
     <div class="sp-card sp-plan">
-      <div class="drawing"><canvas id="plan" aria-label="Floor plan with inspection route, stops and issues"></canvas><div id="peek" hidden><img alt=""><span></span></div></div>
+      <div class="drawing"><canvas id="plan" aria-label="Floor plan with inspection route, stops and issues"></canvas><div id="peek" hidden><img alt=""><span></span></div><div id="planNote" hidden>The picture of this floor plan did not load.</div></div>
       <div class="sp-legend" title="Select the route to open 360; click an issue to open it in the latest run"><span><i class="lg lg-stop"></i>Stop</span><span><i class="lg lg-open"></i>Open issue</span><span><i class="lg lg-prog"></i>In progress</span><span><i class="lg lg-closed"></i>Closed</span><span class="grow"></span><span class="dim">Select the route to open 360</span></div>
     </div>
     <div class="sp-card stop-panel">
@@ -65,6 +66,13 @@ const STATE_CLS = { new: 'new', present: 'present', gone: 'gone', 'not visible':
 const STATE_LBL = { new: 'new', present: 'still there', gone: 'gone', 'not visible': 'not visible', 'not checked': 'not checked', closed: 'closed' };
 let toastT = 0; const toast = t => { $('toast').textContent = t; $('toast').classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => $('toast').classList.remove('on'), 2800); };
 const post = (url, body) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) }).then(async r => { const j = await r.json(); if (!r.ok) throw new Error(j.error || r.status); return j; });
+// An error page is never taken for the answer. The server's own reason is shown when it gives one.
+const LOST = 'The connection was lost, or sharing was stopped.';
+const getJson = async url => {
+  const r = await fetch(url).catch(() => { throw new Error(LOST); }), j = await r.json().catch(() => null);
+  if (!r.ok || !j) throw new Error(j?.error ? j.error[0].toUpperCase() + j.error.slice(1) : LOST);
+  return j;
+};
 
 
 // The Robot360 bar (nav.js, ): ‹ Back · Wizard · Site · 360 · Compare · Report, top left. Its ‹ Back
@@ -100,6 +108,7 @@ function renderBack() {   // the places of the bar for the run you came from, el
 }
 
 let selected, loadId=0, routePoints=[];
+let shown = null;   // the floor and visit on screen; null while they load and when they did not come
 let S = null, floor = new URLSearchParams(location.search).get('floor') || localStorage.getItem('robot360.site.floor') || null, issues = { items: [], categories: [] }, ifilter = 'open';
 let openIssueId = null, openIssueTab = 'comments';
 const runById = id => S.runs.find(r => r.id === id);
@@ -139,7 +148,7 @@ function historyRows(it) {
 }
 
 async function load(rebuild) {
-  S = await (rebuild ? post('/api/build') : fetch('/api/site').then(r => r.json()));
+  S = await (rebuild ? post('/api/build') : getJson('/api/site'));
   if (came && runById(came.run)) floor = runById(came.run).floor;
   if (!floor || !floorOf(floor)) floor = (S.runs.at(-1) || {}).floor || (S.floors[0] || {}).id;
   document.title = S.name + ' - Robot360 site';
@@ -176,7 +185,7 @@ function renderVisits() {   // one card per calendar day (Hafiz 14 Dec), then a 
         when.title='Show this route and coverage on the map';
         when.setAttribute('aria-label','Select '+R.label);
         when.setAttribute('aria-pressed',String(selected===R));
-        row.onclick = ev => { if (!ev.target.closest('a') && selected !== R) selectFloor(R.floor,R.id); };
+        row.onclick = ev => { if (!ev.target.closest('a') && (selected !== R || !shown)) choose(R.floor,R.id); };
         const F = floorOf(R.floor), Rt = F.routes.find(x => x.id === R.route), I = R.issues;
         const facts = mk('div', 'facts'), l1 = mk('div', 'l1');
         // the floor is the heading above the run
@@ -207,14 +216,25 @@ function renderVisits() {   // one card per calendar day (Hafiz 14 Dec), then a 
 
 // ---------------- floor: plan, stops, issues ----------------
 let planImg = null, tour = null, pins = [];
+// Stands where the title, plan, stops and issues go while they load, and when they did not come. Those are hidden then:
+// the floor before must not be read as the floor just chosen.
+function floorSays(text, why, again) {
+  const box = $('floorState'), part = $('floorPart');
+  box.replaceChildren(); part.classList.toggle('waiting', !!text);
+  if (!text) return;
+  box.append(mk('b', '', text)); if (why) box.append(mk('div', 'dim', why));
+  if (again) { const b = mk('button', 'sv-btn', 'Try again'); b.onclick = again; box.append(b); }
+}
+const choose = (id, run) => selectFloor(id, run).catch(e => toast('Could not refresh: ' + e.message));
+// Failing on the visit already on screen leaves it there and is the caller's to report; any other failure is shown here.
 async function selectFloor(id,run) {
   const attempt=++loadId;
   $('peek').hidden=true;
   if (floor !== id) openIssueId = null;
   floor = id; localStorage.setItem('robot360.site.floor', id);
-  const F = floorOf(id); if (!F) return;
+  const F = floorOf(id); if (!F) { floorSays('No processed visits on this site yet.'); renderBack(); renderVisits(); return; }
   const tabs = $('floorTabs'); tabs.innerHTML = '';
-  for (const f of S.floors) { const b = mk('button', f.id === id ? 'on' : '', f.name); b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(f.id === id)); if (f.openIssues) { const n = mk('span', 'n', f.openIssues); n.title = `${f.openIssues} open issue${f.openIssues === 1 ? '' : 's'}`; b.append(n); } b.onclick = () => selectFloor(f.id); b.title = `Map ${f.map || '?'}`; tabs.append(b); }
+  for (const f of S.floors) { const b = mk('button', f.id === id ? 'on' : '', f.name); b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(f.id === id)); if (f.openIssues) { const n = mk('span', 'n', f.openIssues); n.title = `${f.openIssues} open issue${f.openIssues === 1 ? '' : 's'}`; b.append(n); } b.onclick = () => choose(f.id); b.title = `Map ${f.map || '?'}`; tabs.append(b); }
   const fr = S.runs.filter(r => r.floor === id);
   $('floorHint').textContent = fr.length === 1 ? 'one run so far: nothing to compare yet' : `${fr.length} runs`;
   $('floorHint').title = `Map ${F.map || '?'}`;
@@ -226,18 +246,34 @@ async function selectFloor(id,run) {
     u.searchParams.set('floor',id); u.searchParams.set('run',selected.id);
     history.replaceState(null,'',u);
   }
-  const fresh=await fetch('/api/issues?floor=' + encodeURIComponent(id)).then(r => r.json());
+  const key=id+' '+selected?.id, same=shown===key, name=F.name+(run && selected ? ', '+selected.label : ''), again=()=>choose(id,run), part=$('floorPart');
+  let slow, fresh, track;
+  if(!same) {
+    if(shown)part.style.minHeight=part.offsetHeight+'px';   // the visits below it on a phone stay where they are
+    shown=null; tour=null; planImg=null; pins=[]; routePoints=[]; issues={items:[],categories:issues.categories};
+    floorSays('Loading '+name+'…');
+    slow=setTimeout(()=>{ if(attempt===loadId)floorSays('Still loading '+name+'…','The connection is slow.',again); },10000);
+  }
+  try {
+    [fresh,track]=await Promise.all([getJson('/api/issues?floor='+encodeURIComponent(id)), selected ? getJson('/api/track?run='+encodeURIComponent(selected.id)) : null]);
+  } catch(e) {
+    if(attempt!==loadId)return;
+    if(same)throw e;
+    part.style.minHeight='';
+    floorSays('Could not load '+name+'.',e.message,again);
+    const r=$('floorState').getBoundingClientRect(), bar=document.querySelector('.sp-top').getBoundingClientRect(); if(r.top<bar.bottom || r.bottom>innerHeight)$('floorState').scrollIntoView({block:'center'});
+    return;
+  } finally { clearTimeout(slow); }
   if(attempt!==loadId)return;
+  shown=key; floorSays(''); part.style.minHeight='';
   issues=fresh;
   const cats = $('catFilter'), cur = cats.value; cats.innerHTML = '<option value="">All categories</option>';
   for (const c of issues.categories) { const o = mk('option', '', c.name); o.value = c.name; cats.append(o); } cats.value = cur;
-  const track=selected ? await fetch('/api/track?run='+encodeURIComponent(selected.id)).then(r=>r.json()) : null;
-  if(attempt!==loadId)return;
   // a run on another map than this plan's: its path is drawn where the plan has it, headings stay the run's own
   const L=selected?.toPlan, c=L&&Math.cos(L.theta*Math.PI/180), s=L&&Math.sin(L.theta*Math.PI/180);
   if(L)for(let i=0;i<track.rows.length;i+=4){const x=track.rows[i], y=track.rows[i+1]; track.rows[i]=c*x-s*y+100*L.tx; track.rows[i+1]=s*x+c*y+100*L.ty;}
-  tour=track; planImg=null;
-  const img = new Image(); img.onload = () => { if(attempt!==loadId)return; planImg = recolor(img); drawPlan(); }; img.src = F.plan.png;
+  tour=track; if(!same)planImg=null; $('planNote').hidden=true;
+  const img = new Image(); img.onload = () => { if(attempt!==loadId)return; planImg = recolor(img); drawPlan(); }; img.onerror = () => { if(attempt===loadId && !planImg)$('planNote').hidden=false; }; img.src = F.plan.png;
   renderFocus(); renderStops(); renderIssues(); drawPlan();
 }
 function renderFocus(){
@@ -286,6 +322,7 @@ function recolor(img) {   // same colours as the 360 viewer's floor plan
   x.putImageData(d, 0, 0); return c;
 }
 function drawPlan() {
+  if (!shown) return;   // turning a phone while a floor loads
   const F = floorOf(floor), P = F.plan, cv = $('plan'), ctx = cv.getContext('2d');
   const stops = F.routes.flatMap(r => r.stops), pts = [...stops.map(s => [s.x, s.y])];
   if (tour) for (let i = 0; i < tour.frames; i += 15) pts.push([tour.rows[4 * i] / 100, tour.rows[4 * i + 1] / 100]);
@@ -354,7 +391,7 @@ $('plan').addEventListener('click', ev => {
   if (p.stop) { const R = fr.includes(selected) ? selected : fr.filter(r => r.stops.some(q => q.n === p.stop.n)).at(-1); if (R) location.href = `compare.html?run=${encodeURIComponent(R.id)}&stop=${p.stop.n}`; }
   else location.href = `run/${p.it.latestRun}/#note=${p.it.num}`;
 });
-addEventListener('resize', () => { if (S && floor) drawPlan(); });   // (a phone turning before the site has loaded)
+addEventListener('resize', drawPlan);
 
 function renderStops() {   // a card per stop: the latest run's picture (number and run on it), its name, Open 360 and Compare
   const F = floorOf(floor), box = $('stops'); box.innerHTML = ''; let n = 0;
@@ -492,8 +529,10 @@ function closeFlow(it, cell) {   // name typed every time, never filled in
   const run = it.latestRun;
   ok.onclick = async () => {
     if (!name.value.trim()) { name.focus(); toast('Type your name first'); return; }
-    try { await post(`/api/issues/${it.id}/${it.closed ? 'reopen' : 'close'}`, { run, by: name.value, note: note.value }); toast(`#${it.num} ${it.closed ? 'reopened' : 'closed'}`); await load(false); }
-    catch (e) { toast('Could not save: ' + e.message); }
+    const did = `#${it.num} ${it.closed ? 'reopened' : 'closed'}`;
+    try { await post(`/api/issues/${it.id}/${it.closed ? 'reopen' : 'close'}`, { run, by: name.value, note: note.value }); toast(did); }
+    catch (e) { toast('Could not save: ' + e.message); return; }
+    load(false).catch(() => toast(did + '. The page could not be refreshed.'));
   };
   no.onclick = () => renderIssues();
   cell.classList.add('closing'); cell.append(name, note, ok, no); name.focus();
@@ -505,7 +544,8 @@ $('rebuild').onclick = async () => {
   try { await load(true); const d = S.runs.length - was; toast(d > 0 ? `${d} new run${d === 1 ? '' : 's'} added` : `Up to date: ${S.runs.length} run${S.runs.length === 1 ? '' : 's'}`); } catch (e) { toast('Could not look for new runs: ' + e.message); }
   $('rebuild').disabled = false; $('rebuild').classList.remove('busy');
 };
-load(false).catch(e => { document.body.append(mk('pre', '', 'Could not load the site: ' + e.message)); });
+const start = () => { floorSays('Loading the site…'); load(false).catch(e => floorSays('Could not load the site.', e.message, start)); };
+start();
 // Feedback (feedback.js): which site and floor
 window.feedbackContext = () => ({ site: S && (S.name || S.id), floor, issueFilter: ifilter, where: `${S ? S.name || S.id : 'site'}${floor ? ' · ' + floor : ''} · site page` });
 </script>

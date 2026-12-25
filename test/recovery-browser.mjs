@@ -1,6 +1,6 @@
 // What the pages do when something fails or two people work at once: a download that breaks, a server that stops,
 // a note added in another tab, a route chosen before the last one has loaded.
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
@@ -102,7 +102,14 @@ try {
   )
   await rm(join(runs.Second.dir, 'viewer/data/annotations.json'))
 
+  // A visit upstairs, for changing floors on the Site page.
+  const { dir } = await fixture(join(root, 'sessions'), 'Upstairs')
+  const session = join(dir, 'session.json')
+  const about = JSON.parse(await readFile(session, 'utf8'))
+  await writeFile(session, JSON.stringify({ ...about, floor: 'L2', start: '2026-01-02T12:00' }))
+
   await withServer(place, 'app.mjs', ['--site', 'training'], async (url) => {
+    await lostFloor(url)
     await twoTabs(url + '/run/First/')
 
     const page = await tab('about:blank')
@@ -134,10 +141,65 @@ try {
     await quickRoutes(url)
   })
   assert.deepEqual(errors, [])
-  console.log('Failed downloads, failed saves, two tabs and quick route changes passed')
+  console.log('Failed downloads, floors and saves, two tabs and quick route changes passed')
 } finally {
   await browser.close()
   await rm(root, { recursive: true, force: true, maxRetries: 5 })
+}
+
+// A floor that does not come must not show the floor before it under the new name.
+async function lostFloor(url) {
+  const none = async (page) => {
+    for (const part of ['#focus h2', '#plan', '#stops .stop', '#issues'])
+      assert.equal(
+        await page.locator(part).first().isVisible(),
+        false,
+        part + ' of the other floor',
+      )
+  }
+  const page = await tab(url + '/?floor=L1&run=First')
+  const upstairs = page.getByRole('tab', { name: 'Level 2' })
+  await page.locator('#stops .stop').first().waitFor()
+  const waiting = []
+  const data = /\/api\/(issues|track)\?/
+  await page.route(data, (route) => waiting.push(route))
+  await upstairs.click()
+  await page.getByText('Loading Level 2…').waitFor()
+  await none(page)
+  await page.setViewportSize({ width: 900, height: 700 }) // turning a phone draws nothing old
+  await none(page)
+  for (const route of waiting.splice(0)) await route.abort()
+  await page.getByText('Could not load Level 2.').waitFor()
+  await none(page)
+  await page.unroute(data)
+  await page.getByRole('button', { name: 'Try again' }).click()
+  await page.locator('#focus h2', { hasText: '2 Jan 2026' }).waitFor()
+  assert.equal(await page.locator('#plan').isVisible(), true)
+  assert.equal(await page.locator('#floorState').isVisible(), false)
+
+  // The visit already on screen stays when only its refresh fails.
+  await page.route(data, (route) =>
+    route.fulfill({ status: 503, json: { error: 'folder is away' } }),
+  )
+  await upstairs.click()
+  await page.getByText('Could not refresh: Folder is away').waitFor()
+  assert.equal(await page.locator('#plan').isVisible(), true)
+  await page.close()
+
+  // A guest whose link was stopped.
+  const share = (action) =>
+    fetch(url + '/api/share', {
+      method: 'POST',
+      headers: { Origin: url, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action }),
+    }).then((r) => r.json())
+  const guest = await tab((await share('start')).urls[0])
+  await guest.locator('#stops .stop').first().waitFor()
+  await share('stop')
+  await guest.getByRole('tab', { name: 'Level 1' }).click()
+  await guest.getByText('sharing was stopped').waitFor()
+  await none(guest)
+  await guest.close()
 }
 
 // Two routes of two visits each. Route b answers slowly, and route a is chosen again before it has.
