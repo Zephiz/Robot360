@@ -6,6 +6,11 @@ import { join } from 'node:path'
 import { appHome } from '../viewer-template/feedback-store.mjs'
 import { turnPart } from '../viewer-template/preview.mjs'
 
+function flat({ lon, pitch, fov }, w) {
+  const up = (2 * Math.atan((Math.tan((fov * Math.PI) / 360) * 5) / 8) * 180) / Math.PI
+  return `v360=e:flat:yaw=${lon}:pitch=${pitch}:h_fov=${fov}:v_fov=${up.toFixed(2)}:w=${w}:h=${Math.round((w * 5) / 16) * 2},`
+}
+
 /** @param {string} siteDir @param {(id: string) => any} findRun */
 export function stillStore(siteDir, findRun) {
   const CACHE = join(
@@ -18,7 +23,8 @@ export function stillStore(siteDir, findRun) {
   const jobs = new Map()
   let running = 0
   const queue = []
-  function extract(run, f, w, preferVideo = false) {
+  // look: { lon, pitch, fov } for a flat picture, w by 5/8 w, of one direction instead of the whole turn
+  function extract(run, f, w, preferVideo = false, look = null) {
     // -> Promise<file>; at most 2 ffmpeg at a time, the same request shared
     const r = findRun(run),
       src = (preferVideo && r.src.video) || r.src.master || r.src.video
@@ -29,7 +35,10 @@ export function stillStore(siteDir, findRun) {
     const key = `${createHash('sha1')
         .update(`${src}|${statSync(src).size}|${statSync(src).mtimeMs}`)
         .digest('hex')
-        .slice(0, 10)}_${f + F0}_${w || 'full'}`,
+        .slice(
+          0,
+          10,
+        )}_${f + F0}_${w || 'full'}${look ? `_${look.lon}_${look.pitch}_${look.fov}` : ''}`,
       out = join(CACHE, key + '.jpg')
     if (existsSync(out)) return Promise.resolve(out)
     if (jobs.has(key)) return jobs.get(key)
@@ -38,7 +47,7 @@ export function stillStore(siteDir, findRun) {
       ss = Math.max(0, (f + F0 - 0.3) / fps).toFixed(4)
     const vf =
       (src === r.src.master ? turnPart(r.vj.masterParts, f + F0, r.vj.width) : '') +
-      (w ? `scale=${w}:-2,` : '') +
+      (look ? flat(look, w) : w ? `scale=${w}:-2,` : '') +
       'scale=in_color_matrix=bt709:out_color_matrix=bt601:in_range=full:out_range=full,format=yuvj420p'
     const p = new Promise((resolve, reject) => {
       const go = () => {

@@ -19,6 +19,7 @@ export const SAME_SPOT_M = 0.5;    // "same spot" across runs anywhere on the pa
 const VISIT_GAP_H = 4;             // runs closer together than this form one inspection (one visit, across floors)
 const wrap180 = a => ((a % 360) + 540) % 360 - 180;
 const D2R = Math.PI / 180;
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 const readJson = (f, dflt) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch (e) { if(e.code==='ENOENT')return dflt; throw e; } };
 export function writeJsonAtomic(file, obj, { backup = false } = {}) {
@@ -400,6 +401,90 @@ export function addComment(it, { run, by, text }) {
   (it.comments = Array.isArray(it.comments) ? it.comments : []).push(c);
   it.updated = at;
   return c;
+}
+
+// Who fixes an issue and by when. Either may be empty, and one that is not sent stays as it is: someone else may have
+// just set it. The history gets a row for each one that changed.
+export function assignIssue(it, { assignee, due }) {
+  const at = new Date().toISOString(), day = String(due || '').trim().replace(/^00(?=\d\d-)/, '20');   // 27 typed as the year is 2027
+  const ms = /^\d{4}-\d\d-\d\d$/.test(day) ? Date.parse(day) : NaN, real = !day || (!isNaN(ms) && new Date(ms).toISOString().startsWith(day));   // 30 Feb is not
+  if (!real) throw Object.assign(new Error('the due date is not a real date'), { code: 400 });
+  const to = { assignee: String(assignee || '').trim().slice(0, 80), due: day }, sent = { assignee, due };
+  for (const field of ['assignee', 'due'].filter(f => sent[f] !== undefined && (it[f] || '') !== to[f])) {
+    (it.history = Array.isArray(it.history) ? it.history : []).push({ at, field, from: it[field] || null, to: to[field] || null, by: null });
+    it[field] = to[field]; it.updated = at;
+  }
+}
+
+// ---------------------------------------------------------------- the place of an issue on other visits
+// Middle and size of an outline drawn on a picture (dirs: image longitude and pitch in degrees)
+function outline(dirs) {
+  const v = dirs.map(([lon, lat]) => [Math.cos(lat * D2R) * Math.sin(lon * D2R), Math.sin(lat * D2R), Math.cos(lat * D2R) * Math.cos(lon * D2R)]);
+  const [x, y, z] = [0, 1, 2].map(k => v.reduce((sum, p) => sum + p[k], 0));
+  const lon = Math.atan2(x, z) / D2R, pitch = Math.atan2(y, Math.hypot(x, z)) / D2R;
+  const wide = Math.max(...dirs.map(d => Math.abs(wrap180(d[0] - lon)))) * Math.cos(pitch * D2R), high = Math.max(...dirs.map(d => Math.abs(d[1] - pitch)));
+  return { lon, pitch, wide, high };
+}
+export const SAME_PLACE_M = 1.5, PASSED_M = 3;
+// For a visit that took another way: the frame within PASSED_M of the thing that sees it most like the first picture
+// did, so from the same side and not from right on top of it. -1 if there is none.
+function passingFrame(T, thing, from) {
+  const away = from && Math.hypot(from[0] - thing[0], from[1] - thing[1]), k = away ? Math.min(1, SAME_PLACE_M / away) : 0;
+  const [x, y] = [0, 1].map(i => thing[i] + (k && k * (from[i] - thing[i])));
+  let best = -1, bd = Infinity;
+  for (let i = 0; i < T.frames; i++) {
+    const px = T.rows[4 * i] / 100, py = T.rows[4 * i + 1] / 100, d = Math.hypot(px - x, py - y);
+    if (d < bd && Math.hypot(px - thing[0], py - thing[1]) <= PASSED_M) { bd = d; best = i; }
+  }
+  return best;
+}
+// The place of an issue on the visits that matter: the last one before it was found, the one that found it, and the
+// newest one. runs: this floor's visits in order, [{ R, T }]. A visit that never came near is left out. missed says why the
+// newest visit has no picture and earlier why none before has: 'away' (did not come near), 'spot' (did not pass where it was
+// seen from, and only that is known), 'map' (its map is not lined up) or 'unplaced' (the issue has no place in the building).
+// The pictures show about the same width of the building, so they can be compared.
+export function issuePlaces(site, it, runs) {
+  const none = { items: [], missed: null, earlier: null }, i = runs.findIndex(({ R }) => R.id === it.firstRun), first = runs[i];
+  if (!it.dirs?.length) return none;
+  if (!first) return { ...none, gone: true };
+  const o = outline(it.dirs), f0 = clamp(Math.round(+it.frame || 0), 0, first.T.frames - 1);
+  const fov = clamp(Math.round(2.8 * Math.max(o.wide, 1.6 * o.high)) || 75, 55, 100);
+  const picture = ({ R, T }, q) => ({ run: R.id, label: R.label, frame: q.frame, t: +(q.frame / T.fps).toFixed(3), lon: +q.lon.toFixed(1), pitch: +clamp(q.pitch, -85, 85).toFixed(1), fov: q.fov || fov, heading: +wrap180(camAt(T, q.frame).K - q.lon).toFixed(1), ...(q.beside && { beside: true }) });
+  const on = visit => {
+    const { R, T } = visit, here = issueOnMap(site, it, R.map), world = here.anchor === 'world' && here.world?.c ? here.world : null;
+    const from = world?.cam ? [...world.cam, T.camera?.cz ?? 0.615].slice(0, 3) : here.robot && [here.robot.x, here.robot.y];
+    if (!from && !world) return { why: here.placedFrom?.lost ? 'map' : 'unplaced' };
+    // the way the first picture looked, on this visit's map
+    const az = here.robot && here.robot.heading + camAt(first.T, f0).K - first.T.rows[4 * f0 + 2] / 10 - o.lon;
+    let thing = world?.c;
+    if (world?.cam && here.robot) {
+      // The nearest point of the outline counts as the distance: the thing stands in front, and the other corners can
+      // fall on what is behind it.
+      const far = Math.min(...(world.pts?.length ? world.pts : [world.c]).map(p => Math.hypot(...p.map((v, k) => v - from[k])))), flat = far * Math.cos(o.pitch * D2R);
+      thing = [from[0] + flat * Math.cos(az * D2R), from[1] + flat * Math.sin(az * D2R), from[2] + far * Math.sin(o.pitch * D2R)];
+    }
+    let frame = from ? nearestFrame(T, from[0], from[1], SAME_PLACE_M).frame : -1;
+    const beside = frame < 0 && !!thing;
+    if (beside) frame = passingFrame(T, thing, from);
+    if (frame < 0) return { why: thing ? 'away' : 'spot' };
+    const cam = camAt(T, frame);
+    if (!thing || (!beside && !world.cam && here.robot)) return picture(visit, { frame, lon: wrap180(cam.K - az), pitch: o.pitch });
+    const [dx, dy, dz] = [thing[0] - cam.x, thing[1] - cam.y, thing[2] - cam.z];
+    // from closer by the picture is wider, so that it shows as much of what is around the thing
+    const nearer = beside && from ? Math.hypot(...thing.map((v, k) => v - (from[k] ?? cam.z))) / Math.hypot(dx, dy, dz) : 1;
+    return picture(visit, { frame, beside, fov: Math.round(clamp(2 * Math.atan(Math.tan(fov * D2R / 2) * nearer) / D2R, fov, 100)), lon: wrap180(cam.K - Math.atan2(dy, dx) / D2R), pitch: Math.atan2(dz, Math.hypot(dx, dy)) / D2R });
+  };
+  const search = visits => {
+    const why = [];
+    for (const v of visits.reverse()) { const at = on(v); if (!('why' in at)) return { at, why }; why.push(at.why); }
+    return { at: null, why };
+  };
+  const newest = runs.at(-1).R, before = search(runs.slice(0, i)), after = search(runs.slice(i + 1));
+  return {
+    items: [before.at && { ...before.at, what: 'before' }, { ...picture(first, { ...o, frame: f0 }), what: newest === first.R ? 'first seen, latest visit' : 'first seen' }, after.at && { ...after.at, what: after.at.run === newest.id ? 'latest visit' : 'later visit' }].filter(Boolean),
+    missed: after.why.length ? { label: newest.label, why: after.why[0] } : null,
+    earlier: before.at || !before.why.length ? null : before.why.includes('map') ? 'map' : before.why[0],
+  };
 }
 
 // Fields a viewer may change on an issue raised in another run (geometry and frame stay with the run that raised it)

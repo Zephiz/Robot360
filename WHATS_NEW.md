@@ -8,6 +8,11 @@
 ## 24 Dec 2026
 
 - **field.robot360.dev** offers the robot's certificate as a download, with the steps for Android and iPhone. A phone needs it once, so its browser can check that it's really the robot. Not tried on a real phone yet.
+- **Site → Issues** shows late issues first, then the ones nobody has, then the rest by due date. Choose **By number** for the old order. It is remembered on that device.
+- **Assigned to** is a new column. It shows who fixes an issue and by when, and in red how many days late it is. Press the name or **Assign…** to change either. The change is in the issue's history and in the 360 view.
+- **Press the small picture** of an issue to see its place on the visit before it was found, when it was found and on the newest visit. Press one of them to open that visit there. A visit that took another way shows it from where it passed, up to 3 m away. If the newest visit did not come near, or its map is not lined up yet, it says so.
+- **Two people at once:** setting a due date no longer needs the newest name on your screen, and the other way round. Text you have not saved yet stays when the list changes.
+- **Comments** on a phone have a full-size box again. The one for the comment was squashed to a line.
 
 ## 23 Dec 2026
 

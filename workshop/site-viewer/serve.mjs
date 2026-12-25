@@ -28,6 +28,7 @@ import {
 import {
   SAME_SPOT_M,
   addComment,
+  assignIssue,
   camAt,
   closeIssue,
   issueInRun,
@@ -233,6 +234,23 @@ async function api(req, res, url, visitor) {
       return { comment, item: it }
     })
     return json(res, 200, { ok: true, ...out })
+  }
+  m = /^\/api\/issues\/([A-Za-z0-9_-]{1,64})\/assign$/.exec(p)
+  if (m && M === 'POST') {
+    const b = await bodyJson(req)
+    const it = await state.withIssues((doc) => {
+      const it = doc.items.find((x) => x.id === m[1])
+      if (!it) throw Object.assign(new Error('no such issue'), { code: 404 })
+      assignIssue(it, b)
+      return it
+    })
+    return json(res, 200, { ok: true, item: it })
+  }
+  // where to look for an issue on the visit before it was found, the one that found it, and the newest one
+  m = /^\/api\/issues\/([A-Za-z0-9_-]{1,64})\/places$/.exec(p)
+  if (m && M === 'GET') {
+    const places = state.issuePlaces(m[1])
+    return places ? json(res, 200, places) : json(res, 404, { error: 'no such issue' })
   }
   if (p === '/api/stop-name' && M === 'POST') {
     const b = await bodyJson(req),

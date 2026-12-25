@@ -75,8 +75,23 @@ table.iss .noimg { display: flex; align-items: center; justify-content: center; 
 table.iss .what .h { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; } table.iss .what .num { font-weight: 600; margin-right: 8px; }
 table.iss .what .txt { margin: 2px 0; color: var(--fg); } table.iss .first { white-space: nowrap; }
 table.iss .per { min-width: 150px; } table.iss .per .chip { display: flex; width: max-content; gap: 6px; margin: 0 0 3px; } table.iss .per .chip .r { opacity: .75; }
-table.iss td.act { white-space: nowrap; text-align: right; padding-right: 0; } table.iss td.act button + button { margin-left: 6px; } table.iss td.act.closing { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; } table.iss td.act.closing button + button { margin-left: 0; }
+table.iss td.act { white-space: nowrap; text-align: right; padding-right: 0; } table.iss td.act button + button { margin-left: 6px; } table.iss td.act.closing { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; width: 184px; margin-left: auto; } table.iss td.act.closing input { flex: 1 1 100%; } table.iss td.act.closing button + button { margin-left: 0; }
 table.iss td.empty { padding: 12px 0; border-top: 0; }
+.sv-page table.iss button.pic-btn { display: block; width: auto; height: auto; min-height: 0; padding: 0; border: 0; background: none; }
+/* who fixes it and by when */
+table.iss td.fix { white-space: nowrap; min-width: 62px; } table.iss .fix .late { color: #ff8a80; font-weight: 600; }
+.sv-page table.iss button.who { display: block; max-width: 150px; height: auto; min-height: 0; padding: 9px 0; margin-block: -9px; border: 0; background: none; color: var(--acc); font: inherit; font-weight: 600; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.sv-page table.iss button.who:hover { text-decoration: underline; }
+table.iss td.fix.asking { text-align: left; } table.iss td.fix.asking input { display: block; width: 130px; margin-bottom: 4px; } table.iss td.fix.asking button + button { margin-left: 4px; }
+.sv-page td.fix.asking input[type=date] { height: 32px; padding: 0 12px; background: rgba(255,255,255,.07); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; font: inherit; color-scheme: dark; }
+/* the same place on two or three visits */
+.iss-places { display: flex; flex-wrap: wrap; gap: 10px; } .iss-places[hidden] { display: none; }
+.iss-places figure { flex: 1 1 140px; max-width: 300px; margin: 0; } .iss-places a { display: block; } .iss-places figcaption { margin-top: 4px; } .iss-places .note { flex-basis: 100%; }
+table.iss .iss-places :is(img, .noimg) { width: 100%; height: auto; aspect-ratio: 16/10; }
+@media (min-width: 761px) and (max-width: 1380px) {
+  table.iss td, table.iss th { padding-inline: 5px; } table.iss th { white-space: nowrap; }
+  table.iss .first { white-space: normal; width: 44px; } table.iss .per { min-width: 0; }
+}
 table.iss tr.iss-det > td { padding: 4px 0 12px; border-top: 0; }
 .iss-detbox { background: rgba(255,255,255,.03); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
 .iss-dethead { display: flex; align-items: center; gap: 10px; }
@@ -263,6 +278,20 @@ table.iss tr.iss-det > td { padding: 4px 0 12px; border-top: 0; }
   .sv-page:not(.cp-body) :is(.sv-btn, button, select) { min-height: 40px; touch-action: manipulation; }
   .sv-page:not(.cp-body) :is(.sv-btn.small, button.small, .floorTabs button, .seg button) { min-height: 34px; }
   .sv-page .stop input.name { height: 34px; }
+  .sv-page :is(.iss-cform, td.fix.asking) input { height: 40px; font-size: 16px; }   /* 16 px: an iPhone does not zoom the page in */
+}
+/* A list too narrow for its six columns (beside the inspections on a small window, or a tablet held sideways): one block per
+   issue, with who fixes it and the buttons on the right. A phone puts everything under each other (below). */
+@media (max-width: 800px), (min-width: 961px) and (max-width: 1200px) {
+  table.iss, table.iss tbody { display: block; } table.iss tr:first-child:has(th) { display: none; }
+  table.iss tr { display: grid; grid-template-columns: 80px minmax(0, 1fr) auto; grid-template-rows: auto auto 1fr; gap: 6px 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+  table.iss td { border: 0; padding: 0; } table.iss td.pic { width: auto; grid-row: span 3; }
+  table.iss td:is(.what, .first, .per) { grid-column: 2; } table.iss td.fix { grid-area: 1 / 3 / span 2; justify-self: end; text-align: right; } table.iss td.act { grid-area: 3 / 3; align-self: end; }
+  .sv-page table.iss button.who { text-align: right; margin-left: auto; }
+  table.iss td.first { width: auto; } table.iss td.first::before { content: 'First seen '; color: var(--dim); } table.iss td.first .dim { display: inline; margin-left: 6px; }
+  table.iss td.per { display: flex; flex-wrap: wrap; align-content: start; gap: 4px; } table.iss .per .chip { margin: 0; }
+  table.iss td.act.closing { grid-area: 4 / 2 / auto / -1; width: auto; } table.iss td.act.closing input { flex: none; } table.iss td.empty { display: block; }
+  table.iss tr.iss-det { display: block; padding: 0 0 10px; border-top: 0; } table.iss tr.iss-det td { display: block; }
 }
 @media (max-width: 1280px) { .sp-main { grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; } }
 @media (max-width: 960px) {
@@ -278,16 +307,12 @@ table.iss tr.iss-det > td { padding: 4px 0 12px; border-top: 0; }
   .sp-legend .grow, .sp-legend .grow + .dim { display: none; }
   .stops { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
   /* issues as cards: picture beside the issue, then what each run saw, then Close */
-  table.iss, table.iss tbody { display: block; } table.iss tr:first-child:has(th) { display: none; }
-  table.iss tr { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 6px 10px; padding: 10px 0; border-top: 1px solid var(--line); }
-  table.iss td { border: 0; padding: 0; } table.iss td.pic { width: auto; grid-row: span 2; } table.iss img, table.iss .noimg { width: 72px; height: 40px; }
-  table.iss td.first::before { content: 'First seen '; color: var(--dim); } table.iss td.first .dim { display: inline; margin-left: 6px; }
-  table.iss td.per { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px; } table.iss .per .chip { margin: 0; }
-  table.iss td.act { grid-column: 1 / -1; text-align: left; } table.iss td.empty { display: block; }
-  table.iss tr.iss-det { display: block; padding: 0 0 10px; border-top: 0; }
-  table.iss tr.iss-det td { display: block; }
+  table.iss tr { grid-template: auto / 72px minmax(0, 1fr); gap: 6px 10px; } table.iss img, table.iss .noimg { width: 72px; height: 40px; }
+  table.iss td:is(.per, .act, .act.closing) { grid-area: auto / 1 / auto / -1; text-align: left; }
   .iss-cform { flex-direction: column; align-items: stretch; }
-  .sv-page input.iss-cby { width: 100%; }
+  .sv-page input.iss-cby { width: 100%; } .sv-page input.iss-ctxt { flex: none; }
+  table.iss td.fix { grid-area: auto / 2; justify-self: stretch; text-align: left; display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; } .sv-page table.iss button.who { margin-left: 0; text-align: left; }
+  table.iss td.fix:empty { display: none; } table.iss td.fix.asking { gap: 6px; } table.iss td.fix.asking :is(input, .dim) { width: 100%; margin: 0; }
 }
 @media (max-width: 420px) { .run { grid-template-columns: 44px minmax(0, 1fr); } .sp-top h1 { font-size: 15px; } }
 @media (max-height: 500px), (max-width: 560px) { .pane-lbl .s { display: none; } }   /* compare on a phone: each run's label stays one row */

@@ -179,6 +179,43 @@ test('a phone link is view only until editing is allowed, and changing that ends
   assert.match(outside.error, /8 characters/)
 })
 
+test('a view-only link sees who fixes an issue and its place, and only an edit link changes it', async (t) => {
+  const { url, send, joinPhone } = await site(t)
+  const items = [note({ id: 'n1', num: 1, notes: 'Trolley', robot: { x: 1.5, y: 0.5, heading: 0 } })]
+  await send('/run/First/api/notes', { items }, 'PUT')
+  const as = ({ link, cookie }, path, body) =>
+    ask(link.origin, path, {
+      method: body ? 'POST' : 'GET',
+      headers: { cookie, origin: link.origin },
+      body: body && JSON.stringify(body),
+    })
+  const viewer = await joinPhone()
+  const refused = await as(viewer, '/api/issues/n1/assign', { assignee: 'Guest', due: '' })
+  assert.equal(refused.status, 403)
+  assert.match(JSON.parse(refused.text).error, /view only/)
+  const places = JSON.parse((await as(viewer, '/api/issues/n1/places')).text).items
+  assert.deepEqual(
+    places.map((p) => [p.run, p.what]),
+    [
+      ['First', 'first seen'],
+      ['Second', 'latest visit'],
+    ],
+  )
+  for (const p of places) {
+    const flat = await as(viewer, `/run/${p.run}/still?f=${p.frame}&look=${p.lon},${p.pitch},${p.fov}`)
+    assert.equal(flat.status, 200)
+    assert.equal(flat.headers['content-type'], 'image/jpeg')
+  }
+  assert.equal((await as(viewer, '/api/issues/nobody/places')).status, 404)
+
+  const editor = await joinPhone(true)
+  assert.equal((await as(editor, '/api/issues/n1/places', {})).status, 403, 'nothing to change there')
+  assert.equal((await as(editor, '/api/issues/n1/assign', { assignee: 'Aida', due: '2026-02-30' })).status, 400)
+  assert.equal((await as(editor, '/api/issues/n1/assign', { assignee: 'Aida', due: '2026-01-09' })).status, 200)
+  const [saved] = (await (await fetch(url + '/api/issues?floor=L1')).json()).items
+  assert.deepEqual([saved.assignee, saved.due], ['Aida', '2026-01-09'])
+})
+
 test('a guest can send feedback but not read, change or delete what the team sent', async (t) => {
   const { url, root, send, joinPhone } = await site(t)
   const team = await send('/api/feedback', { note: 'Team only', kind: 'idea' })
