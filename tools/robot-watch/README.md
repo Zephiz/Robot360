@@ -61,6 +61,8 @@ Photos and clips show people. The oldest are deleted when the space is used up (
 
 `name` is new at each start and `picture` goes up with each checked picture, so Field can tell when an answer is old. To turn it on, set `"on": true` under `ask` in the config, list who may ask in `only_from`, and open the port in the compose file. It is meant for the pretend robot only until it has been tried and approved.
 
+Field refuses an answer that is more than 1 second old, so `age_ms` should stay under about 700. It is no protection from vehicles: `slower` came only 1 to 2 seconds before a car, and Field acts only at the next point.
+
 ## What it can't do
 
 - It doesn't know safety vests, cones, tools, fire, smoke or site equipment.
@@ -86,7 +88,7 @@ docker buildx build --platform linux/arm64 --build-arg CHIP=1 -t robot-watch-wat
 - When the checks stop for 30 seconds, the program starts again by itself.
 - Still to check there: that everything comes back after the robot's computer starts again, and `cat /app/compatible` inside `watch`, which must name the RK3588.
 
-Measure the speed on the robot itself. Speeds from a PC say nothing about it.
+Measure the speed on the robot itself, and also `age_ms` in the answer for Field. Speeds from a PC say nothing about it. If the detector is too slow there, take a smaller size of the same model.
 
 ## Checks
 
