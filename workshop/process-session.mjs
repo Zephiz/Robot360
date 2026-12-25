@@ -12,9 +12,10 @@ import { createInterface } from 'node:readline/promises'
 import { lock } from '../core/store.mjs'
 import { sqliteSupport } from './lib/bag.mjs'
 import { SESSIONS } from './lib/paths.mjs'
-import { findInputs, listFiles, matchingPreview } from './lib/session-inputs.mjs'
+import { findInputs, matchingPreview } from './lib/session-inputs.mjs'
 import { FFMPEG, FFPROBE, log, probe, warn } from './lib/util.mjs'
 import { readX5Info, recordingOf } from './lib/x5-recording.mjs'
+import { x5Visit } from './lib/x5-visit.mjs'
 import { alignToEdges, fitCamera } from './process/camera-fit.mjs'
 import { syncCameras } from './process/cameras.mjs'
 import { writeCloud } from './process/cloud.mjs'
@@ -69,34 +70,17 @@ async function chooseSession() {
   return list[k - 1]
 }
 
-// The X5 files this run uses, in recording order. The camera starts a new file every 30 minutes, so the files that go
-// on from the chosen one belong to the same recording. Files named in session.json are used as they are.
+// The X5 files this run uses, in recording order.
 function readRecording(run, inp) {
   const { check, sess } = run
   const route = routeParts(sess, run.cfg)
   if (route) return readParts(run, inp, route)
   if (!inp.insv) return
-  const chosen = inp.insvFiles,
-    stem = (file) =>
-      basename(file)
-        .replace(/\.\w+$/, '')
-        .toUpperCase(),
-    near = chosen ? [] : listFiles(join(sess, 'x5'), /^VID_.*_00_.*\.(insv|mp4)$/i),
-    // one clip can be there twice, as .insv and as the .mp4 that came over Wi-Fi
-    files = [...(chosen || [inp.insv]), ...near.filter((file) => stem(file) !== stem(inp.insv))]
-  const clips = files.flatMap((file) => {
-    try {
-      const { video, duration, size } = probe(file)
-      return [{ file, ...video, duration, size, ...readX5Info(file) }]
-    } catch (e) {
-      if (chosen || file === inp.insv) throw e
-      warn(`${basename(file)} cannot be read and is not used: ${e.message.split('\n')[0]}`)
-      return []
-    }
-  })
-  const rec = chosen ? { clips, joins: [], others: [] } : recordingOf(clips, inp.insv)
+  const rec = x5Visit(sess, inp, (file, e) =>
+    warn(`${basename(file)} cannot be read and is not used: ${e.message.split('\n')[0]}`),
+  )
   inp.clips = rec.clips
-  if (!chosen && inp.insv !== rec.clips[0].file)
+  if (!inp.insvFiles && inp.insv !== rec.clips[0].file)
     inp.lrv = matchingPreview(rec.clips[0].file, join(sess, 'x5'))
   inp.previews = rec.clips.map((c, i) => (i ? matchingPreview(c.file, join(sess, 'x5')) : inp.lrv))
   inp.insv = rec.clips[0].file
@@ -115,6 +99,13 @@ function readRecording(run, inp) {
       'warn',
       `${basename(rec.clips[0].file)} is file ${rec.clips[0].index + 1} of its recording`,
       'The files before it are not in this visit. Copy them from the camera into the x5 folder and process again.',
+    )
+  if (rec.more?.after)
+    check(
+      'End of the X5 recording',
+      'warn',
+      `${basename(rec.clips.at(-1).file)} is as long as one X5 file can be, so the recording goes on in another file`,
+      'The view ends where this file ends. Copy the next file from the camera into the x5 folder and process again.',
     )
   if (rec.others.length)
     check(
