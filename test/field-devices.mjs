@@ -32,9 +32,25 @@ const field = createField({
   store: { read: () => null, write: () => {} },
 })
 const nav = practiceNavClient({ speedMps: 1.2, tickMs: 60 })
+// Stands in for the robot's reports, see robot-watch.mjs. `robot.stop` is somebody who stops the robot itself.
+const robot = {
+  shows: 'ok',
+  state: async () => robot.shows,
+  close() {},
+  watchRoute({ onStop }) {
+    const guard = {
+      ...{ stop: null, heard: robot.shows !== 'silent', longest: 500 },
+      ...{ look: () => '', hold: async () => false, navigationMode: async () => true },
+      ...{ see() {}, walk() {}, arrive() {}, end() {} },
+    }
+    robot.stop = (why) => onStop((guard.stop = { why, at: Date.now() }))
+    return guard
+  },
+}
 const routes = createRouteRunner({
   practice: true,
   nav,
+  watch: robot,
   field,
   capture: practiceCapture({ x5: x5Camera(practiceX5(), { staleMs: 300, settleMs: 50 }) }),
   pollMs: 120,
@@ -495,8 +511,9 @@ try {
   const { queryPose, cancelTask, issuePoint } = nav
   // This point takes longer than the test
   const walking = new Promise((sent) => {
-    nav.issuePoint = (point, value, { signal }) =>
+    nav.issuePoint = (point, value, { signal, check }) =>
       new Promise((resolve, reject) => {
+        check()
         signal.addEventListener('abort', () => reject(Error()))
         sent()
       })
@@ -719,8 +736,46 @@ try {
   await phone.text('There is no code now.')
   await guest.page.locator('#pair').waitFor()
   await guest.close()
+  await leave()
+
+  // What the robot itself reports: a start that Field refuses, one with a warning, and a stop at the robot
+  await routes.settled()
+  await nav.initLocation({ x: -3, y: 1 })
+  await phone.tap('Routes')
+  await phone.page.locator('.item', { hasText: 'Long walk' }).tap()
+  robot.shows = 'lying'
+  await phone.tap('Start route')
+  await phone.text('The robot lies down or sits. Stand it up with the controller first.')
+  assert.equal(await phone.page.getByRole('button', { name: 'Start route now' }).isEnabled(), false)
+  await phone.snap('robot-lies')
+  robot.shows = 'estop'
+  await phone.text(/The emergency stop button on the robot is pressed in\. Releasing it/)
+  await phone.snap('robot-estop')
+  robot.shows = 'silent'
+  await phone.text(/The robot sends no reports/)
+  await phone.snap('robot-silent')
+  await phone.tap('Start route anyway')
+  await phone.page.locator('.route-card.running').waitFor()
+  await phone.text(/The robot sends no reports/)
+  await phone.snap('robot-silent-run')
+  robot.shows = 'ok'
+  while (routes.statusSnapshot().run.pointStatus !== 'navigating') await delay(20)
+  robot.stop('the robot reported a soft emergency stop')
+  await phone.text(/Route ended on the way to point 1: the robot reported a soft emergency stop\./)
+  await phone.snap('robot-stopped')
+  await routes.settled()
+  await phone.tap('Continue')
+  await phone.text('Look at the robot and ask the person there before you start.')
+  await phone.snap('robot-continue')
+  await phone.tap('Cancel')
+  await phone.tap('End run')
+  await phone.tap('Start route')
+  await phone.text(/The robot was stopped or lay down by itself/)
+  await phone.snap('robot-start')
+  await leave()
   await phone.close()
   console.log('the watch code lets somebody watch and never control')
+  console.log('the screens say when somebody stopped the robot itself')
   assert.deepEqual(errors, [])
 } finally {
   await browser.close()

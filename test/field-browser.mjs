@@ -280,7 +280,7 @@ try {
     await snap('continue-button')
     await click('Continue run')
     await page.getByText('Running onboard', { exact: true }).waitFor()
-    await page.getByText('The AI did not answer at the last point.', { exact: true }).waitFor()
+    await page.getByText('The AI gave no good answer at the last point.', { exact: true }).waitFor()
     await snap('ai-silent')
     await routes.settled()
     await page.getByText('All 4 points reached').waitFor()

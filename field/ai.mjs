@@ -18,8 +18,8 @@ const LONGEST_MS = 600000
 
 // `address` is an IPv4 address and a port with a colon between them
 export function aiWatch(address, { askMs = ASK_MS, slowMs = SLOW_MS } = {}) {
-  const [host, port, more] = String(address).split(':')
-  if (!isIPv4(host) || !(port > 0 && port < 65536) || more !== undefined)
+  const [host, port = '', more] = String(address).split(':')
+  if (!isIPv4(host) || !/^\d{1,5}$/.test(port) || !(port > 0 && port < 65536) || more !== undefined)
     throw new Error('FIELD_AI must be an IPv4 address, a colon and a port.')
 
   // The text of the answer, or an empty one. Ends at the latest after `askMs`, and at once when `signal` says so.
@@ -41,6 +41,8 @@ export function aiWatch(address, { askMs = ASK_MS, slowMs = SLOW_MS } = {}) {
       signal.addEventListener('abort', stop)
       asked.on('error', stop)
       asked.on('close', stop)
+      // No server needs that here, and an endless row of them would keep Field busy
+      asked.on('information', stop)
       asked.on('response', (answer) => {
         if (answer.statusCode !== 200 || answer.headers['content-encoding']) return end()
         answer.on('data', (chunk) => {
@@ -60,18 +62,20 @@ export function aiWatch(address, { askMs = ASK_MS, slowMs = SLOW_MS } = {}) {
     let last = null
     let slowUntil = 0
 
-    // Returns what the AI said, or an empty text without a good answer, and whether the next point goes out at low speed
+    // Returns what the AI said, or an empty text without a good answer, whether its picture was too old, and whether the
+    // next point goes out at low speed
     return async function ask(signal) {
       const from = performance.now()
       const text = await read(signal)
       const now = performance.now()
       let said = now - from <= askMs ? understood(text, now - from) : null
       // The same picture again says nothing new. A new name means that the AI has started again.
-      if (said && said.name === last?.name && said.picture <= last.picture) said = null
+      const old = !!said && (said.old || (said.name === last?.name && said.picture <= last.picture))
+      if (old) said = null
       if (said) last = said
       // Field cannot wait for the AI yet, so it takes that as slower
       if (['slower', 'wait'].includes(said?.answer)) slowUntil = now + slowMs
-      return { answer: said?.answer || '', slow: now < slowUntil }
+      return { answer: said?.answer || '', old, slow: now < slowUntil }
     }
   }
 }
@@ -90,9 +94,8 @@ function understood(text, took) {
     Number.isSafeInteger(picture) &&
     picture >= 0 &&
     typeof age === 'number' &&
-    age >= 0 &&
-    age + took < FRESH_MS
-    ? { answer, name, picture }
+    age >= 0
+    ? { answer, name, picture, old: age + took >= FRESH_MS }
     : null
 }
 
@@ -104,6 +107,17 @@ export function noAi({ points, defaults }) {
   if (defaults.navMode === NAV_MODE.AUTO || defaults.speed === SPEED.LOW)
     return 'This route is at low speed already, so the AI changes nothing.'
   return ''
+}
+
+// What the setting FIELD_AI means. One that Field cannot read must not keep it from starting, because Field has to stop
+// the robot after a crash.
+export function aiFrom(address = '') {
+  if (['', 'off', '0'].includes(address.trim())) return null
+  try {
+    return { watch: aiWatch(address.trim()) }
+  } catch (e) {
+    return { off: 'The AI stays off. ' + e.message }
+  }
 }
 
 // How long the robot may take for a point that the AI slowed down

@@ -26,9 +26,12 @@ For a configured team installation, `workspace.json` in `R360_HOME` (default `~/
 
 ## How to work
 
+- **Hafiz approves, then it's merged.** Every change goes on a branch with a pull request. Don't merge it or push to `main` before Hafiz has said yes to that pull request. A passing check or a yes to the idea is not a yes to the merge.
+- Cloud threads: branch from `main`, one pull request per thread, then report what changed or what problem you hit.
+- Threads on the user's computer: `git pull` first, then work on a branch. Open a pull request when the check passes.
+- **Ask alignment questions first.** Before larger work or a change of direction, ask Hafiz numbered questions that each state what you assume, so Hafiz can confirm or correct them.
+- **Add no new strict block without Hafiz's yes.** A strict block refuses something and leaves the person no way to go on. Show a warning and let them decide. If you think something has to be blocked, for safety for example, ask first.
 - Plan before large changes; show the plan when a task changes how the workflow is operated.
-- Cloud threads: branch from `main`, one pull request per thread, then merge it yourself without asking and report what changed or what problem you hit.
-- Threads on the user's computer: `git pull` first; commit and push to `main` when the check passes.
 - Targeted checks only: do not run checks for areas you did not touch. Run only the commands that actually cover your edits (for example `npx eslint <changed files>` + `npm run test:browser` for viewer/UI edits, `node --test test/<area>.test.mjs` for targeted logic, or skip tests for docs-only edits) and let GitHub CI run the full suite. Reserve the full `npm run check` for broad cross-cutting or pipeline changes (capture, import, processing, storage, recovery).
 - Number every question to the user (`Q1`, `Q2`…) so each one can be answered by number.
 - Done means evidence: the command run and its output, or a viewer screenshot. Decode-check every encode.

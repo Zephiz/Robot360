@@ -27,6 +27,7 @@ import {
   notStopped,
   aiChoice,
   recordChoice,
+  robotWarnings,
   runBanner,
   runsList,
   sendStart,
@@ -147,6 +148,8 @@ function confirmRouteStart(route, parent) {
     let info = await getRouteApi('start', { id: route.id })
     if (token !== panel.generation) return
     const status = el('div')
+    // Right above the button, so that nobody can tap it with a new warning out of sight
+    const warned = el('div')
     const mapHost = el('div', '', 'small-map')
     const record = recordChoice(info.recorders)
     const ai = aiChoice(info.ai)
@@ -157,7 +160,9 @@ function confirmRouteStart(route, parent) {
       status,
       ...unfinished(info.run, parent),
       mapHost,
-      ...[record.box, ai.box, go].map(control),
+      ...[record.box, ai.box].map(control),
+      warned,
+      control(go),
       cancel,
     )
     let grid = null
@@ -179,6 +184,7 @@ function confirmRouteStart(route, parent) {
         acceptWarning: !!mapWarning,
         acceptUnconfirmed: !!run.unconfirmed || !!notStill(task),
         acceptOffRoute: !!plan?.offRoute,
+        acceptRobot: info.robot?.shows,
         record: record.value(),
         ai: ai.value(),
         version: panel.state?.version,
@@ -205,11 +211,12 @@ function confirmRouteStart(route, parent) {
                 : 'Set the robot’s position on the route’s screen first.'
               : task === 'moving'
                 ? 'The robot is still moving to a point. Wait for it to arrive or stop it.'
-                : ''
+                : info.robot?.refused || ''
       const warnings = [
         plan?.offRoute &&
           `The robot is ${plan.away.toFixed(1)} m from point 1 and walks there first, without following the route. Check that way too, or drive it closer with the controller.`,
         run.unconfirmed ? notStopped : notStill(task),
+        ...robotWarnings(info),
         mapWarning &&
           mapWarning +
             ' The robot will move by itself on this map and could leave the planned path.',
@@ -221,8 +228,8 @@ function confirmRouteStart(route, parent) {
           'p',
           `${route.points.length} points, ${Math.round(routeLengthM(route.points))} m. Check that the way is clear and that the arrow on the map is where the robot stands. Keep the physical E-stop ready.`,
         ),
-        ...[blocked, ...warnings].filter(Boolean).map(caution),
       )
+      warned.replaceChildren(...[blocked, ...warnings].filter(Boolean).map(caution))
       go.textContent = warnings.length ? 'Start route anyway' : 'Start route now'
       block(!!blocked)
       record.update(info.recorders)

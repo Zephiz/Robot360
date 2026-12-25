@@ -80,11 +80,28 @@
         <label
           >Walking speed ×<input type="number" name="robot.speed" min="0.1" max="10" step="any"
         /></label>
+        <label><input type="checkbox" name="robot.reports" /> Tells its state twice a second</label>
+        <label
+          ><input type="checkbox" name="robot.stands_up" /> Stands up by itself for a point</label
+        >
         <button type="button" data-send='{"located":false}'>Lose its position</button>
         <button type="button" data-send='{"soft_stop":false,"located":true}'>
           Get up and find its position
         </button>
         <button type="button" data-send='{"x":0,"y":0,"yaw":0}'>Carry it to the start</button>
+      </fieldset>
+      <fieldset>
+        <legend>Somebody beside the robot</legend>
+        <button type="button" data-person="red button">Press the red button</button>
+        <button type="button" data-person="emergency stop">Press the emergency stop</button>
+        <button type="button" data-person="release emergency stop">
+          Release the emergency stop
+        </button>
+        <button type="button" data-person="stand up">Stand it up</button>
+        <button type="button" data-person="sit">Lay it down</button>
+        <button type="button" data-person="manual">Take over with the controller</button>
+        <button type="button" data-person="navigation">Give it back</button>
+        <button type="button" data-person="cancel">Cancel its task</button>
       </fieldset>
       <fieldset>
         <legend>X5</legend>
@@ -160,6 +177,8 @@
       })
       for (const b of document.querySelectorAll('[data-send]'))
         b.addEventListener('click', () => send('robot', { robot: JSON.parse(b.dataset.send) }))
+      for (const b of document.querySelectorAll('[data-person]'))
+        b.addEventListener('click', () => send('robot', { person: b.dataset.person }))
       $('sleep').addEventListener('click', () =>
         send('x5', { camera: { asleep: true, recording: false } }),
       )
@@ -191,7 +210,14 @@
         draw(s.robot)
         const r = s.robot
         $('now').textContent = [
-          r.soft_stop ? 'Emergency stop' : r.moving ? 'Walking' : 'Standing',
+          r.hes || r.soft_stop
+            ? 'Emergency stop'
+            : r.motion !== 17
+              ? 'Lying'
+              : r.moving
+                ? 'Walking'
+                : 'Standing',
+          r.mode === 1 ? 'navigation mode' : 'manual mode',
           r.located ? 'position known' : 'position lost',
           s.x5?.asleep
             ? 'X5 asleep'

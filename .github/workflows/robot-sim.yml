@@ -26,8 +26,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Field from this branch, and the Field that the robot runs today, put on by the real installer
-        field: [here, today]
+        # Field from this branch, the last one confirmed on the robot, and the one that the installer puts on it
+        field: [here, today, newest]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:

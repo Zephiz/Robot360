@@ -44,7 +44,7 @@ export const MOTION_PARAM = {
   SIT: 4,
 }
 
-const num = (v) => {
+export const num = (v) => {
   if (v === undefined || v === null || v === '') return null
   const n = typeof v === 'string' && /^0x/i.test(v) ? parseInt(v, 16) : Number(v)
   return Number.isFinite(n) ? n : null
@@ -101,10 +101,13 @@ export function createNavClient({
   quietMs = QUIET_MS,
   softMs = SOFT_MS,
   stuckMs = STUCK_MS,
+  // Gets everything the robot says, also what nobody asked for
+  onFrame = null,
 } = {}) {
   if (!net.isIPv4(host)) throw new Error('Robot navigation host must be an IPv4 address.')
   let sock = null
   let connecting = null
+  let connections = 0
   let nextId = Math.floor(Math.random() * 1000)
   const pending = new Map()
 
@@ -123,6 +126,7 @@ export function createNavClient({
   }
 
   function handleFrame(m) {
+    onFrame?.(m)
     if (!m.ok) return
     let key = m.id
     let p = pending.get(key)
@@ -177,6 +181,7 @@ export function createNavClient({
       s.once('connect', () => {
         clearTimeout(to)
         sock = s
+        connections++
         settled()
         resolve(s)
       })
@@ -216,6 +221,8 @@ export function createNavClient({
       signal = null,
       // Takes the command back when the robot has not reacted in any way for this long
       lateMs = 0,
+      // The last look in the same step that sends the command. Any text it returns keeps the command back.
+      check = null,
     } = {},
   ) {
     const s = await ensureOpen(Math.min(3000, timeoutMs))
@@ -241,6 +248,8 @@ export function createNavClient({
         if (signal.aborted) return onAbort()
         signal.addEventListener('abort', onAbort, { once: true })
       }
+      const held = check?.()
+      if (held) return done(reject, Object.assign(new Error(held), { held }))
       pending.set(id, {
         s,
         type,
@@ -260,6 +269,13 @@ export function createNavClient({
           if (s.asked && s.asked <= sentAt && !s.destroyed) drop(s, lateMs)
         }, lateMs).unref()
     })
+  }
+
+  // Makes the robot send its reports over this connection. Nobody waits for the answer.
+  async function heartbeat() {
+    const s = await ensureOpen()
+    nextId = (nextId + 1) & 0xffff
+    s.write(encode(100, 100, nextId, {}))
   }
 
   async function queryPose(timeoutMs = 1500) {
@@ -330,11 +346,16 @@ export function createNavClient({
     return { ok: true }
   }
 
-  async function issuePoint(point, value, { timeoutMs = 180000, signal = null } = {}) {
+  async function issuePoint(
+    point,
+    value,
+    { timeoutMs = 180000, signal = null, check = null } = {},
+  ) {
     const items = buildNavTaskItems(point, value)
     const r = await sendRequest(1003, 1, items, {
       timeoutMs,
       signal,
+      check,
       want: (it) => it && ('Status' in it || 'ErrorCode' in it) && !('ErrorMessage' in it),
     })
     if (r.statusError) {
@@ -421,6 +442,11 @@ export function createNavClient({
   }
 
   return {
+    // How often the connection was opened. What the robot said before the last time may be old.
+    get connections() {
+      return connections
+    },
+    heartbeat,
     queryPose,
     queryNavState,
     initLocation,
@@ -513,7 +539,9 @@ export function practiceNavClient({
     async setNavigationMode() {
       return { ok: true }
     },
-    issuePoint(point, value, { signal = null } = {}) {
+    issuePoint(point, value, { signal = null, check = null } = {}) {
+      const held = check?.()
+      if (held) return Promise.reject(Object.assign(new Error(held), { held }))
       if (active) {
         return Promise.resolve({
           ok: false,

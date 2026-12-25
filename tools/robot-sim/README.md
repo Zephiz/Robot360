@@ -20,7 +20,14 @@ On a Mac or Linux, run `node tools/robot-sim/sim.mjs`. Use Chrome or Edge. Leave
 | `all [version]` | `start` and then every check, as GitHub does |
 | `stop` | Turns it off and deletes everything in it |
 
-A version is `today` (what the robot runs, d2a6df6), `newest` (the Field branch), `main`, `here` (your own files) or any commit. The real installer comes from `main` unless you name another version, because that is what **Install Field on robot.cmd** uses on a PC.
+| Version | Which Field it is |
+| --- | --- |
+| `today` | The last one confirmed on the real robot, 8e8ec9a since 23 December 2026 |
+| `newest` | The one that **Install Field on robot.cmd** puts on the robot, 4d0c920. It is the newest that is ready for a supervised test |
+| `main`, `here` | The one on `main`, or the one in your own files |
+| A branch or a commit | Exactly that one |
+
+The installer is the one in your own files unless you name another version, because a double-click on **Install Field on robot.cmd** uses it too.
 
 ## What is real and what is pretend
 
@@ -28,16 +35,16 @@ A version is `today` (what the robot runs, d2a6df6), `newest` (the Field branch)
 | --- | --- |
 | Ubuntu 20.04, systemd, SSH, accounts, addresses, time zone, one host key for all three boards | As read from the robot in December 2026 |
 | Processor | ARM on GitHub, as on the robot. A normal PC runs the same programs for its own processor |
-| Field, its installer, its service, sudo rules and certificates | The real files from this repository, except on versions before the X5 helper, which are put in place without the installer |
+| Field, its installer, its service, sudo rules and certificates | The real files from this repository, except on versions from before the installer or without the X5 helper, which are put in place without the installer |
 | Navigation messages | Written from DEEP Robotics' Development Guide V1.3.1, not from Field's own code |
 | Mapping, `drmap` and `ros2 bag` | Pretend programs with the names, services and files that Field uses. No ROS 2 and no lidar |
 | Robot cameras | Real H.265 video over RTSP, showing a test picture. Size and rate are a guess |
 | X5 | Answers over a pretend Bluetooth and Wi-Fi with the packets and times seen on the real one. Nothing about its Bluetooth range is copied |
 | AI that watches the front camera | A program on GOS that gives Field the answer you choose, or 22 kinds of broken ones. It sees no pictures |
 
-The pretend motion computer writes down every command it gets, so a check can compare what Field sent.
+The pretend motion computer writes down every command it gets, so a check can compare what Field sent. It also reports its state twice a second, as the guide says, and the page has buttons for what somebody beside the robot can do.
 
-Guesses, because no file or test shows them yet: the robot waits 20 seconds at an obstacle before it gives up, relocation works within 1.5 m and 45 degrees, and the robot walks on to its current point when the navigation connection drops.
+Guesses, because no file or test shows them yet: the robot waits 20 seconds at an obstacle before it gives up, relocation works within 1.5 m and 45 degrees, the robot walks on to its current point when the navigation connection drops or somebody switches to manual mode, a lying robot refuses a point (a switch makes it stand up instead, as newer versions of the robot's software do), standing up takes 2 seconds, a cancel without a task leaves no trace, and a robot needs 3 seconds into its dock and lies there for 3 seconds before it leaves. Settings in `board/aos.py` turn on more of what nobody has measured, such as a mode that shows late, a task that outlives a stop, lost cancels and late reports.
 
 ## What a passed check proves
 

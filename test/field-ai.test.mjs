@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { gzipSync } from 'node:zlib'
 import { setTimeout as delay } from 'node:timers/promises'
-import { aiWatch, noAi, slowLimitMs } from '../field/ai.mjs'
+import { aiFrom, aiWatch, noAi, slowLimitMs } from '../field/ai.mjs'
 import { GAIT, NAV_MODE, POINT_KIND, practiceNavClient, SPEED } from '../field/nav.mjs'
 import { createRouteRunner } from '../field/routes.mjs'
 
@@ -78,6 +78,10 @@ test('Field uses an answer of the AI only when it is right in every way', async 
       const more = setInterval(() => res.write('x'.repeat(500)), 1)
       res.on('close', () => clearInterval(more))
     },
+    'endless hints': (res) => {
+      const more = setInterval(() => res.writeContinue(), 1)
+      res.on('close', () => clearInterval(more))
+    },
     'long header': (res) => {
       res.setHeader('More', 'x'.repeat(2000))
       res.end(says('slower'))
@@ -96,12 +100,14 @@ test('Field uses an answer of the AI only when it is right in every way', async 
   for (const [name, reply] of Object.entries(bad)) assert.equal(await ask(reply), '', name)
 })
 
+const nothing = { answer: '', old: false, slow: false }
+
 test('a question to the AI ends after 0.3 seconds', async (t) => {
   const ai = await standIn(t)
   const ask = aiWatch(ai.address)()
   const took = async (from) => {
     const before = performance.now()
-    assert.deepEqual(await ask(from), { answer: '', slow: false })
+    assert.deepEqual(await ask(from), nothing)
     return performance.now() - before
   }
   const near = (ms) => assert.ok(ms > 290 && ms < 450, `${ms} ms`)
@@ -127,7 +133,7 @@ test('a question to the AI ends after 0.3 seconds', async (t) => {
   setTimeout(() => stop.abort(), 50)
   assert.ok((await took(stop.signal)) < 200)
   assert.ok((await took(stop.signal)) < 50)
-  assert.deepEqual(await aiWatch('127.0.0.1:1')()(open), { answer: '', slow: false })
+  assert.deepEqual(await aiWatch('127.0.0.1:1')()(open), nothing)
 })
 
 test('the same picture counts once, and a new name starts again', async (t) => {
@@ -138,21 +144,29 @@ test('the same picture counts once, and a new name starts again', async (t) => {
     ai.reply = says('slower', { picture, name })
     return who(open)
   }
-  assert.deepEqual(await answer(7), { answer: 'slower', slow: true })
-  assert.deepEqual(await answer(7), { answer: '', slow: true })
+  const slower = { answer: 'slower', old: false, slow: true }
+  assert.deepEqual(await answer(7), slower)
+  assert.deepEqual(await answer(7), { answer: '', old: true, slow: true })
   await delay(70)
-  assert.deepEqual(await answer(7), { answer: '', slow: false })
-  assert.deepEqual(await answer(6), { answer: '', slow: false })
-  assert.deepEqual(await answer(8), { answer: 'slower', slow: true })
-  assert.deepEqual(await answer(1, 'after-a-restart'), { answer: 'slower', slow: true })
-  assert.deepEqual(await answer(1, 'after-a-restart', watch()), { answer: 'slower', slow: true })
+  assert.deepEqual(await answer(7), { answer: '', old: true, slow: false })
+  assert.deepEqual(await answer(6), { answer: '', old: true, slow: false })
+  assert.deepEqual(await answer(8), slower)
+  assert.deepEqual(await answer(1, 'after-a-restart'), slower)
+  assert.deepEqual(await answer(1, 'after-a-restart', watch()), slower)
 })
 
 test('only an address and a port can be set for the AI', () => {
-  for (const bad of ['http://10.21.31.104:8091', 'ai:8091', '10.21.31.104', '10.21.31.104:0', ''])
-    assert.throws(() => aiWatch(bad), /IPv4 address, a colon and a port/)
-  assert.throws(() => aiWatch('10.21.31.104:70000'), /IPv4 address, a colon and a port/)
-  aiWatch('10.21.31.104:8091')
+  const bad = ['http://10.21.31.104:8091', 'ai:8091', '10.21.31.104', '10.21.31.104:8091 # GOS']
+  for (const port of ['0', '70000', '80.5', '1e3', ' 80']) bad.push('10.21.31.104:' + port)
+  for (const address of bad) {
+    assert.throws(() => aiWatch(address), /IPv4 address, a colon and a port/)
+    // Field starts all the same and says why the AI stays off
+    const { watch, off } = aiFrom(address)
+    assert.equal(watch, undefined)
+    assert.match(off, /^The AI stays off\./)
+  }
+  for (const none of [undefined, '', 'off', '0']) assert.equal(aiFrom(none), null)
+  assert.equal(typeof aiFrom('10.21.31.104:8091').watch, 'function')
 })
 
 test('the AI gets no say on stairs, at a Charge point or at low speed', () => {
