@@ -33,6 +33,9 @@ A version is `today` (what the robot runs, d2a6df6), `newest` (the Field branch)
 | Mapping, `drmap` and `ros2 bag` | Pretend programs with the names, services and files that Field uses. No ROS 2 and no lidar |
 | Robot cameras | Real H.265 video over RTSP, showing a test picture. Size and rate are a guess |
 | X5 | Answers over a pretend Bluetooth and Wi-Fi with the packets and times seen on the real one. Nothing about its Bluetooth range is copied |
+| AI that watches the front camera | A program on GOS that gives Field the answer you choose, or 22 kinds of broken ones. It sees no pictures |
+
+The pretend motion computer writes down every command it gets, so a check can compare what Field sent.
 
 Guesses, because no file or test shows them yet: the robot waits 20 seconds at an obstacle before it gives up, relocation works within 1.5 m and 45 degrees, and the robot walks on to its current point when the navigation connection drops.
 

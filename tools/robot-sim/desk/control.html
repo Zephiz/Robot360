@@ -106,6 +106,26 @@
         <button type="button" id="sleep">Fall asleep</button>
       </fieldset>
       <fieldset>
+        <legend>AI that watches the front camera</legend>
+        <label
+          >It says
+          <select name="ai.says">
+            <option value="none">Nothing</option>
+            <option value="slower">Slower</option>
+            <option value="wait">Wait</option>
+            <option value="clear">Clear</option>
+          </select></label
+        >
+        <label
+          >Broken answers
+          <select name="ai.fault">
+            <option value="">No</option>
+            <option value="mixed">All kinds in turn</option>
+            <option value="silent">Does not answer</option>
+          </select></label
+        >
+      </fieldset>
+      <fieldset>
         <legend>Phone</legend>
         <label><input type="checkbox" name="phone.online" /> Connected to the robot</label>
       </fieldset>
@@ -179,7 +199,12 @@
               ? `X5 recording ${s.x5.seconds} s`
               : 'X5 awake',
         ].join(', ')
-        const all = { robot: r.settings, x5: s.x5?.settings || {}, phone: s.phone }
+        const all = {
+          robot: r.settings,
+          x5: s.x5?.settings || {},
+          ai: s.ai?.settings || {},
+          phone: s.phone,
+        }
         for (const f of fields) {
           if (f === document.activeElement && f.type === 'number') continue
           const [where, name] = f.name.split('.')

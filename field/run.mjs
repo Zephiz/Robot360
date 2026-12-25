@@ -20,6 +20,7 @@ import { recorder, robotLogin } from './record.mjs'
 import { createNavClient, practiceNavClient } from './nav.mjs'
 import { createRouteRunner } from './routes.mjs'
 import { readJson, writeAtomic } from './runs.mjs'
+import { aiWatch } from './ai.mjs'
 import { fieldCapture, practiceCapture } from './capture.mjs'
 import { helperLink, practiceX5, x5Camera } from './x5.mjs'
 import { serveField } from './server.mjs'
@@ -167,6 +168,8 @@ const routes = createRouteRunner({
   field,
   capture: practice ? practiceCapture({ x5 }) : fieldCapture({ recording, x5 }),
   sessions,
+  // Off until somebody sets its address in /etc/robot360-field.conf
+  ai: process.env.FIELD_AI ? { watch: aiWatch(process.env.FIELD_AI) } : null,
   practice,
 })
 const server = serveField({

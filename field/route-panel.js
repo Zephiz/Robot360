@@ -25,6 +25,7 @@ import {
   caution,
   notStill,
   notStopped,
+  aiChoice,
   recordChoice,
   runBanner,
   runsList,
@@ -148,6 +149,7 @@ function confirmRouteStart(route, parent) {
     const status = el('div')
     const mapHost = el('div', '', 'small-map')
     const record = recordChoice(info.recorders)
+    const ai = aiChoice(info.ai)
     const go = button('Start route now', start, '')
     const block = steady(go)
     const cancel = button('Cancel', parent)
@@ -155,8 +157,7 @@ function confirmRouteStart(route, parent) {
       status,
       ...unfinished(info.run, parent),
       mapHost,
-      control(record.box),
-      control(go),
+      ...[record.box, ai.box, go].map(control),
       cancel,
     )
     let grid = null
@@ -179,6 +180,7 @@ function confirmRouteStart(route, parent) {
         acceptUnconfirmed: !!run.unconfirmed || !!notStill(task),
         acceptOffRoute: !!plan?.offRoute,
         record: record.value(),
+        ai: ai.value(),
         version: panel.state?.version,
       }
       return sendStart(payload, {
@@ -224,6 +226,7 @@ function confirmRouteStart(route, parent) {
       go.textContent = warnings.length ? 'Start route anyway' : 'Start route now'
       block(!!blocked)
       record.update(info.recorders)
+      ai.update(info.ai)
       if (grid)
         drawRouteOverlay(grid, route.points, { pose, back: plan?.offRoute && route.points[0] })
     }
