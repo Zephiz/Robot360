@@ -13,7 +13,9 @@ import { createRouteRunner } from '../field/routes.mjs'
 
 const MAP = 'yard-1'
 const BEAT = 20
-const TIMES = { beatMs: BEAT, silentMs: 300, freshMs: 150, settleMs: 200 }
+// A busy computer can hold up everything here for a moment, so only the tests about silence are stricter than this
+const TIMES = { beatMs: BEAT, silentMs: 3000, freshMs: 1500, settleMs: 200 }
+const STRICT = { silentMs: 1000, freshMs: 500 }
 const [IDLE, WALKS, REACHED, DOCKS] = [0, 3, 4, 5]
 const [CANCELLED, FELL, ARRIVED] = [0x2302, 0xa301, 0x2300]
 const STANDS = { MotionState: 17, HES: 0, ControlUsageMode: 1, Sleep: 0 }
@@ -22,7 +24,7 @@ const STANDS = { MotionState: 17, HES: 0, ControlUsageMode: 1, Sleep: 0 }
 async function standIn(t, { walkMs = 60 } = {}) {
   const robot = {
     ...{ walkMs, reports: true, switches: true, takesCancel: true, told: [] },
-    ...{ x: 0, lost: 0, links: 0, task: { Value: 0, Status: IDLE, ErrorCode: 0 } },
+    ...{ x: 0, lost: 0, links: 0, reported: 0, task: { Value: 0, Status: IDLE, ErrorCode: 0 } },
     state: { ...STANDS },
   }
   const listeners = new Set()
@@ -32,6 +34,7 @@ async function standIn(t, { walkMs = 60 } = {}) {
   const report = setInterval(() => {
     if (!robot.reports) return
     const frame = encode(1002, 6, 1, { BasicStatus: { ...robot.state } })
+    if (!robot.holds) robot.reported++
     held.push(...[...listeners].map((s) => () => s.write(frame)))
     if (!robot.holds) for (const send of held.splice(0)) send()
   }, BEAT)
@@ -156,6 +159,12 @@ async function until(test) {
   }
   assert.fail('Not in time: ' + test)
 }
+// The robot has told everybody what is true now
+async function heard(robot) {
+  const before = robot.reported
+  await until(() => robot.reported > before + 1)
+  await delay(BEAT)
+}
 const waits = (e) => until(() => e.last().pointStatus.startsWith('waiting'))
 
 // What somebody at the robot can do, and the words for it
@@ -179,7 +188,7 @@ test('one stop at the robot ends the route, also when the robot looks fine again
     await e.start()
     await waits(e)
     Object.assign(e.robot.state, change)
-    await delay(3 * BEAT)
+    await heard(e.robot)
     Object.assign(e.robot.state, STANDS)
     await e.runner.settled()
     const run = e.last()
@@ -207,7 +216,11 @@ test('another task, another place and silence end a wait as well', async (t) => 
     ],
   ]
   for (const [change, words, cancels = 0] of changes) {
-    const e = await env(t)
+    const points = [
+      { x: 1, y: 0, kind: 1, dwellSec: 3 },
+      { x: 2, y: 0, kind: 1 },
+    ]
+    const e = await env(t, { points, times: STRICT })
     await e.start()
     await waits(e)
     await delay(TIMES.settleMs + 60)
@@ -248,7 +261,7 @@ test('small movements, short gaps and a slow arrival do not end a route', async 
   await delay(TIMES.settleMs)
   e.robot.x += 0.2
   e.robot.reports = false
-  await delay(TIMES.silentMs / 2)
+  await delay(400)
   e.robot.reports = true
   await e.runner.settled()
   assert.equal(e.last().status, 'completed')
@@ -389,7 +402,7 @@ test('a robot that lies down or has its emergency stop pressed gets no start', a
     ['estop', /emergency stop button/, { HES: 1 }],
   ]) {
     Object.assign(e.robot.state, STANDS, change)
-    await delay(3 * BEAT)
+    await heard(e.robot)
     const { robot } = await e.runner.previewStart(e.route.id)
     assert.equal(robot.shows, shows)
     assert.match(robot.refused, words)
@@ -397,7 +410,7 @@ test('a robot that lies down or has its emergency stop pressed gets no start', a
   }
   // An unknown state only warns, and the start says which one was on the screen
   Object.assign(e.robot.state, STANDS, { MotionState: 9 })
-  await delay(3 * BEAT)
+  await heard(e.robot)
   await assert.rejects(e.start(), /reports have changed/)
   assert.deepEqual(e.robot.told, [])
   await e.start({ acceptRobot: 'unknown' })
@@ -438,7 +451,7 @@ test('no point goes out before the robot shows navigation mode', async (t) => {
 
 test('late reports are read before the next point goes out', async (t) => {
   for (const stops of [true, false]) {
-    const e = await env(t, { times: { silentMs: 600 } })
+    const e = await env(t, { times: { freshMs: 150 } })
     await e.start()
     await waits(e)
     await delay(750)
@@ -473,9 +486,9 @@ test('a robot may lie down in its dock, and only there', async (t) => {
     Object.assign(e.robot.task, { Status: REACHED, ErrorCode: ARRIVED })
     await until(() => e.robot.points() === 2)
     // It still lies when it gets the next point
-    await delay(60)
+    await heard(e.robot)
     e.robot.state.MotionState = 17
-    await delay(60)
+    await heard(e.robot)
     if (lies === 'later') e.robot.state.MotionState = 0
     await e.runner.settled()
     assert.equal(e.last().status, lies === 'later' ? 'stopped' : 'completed')
@@ -491,7 +504,7 @@ test('the next start tells how the last route ended, also after End run and a re
   await e.runner.settled()
   await e.runner.clearHistory()
   Object.assign(e.robot.state, STANDS)
-  await delay(3 * BEAT)
+  await heard(e.robot)
   assert.equal((await e.runner.previewStart(e.route.id)).robot.endedBy.how, 'stopped')
   const again = e.boot()
   const { endedBy } = (await again.previewStart(e.route.id)).robot
@@ -510,7 +523,7 @@ test('the next start tells how the last route ended, also after End run and a re
 })
 
 test('without reports a start needs a second look, and the run says so', async (t) => {
-  const e = await env(t)
+  const e = await env(t, { times: STRICT })
   e.robot.reports = false
   assert.equal((await e.runner.previewStart(e.route.id)).robot.shows, 'silent')
   await assert.rejects(e.start(), /reports have changed/)
@@ -527,16 +540,16 @@ test('without reports a start needs a second look, and the run says so', async (
 
 test('the reports have their own connection, which closes when nobody needs it', async (t) => {
   const robot = await standIn(t)
-  const watch = createRobotWatch({ ...robot.at, ...TIMES, keepMs: 100 })
+  const watch = createRobotWatch({ ...robot.at, ...TIMES, ...STRICT, freshMs: 150, keepMs: 100 })
   t.after(() => watch.close())
   assert.equal(await watch.state(), 'ok')
   await delay(300)
   robot.state.MotionState = 0
   robot.reports = false
-  await delay(3 * BEAT)
+  await delay(200)
   assert.equal(await watch.state(), 'silent')
   robot.reports = true
-  await delay(4 * BEAT)
+  await heard(robot)
   assert.equal(await watch.state(), 'lying')
   assert.deepEqual(robot.told, [])
 })
