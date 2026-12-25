@@ -101,6 +101,18 @@ test('Process says what it does without a missing typed file, and goes on when t
   assert.match(row('X5 360 video').detail, /VID_20261224_100000_00_001/)
   assert.deepEqual([row('Front camera').need, row('Rear camera').need], [false, false])
 
+  // the computer check counts the files Process would use, not the ones that are gone
+  await mkdir(join(dir, 'export'))
+  await writeFile(join(dir, 'export/route_360.mp4'), 'fixture')
+  await mkdir(join(dir, 'frontcam'))
+  await writeFile(join(dir, 'frontcam/front.mkv'), '')
+  const pc = await actions.preflight({ session: 'all-gone' })
+  assert.equal(pc.rows.find((r) => r.name === 'Stitched 360 video').ok, true)
+  // a camera file that Process would use has to be whole
+  assert.deepEqual((await checkFiles(dir)).rows.filter((r) => r.name === 'Front camera').map((r) => [r.ok, r.need]), [[false, true]])
+  // an empty list is a choice of its own
+  assert.deepEqual(findInputs(dir, { inputs: { insv: [] } }, { skipMissing: true }).insvFiles, [])
+
   // one of two typed files, and what nothing here can replace
   const some = await choice('some-gone', { insv: ['x5/VID_20261224_100000_00_001.insv', 'gone/VID_2.insv'], bag: 'gone/bag.db3' })
   assert.equal(some.without[0][2], 'uses VID_20261224_100000_00_001.insv')
@@ -116,6 +128,17 @@ test('Process says what it does without a missing typed file, and goes on when t
   // stitching needs the X5 video and nothing else
   assert.equal(findInputs(noGrid.dir, noGrid.cfg, { only: 'stitch' }).insv, join(noGrid.dir, 'x5/VID_20261224_100000_00_001.insv'))
   assert.throws(() => findInputs(dir, cfg, { only: 'stitch' }), /inputs\.insv not found/)
+
+  // the site dates the visit by the file that was used
+  const { runStart } = await import('../workshop/lib/site.mjs')
+  const used = { insv: join(dir, 'x5/VID_20261224_100000_00_001.insv') }
+  assert.equal(runStart({ inputs: { insv: 'gone/VID_20261224_084000_00_009.insv' }, processed: { inputs: used } }, dir), '2026-12-24T10:00:00')
+
+  // the correction itself has a typing mistake
+  await writeFile(join(dir, 'session.json'), '{ "inputs": { "insv": "D:\\X5\\VID_1.insv" } }')
+  const broken = await checkFiles(dir)
+  assert.equal(broken.ok, false)
+  assert.match(broken.rows[0].detail, /^can't be read: /)
 })
 
 test('correcting a site name keeps an unconfirmed map and waits for another computer', async () => {

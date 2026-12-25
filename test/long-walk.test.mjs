@@ -231,14 +231,28 @@ test(
       [false, true],
     )
     assert.ok(rows['Rest of the X5 video'].detail.includes(`it goes on after ${two2}`))
-    // only half an hour of 70 minutes
+    // only half an hour of 70 minutes: still the person's choice
     rmSync(join(dir, 'x5', two2))
     rows = await check()
-    assert.equal(rows['X5 360 video'].ok, false)
+    assert.equal(rows['X5 360 video'].ok, true)
     assert.match(
-      rows['X5 360 video'].detail,
-      /^much shorter than the path recording \(29 min 59 s vs 70 min 10 s\): files of this X5 recording are missing/,
+      rows['Rest of the X5 video'].detail,
+      /only the part that is here, 29 min 59 s of a walk of 70 min 10 s\.$/,
     )
+    // a clip that is too short by itself is still the wrong one
+    rmSync(join(dir, 'x5', one))
+    cpSync(join(root, 'card', name(11, at(9, 40, 0))), join(dir, 'x5', name(11, at(9, 40, 0))))
+    rows = await check()
+    assert.equal(rows['X5 360 video'].ok, false)
+    assert.match(rows['X5 360 video'].detail, /^much shorter .*stopped early or the wrong clip/)
+    rmSync(join(dir, 'x5', name(11, at(9, 40, 0))))
+    // a file that is here but can't be opened is not a missing one
+    cpSync(join(root, 'card', one), join(dir, 'x5', one))
+    writeFileSync(join(dir, 'x5', two2), 'cut short')
+    rows = await check()
+    assert.ok(rows['Rest of the X5 video'].detail.startsWith(`${two2} can't be read: cut short`))
+    assert.ok(original({ status: folderStatus(dir) }).detail.includes(`${two2} can't be read`))
+    rmSync(join(dir, 'x5', two2))
     // only the end of the walk
     rmSync(join(dir, 'x5', one))
     cpSync(join(root, 'card', three), join(dir, 'x5', three))

@@ -219,6 +219,9 @@ async function collectPass() {
   finally { colBusy = null; }
   const done = countLeft(session, result.status, result.job, skipMissing);
   if (COL_ON !== session) return header();
+  // new files are here, so what the Process step checked before is out of date
+  const have = (r) => (r?.status?.rows || []).map(x => !!x.ok).join();
+  if (done || (COL && have(COL) !== have(result))) { FILES = PRE = null; if ((cur() || {}).kind === 'process') render(); }
   COL = result;
   collectHistory = collectHistory.concat(COL.log || []).slice(-32);
   if (done) COL_DONE = session;
@@ -489,7 +492,7 @@ function drawCollect() {
   const issues = COL.status.issues;
   const choice = unknownRobot(lines) + (!issues?.length ? '' : `<div class="warnbox">${issues.map(esc).join('<br>')}<br>${COL.paused
     ? 'Collecting is paused. Put the file back or correct its path in session.json, then check again. You can also collect everything else now.'
-    : 'Collecting everything else. The Process step asks about this file again and says what it can do without it.'}
+    : 'Collecting everything else. The Process step asks about this file again and says if it can go on without it.'}
     <div class="row"><button class="b" onclick="startCollect()">Check again</button>${COL.paused ? '<button class="b primary" onclick="continueCollect()">Collect everything else</button>' : ''}</div></div>`);
   const headline = searching || (COL.paused ? 'Your choice is needed' : done ? issues?.length ? 'Everything else is in the session' : (mapOnly ? 'Map collected and saved' : 'All files of the run are in the session')
     : copying && mineJob.stage ? mineJob.stage : 'Collecting… (checks every 5 s)');
@@ -1224,13 +1227,14 @@ function checksHtml(c) {
 }
 // The files named in session.json that are not there, and what Process does without them (as Collect asks)
 function missingHtml({ issues, ready }) {
+  const running = ST.processing?.running;
   if (!issues.length) return '';
   const them = issues.length > 1 ? 'them' : 'it';
   const lost = issues.filter(m => !m.without).map(m => m.key);
   const instead = [...new Set(issues.map(m => m.without).filter(Boolean))];
   return `<div class="warnbox">${issues.map(m => esc(m.text)).join('<br>')}<br>Put the file back or correct its path in session.json, then check again.
-    ${lost.length ? `<br>Process needs this file, and there is no other one in the session: ${esc(lost.join(', '))}. Take its line out of session.json if Collect should copy it again.` : `<br>You can also go on without ${them}. Process then ${esc(instead.join(', and '))}.`}
-    <div class="row"><button class="b" onclick="runChecks(true)">Check again</button>${ready ? `<button class="b primary" onclick="doProcess(this,false)">Process without ${them}</button>` : ''}</div></div>`;
+    ${lost.length ? `<br>Process needs this file, and there is no other one in the session: ${esc(lost.join(', '))}. Take its line out of session.json if Collect should copy it again.` : `<br>${ready ? 'You' : 'Once what is marked ✗ is fixed, you'} can also go on without ${them}. Process then ${esc(instead.join(', and '))}.`}
+    <div class="row"><button class="b" onclick="runChecks(true)">Check again</button>${ready ? `<button class="b primary" onclick="doProcess(this,false)" ${running ? 'disabled title="Processing is running"' : ''}>Process without ${them}</button>` : ''}</div></div>`;
 }
 async function runChecks(again) {
   const sess = S.session; if (!sess) return;

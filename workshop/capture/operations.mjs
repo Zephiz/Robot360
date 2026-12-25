@@ -536,6 +536,7 @@ async function collect(dir, robot, progress, skipMissing = false) {
     report('The X5 recording has more files than the ones here. Searching the X5 card for them…');
     const { found } = await actions.findX5(), names = restOnX5Card(dir, fs, found.map(f => f.name)), pick = found.find(f => names.includes(f.name));
     if (pick) { await actions.copyIn({ session: sess, what: 'x5', path: pick.path }); report(`X5: copying ${pick.name}${pick.lrv ? ' + ' + pick.lrv : ''}`); }
+    else if (fs.x5Bad.length) report(`X5: ${fs.x5Bad.join(', ')} is here but can't be read: cut short or damaged. Take it out of the x5 folder to copy it again. Process can show the rest.`);
     else if (run.x5File && robot && !x5CardLacks.has(sess)) {
       if (robotDone) x5WifiDownload(dir, [], { onCard: all => {
         const rest = restOnX5Card(dir, fs, all);
@@ -1125,7 +1126,7 @@ export const actions = {
   async checkFiles({ session }) { return checkFiles(sessionDir(session)); },
   // before Process: what this computer has (ffmpeg, space, the SDK, up-to-date code) and whether Drive has the whole session
   async preflight({ session }) {
-    const dir = sessionDir(session), f = folderStatus(dir), row = (name, ok, detail, need = true) => ({ name, ok, detail, need });
+    const dir = sessionDir(session), f = inspectFolders(dir, job, { skipMissing: true }), row = (name, ok, detail, need = true) => ({ name, ok, detail, need });
     const tool = async t => { const r = await run(t, ['-version'], { timeoutMs: 20000 }); return r.code === 0 ? r.out.split('\n')[0].slice(0, 60) : null; };
     const [ff, fp, sq] = await Promise.all([tool('ffmpeg'), tool('ffprobe'), sqliteSupport()]);
     let sdk = null, sdkErr = ''; try { sdk = findStitcher(); } catch (e) { sdkErr = e.message; }

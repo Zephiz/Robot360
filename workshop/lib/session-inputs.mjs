@@ -61,7 +61,8 @@ export function sessionSources(sess, cfg, { skipMissing = false } = {}) {
   const unresolved = []
   const explicit = Object.create(null)
   for (const [key, value] of Object.entries(inputs)) {
-    const paths = []
+    const paths = [],
+      before = issues.length
     for (const p of [value].flat()) {
       if (!p) continue
       const path = isAbsolute(p) ? p : join(sess, p)
@@ -71,7 +72,7 @@ export function sessionSources(sess, cfg, { skipMissing = false } = {}) {
         unresolved.push(key)
       }
     }
-    if (value && !(skipMissing && !paths.length)) explicit[key] = paths
+    if (value && !(skipMissing && !paths.length && issues.length > before)) explicit[key] = paths
   }
   const choose = (key, fallback) => (explicit[key] ? explicit[key][0] || null : fallback() || null)
   const robot = join(sess, 'robot')

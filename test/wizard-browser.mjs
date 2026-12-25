@@ -248,6 +248,17 @@ try {
       await page.getByText('Process needs this file, and there is no other one in the session: map.').waitFor()
       assert.equal(await button('Process without it').count(), 0)
       await shot(page, 'process-choice-needed')
+      // the files come in with Collect: the Process step looks again by itself
+      await session(name, meta)
+      await page.locator('.recheck').click()
+      await page.getByText('the map was not copied from the robot').waitFor()
+      for (const f of ['occ_grid.yaml', 'occ_grid.pgm', 'full_cloud.pcd']) await put(join(dir, 'robot/map', f))
+      await put(join(dir, 'x5/LRV_20261203_100000_01_001.lrv'))
+      await w.step('Collect the files')
+      await w.press('Collect the files')
+      await page.getByText('All files of the run are in the session').waitFor()
+      await w.step('Process and view')
+      await page.getByText('Ready to process').waitFor()
       await w.pick('2026-12-01_office_l2_route')
     })
 

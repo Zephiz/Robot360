@@ -50,10 +50,10 @@ function spaceRows(dir, f) {
     stream: onDriveStream(dir),
   })
 }
-function folderStatus(dir, activeJob = null) {
+function folderStatus(dir, activeJob = null, { skipMissing = false } = {}) {
   const meta = readJson(join(dir, 'session.json')) || {}
   const runInfo = meta.run || {}
-  const sources = sessionSources(dir, meta)
+  const sources = sessionSources(dir, meta, { skipMissing })
   const {
     map,
     insv,
@@ -93,7 +93,7 @@ function folderStatus(dir, activeJob = null) {
   )
   // One file of a recording over 30 minutes is not all of it
   const x5Here = safeList(join(dir, 'x5')).map((e) => clipName(e.name))
-  const x5 = mapping ? { files: [], more: null } : x5Files(dir, sources)
+  const x5 = mapping ? { files: [], more: null, bad: [] } : x5Files(dir, sources)
   const x5Coming =
     x5Active &&
     (x5.more ||
@@ -115,7 +115,9 @@ function folderStatus(dir, activeJob = null) {
       (x5Coming
         ? ` · ${x5Progress}`
         : x5.more
-          ? ' · the recording has more files that are not here yet'
+          ? x5.bad.length
+            ? ` · ${unread(x5.bad)}`
+            : ' · the recording has more files that are not here yet'
           : '')
     : x5Active
       ? x5Progress
@@ -260,6 +262,7 @@ function folderStatus(dir, activeJob = null) {
     insvFile: mapping ? null : insv,
     x5: x5.files,
     x5More: x5.more,
+    x5Bad: x5.bad,
     issues,
     unresolved,
     robotMissing,
@@ -338,26 +341,31 @@ async function probeVideo(f) {
       (v.width ? ' · ' + v.width + 'x' + v.height : ''),
   }
 }
-const restOf = (files, { before, after }) =>
-  'some files of this X5 recording are missing: ' +
-  [
-    before && `${basename(files[0])} is not its first file`,
-    after && `it goes on after ${basename(files.at(-1))}`,
-  ]
-    .filter(Boolean)
-    .join(', and ') +
-  '. The 360 view shows only the part that is here.'
-// The visit's X5 files in recording order, and whether the recording has more of them. A file that can't be read yet says
-// nothing about others.
+const unread = (bad) => `${bad.join(', ')} can't be read: cut short or damaged`
+const restOf = ({ files, more, bad }) =>
+  bad.length
+    ? unread(bad)
+    : 'some files of this X5 recording are missing: ' +
+      [
+        more.before && `${basename(files[0])} is not its first file`,
+        more.after && `it goes on after ${basename(files.at(-1))}`,
+      ]
+        .filter(Boolean)
+        .join(', and ')
+// The visit's X5 files in recording order, and whether the recording has more of them. bad: files that are here but can't
+// be opened. When that is the chosen one, nothing is known about others.
 function x5Files(dir, sources) {
-  if (!sources.insv) return { files: [], more: null }
+  const bad = []
+  if (!sources.insv) return { files: [], more: null, bad }
   try {
-    const { clips, more } = x5Visit(dir, sources)
-    return { files: clips.map((c) => c.file), more }
+    const { clips, more } = x5Visit(dir, sources, (file) => bad.push(basename(file)))
+    return { files: clips.map((c) => c.file), more, bad }
   } catch {
-    return { files: sources.insvFiles || [sources.insv], more: null }
+    return { files: sources.insvFiles || [sources.insv], more: null, bad }
   }
 }
+// A typed path that is gone: Collect doesn't replace it, so its row doesn't send anyone there.
+const GONE = 'missing: the path in session.json leads nowhere'
 const fmtDur = (s) =>
   Math.floor(s / 60) + ' min ' + String(Math.round(s % 60)).padStart(2, '0') + ' s'
 // The rows say what Process has when it goes on without the typed files that are missing. issues: those files, so the
@@ -371,7 +379,13 @@ async function checkFiles(dir) {
   const run0 = meta.run || {},
     rows = []
   const row = (name, ok, detail, need = true) => rows.push({ name, ok, detail, need })
-  if (!map) row('Map', false, 'missing: the map was not copied from the robot')
+  try {
+    if (existsSync(join(dir, 'session.json')))
+      JSON.parse(readFileSync(join(dir, 'session.json'), 'utf8'))
+  } catch (e) {
+    row('session.json', false, `can't be read: ${e.message}`)
+  }
+  if (!map) row('Map', false, left('map') ? GONE : 'missing: the map was not copied from the robot')
   else {
     const pcd = join(map, 'full_cloud.pcd')
     const missing = MAP_FILES.find((name) => {
@@ -416,11 +430,14 @@ async function checkFiles(dir) {
     row(
       'Path recording (robot)',
       false,
-      'missing: the path recording was not copied from the robot',
+      left('bag') || left('poselog')
+        ? GONE
+        : 'missing: the path recording was not copied from the robot',
     )
   // videos
-  // files: one recording can be in several. more: it has files that are not here.
-  const vid = async (name, files, missing, need = true, more = null) => {
+  // files: one recording can be in several. x5: what x5Files says about it. When some of its files are missing the length
+  // is no reason to stop: the view shows what is here.
+  const vid = async (name, files, missing, need = true, x5 = null) => {
     if (!files[0]) {
       row(name, false, missing, need)
       return
@@ -429,33 +446,35 @@ async function checkFiles(dir) {
     for (const file of files) all.push(await probeVideo(file))
     const dur = all.reduce((sum, r) => sum + r.dur, 0)
     const ok = all.every((r) => r.ok),
-      short = ok && pathDur && Number.isFinite(dur) && dur < pathDur * 0.5
-    const why = more ? 'files of this X5 recording are missing' : 'stopped early or the wrong clip'
+      half = ok && pathDur && Number.isFinite(dur) && dur < pathDur * 0.5,
+      short = half && !x5?.more
     const detail =
       (short
-        ? `much shorter than the path recording (${fmtDur(dur)} vs ${fmtDur(pathDur)}): ${why} · `
+        ? `much shorter than the path recording (${fmtDur(dur)} vs ${fmtDur(pathDur)}): stopped early or the wrong clip · `
         : '') +
       (all.length > 1 ? `${all.length} files, ${fmtDur(dur)} together: ` : '') +
       all.map((r) => r.detail).join('; ')
     row(name, ok && !short, detail, need)
-    if (more && !short)
+    if (x5?.more)
       rows.push({
         name: 'Rest of the X5 video',
         ok: false,
         need: false,
         warn: true,
-        detail: restOf(files, more),
+        detail: `${restOf(x5)}. The 360 view shows only the part that is here${half ? `, ${fmtDur(dur)} of a walk of ${fmtDur(pathDur)}` : ''}.`,
       })
   }
   const x5 = x5Files(dir, sources)
   await vid(
     'X5 360 video',
     x5.files,
-    run0.x5File
-      ? 'missing: ' + run0.x5File + ' is not copied from the X5 card yet'
-      : 'missing: copy the clip from the X5 card',
+    left('insv')
+      ? GONE
+      : run0.x5File
+        ? 'missing: ' + run0.x5File + ' is not copied from the X5 card yet'
+        : 'missing: copy the clip from the X5 card',
     true,
-    x5.more,
+    x5,
   )
   row(
     'X5 preview (.lrv)',
@@ -471,14 +490,14 @@ async function checkFiles(dir) {
     run0.cams
       ? 'missing: the robot front camera video was not copied from the robot'
       : 'missing: send the front camera video from the controller (ShareMe)',
-    !left('frontcam'),
+    !left('frontcam') || !!frontcam,
   )
   if (run0.cams)
     await vid(
       'Rear camera',
       [rearcam],
       'missing: the robot rear camera video was not copied from the robot',
-      !left('rearcam'),
+      !left('rearcam') || !!rearcam,
     )
   if (exportFile) await vid('Stitched 360 video', [exportFile], '', false)
   else
