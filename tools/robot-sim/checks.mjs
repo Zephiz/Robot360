@@ -38,6 +38,13 @@ const OK = {
   reports: true,
   stands_up: false,
   hang: false,
+  hold: false,
+  mode_s: 0,
+  keeps_task: false,
+  lost_cancels: 0,
+  settles_s: 0,
+  rolls_m: 0,
+  docks: '',
 }
 const X5_OK = {
   reach: true,

@@ -25,12 +25,14 @@ TICK = 0.05
 OK, ARRIVED, CANCELLED = 0, 0x2300, 0x2302
 SOFT_STOPPED, LOW_BATTERY, NO_LOCATION, WRONG_MODE = 0xA301, 0xA302, 0xA313, 0xA328
 BUSY, STUCK, NO_PLAN, IN_OBSTACLE = 0xA341, 0xA34B, 0xA40B, 0xA40C
-IDLE, NAVIGATING, COMPLETE = 0, 3, 4
+IDLE, LEAVES_DOCK, NAVIGATING, COMPLETE, ENTERS_DOCK, PAUSED = 0, 1, 3, 4, 5, 255
+CHARGE_POINT = 3
 # Motion states of the guide. Ready is what it calls RL Control: standing or walking.
 LYING, STANDS_UP, RED, DAMPED, SITTING, READY = 0, 1, 2, 3, 4, 17
 RED_S = 3  # the guide: from Soft E-stop to Idle by itself after 3 seconds
 UP_S = 2  # Guess: how long standing up takes
 HEARD_S = 3  # Guess: how long the reports go on after the last heartbeat
+DOCK_S, LIES_S = 3, 3  # Guess: how long the robot needs into the dock, and lies there before it leaves
 
 lock = threading.RLock()
 robot = dict(x=0.0, y=0.0, yaw=0.0, mode=0, soft_stop=False, located=True, relocation=1, drive=False,
@@ -50,8 +52,20 @@ settings = dict(
     reports=True,  # the robot tells its state twice a second to whoever sends a heartbeat
     stands_up=False,  # a lying robot stands up by itself for a point, instead of refusing it
     hang=False,  # connections that are open now take no more commands, but their reports go on
+    # What nobody has measured on the real robot yet. The checks try both ways.
+    hold=False,  # the reports are held back, and arrive together when this ends
+    mode_s=0,  # how long until a switch to navigation mode shows. Below 0: never
+    keeps_task=False,  # a task outlives a stop, and goes on when the robot stands again
+    lost_cancels=0,  # so many cancels do not arrive
+    settles_s=0,  # the task still says walking for this long after an arrival
+    rolls_m=0,  # the robot rolls on this far after an arrival
+    docks='',  # what a charge point does: nothing, "before" (reached, then into the dock) or "after" (the reverse)
 )
 task = None
+switch = None  # when the navigation mode begins to show
+docking = 0  # when the robot began to enter its dock
+settled = 0  # when the task stops saying that it walks
+rolling = heading = 0.0  # metres left, and where to
 clients = set()
 hung = set()
 listeners = {}  # who sent a heartbeat: how to answer, and when
@@ -77,8 +91,10 @@ class Task:
 
 
 def end(code):
-    global task
+    global task, settled, rolling
     done, task = task, None
+    if code == ARRIVED:
+        settled, rolling = time.monotonic() + settings['settles_s'], settings['rolls_m']
     robot.update(status=COMPLETE if code == ARRIVED else IDLE, error=code)
     if done:
         done.reply({'Value': done.value, 'Status': robot['status'], 'ErrorCode': code})
@@ -100,7 +116,7 @@ def person(does):
         pose(LYING)
     elif does == 'release emergency stop':
         robot['hes'] = 0
-    elif does == 'stand up' and not robot['hes']:
+    elif does == 'stand up' and not robot['hes'] and robot['motion'] in (LYING, SITTING):  # as in the guide
         robot['sleep'] = 0
         pose(STANDS_UP)
     elif does == 'sit':
@@ -125,12 +141,43 @@ def step(tx, ty, speed):
     return False
 
 
+def dock(now):
+    """One tick in the charging dock. True while the robot does nothing else."""
+    global docking, changed
+    if docking:
+        if now - docking > 1 and robot['motion'] == READY:
+            pose(LYING)
+        if now - docking > DOCK_S:
+            docking = 0
+            robot.update(charge=2, status=COMPLETE)
+            if task and task.kind == CHARGE_POINT:
+                end(ARRIVED)
+        return True
+    if task and robot['charge'] == 2:
+        robot.update(charge=3, status=LEAVES_DOCK)
+        changed = now
+    if robot['charge'] == 3:
+        if robot['motion'] == LYING and now - changed > LIES_S:
+            pose(STANDS_UP)
+        if robot['motion'] != READY:
+            return True
+        robot.update(charge=0, status=NAVIGATING if task else IDLE)
+    return False
+
+
 def walk():
+    global switch, docking, rolling, heading
     leg = 0
     while True:
         time.sleep(TICK)
         with lock:
             now = time.monotonic()
+            if switch and now > switch:
+                robot['mode'], switch = 1, None
+            if rolling > 0 and not task:
+                robot['x'] += math.cos(heading) * 0.6 * TICK
+                robot['y'] += math.sin(heading) * 0.6 * TICK
+                rolling -= 0.6 * TICK
             if robot['motion'] == RED and now - changed > RED_S:
                 pose(LYING)
             elif robot['motion'] == STANDS_UP and now - changed > UP_S:
@@ -140,12 +187,15 @@ def walk():
                     leg += 1
                 continue
             leg = 0
-            if not task:
+            if dock(now) or not task:
                 continue
             if robot['motion'] in (LYING, SITTING) and task.rising and not robot['hes']:
                 pose(STANDS_UP)
             if robot['motion'] in (LYING, RED, DAMPED, SITTING):
-                end(SOFT_STOPPED)
+                if settings['keeps_task']:
+                    robot['status'] = PAUSED
+                else:
+                    end(SOFT_STOPPED)
             elif robot['motion'] == STANDS_UP:
                 continue
             elif not robot['located']:
@@ -159,7 +209,15 @@ def walk():
             else:
                 task.lost = task.stuck = None
                 task.rising = False
+                robot['status'] = NAVIGATING
+                heading = math.atan2(task.y - robot['y'], task.x - robot['x'])
                 if step(task.x, task.y, task.speed):
+                    if task.kind == CHARGE_POINT and settings['docks']:
+                        docking = now
+                        if settings['docks'] == 'before':
+                            end(ARRIVED)
+                        robot.update(charge=1, status=ENTERS_DOCK)
+                        continue
                     if task.kind != 0:  # a transition point is only passed
                         robot['yaw'] = task.yaw
                     end(ARRIVED)
@@ -183,7 +241,7 @@ def navigate(items, reply):
     wanted = Task(items, reply)
     x, y = robot['x'], robot['y']
     down = robot['motion'] in (RED, DAMPED) or robot['hes'] or robot['sleep'] or (
-        robot['motion'] in (LYING, SITTING) and not settings['stands_up'])
+        robot['motion'] in (LYING, SITTING) and not settings['stands_up'] and not robot['charge'])
     problem = (BUSY if task else WRONG_MODE if robot['mode'] != 1 else SOFT_STOPPED if down else
                LOW_BATTERY if settings['battery'] < 20 else IN_OBSTACLE if world.inside(wanted.x, wanted.y) else
                # Straight navigation fails when the line between two points is not free
@@ -200,6 +258,7 @@ def navigate(items, reply):
 
 def handle(kind, command, items, reply):
     """Runs one request. Returns the call status that the robot sends for every request."""
+    global switch
     with lock:
         if kind not in (100, 1007):
             commands.append({'t': time.time(), 'kind': kind, 'command': command, 'items': items})
@@ -208,7 +267,10 @@ def handle(kind, command, items, reply):
         if (kind, command) == (1101, 5):
             if items.get('Mode') not in (0, 1, 2):
                 return 0xE004
-            robot['mode'] = items['Mode']
+            if items['Mode'] == 1 and settings['mode_s'] and robot['mode'] != 1:
+                switch = time.monotonic() + settings['mode_s'] if settings['mode_s'] > 0 else None
+            else:
+                robot['mode'] = items['Mode']
         elif (kind, command) == (2, 22):
             if items.get('MotionParam') not in (LYING, STANDS_UP, RED, DAMPED, SITTING, READY):
                 return 0xE004
@@ -223,7 +285,9 @@ def handle(kind, command, items, reply):
                    'Roll': 0.0, 'Pitch': 0.0, 'Yaw': robot['yaw'], 'Confidence': 0.95 if robot['located'] else 0.1,
                    'Relocation': robot['relocation']})
         elif (kind, command) == (1007, 1):
-            reply({'Value': robot['point'], 'Status': robot['status'], 'ErrorCode': robot['error']})
+            walks = robot['status'] == COMPLETE and time.monotonic() < settled
+            reply({'Value': robot['point'], 'Status': NAVIGATING if walks else robot['status'],
+                   'ErrorCode': OK if walks else robot['error']})
         elif (kind, command) == (1003, 1):
             return navigate(items, reply)
         elif (kind, command) == (1004, 1):
@@ -248,6 +312,7 @@ def frame(kind, command, number, items):
 def report():
     """The reports of the guide, 1.3: basic status and faults twice a second, motion ten times a second."""
     beat = 0
+    held = []
     while True:
         time.sleep(0.1)
         beat += 1
@@ -260,11 +325,15 @@ def report():
                      'ControlUsageMode': robot['mode'], 'Direction': 0, 'OOA': 0, 'PowerManagement': 0,
                      'Sleep': robot['sleep'], 'Version': 'PRO'}
             motion = {'Roll': 0.0, 'Pitch': 0.0, 'Yaw': robot['yaw']}
-        for send in sends:
-            send(frame(1002, 4, beat, {'MotionStatus': motion}))
-            if beat % 5 == 0:
-                send(frame(1002, 6, beat, {'BasicStatus': basic}))
-                send(frame(1002, 3, beat, {'ErrorList': []}))
+            keep = settings['hold']
+        now = [(4, {'MotionStatus': motion})]
+        if beat % 5 == 0:
+            now += [(6, {'BasicStatus': basic}), (3, {'ErrorList': []})]
+        held += [(send, frame(1002, command, beat, items)) for send in sends for command, items in now]
+        if not keep:
+            for send, data in held:
+                send(data)
+            held = []
 
 
 def request(head, body, send, who):
@@ -286,6 +355,11 @@ def request(head, body, send, who):
         with lock:
             listeners[who] = send, time.monotonic()
     elif who in hung:
+        return
+    if (kind, command) == (1004, 1) and settings['lost_cancels'] > 0:
+        settings['lost_cancels'] -= 1
+        with lock:
+            commands.append({'t': time.time(), 'kind': kind, 'command': command, 'items': items, 'lost': True})
         return
     waiting = []
     answered = threading.Event()

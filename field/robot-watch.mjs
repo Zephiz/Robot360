@@ -126,8 +126,10 @@ export function createRobotWatch({
     let last = tap?.at || 0
     let bunchedAt = 0
     let longest = 0
-    // From the way into the charging dock until the robot has stood up on its way out it may lie down
+    // From the way into the charging dock until the robot has stood up on its way out it may lie down. One that takes
+    // the next point before it goes into the dock lies down after that.
     let dock = ''
+    let lay = false
     let cancelling = cancels()
     let stop = null
     let ended = false
@@ -173,7 +175,8 @@ export function createRobotWatch({
       }
       if (mode === NAVIGATION) navigates = true
       const stands = STANDS.includes(motion)
-      if (dock === 'out' && stands && !sleep) dock = ''
+      if (dock === 'out' && lay && stands && !sleep) dock = ''
+      if (motion in DOWN || sleep) lay = true
       if (hes) fail('the emergency stop button on the robot was pressed in')
       else if (motion in STOPPED) fail(`the robot reported ${STOPPED[motion]}`)
       else if (motion in DOWN || sleep)
@@ -281,11 +284,13 @@ export function createRobotWatch({
       number = to
       place = null
       dock = charges ? 'in' : dock && 'out'
+      if (charges) lay = false
     }
 
     function arrive() {
       phase = 'point'
       arrivedAt = performance.now()
+      if (dock === 'out') dock = ''
     }
 
     function end() {

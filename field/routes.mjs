@@ -608,7 +608,7 @@ export function createRouteRunner({
       (silent ? ' Maybe nobody stopped it. Look at the robot, then continue.' : '')
     endedBy = run.parts.at(-1).robotStop = { at, how: silent ? 'silent' : 'stopped' }
     run.pointStatus = 'stopping'
-    const gone = !open || (await letGo(leg, !!guard.stop))
+    const gone = !open || (await letGo(leg, !!guard.stop)) === 'gone'
     if (gone) walking = false
     await finish('stopped', 'cancelled', text, text)
     if (!gone && !stopRequested) warn(manual ? KEEPS_POINT : STILL_WALKING, stopAgainMs, leg)
@@ -616,20 +616,23 @@ export function createRouteRunner({
 
   // Makes sure that the robot no longer has a point of Field. Once its task shows anything else, Field sends no
   // cancel any more, because the robot may already do something for somebody else.
-  // `atOnce` sends the first one before asking for the task.
+  // `atOnce` sends the first one before asking for the task. Returns 'gone', 'open' or, without an answer, 'silent'.
   async function letGo(number, atOnce) {
     const until = performance.now() + 2500
     let next = atOnce ? 0 : performance.now() + 500
-    while (performance.now() < until) {
+    let last = 'silent'
+    // A cancel after the next point would stop that one
+    while (leg === number && performance.now() < until) {
       if (performance.now() >= next) {
         void nav.cancelTask(2500).catch(() => null)
         next = performance.now() + 500
       }
       const task = await nav.queryNavState(1000).catch(() => null)
-      if (task && !underWay(task, number)) return true
+      if (task && !underWay(task, number)) return 'gone'
+      last = task ? 'open' : 'silent'
       await delay(100)
     }
-    return false
+    return last
   }
 
   async function finish(status, pointStatus, text, error = '') {
@@ -734,13 +737,11 @@ export function createRouteRunner({
     ) {
       await delay(wait, null, { ref: false })
       if (asking !== own) return
-      if (number) {
-        const task = await nav.queryNavState(1500).catch(() => null)
-        if (asking !== own) return
-        open = underWay(task, number)
-        if (task && !open) return confirmed()
-      }
-      if (!launching && (await halt()) && asking === own) return confirmed()
+      if (launching) continue
+      const state = number ? await letGo(number, false) : (await halt()) && 'gone'
+      if (asking !== own) return
+      if (state === 'gone') return confirmed()
+      open = state === 'open'
     }
   }
 
