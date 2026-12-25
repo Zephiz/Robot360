@@ -167,6 +167,7 @@ function moveFrames({ id, viewer, siteDir = null, processed = null }, next) {
       const moved = moveList(mine, move, { old, next }, d.pick, report)
       list.items = list.items.map((it) => (own(d.pick, it) ? moved[mine.indexOf(it)] : it))
     }
+    if (d.pick === 'Measurement') delete d.doc.settled // a page still open counts the frames of the old video
     if (report.moved > count) writeJsonAtomic(d.file, d.doc, { backup: true })
   }
   return report

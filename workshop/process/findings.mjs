@@ -34,9 +34,7 @@ export function keepFindings(
     dz: Number.isFinite(dz) ? dz : 0,
     rms: align.rms,
   }
-  const files = []
-  const out = settleFindings(viewer, from, to, link, (file, doc) => files.push([file, doc]))
-  if (!files.length) return () => {}
+  const out = settleFindings(viewer, from, to, link, () => {}) // counts them for the report
   const notes = out.notes
     ? link
       ? `${out.notes} pinned note(s) moved with the accepted alignment.`
@@ -45,14 +43,20 @@ export function keepFindings(
   const lengths = out.measurements
     ? `${out.measurements} measurement(s) keep their length. ${link ? 'They are drawn at the same place on this map, marked as from the earlier one.' : 'They are listed under the earlier map and not drawn, because the two maps are not lined up.'} `
     : ''
-  check(
-    'Findings from the earlier map',
-    link || !out.notes ? 'info' : 'warn',
-    `${from} → ${to}`,
-    `${lengths}${notes} The original positions are kept.`,
-  )
+  if (out.any)
+    check(
+      'Findings from the earlier map',
+      link || !out.notes ? 'info' : 'warn',
+      `${from} → ${to}`,
+      `${lengths}${notes} The original positions are kept.`,
+    )
   return () => {
-    for (const [file, doc] of files) writeJsonAtomic(file, doc, { backup: true })
-    log(`  findings kept from ${from}: ${files.map(([file]) => basename(file)).join(', ')}`)
+    // read again: an open page may have saved something since
+    const files = []
+    settleFindings(viewer, from, to, link, (file, doc) => {
+      writeJsonAtomic(file, doc, { backup: true })
+      files.push(basename(file))
+    })
+    if (files.length) log(`  findings kept from ${from}: ${files.join(', ')}`)
   }
 }

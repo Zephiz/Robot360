@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { command } from '../../core/media.mjs'
 import { mobilePath } from '../lib/mobile-video.mjs'
-import { linksTo } from '../lib/mapframe.mjs'
+import { fileTag, linksTo, saveMeasurements } from '../lib/mapframe.mjs'
 import { fitReport } from '../lib/qa.mjs'
 import {
   addComment,
@@ -155,14 +155,8 @@ export function runRoutes({ state, extract }) {
     if (rest === 'api/measurements') {
       // measurements stay with their run (viewer/data/measurements.json), as in a single-run viewer
       const F = join(r.viewer, 'data', 'measurements.json')
-      const etag = () =>
-        '"' +
-        createHash('sha256')
-          .update(existsSync(F) ? readFileSync(F) : '')
-          .digest('hex') +
-        '"'
       if (req.method === 'GET') {
-        res.setHeader('ETag', etag())
+        res.setHeader('ETag', fileTag(F))
         return existsSync(F)
           ? sendFile(req, res, F, 'application/json', 'no-store', false) // this route's ETag, not the file's
           : json(res, 200, { version: 1, items: [] })
@@ -171,11 +165,17 @@ export function runRoutes({ state, extract }) {
         const data = await bodyJson(req)
         if (!data || !Array.isArray(data.items))
           return json(res, 400, { error: 'expected {items: [...]}' })
-        if (req.headers['if-match'] && req.headers['if-match'] !== etag())
-          return json(res, 412, { error: 'Measurements changed in another tab.' })
-        writeJsonAtomic(F, data, { backup: true })
-        res.setHeader('ETag', etag())
-        return json(res, 200, { ok: true, count: data.items.length })
+        const saved = saveMeasurements(F, data, req.headers['if-match'], (file, doc) =>
+          writeJsonAtomic(file, doc, { backup: true }),
+        )
+        if (saved.refused)
+          return json(res, 412, {
+            error: 'Someone else saved these measurements.',
+            already: saved.already,
+          })
+        res.setHeader('ETag', saved.tag)
+        // moved: the visit was processed on another map since this page was opened
+        return json(res, 200, { ok: true, count: data.items.length, moved: !!saved.moved })
       }
     }
     if (rest === 'api/camera') {

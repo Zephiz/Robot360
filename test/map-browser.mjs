@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { chain, invert, movePoint } from '../workshop/lib/mapframe.mjs'
+import { chain, invert, movePoint, settleFindings } from '../workshop/lib/mapframe.mjs'
 import { keepFindings } from '../workshop/process/findings.mjs'
 import { CRACK, lidar, visit } from './building.mjs'
 import { launchBrowser, withServer } from './launch.mjs'
@@ -42,6 +42,7 @@ const make = (id, map, day, at = stops[id]) =>
 const browser = await launchBrowser()
 const shot = (page, name) => shots && page.screenshot({ path: join(shots, name + '.png') })
 async function open(url, id) {
+  // each its own browser, like another device
   const page = await browser.newPage({
     viewport: { width: 1280, height: 800 },
     deviceScaleFactor: shots ? 2 : 1,
@@ -333,7 +334,7 @@ try {
     await page.locator('.ms-earlier').nth(1).click()
     assert.equal(await page.evaluate(() => window.__measure.selected), original[1].id)
     await olderFaults(page, { drawn, original, read, mfile, placed, state, drag })
-    await ownFaults(url)
+    await ownFaults(url, join(sessions, 'second', 'viewer'))
     // a new length saved beside them leaves the old ones as they were stored
     await page.evaluate(() => window.__edges.load().then(() => null))
     assert.equal(
@@ -569,7 +570,7 @@ async function olderFaults(page, { drawn, original, read, mfile, placed, state, 
 }
 
 // Undo, saving from two windows, and two points at different heights, on the second visit's own measurements.
-async function ownFaults(url) {
+async function ownFaults(url, viewer) {
   const page = await open(url, 'second')
   const doc = (p = page) => p.evaluate(() => window.__measure.doc.items)
   const on = (p) => onMap(B, p)
@@ -616,34 +617,9 @@ async function ownFaults(url) {
   await page.locator('#tcBtn').click()
   await idle(page)
 
-  // The same visit in two windows: both keep what they measured. A save that fails is tried again.
-  const other = await open(url, 'second')
-  await measure(other, on([3.5, 0, 1.2]), on([3.5, 6, 1.2]), 5)
-  await idle(other)
-  await name(one, 'Taped ') // typed in front of the name
-  await idle(page)
-  assert.deepEqual(
-    (await stored()).slice(had).map((m) => [m.num - had, m.label]),
-    [
-      [1, 'Taped Width A'],
-      [2, 'Width B'],
-      [3, ''],
-    ],
-  )
-  await other.route('**/api/measurements', (r) =>
-    r.request().method() === 'PUT' ? r.abort() : r.continue(),
-  )
-  await measure(other, on([6.5, 0, 1.2]), on([6.5, 6, 1.2]), 5)
-  await other.getByText(/Not saved yet, trying again/).waitFor()
-  await other.unroute('**/api/measurements')
-  await other.reload() // before it was tried again: it comes back, and it is saved now
-  await other.waitForFunction(() => window.__measure?.storage === 'file')
-  await idle(other)
-  assert.equal((await stored()).length, had + 4)
-  await other.close()
-
-  // Lengths typed in the tape check while someone else saves are all kept, and so is what the other one did.
+  // The same visit on two devices. The second save is refused, says so, and stays in that browser until it is dealt with.
   const colleague = await open(url, 'second')
+  const ready = (p) => p.waitForFunction(() => window.__measure?.storage === 'file')
   const rename = (m, text) =>
     colleague.evaluate(
       ([id, label]) => {
@@ -654,92 +630,91 @@ async function ownFaults(url) {
       },
       [m.id, text],
     )
-  await page.reload()
-  await page.waitForFunction(() => window.__measure?.storage === 'file')
-  await page.locator('#tcBtn').click()
+  const saved = async () => (await stored()).slice(had).map((m) => m.label)
+  const line = page.locator('#msPanel > .ms-origin').first()
+  const again = async () => {
+    await page.goto('about:blank')
+    await page.goto(`${url}/run/second/`)
+    await ready(page)
+    await page.waitForTimeout(600)
+  }
   await rename(two, 'By a colleague')
   await idle(colleague)
-  const tapes = page.locator('#tcPanel .tc-in')
-  assert.equal(await tapes.count(), had + 4)
-  for (let i = 0; i < had + 4; i++) {
-    await tapes.nth(i).fill(`6.0${i + 1}`)
-    await tapes.nth(i).press('Enter')
-    await page.waitForTimeout(500) // each one is saved on its own; the first meets the colleague's
-  }
-  await idle(page)
-  const both = await stored()
-  assert.deepEqual(
-    both.map((m) => m.tape_m),
-    both.map((_, i) => +`6.0${i + 1}`),
-  )
-  assert.equal(both[had + 1].label, 'By a colleague')
-  await page.locator('#tcPanel h2, #tcPanel .hdr').first().click()
-  await page.getByText('By a colleague').first().waitFor()
-  await page.locator('#tcBtn').click()
-
-  // An end dragged while someone else's changes are on their way ends where it was let go.
-  await colleague.evaluate(() => window.__measure.select(null))
-  await rename(two, 'Width B')
-  await idle(colleague)
-  let asked, letGo
-  const fetching = new Promise((r) => (asked = r)),
-    released = new Promise((r) => (letGo = r))
-  await page.route('**/api/measurements', async (r) => {
-    if (r.request().method() === 'GET') {
-      asked()
-      await released
-    }
-    await r.continue()
-  })
-  await page.evaluate((id) => window.__measure.select(window.__measure.byId(id).id), one.id)
   await name(one, 'My ')
-  await face(page, one.a, 5)
-  await fetching
-  const end = await page.evaluate((p) => window.__scene.project(p), one.a)
-  await page.mouse.move(...end)
-  await page.mouse.down()
-  await page.mouse.move(end[0] + 20, end[1] + 20, { steps: 3 })
-  letGo()
+  await line.getByText(/Someone else saved measurements of this visit, so yours are not/).waitFor()
+  await name(one, 'Own ')
+  assert.deepEqual(await saved(), ['Width A', 'By a colleague'])
+  await line.getByText('Show the saved ones').click()
+  await line.getByText(/were not saved, because someone else saved first/).waitFor()
+  assert.deepEqual(await labels(), ['Width A', 'By a colleague'])
+  await name(one, 'Next ') // saving goes on, and the copy is still there at the next opening
   await page.waitForTimeout(600)
-  await page.mouse.move(end[0] + 60, end[1] + 60, { steps: 4 })
-  await page.mouse.up()
-  const ended = await page.evaluate((id) => window.__measure.byId(id), one.id)
-  assert.ok(ended.picked, 'it can be reset')
-  assert.notDeepEqual(ended.a, one.a)
-  await page.unroute('**/api/measurements')
+  assert.deepEqual(await saved(), ['Next Width A', 'By a colleague'])
+  await again()
+  await line.getByText('Open the copy').click()
+  assert.deepEqual(await labels(), ['Own My Width A', 'Width B'])
+  await name(two, 'x')
+  await page.waitForTimeout(600)
+  await line.getByText('Back to the saved ones').click()
+  await line.getByText('Delete it').click()
   await idle(page)
-  const dragged = await stored()
-  assert.deepEqual(dragged[had].a, ended.a)
-  assert.deepEqual([dragged[had].label, dragged[had + 1].label], ['My Taped Width A', 'Width B'])
-  await page.evaluate(() => window.__measure.undo())
-  assert.deepEqual((await doc())[had].a, one.a)
-  await idle(page)
+  assert.deepEqual(await labels(), ['Next Width A', 'By a colleague'])
+  assert.deepEqual(await saved(), ['Next Width A', 'By a colleague'], 'the copy changes nothing')
 
-  // A page that closes before the answer comes: what arrived is not made a second time over a later correction, and
-  // what did not arrive comes back, except where someone else has changed the same thing since.
-  const lost = async (arrives) => {
-    await page.route('**/api/measurements', async (r) => {
-      if (r.request().method() !== 'PUT') return r.continue()
+  // Nobody else saved: what could not be saved comes back whole at the next opening, and is saved.
+  const failing = (what, arrives = false) =>
+    page.route('**/api/measurements', async (r) => {
+      if (r.request().method() !== what) return r.continue()
       if (arrives) await r.fetch()
       await r.abort()
     })
-    await name(one, 'Old ')
-    await name(two, arrives ? 'Mine ' : 'Late ')
+  const works = () => page.unroute('**/api/measurements')
+  await failing('PUT')
+  await measure(page, on([6.5, 0, 1.2]), on([6.5, 6, 1.2]), 5)
+  await name(two, 'Late ')
+  await page.evaluate((id) => window.__measure.remove(id), one.id)
+  await page.getByText(/Not saved yet, trying again/).waitFor()
+  await page.goto('about:blank')
+  await works()
+  await again()
+  await idle(page)
+  assert.deepEqual(await saved(), ['Late By a colleague', ''])
+  // also when the measurements could not be read once, and work that a version before this one had kept
+  await failing('GET')
+  await page.reload()
+  await page.waitForFunction(() => window.__measure?.storage === 'browser')
+  await name(two, 'Offline ')
+  await page.goto('about:blank')
+  await works()
+  await again()
+  assert.deepEqual(await saved(), ['Offline Late By a colleague', ''])
+  await page.evaluate(async () => {
+    const r = await fetch('api/measurements'),
+      doc = await r.json()
+    doc.items = doc.items.slice(0, -1)
+    const key = Object.keys(localStorage).find((k) => /^robot360\.measurements\.v1:/.test(k))
+    localStorage.setItem(key + '.pending', JSON.stringify({ doc, revision: r.headers.get('ETag') }))
+  })
+  await again()
+  assert.deepEqual(await saved(), ['Offline Late By a colleague'])
+
+  // The page closed before the answer came, and a colleague corrected it since: the correction stays. What did arrive is
+  // not offered either.
+  for (const arrives of [true, false]) {
+    await failing('PUT', arrives)
+    await name(two, 'Mine ')
     await page.getByText(/Not saved yet/).waitFor()
     await page.goto('about:blank')
-    await page.unroute('**/api/measurements')
+    await works()
     await colleague.reload()
-    await colleague.waitForFunction(() => window.__measure?.storage === 'file')
-    await rename(one, 'Corrected')
+    await ready(colleague)
+    await rename(two, 'Corrected')
     await idle(colleague)
-    await page.goto(`${url}/run/second/`)
-    await page.waitForFunction(() => window.__measure?.storage === 'file')
-    await page.waitForTimeout(600)
+    await again()
+    assert.deepEqual(await saved(), ['Corrected'])
+    if (!arrives) await line.getByText('Delete it').click()
     await idle(page)
-    return (await stored()).slice(had, had + 2).map((m) => m.label)
   }
-  assert.deepEqual(await lost(true), ['Corrected', 'Mine Width B'])
-  assert.deepEqual(await lost(false), ['Corrected', 'Late Mine Width B'])
   await colleague.close()
 
   // Seen from above, a click on the floor and one part way up a wall: a slope that looks like a width
@@ -766,5 +741,21 @@ async function ownFaults(url) {
   assert.equal(level.a[2], level.b[2])
   assert.equal(level.lock, 'level')
   await idle(page)
+  // It closes with a length that could not be saved. Meanwhile the visit is processed on another map (as Process
+  // leaves the file), so at the next opening that length belongs to the earlier map.
+  await page.route('**/api/measurements', (r) => r.abort())
+  await measure(page, on([7.5, 0, 1.2]), on([7.5, 6, 1.2]), 5)
+  await page.getByText(/Not saved yet/).waitFor()
+  const all = await doc()
+  await page.goto('about:blank')
+  await page.unroute('**/api/measurements')
+  settleFindings(viewer, B, 'map_next', null, (file, d) => writeFileSync(file, JSON.stringify(d)))
+  await page.goto(`${url}/run/second/`)
+  await page.waitForFunction(() => window.__measure?.storage === 'file')
+  await page.waitForTimeout(600)
+  const file = await (await fetch(`${url}/run/second/api/measurements`)).json()
+  assert.deepEqual(file.items, [])
+  assert.deepEqual(file.earlier[0].items, all)
+  assert.equal(file.earlier[0].map, B)
   await page.close()
 }

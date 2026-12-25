@@ -123,16 +123,12 @@ if (msHead) msHead.insertBefore(bOpen, msHead.children[msHead.children.length - 
 bOpen.onclick = e => { e.stopPropagation(); pan.classList.contains('hidden') ? open() : close(); };
 bX.onclick = () => close();
 MS.onStep = () => { fit = null; if (!pan.classList.contains('hidden')) render(); };
-// someone else's measurements came in: shown at once, or when the box that is being typed in is left
-let behind = false;
-MS.onMerge = () => { behind = true; catchUp(); };
-function catchUp() { if (behind && !pan.classList.contains('hidden') && !pan.contains(document.activeElement)) render(); }
 
 function open() { fit = null; render(); pan.classList.remove('hidden'); bOpen.classList.add('on'); }
 function close() { pan.classList.add('hidden'); bOpen.classList.remove('on'); }
 
 function render() {
-  behind = false; body.innerHTML = '';
+  body.innerHTML = '';
   const items = [...MS.doc.items].sort((a, b) => a.num - b.num);
   if (!items.length) {
     body.append(mk('div', 'tc-how', 'No measurements yet. Measure a few things that are easy to tape on site (a door width, wall to wall, a table, floor to ceiling): press D, click the two ends, and name each one. Then come back here.'));
@@ -157,9 +153,7 @@ function render() {
       offTd.classList.add(ok ? 'ok' : 'bad');
       offTd.append(mk('b', '', signed(d)), mk('div', 'tc-dim', `${pct(d / m.tape_m)} ${d > 0 ? 'long' : d < 0 ? 'short' : ''}${ok ? ' · within ±' : ''}`));
     };
-    inp.onblur = () => setTimeout(catchUp);
     inp.onchange = () => {
-      if (!MS.byId(m.id)) { MS.toast(`#${m.num} was deleted by someone else, so its tape length is not kept`, 6000); return; }
       const v = parseLen(inp.value);
       if (Number.isNaN(v)) { inp.classList.add('bad'); MS.toast('Type a length like 2.49 (metres), 249 cm or 2490 mm'); return; }
       inp.classList.remove('bad'); MS.remember('tape length of #' + m.num);
