@@ -11,6 +11,7 @@ from scipy.spatial.transform import Rotation
 from .solve import align, Patch
 from .walk import FREE, WALL, StitchError, apply, surfaces, thin
 
+FEW = 200  # points on walls, below which the place is a guess
 SECTORS = 6  # wall directions kept apart, so parallel walls do not match crossing ones
 GPS_TURN = 6.0  # degrees searched around a GPS heading
 
@@ -65,8 +66,8 @@ def raster(points, facing, cell, shape, low):
 def seeds(base, new, heading=None):
     """Correlate wall plans over every heading. Returns the best (score, yaw, x, y)."""
     (a, fa), (b, fb) = [(p[:, :2], np.arctan2(n[:, 1], n[:, 0])) for p, n in (base, new)]
-    if min(len(a), len(b)) < 200:
-        raise StitchError('There are too few walls to match automatically.')
+    if not min(len(a), len(b)):
+        raise StitchError('There are no walls to match.')
     span = max(np.ptp(a, axis=0).max(), np.ptp(b, axis=0).max())
     cell = 0.25 if span < 150 else 0.4
     radius = np.linalg.norm(b - b.mean(0), axis=1).max()
@@ -131,8 +132,9 @@ def plan_score(base, new, transform):
     return hit + back_hit - clash - back_clash
 
 
-def locate(map_cloud, map_plan, walk, walk_plan, heading=None, guess=None, say=print):
-    """Return the best whole-walk position, its score, the next different score and the share of clashing walls."""
+def locate(map_cloud, map_plan, walk, walk_plan, heading=None, guess=None):
+    """Return the best whole-walk position, its score, the next different score, the share of clashing walls, and
+    whether there were too few walls to be sure."""
     own = walk.cloud[:, :3].astype(float)
     map_walls, own_walls = walls(map_cloud), walls(own)
     tree = cKDTree(map_walls[0])
@@ -168,9 +170,9 @@ def locate(map_cloud, map_plan, walk, walk_plan, heading=None, guess=None, say=p
         if np.linalg.norm((gap @ centre - centre)[:2]) > 1.0 or abs(Rotation.from_matrix(gap[:3, :3]).magnitude()) > 0.1:
             rival = max(score, 0)
             break
-    say(f'Best position scores {best}. The next different one scores {rival}.')
     hit, clash = map_plan.judge(walk_plan.points @ flat(placed)[0].T + placed[:2, 3])
-    return placed, best, rival, clash / max(hit + clash, 1) if column == 0 else None
+    sparse = guess is None and min(len(map_walls[0]), len(own_walls[0])) < FEW
+    return placed, best, rival, clash / max(hit + clash, 1) if column == 0 else None, sparse
 
 
 def height_offset(base, moved):

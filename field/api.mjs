@@ -35,6 +35,7 @@ export function library({
   recording,
   routes,
   sessions,
+  joins,
   dirs = roots,
   command = hostAction,
 }) {
@@ -42,6 +43,7 @@ export function library({
     previewing = false,
     stream = null
   let report
+  const inUse = () => new Set([...sessions.protectedMaps(), ...(joins?.protectedMaps() || [])])
   async function health() {
     const active = await activeMap(dirs)
     if (!active) return { active: null }
@@ -65,7 +67,7 @@ export function library({
       try {
         const listing = await catalog(id, dirs)
         if (sessions && id === 'maps') {
-          const protectedMaps = sessions.protectedMaps()
+          const protectedMaps = inUse()
           for (const f of listing.files)
             if (f.map && protectedMaps.has(f.name)) {
               f.mutable = false
@@ -260,6 +262,8 @@ export function library({
         op === 'apply' ? !item.map || item.active : op === 'trash' ? !item.mutable : !item.restore
       )
         throw new FieldError('This item is protected.')
+      if (op === 'trash' && item.map && joins?.protectedMaps().has(item.name))
+        throw new FieldError('A joined map is made from this map, so it cannot be deleted.')
       if (op === 'trash' && item.map && sessions?.protectedMaps().has(item.name))
         throw new FieldError('Unlink this map from its mapping sessions first.')
       if (op === 'apply') {

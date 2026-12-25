@@ -1,7 +1,13 @@
 # What's new in Robot360
 
+## 25 Dec 2026
+
+- **Joining maps** no longer refuses a poor match. It warns that the walk may be in the wrong place, shows the result, and you decide. The map you have stays as it is if you say no, and you can go back after a yes.
+
 ## 23 Dec 2026
 
+- **Field → Sessions → Joined map** joins the sections of a session into one map from any device, without a PC. You see the new part in blue and choose whether to use it. Every older version is kept. **Continue this map** fills a gap and joins the new walk by itself. Draft, tested in practice mode only. It needs a setup on the robot's second computer that has not been tried yet.
+- **Add a section** no longer removes objects by itself. It lists what seems to be gone, and `remove` takes out the ones you approve. `rebuild` repairs a damaged revision. Matching a large outdoor walk needs less than half the memory.
 - **Process** joins a walk that the X5 saved in several files. The camera starts a new file about every 30 minutes. Copy all of them into the visit's `x5` folder. The view keeps facing the same way from one file to the next, and a stopped run continues with the files it had already stitched.
 - **Process** shows a route that was stopped and continued as one run. The timeline marks each stop and how long it was, such as "Stopped for 5 min 6 s, then part 2". It needs the list of parts that Collect writes for such a route. A part without its robot path or X5 video is left out, and the QA report says so.
 - **Process** is about three times as fast on the team's gaming PC. A visit that took 6 minutes takes 2. It makes the 4K copy once instead of twice and uses the graphics card for it.

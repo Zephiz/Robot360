@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -18,6 +19,8 @@ MAX_PIECES = 120  # longer walks get longer pieces
 PIECE_RANGE = 25.0  # metres of cloud per piece when a walk has no separate scans
 BLEND_RANGE = 12.0  # and how far such a piece decides where points go
 JUMP = 2.0  # a larger step between two saved positions means tracking broke
+CORES = len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else os.cpu_count() or 1
+THREADS = min(4, CORES)
 
 
 class StitchError(Exception):
@@ -109,9 +112,14 @@ def surfaces(points, neighbours=12):
     """Return a search tree, unit normals and a flatness value (0 is a perfect plane)."""
     tree = cKDTree(points)
     _, index = tree.query(points, min(neighbours, len(points)), workers=-1)
-    near = points[index] - points[index].mean(1, keepdims=True)
-    values, vectors = np.linalg.eigh(np.einsum('nki,nkj->nij', near, near))
-    return tree, vectors[:, :, 0], values[:, 0] / np.maximum(values.sum(1), 1e-12)
+    normals, flat = np.empty((len(points), 3)), np.empty(len(points))
+    for start in range(0, len(points), 200_000):  # a whole site at once would need gigabytes
+        part = slice(start, start + 200_000)
+        near = points[index[part]]
+        near = near - near.mean(1, keepdims=True)
+        values, vectors = np.linalg.eigh(np.einsum('nki,nkj->nij', near, near))
+        normals[part], flat[part] = vectors[:, :, 0], values[:, 0] / np.maximum(values.sum(1), 1e-12)
+    return tree, normals, flat
 
 
 @dataclass

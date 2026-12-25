@@ -7,12 +7,13 @@ from scipy.spatial import cKDTree
 
 from .match import Plan, gps_heading, locate
 from .objects import find_gone
-from .solve import RANGE, Patch, at, expected_error, inner_links, link, miss, solve
+from .solve import RANGE, Patch, Patches, at, expected_error, inner_links, link, miss, solve
 from .store import Section, compose
-from .walk import StitchError, apply, read_grid, thin
+from .walk import apply, read_grid, thin
 
 SPREAD = 8.0  # metres between two places that count as separate
 NEAR = 8.0  # metres around the robot that decide whether a piece lies on the map
+LOST = 100.0  # metres. A possible error above this means that nothing holds that part in place
 AGREE = (0.15, 1.5)  # a match farther than this from the solution, in metres or degrees, was wrong
 
 
@@ -41,10 +42,9 @@ def map_links(targets, patches, pieces, overlap, reach):
     return out
 
 
-def on_map(sections, walk, pieces):
+def on_map(cloud, walk, pieces):
     """Which pieces lie mostly on ground the map already covers, so they should match it."""
-    points = np.vstack([section.points[section.kept] for section in sections])[:, :2]
-    known, out = {tuple(cell) for cell in np.unique(np.floor(points).astype(int), axis=0)}, []
+    known, out = {tuple(cell) for cell in np.unique(np.floor(cloud[:, :2]).astype(int), axis=0)}, []
     for index, centre in enumerate(walk.centres):
         own = walk.piece_cloud(index) - centre
         own = apply(pieces[index], own[np.linalg.norm(own[:, :2], axis=1) < NEAR])[:, :2]
@@ -86,10 +86,14 @@ def middle(values, share=50):
 
 
 def verdict(report):
-    """Good, weak or not joined, with the reasons in plain words."""
+    """Good, weak or poor, with the reasons in plain words. A person decides what to do with a weak or poor match."""
     if not report['matched_pieces']:
-        return 'not joined', ['No part of the walk matched the map.']
+        return 'poor', ['No part of the walk matched the map. Its place is only a guess.']
     bad, doubt = [], []
+    if report['few_walls']:
+        bad.append('There are too few walls to be sure of the place.')
+    if report['loose_part']:
+        bad.append('Tracking broke during this walk and one part does not meet the map. That part may be far off.')
     if report['matched_pieces'] < 3:
         bad.append('Too little of the walk overlaps the map.')
     if report['best_score'] <= 0 or report['next_score'] > 0.8 * report['best_score']:
@@ -116,28 +120,31 @@ def verdict(report):
         doubt.append('Part of the walk is so far from a match that its position is uncertain.')
     if report['largest_bend_deg'] > 1.5 or report['largest_stretch_cm'] > 8:
         doubt.append('The walk had to bend more than usual.')
-    return ('not joined' if bad else 'weak' if doubt else 'good'), bad + doubt
+    return ('poor' if bad else 'weak' if doubt else 'good'), bad + doubt
 
 
-def fit(sections, walk, guess=None, say=print):
-    """Find, solve and check the position of a walk. Returns pieces and a report."""
-    everything = np.vstack([section.points[section.kept] for section in sections])
+def fit(sections, walk, guess=None, say=lambda step, text: print(text)):
+    """Find, solve and check the position of a walk. Returns pieces and a report.
+
+    `say` is told which step has started, as a short key and as text.
+    """
+    say('place', 'Looking for the place on the map ...')
+    clouds = [(section.name, thin(section.points[section.kept], 0.08)) for section in sections]
+    everything = np.vstack([points for _, points in clouds])
     image, origin, _, _ = compose(sections)
-    say('Looking for the place on the map ...')
     heading = None if guess is not None else expected_heading(sections, walk)
-    placed, best, rival, clash = locate(
-        everything, Plan(image, origin), walk, Plan(*read_grid(walk.folder)), heading, guess, say,
+    placed, best, rival, clash, few = locate(
+        everything, Plan(image, origin), walk, Plan(*read_grid(walk.folder)), heading, guess,
     )
-    centres = walk.centres
-    patches = [Patch(thin(walk.piece_cloud(i), 0.06), centres[i]) for i in range(len(centres))]
+    say('match', f'Best position scores {best}. The next different one scores {rival}.')
+    centres, patches = walk.centres, Patches(walk)
     start = np.array([placed @ at(centre) for centre in centres])
     inner = inner_links(walk, patches)
     up = None
     if walk.up is not None:
         ups = [s.walk.up.mean(0) for s in sections if s.walk.up is not None]
         up = np.mean(ups, 0) / np.linalg.norm(np.mean(ups, 0)) if ups else np.array([0, 0, 1.0])
-    say(f'Matching {len(centres)} pieces of the walk ...')
-    clouds = [(section.name, thin(section.points[section.kept], 0.08)) for section in sections]
+    say('match', f'Matching {len(centres)} pieces of the walk ...')
     targets = [(name, points, cKDTree(points[:, :2])) for name, points in clouds]
     pieces = start
     for overlap, reach in ((0.3, (1.0, 0.5, 0.25)), (0.3, (0.6, 0.3, 0.15)), (0.3, (0.3, 0.15))):
@@ -154,12 +161,13 @@ def fit(sections, walk, guess=None, say=print):
             break
         links = agree
         pieces = solve(walk, start, inner, links, up) if links else start
+    covered = on_map(everything, walk, pieces)
     report = dict(best_score=best, next_score=rival, clashing_walls=None if clash is None else round(clash, 2), used_gps_heading=heading is not None, matched_pieces=0, pieces=len(centres),
-                  pieces_on_map=0, matched_share=0.0, dropped_matches=found - len(links), expected_error_cm=None,
+                  few_walls=few, loose_part=False, pieces_on_map=int(covered.sum()), matched_share=0.0, dropped_matches=found - len(links), expected_error_cm=None,
                   place_spread_m=0.0, match_gap_cm=None, hidden_match_cm=None, hidden_place_cm=None,
                   largest_bend_deg=0.0, largest_stretch_cm=0.0)
     if links:
-        say('Hiding matches to test the result ...')
+        say('check', 'Hiding matches to test the result ...')
         spread, first, second = split_places(links, pieces)
         second = second if spread >= SPREAD else set()
         some, ends = hidden_tests(walk, start, inner, links, first, second, up)
@@ -170,19 +178,17 @@ def fit(sections, walk, guess=None, say=print):
             step = np.linalg.inv(pieces[i]) @ pieces[i + 1]
             bends.append(np.degrees(np.arccos(np.clip((np.trace(step[:3, :3]) - 1) / 2, -1, 1))))
             stretches.append(100 * np.linalg.norm(step[:3, 3] - (centres[i + 1] - centres[i])))
-        matched, covered = {k['piece'] for k in links}, on_map(sections, walk, pieces)
+        matched = {k['piece'] for k in links}
+        error = float(expected_error(walk, pieces, inner, links, up).max())
         report.update(
-            matched_pieces=len(matched), links=len(links), pieces_on_map=int(covered.sum()),
+            matched_pieces=len(matched), links=len(links),
+            loose_part=any({k['piece'] <= piece for k in links} != {True, False} for piece in walk.breaks),
             matched_share=round(len(matched) / max(len(matched | set(np.flatnonzero(covered).tolist())), 1), 2),
-            expected_error_cm=round(float(100 * expected_error(walk, pieces, inner, links, up).max()), 1),
+            expected_error_cm=round(100 * error, 1) if error < LOST else None,
             matched_sections=sorted({k['section'] for k in links}), place_spread_m=round(spread, 1),
             match_gap_cm=middle(miss(pieces, links)), hidden_match_cm=middle(some), hidden_match_worst_cm=middle(some, 90),
             hidden_place_cm=middle(ends), largest_bend_deg=round(float(max(bends)), 2), largest_stretch_cm=round(float(max(stretches)), 1),
         )
-    for piece in walk.breaks:
-        side = {k['piece'] <= piece for k in links}
-        if side != {True, False}:
-            raise StitchError('Tracking broke during this walk and one part does not meet the map. Record that part again.')
     report['verdict'], report['reasons'] = verdict(report)
     return pieces, report
 
@@ -191,21 +197,21 @@ def placed_scans(section):
     """Robot position and points of every original scan, in map axes."""
     walk, poses = section.walk, section.poses()
     return [
-        (pose[:3, 3], apply(pose @ np.linalg.inv(raw), walk.scan(index)))
+        (pose[:3, 3], apply(pose @ np.linalg.inv(raw), walk.scan(index)).astype(np.float32))
         for index, (pose, raw) in enumerate(zip(poses, walk.poses))
     ]
 
 
 def gone_objects(sections, section):
-    """Objects that earlier walks saw and this later walk looked through."""
+    """Objects that earlier walks saw and this later walk looked through. Nothing is removed here."""
     if not section.walk.scans:
         return [], ['This walk has no separate scans, so removed objects could not be checked.']
     scans, out, notes = placed_scans(section), [], []
     for old in sections:
         if old.record['recorded'] >= section.record['recorded']:
-            notes.append(f'{old.name} was recorded later, so nothing was removed from it.')
+            notes.append(f'{old.name} was recorded later, so nothing is removed from it.')
         elif not old.walk.scans:
-            notes.append(f'{old.name} has no separate scans, so nothing was removed from it.')
+            notes.append(f'{old.name} has no separate scans, so nothing is removed from it.')
         else:
             index = np.flatnonzero(old.kept)
             found = find_gone(old.points[index], placed_scans(old), scans, section.points)

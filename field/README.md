@@ -24,6 +24,32 @@ Cloudflare serves the connection page only. On the team's M20, enter the Linux a
 
 Session details live under the Field account’s private `~/.robot360-field/sessions/<id>/session.json`. Keep the original map folders with any backup. An optional `preview.png` with a `preview` description in the session file provides a zoomable snapshot prepared offline. Review it separately from the active map. Editing the session does not regenerate the image or create a navigation map.
 
+## Join sections into one map
+
+This part is a draft. It runs in practice mode and in tests on made-up walks. It has not been tried on a robot, and it appears only after the [second computer is set up](host/JOIN.md).
+
+Open a session. **Joined map** at the bottom joins its sections into one map. The map you start from never moves. The robot's active map and the original walks are not changed.
+
+1. Choose **Join** beside a section. The first time, also choose which section the map starts from.
+2. Field shows each step. You can close the page or carry on from another device. Keep the robot on. A join waits while the robot is mapping, on a route or recording.
+3. Look at the result. The new part is blue.
+
+| Result | Meaning |
+| --- | --- |
+| **Lines up with the map** | Enough places match. Field shows how far off the least certain part could be. |
+| **Not sure** | The reasons are listed. Look closely before you use it. |
+| **Poor match** | A warning. The walk may be in the wrong place. Walls that stand in open floor of the old map are blue too. Use it anyway, walk it again or keep the old map. |
+| **Could not join** | Something went wrong, such as a missing file. The map is unchanged. |
+
+4. Objects that seem to be gone are numbered. Tick the ones to remove. The others stay.
+5. Choose **Use the new map**, **Walk it again** or **Keep the old map**. Anyone who can control Field can choose.
+
+**Continue this map** is for filling a gap. It shows the current map and starts a new section, which joins by itself after you save the walk. Start on the map, and meet it again in a second place at least 8 m away.
+
+**Open the map** lists every version and marks the ones with a poor match. **Use this version** goes back. A result is **Out of date** when the map changed after it was made. Walks in a joined map cannot be moved to Trash.
+
+To try it without a robot, double-click **Field preview.cmd** in the top folder or run `node field/run.mjs --practice`, then open **Sessions → Example office**. Practice uses made-up floor plans that already fit, so it shows the screens and not how well real walks join.
+
 ## Name a walk
 
 Only **Site** is required. **Floor** and **Section** are optional. Use Section for the area this walk covers, such as **East wing**. You can record different pieces of the same site as separate maps.
@@ -35,7 +61,7 @@ Only **Site** is required. **Floor** and **Section** are optional. Use Section f
 | Office | L3 | | `office-l3` |
 | Yard | | | `yard` |
 
-The timestamp distinguishes repeated captures. Each map stays independent. Field does not stitch maps automatically.
+The timestamp distinguishes repeated captures. Each map stays independent until you [join them](#join-sections-into-one-map).
 
 Use up to 24 letters, digits, spaces or hyphens per field, starting with a letter or digit. The combined map prefix has a 49-character limit including separators. Check it before starting and choose **Edit walk details** to make changes. **New walk** clears the section.
 

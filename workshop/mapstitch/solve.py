@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
+
 import numpy as np
 import small_gicp
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
+
+from .walk import THREADS, thin
 
 VOXEL = 0.12
 PROBE = 9000  # points used from the cloud being moved
@@ -49,7 +53,6 @@ class Patch:
 
     def __init__(self, points, centre):
         near = np.linalg.norm(points[:, :2] - centre[:2], axis=1) < RANGE
-        self.centre = centre
         self.size = int(near.sum())
         if self.size < 400:
             self.size = 0
@@ -60,14 +63,14 @@ class Patch:
 
     def prepare(self, points, voxel, most=PROBE):
         self.cloud, self.tree = small_gicp.preprocess_points(
-            points, downsampling_resolution=voxel, num_neighbors=15, num_threads=4
+            points, downsampling_resolution=voxel, num_neighbors=15, num_threads=THREADS
         )
         self.points = np.asarray(self.cloud.points())[:, :3]
         # The cloud being moved can be much coarser than the one it lands on.
         self.probe = self.cloud
         while self.probe.size() > most:
             voxel *= 1.4
-            self.probe = small_gicp.voxelgrid_sampling(self.cloud, voxel, num_threads=4)
+            self.probe = small_gicp.voxelgrid_sampling(self.cloud, voxel, num_threads=THREADS)
 
     def covered(self, other, transform, limit):
         """Share of the other patch that lies on this one."""
@@ -75,12 +78,30 @@ class Patch:
         return float(np.isfinite(self.search.query(moved, distance_upper_bound=limit, workers=-1)[0]).mean())
 
 
+class Patches:
+    """The pieces of a walk, each prepared when it is needed. Only a few stay ready, because one takes about 50 MB."""
+
+    def __init__(self, walk, ready=14):
+        self.ready, self.most, self.points = OrderedDict(), ready, []
+        for index, centre in enumerate(walk.centres):
+            points = thin(walk.piece_cloud(index), 0.06) - centre
+            self.points.append(points[np.linalg.norm(points[:, :2], axis=1) < RANGE].astype(np.float32))
+
+    def __getitem__(self, index):
+        if index not in self.ready:
+            self.ready[index] = Patch(self.points[index].astype(float), np.zeros(3))
+            if len(self.ready) > self.most:
+                self.ready.popitem(last=False)
+        self.ready.move_to_end(index)
+        return self.ready[index]
+
+
 def align(target, source, guess, limits):
     result = None
     for limit in limits:
         result = small_gicp.align(
             target.cloud, source.probe, target.tree, guess, registration_type='PLANE_ICP',
-            max_correspondence_distance=limit, num_threads=4, max_iterations=40,
+            max_correspondence_distance=limit, num_threads=THREADS, max_iterations=40,
         )
         guess = result.T_target_source
     return guess, result.H

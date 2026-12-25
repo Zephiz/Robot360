@@ -622,3 +622,101 @@ main:has(#tools:not([hidden])) {
   color: #8b2e1f;
   font-size: 15px;
 }
+#panel .joined {
+  margin-top: 14px;
+}
+#panel .joined .line span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#panel .joined .line button {
+  margin: 6px 0 0;
+}
+#panel .joined .line span + button {
+  flex: none;
+  width: auto;
+}
+#panel .join-job {
+  margin-top: 8px;
+  border: 1px solid #c5d5e1;
+}
+#panel .join-job.ready {
+  border-color: #147a61;
+  background: #eefaf6;
+}
+#panel .join-steps {
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
+}
+#panel .join-steps li {
+  padding: 8px 0 8px 30px;
+  color: #526579;
+  position: relative;
+}
+#panel .join-steps li::before {
+  content: '○';
+  position: absolute;
+  left: 4px;
+}
+#panel .join-steps .done::before {
+  content: '✓';
+  color: #147a61;
+}
+#panel .join-steps .now {
+  color: #113554;
+  font-weight: 700;
+}
+#panel .join-steps .now::before {
+  content: '●';
+  color: #1380bb;
+}
+#panel .join-good {
+  color: #12594a;
+}
+#panel .join-weak {
+  color: #852b0e;
+}
+#panel .join-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 12px 0 16px;
+  font-size: 14px;
+}
+#panel .join-versions {
+  margin-top: 18px;
+}
+#panel .join-legend span::before {
+  content: '';
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 6px;
+  border: 2px solid #111;
+  background: white;
+  vertical-align: -1px;
+}
+#panel .join-legend .new::before {
+  border-color: #0062be;
+  background: #badef7;
+}
+#panel .join-legend .gone::before {
+  border-color: #b5261e;
+}
+#panel details {
+  margin: 12px 0;
+}
+#panel .tick {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 44px;
+}
+#panel #body .tick input {
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  flex: none;
+}

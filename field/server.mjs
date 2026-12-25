@@ -8,6 +8,7 @@ import { createRouteRunner, PRACTICE_META } from './routes.mjs'
 import { practiceCapture } from './capture.mjs'
 import { practiceX5, x5Camera } from './x5.mjs'
 import { clipPlayer } from './clips.mjs'
+import { readJoins } from './join-api.mjs'
 import { practiceNavClient } from './nav.mjs'
 import http from 'node:http'
 import https from 'node:https'
@@ -26,6 +27,8 @@ const assets = new Map(
     ['/x5-panel.js', ['text/javascript', 'x5-panel.js']],
     ['/run-panel.js', ['text/javascript', 'run-panel.js']],
     ['/route-map.js', ['text/javascript', 'route-map.js']],
+    ['/join-panel.js', ['text/javascript', 'join-panel.js']],
+    ['/join-map.js', ['text/javascript', 'join-map.js']],
     ['/panel.js', ['text/javascript', 'panel.js']],
     ['/field.js', ['text/javascript', 'field.js']],
   ].map(([path, [type, name]]) => [path, [type, readFileSync(new URL(name, import.meta.url))]]),
@@ -42,6 +45,7 @@ export function serveField({
   mapRoot,
   recording,
   routes,
+  joins,
   login,
   signIns,
   dirs,
@@ -61,8 +65,8 @@ export function serveField({
         })
       : null)
   const api =
-    recording && !practice
-      ? library({ field, recording, sessions, routes: routeService, dirs: mapDirs, command })
+    recording && (!practice || joins)
+      ? library({ field, recording, sessions, joins, routes: routeService, dirs: mapDirs, command })
       : null
   const clips = clipPlayer({ dirs: mapDirs })
   let loggingIn = false
@@ -89,8 +93,9 @@ export function serveField({
       control: practice ? { mine: true } : access.view(device),
       activeMap: active,
       recording: !!(recording?.busy() || recording?.tracking?.()),
-      hasLibrary: !!api,
+      hasLibrary: !!api && !practice,
       hasSessions: !!(api && sessions),
+      hasJoins: !!joins,
       hasRoutes: !!routeService,
       routing: !!r?.active,
       routeStatus: r
@@ -231,6 +236,14 @@ export function serveField({
           return fail(422, e instanceof FieldError ? e.message : 'Could not read route data.')
         }
       }
+      if (joins && req.method === 'GET' && req.url.startsWith('/joins?')) {
+        if (!paired()) return signIn()
+        try {
+          return await readJoins(joins, req, res, send)
+        } catch (e) {
+          return fail(422, e instanceof FieldError ? e.message : 'Could not read the joined map.')
+        }
+      }
       if (req.url === '/status' && req.method === 'GET') {
         if (!paired()) return signIn()
         const snapshot = await status(device)
@@ -258,7 +271,9 @@ export function serveField({
       }
       if (
         req.method !== 'POST' ||
-        !['/pair', '/control', '/action', '/unpair', '/library', '/routes'].includes(req.url)
+        !['/pair', '/control', '/action', '/unpair', '/library', '/routes', '/joins'].includes(
+          req.url,
+        )
       )
         return fail(404, 'Unknown route.')
       if (
@@ -267,7 +282,7 @@ export function serveField({
         req.headers['x-field'] !== 'mapping'
       )
         return fail(403, 'Use the Field page.')
-      const limit = req.url === '/routes' ? 32768 : 1024
+      const limit = ['/routes', '/joins'].includes(req.url) ? 32768 : 1024
       const chunks = []
       let bytes = 0
       for await (const chunk of req) {
@@ -335,6 +350,13 @@ export function serveField({
           return send(200, await api.mutate(body, controls))
         } catch (e) {
           return fail(409, e instanceof FieldError ? e.message : 'Check robot status and refresh.')
+        }
+      }
+      if (req.url === '/joins' && joins) {
+        try {
+          return send(200, await joins.act(body))
+        } catch (e) {
+          return fail(409, e instanceof FieldError ? e.message : 'Could not change the joined map.')
         }
       }
       if (req.url === '/routes' && routeService) {

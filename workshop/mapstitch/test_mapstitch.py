@@ -16,7 +16,7 @@ from scipy.spatial.transform import Rotation
 
 from . import __main__ as cli
 from . import add
-from .solve import exp
+from .solve import Patches, exp
 from .store import CombinedMap
 from .walk import FREE, UNKNOWN, WALL, StitchError, apply, read_pcd, read_walk, thin, write_grid, write_pcd
 
@@ -136,11 +136,68 @@ class AddSection(unittest.TestCase):
         np.testing.assert_array_equal(new[: kept.sum()], old[kept])
         self.assertEqual((self.map / 'revisions' / '0001' / 'stitched.pcd').read_bytes(), self.before)
 
-    def test_removes_only_the_box_that_is_gone(self):
-        sections, removed = CombinedMap(self.map).load(2)
-        self.assertEqual(len(removed), 1, removed)
+    def test_finds_only_the_box_that_is_gone_and_waits_for_approval(self):
+        copy = self.copy()
+        sections, removed = CombinedMap(copy).load(2)
+        self.assertEqual([item['waiting'] for item in removed], [True])
+        self.assertTrue(sections[0].kept.all())
+        self.assertIn('R0001', run('show', copy)[1])
+        self.assertEqual(run('remove', copy, 'R0009')[0], 1)
+        self.assertEqual(run('remove', copy, '--all')[0], 0)
+        sections, removed = CombinedMap(copy).load()
+        self.assertNotIn('waiting', removed[0])
         gone = sections[0].points[~sections[0].kept]
+        self.assertGreater(len(gone), 0)
         self.assertTrue(((gone[:, :2] > [4.9, 0.6]) & (gone[:, :2] < [5.8, 1.5])).all())
+        self.assertEqual(run('remove', copy, '--all')[0], 1)
+
+    def test_removals_can_be_approved_on_a_draft(self):
+        copy = self.copy()
+        self.assertEqual(run('use', copy, 1)[0], 0)
+        code, text = run('--json', 'remove', copy, 'R0001', '--revision', 2)
+        self.assertEqual((code, json.loads(text.splitlines()[-1])), (0, {'result': {'revision': 3}}))
+        store = CombinedMap(copy)
+        self.assertEqual((store.recipe()['based_on'], store.recipe()['checks']['verdict']), (1, 'good'))
+        self.assertFalse(store.load()[0][0].kept.all())
+
+    def test_a_damaged_revision_is_made_again(self):
+        for name in ('stitched.pcd', 'occ_grid.pgm', '.sessions/session_1/poses.txt'):
+            copy = self.copy()
+            path = copy / 'revisions' / '0002' / name
+            whole = path.read_bytes()
+            path.write_bytes(whole[:-9])
+            self.assertEqual(run('use', copy, 2)[0], 1)
+            code, text = run('rebuild', copy, 2)
+            self.assertEqual(code, 0, text)
+            self.assertEqual(path.read_bytes(), whole)
+            self.assertEqual(run('use', copy, 2)[0], 0)
+        self.assertIn('not damaged', run('rebuild', copy, 2)[1])
+        self.assertEqual(sorted(p.name for p in (copy / 'revisions').iterdir()), ['0001', '0002'])
+        (copy / 'revisions' / '0002' / 'recipe.json').write_text('{}')
+        self.assertEqual(run('rebuild', copy, 2)[0], 1)
+
+    def test_reports_each_step_to_another_program(self):
+        copy = self.copy()
+        self.assertEqual(run('use', copy, 1)[0], 0)
+        shutil.copytree(self.second, self.root / 'json' / 'second')
+        fresh = self.root / 'json' / 'map'
+        self.assertEqual(run('new', fresh, self.first)[0], 0)
+        code, text = run('--json', 'add', fresh, self.root / 'json' / 'second')
+        self.assertEqual(code, 0, text)
+        rows = [json.loads(line) for line in text.splitlines()]
+        steps = list(dict.fromkeys(row['step'] for row in rows if 'step' in row))
+        self.assertEqual(steps, ['place', 'match', 'check', 'gone', 'save'])
+        self.assertEqual((rows[-1]['result']['verdict'], rows[-1]['result']['revision']), ('good', 2))
+        code, text = run('--json', 'use', fresh, 9)
+        self.assertEqual((code, json.loads(text)), (1, {'error': 'There is no revision 9.'}))
+
+    def test_keeps_only_a_few_pieces_ready(self):
+        walk = read_walk(self.second)
+        few, all_of_them = Patches(walk, 2), Patches(walk, 99)
+        for index in (0, 1, 2, 0):
+            # The order of the points depends on which thread finished first.
+            np.testing.assert_allclose(np.sort(few[index].points, axis=0), np.sort(all_of_them[index].points, axis=0), atol=1e-6)
+        self.assertEqual(list(few.ready), [2, 0])
 
     def test_same_walk_is_added_once(self):
         folders = sorted(p.name for p in (self.map / 'revisions').iterdir())
@@ -157,28 +214,78 @@ class AddSection(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn('Rename', text)
 
-    def test_rejects_a_walk_from_somewhere_else(self):
-        info = (self.map / 'map.json').read_bytes()
-        code, text = run('add', self.map, self.root / 'elsewhere')
-        self.assertEqual(code, 2, text)
-        self.assertEqual((self.map / 'map.json').read_bytes(), info)
+    def test_a_walk_from_somewhere_else_warns_and_waits_for_an_answer(self):
+        copy = self.copy()
+        before = {path: path.read_bytes() for path in (copy / 'revisions').rglob('*') if path.is_file()}
+        code, text = run('add', copy, self.root / 'elsewhere', '--accept-weak')
+        self.assertEqual(code, 3, text)
+        self.assertIn('Result: poor', text)
+        self.assertIn('Warning: this walk may be in the wrong place on the map.', text)
+        # No answer, or a no: the accepted map is the same as before
+        store = CombinedMap(copy)
+        self.assertEqual(store.info['current'], 2)
+        self.assertEqual([item['accepted'] for item in store.info['revisions']], [True, True, False])
+        self.assertEqual({path: path.read_bytes() for path in before}, before)
+        # Nothing is said to be gone by a walk that may be in the wrong place
+        self.assertEqual(len(store.recipe(3)['removed']), len(store.recipe(2)['removed']))
+        # A yes, and back again
+        self.assertEqual(run('use', copy, 3)[0], 0)
+        self.assertEqual(len(CombinedMap(copy).load()[0]), 3)
+        self.assertEqual(run('use', copy, 2)[0], 0)
+        self.assertEqual(len(CombinedMap(copy).load()[0]), 2)
+        self.assertEqual({path: path.read_bytes() for path in before}, before)
+
+    def test_a_walk_without_any_match_still_gets_a_place_to_look_at(self):
+        copy = self.copy()
+        self.assertEqual(run('use', copy, 1)[0], 0)
+        with mock.patch('mapstitch.add.map_links', lambda *args: []):
+            code, text = run('add', copy, self.root / 'elsewhere')
+        self.assertEqual(code, 3, text)
+        self.assertIn('Its place is only a guess.', text)
+        self.assertEqual(CombinedMap(copy).info['current'], 1)
+
+    def test_a_part_behind_broken_tracking_is_a_warning(self):
+        sections, walk = CombinedMap(self.map).load(1)[0], read_walk(self.second)
+        middle = len(walk.centres) // 2
+        walk.breaks = [middle]
+        real = add.map_links
+        with (
+            mock.patch('mapstitch.add.map_links', lambda *args: [k for k in real(*args) if k['piece'] <= middle]),
+            mock.patch('mapstitch.add.inner_links', lambda *args: []),
+        ):
+            pieces, report = add.fit(sections, walk, say=lambda step, text: None)
+        self.assertEqual(report['verdict'], 'poor')
+        self.assertTrue(any('Tracking broke' in reason for reason in report['reasons']))
+        self.assertIsNone(report['expected_error_cm'])
+        self.assertTrue(np.isfinite(pieces).all())
+
+    def test_too_few_walls_is_a_warning(self):
+        sections, walk = CombinedMap(self.map).load(1)[0], read_walk(self.second)
+        with mock.patch('mapstitch.match.FEW', 10 ** 9):
+            _, report = add.fit(sections, walk, say=lambda step, text: None)
+        self.assertEqual((report['verdict'], report['reasons']), ('poor', ['There are too few walls to be sure of the place.']))
 
     def test_goes_back_and_restores(self):
-        copy = self.root / 'copy'
-        shutil.copytree(self.map, copy)
+        copy = self.copy()
+        self.assertEqual(run('remove', copy, 'R0001')[0], 0)
+        self.assertFalse(CombinedMap(copy).load()[0][0].kept.all())
         self.assertEqual(run('restore', copy, 'R0001')[0], 0)
         store = CombinedMap(copy)
-        self.assertEqual(store.info['current'], 3)
+        self.assertEqual(store.info['current'], 4)
         self.assertTrue(store.load()[0][0].kept.all())
         self.assertEqual(run('use', copy, 1)[0], 0)
         self.assertEqual(len(CombinedMap(copy).load()[0]), 1)
-        self.assertTrue((copy / 'revisions' / '0003').exists())
+        self.assertTrue((copy / 'revisions' / '0004').exists())
         self.assertEqual(run('use', copy, 9)[0], 1)
+
+    def copy(self):
+        copy = Path(tempfile.mkdtemp(dir=self.root)) / 'map'
+        shutil.copytree(self.map, copy)
+        return copy
 
     def damaged(self, name, change):
         """A copy of the map with one file changed. The next command must refuse it and leave map.json alone."""
-        copy = Path(tempfile.mkdtemp(dir=self.root)) / 'map'
-        shutil.copytree(self.map, copy)
+        copy = self.copy()
         change(copy / name)
         return copy, (copy / 'map.json').read_bytes()
 
@@ -198,7 +305,7 @@ class AddSection(unittest.TestCase):
         for name, change in (
             ('walks/first/full_cloud.pcd', flip), ('walks/first/occ_grid.pgm', flip), ('walks/first/.sessions/session_0/poses.txt', move),
             (session + 'lidar_cloud/3.pcd', flip), ('walks/second/full_cloud.pcd', Path.unlink), (session + 'poses.txt', Path.unlink),
-            (session + 'lidar_cloud/3.pcd', Path.unlink), ('removals/R0001.npy', flip), ('revisions/0002/recipe.json', flip),
+            (session + 'lidar_cloud/3.pcd', Path.unlink), ('revisions/0002/recipe.json', flip),
         ):
             with self.subTest(name=name, change=change.__name__):
                 copy, info = self.damaged(name, change)
@@ -231,7 +338,15 @@ class AddSection(unittest.TestCase):
         (copy / 'map.json').write_text(json.dumps(info))
         self.assertEqual(run('use', copy, 1)[0], 0)
         self.assertEqual(run('use', copy, 2)[0], 0)
-        self.assertEqual(run('restore', copy, 'R0001')[0], 0)
+        self.assertEqual(run('remove', copy, 'R0001')[0], 0)
+
+    def test_a_changed_removal_is_noticed(self):
+        copy = self.copy()
+        self.assertEqual(run('remove', copy, 'R0001')[0], 0)
+        (copy / 'removals' / 'R0001.npy').write_bytes(b'')
+        code, text = run('restore', copy, 'R0001')
+        self.assertEqual(code, 1, text)
+        self.assertIn('R0001.npy', text)
 
     def test_an_interrupted_save_does_not_block_the_next_one(self):
         # Stop at every step that puts a file or folder in place, then try the same command again.
@@ -263,7 +378,7 @@ class AddSection(unittest.TestCase):
     def test_a_few_matches_on_a_long_walk_are_not_good(self):
         report = json.loads((self.map / 'revisions' / '0002' / 'recipe.json').read_text())['checks']
         self.assertEqual(add.verdict(report), ('good', []))
-        self.assertEqual(add.verdict(dict(report, matched_pieces=4, matched_share=4 / 114))[0], 'not joined')
+        self.assertEqual(add.verdict(dict(report, matched_pieces=4, matched_share=4 / 114))[0], 'poor')
         self.assertEqual(add.verdict(dict(report, matched_pieces=20, matched_share=20 / 114))[0], 'weak')
         self.assertEqual(add.verdict(dict(report, expected_error_cm=150))[0], 'weak')
 
@@ -277,7 +392,7 @@ class AddSection(unittest.TestCase):
             return links
 
         with mock.patch('mapstitch.add.map_links', with_mistake):
-            pieces, report = add.fit(sections, read_walk(self.second), say=lambda text: None)
+            pieces, report = add.fit(sections, read_walk(self.second), say=lambda step, text: None)
         self.assertEqual(report['dropped_matches'], 1)
         self.assertEqual(report['links'] + 1, self.links)
 

@@ -80,8 +80,10 @@ class Section:
     def _place_cloud(self):
         points = self.walk.cloud[:, :3].astype(float)
         if self.rigid:
-            return apply(np.array(self.record['transform']), points)
-        return place(points, blend_weights(self.walk), self.walk.centres, np.array(self.record['pieces']))
+            placed = apply(np.array(self.record['transform']), points)
+        else:
+            placed = place(points, blend_weights(self.walk), self.walk.centres, np.array(self.record['pieces']))
+        return placed.astype(np.float32)
 
     def poses(self):
         """Every saved robot position in map axes."""
@@ -163,7 +165,7 @@ def compose(sections, only=None):
 
 def sample(points):
     """A few hundred placed points, to prove later that a section still lands where it was accepted."""
-    return points[:: max(len(points) // 400, 1)].round(5)
+    return points[:: max(len(points) // 400, 1)].astype(float).round(5)
 
 
 class CombinedMap:
@@ -253,6 +255,7 @@ class CombinedMap:
         return sections, recipe['removed']
 
     def use_removals(self, sections, removed):
+        """Leave out the objects that were removed. One that waits for approval, or was put back, stays in the map."""
         by_name = {section.name: section for section in sections}
         for section in sections:
             section.kept[:] = True
@@ -273,33 +276,15 @@ class CombinedMap:
         saved = [item['number'] for item in self.info['revisions']]
         # A folder that map.json does not list is left from a save that was interrupted. Keep it, but never reuse its number.
         saved += [int(path.name) for path in (self.folder / 'revisions').iterdir() if path.name.isdigit()]
-        number = max(saved, default=0) + 1
+        # Field numbers its versions itself, because this copy may not hold all of them.
+        number = max(*saved, self.info.get('last', 0), 0) + 1
         final = self.revision_folder(number)
         part = final.with_name(final.name + '.part')
         if part.exists():
             shutil.rmtree(part)
-        part.mkdir(parents=True)
-        self.use_removals(sections, removed)
-        clouds = []
-        for index, section in enumerate(sections):
+        for section in sections:
             section.record['placed_sample'] = sample(section.points).tolist()
-            clouds.append(section.cloud()[section.kept])
-            path = part / '.sessions' / f'session_{index}' / 'poses.txt'
-            path.parent.mkdir(parents=True)
-            rows = section.poses()
-            turns = Rotation.from_matrix(rows[:, :3, :3]).as_quat()
-            path.write_text(''.join(
-                line.split()[0] + ' ' + ' '.join(f'{v:.9f}' for v in (*row[:3, 3], *turn)) + '\n'
-                for line, row, turn in zip(section.walk.pose_lines, rows, turns)
-            ), newline='\n')
-        write_pcd(part / 'stitched.pcd', clouds)
-        image, origin, shared, clash = compose(sections)
-        write_grid(part, image, origin)
-        checks = dict(checks, points=sum(map(len, clouds)), shared_floor_cells=shared, disagreeing_floor_cells=clash)
-        write_json(part / 'alignment.json', dict(
-            usage=MARKER, map=self.info['name'], revision=number, source_folders=[s.name for s in sections],
-            points=[len(c) for c in clouds], summary=summary,
-        ))
+        checks = dict(checks, **self.write(part, sections, removed, number, summary))
         recipe = dict(
             format=1, map=self.info['name'], revision=number, based_on=self.info['current'], created=now(), summary=summary,
             sections=[section.record for section in sections], removed=removed, checks=checks,
@@ -314,6 +299,55 @@ class CombinedMap:
             self.info['current'] = number
         write_json(self.folder / 'map.json', self.info)
         return number
+
+    def write(self, part, sections, removed, number, summary):
+        """Write the files of a revision, except its recipe. Returns what was counted on the way."""
+        part.mkdir(parents=True)
+        self.use_removals(sections, removed)
+        clouds = []
+        for index, section in enumerate(sections):
+            clouds.append(section.cloud()[section.kept])
+            path = part / '.sessions' / f'session_{index}' / 'poses.txt'
+            path.parent.mkdir(parents=True)
+            rows = section.poses()
+            turns = Rotation.from_matrix(rows[:, :3, :3]).as_quat()
+            path.write_text(''.join(
+                line.split()[0] + ' ' + ' '.join(f'{v:.9f}' for v in (*row[:3, 3], *turn)) + '\n'
+                for line, row, turn in zip(section.walk.pose_lines, rows, turns)
+            ), newline='\n')
+        write_pcd(part / 'stitched.pcd', clouds)
+        image, origin, shared, clash = compose(sections)
+        write_grid(part, image, origin)
+        write_json(part / 'alignment.json', dict(
+            usage=MARKER, map=self.info['name'], revision=number, source_folders=[s.name for s in sections],
+            points=[len(c) for c in clouds], summary=summary,
+        ))
+        return dict(points=sum(map(len, clouds)), shared_floor_cells=shared, disagreeing_floor_cells=clash)
+
+    def rebuild(self, number):
+        """Make the files of a damaged revision again from the original walks. Its recipe must still be whole."""
+        folder = self.revision_folder(number)
+        part, damaged = folder.with_name(folder.name + '.part'), folder.with_name(folder.name + '.damaged')
+        if damaged.exists() and not folder.exists():  # an earlier rebuild was interrupted between its last two steps
+            os.replace(damaged, folder)
+        recipe = self.recipe(number)
+        expected = recipe.get('files') or {'stitched.pcd': recipe['stitched_sha256']}
+        if not changed(folder, expected):
+            return False
+        sections, removed = self.load(number)
+        for path in (part, damaged):
+            if path.exists():
+                shutil.rmtree(path)
+        self.write(part, sections, removed, number, recipe['summary'])
+        bad = changed(part, expected)
+        if bad:
+            shutil.rmtree(part)
+            raise StitchError(f'{bad} did not come out the same as before, so revision {number} was left as it is. Use another revision.')
+        shutil.copyfile(folder / 'recipe.json', part / 'recipe.json')
+        os.replace(folder, damaged)
+        os.replace(part, folder)
+        shutil.rmtree(damaged)
+        return True
 
     def use(self, number):
         """Switch to a stored revision after checking its files. Nothing is rebuilt or deleted."""

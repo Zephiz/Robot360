@@ -30,3 +30,7 @@ jobs:
       - run: python3 -m venv .venv && .venv/bin/pip install numpy scipy small_gicp==1.0.1
       - run: ../.venv/bin/python -m unittest mapstitch.test_mapstitch
         working-directory: workshop
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+      - run: node test/join-real.mjs "$PWD/.venv/bin/python"
