@@ -183,9 +183,11 @@ function folderStatus(dir, activeJob = null, { skipMissing = false } = {}) {
           true,
           (hasInsv ? x5Coming : x5Active)
             ? { active: true }
-            : !hasInsv && x5WaitingRobot
-              ? { waiting: true }
-              : null,
+            : hasInsv && x5.more
+              ? { part: true } // Collect can go on with the files that are here
+              : !hasInsv && x5WaitingRobot
+                ? { waiting: true }
+                : null,
         ),
         row(
           'x5\\ .lrv',

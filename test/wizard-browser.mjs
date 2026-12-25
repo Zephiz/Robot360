@@ -262,6 +262,27 @@ try {
       await w.pick('2026-12-01_office_l2_route')
     })
 
+    await check('Collect asks about the rest of a long X5 recording', url, async (w) => {
+      const { page } = w
+      const name = '2026-12-04_long', dir = join(sessions, name)
+      for (const f of ['robot/map/occ_grid.yaml', 'robot/bag/path.db3', 'robot/bag/metadata.yaml', 'x5/LRV_20261204_100000_01_001.lrv', 'frontcam/front.mp4']) await put(join(dir, f))
+      // a full file of 29 min 59 s: the X5 went on in the next one
+      execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=black:s=16x16:r=1:d=1799', '-c:v', 'libx264', '-preset', 'ultrafast', '-f', 'mp4', join(dir, 'x5/VID_20261204_100000_00_001.insv')])
+      await session(name, { site: 'office', floor: 'L2', route: 'l2-long', created: '2026-12-04T09:00:00Z' })
+      await page.reload()
+      await w.pick(name)
+      await w.step('Collect the files')
+      await w.press('Collect the files')
+      await page.getByText('Your choice is needed').waitFor()
+      assert.match(await page.locator('#card .warnbox', { hasText: 'not all of them are here' }).innerText(), /You can also go on with the part that is here\./)
+      await shot(page, 'collect-long-choice')
+      await w.press('Go on with this part')
+      await page.getByText('Everything else is in the session').waitFor()
+      assert.equal(await page.getByText('Your choice is needed').count(), 0)
+      await shot(page, 'collect-long-part')
+      await w.pick('2026-12-01_office_l2_route')
+    })
+
     // ---- ticks and results belong to one session ----
     await check('a new run starts without the last run’s ticks and results', url, async (w) => {
       const { page } = w

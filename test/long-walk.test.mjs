@@ -289,9 +289,20 @@ test(
     assert.deepEqual(videos(gone), [one])
     assert.equal(camera.lists, 2)
     assert.equal(passes.at(-1).status.ok, false)
-    assert.ok(
-      passes.at(-1).log.some((l) => l.includes('the other files are not on this X5 card')),
-      passes.at(-1).log.join('\n'),
+    assert.match(passes.at(-1).x5Rest, /did not come over the X5 Wi-Fi\. Put the card of this walk/)
+    // the person goes on with the part that is here: that row is all that is left, and nothing is looked for
+    const { actions } = await import('../workshop/capture/operations.mjs')
+    const part = await actions.collect({ session: 'wifi-gone', x5Part: true })
+    assert.deepEqual(
+      [part.x5Rest, part.status.rows.filter((r) => r.need && !r.ok).map((r) => r.part)],
+      [null, [true]],
     )
+    assert.equal(camera.lists, 2)
+    // it was another card: with the right one in the X5, one press is enough
+    camera.files = readdirSync(join(root, 'card'))
+    await actions.collect({ session: 'wifi-gone', again: true })
+    await collect('wifi-gone')
+    assert.deepEqual(videos(gone), walk)
+    assert.equal(camera.lists, 3)
   },
 )

@@ -382,7 +382,9 @@ function restOnX5Card(dir, { x5, x5More }, names) {
   const here = safeList(join(dir, 'x5')).map(e => clipName(e.name)), last = basename(x5.at(-1)), all = onX5Card(dir, last, Infinity, names);
   return all.filter((n, i) => !here.includes(clipName(n)) && (i > all.indexOf(last) ? x5More.after : x5More.before));
 }
-const x5CardLacks = new Set();       // sessions whose missing X5 files were not on the card
+// session -> how many of its X5 files were here when the others were last looked for over Wi-Fi. That takes the laptop off
+// its network, so it is tried again only when a new file came in or the person asks.
+const x5Tried = new Map();
 const nameTime = name => {            // VID_20261207_111225 / 2026-12-07-11-12-14 -> ms (this PC's time zone), or null
   const m = /(\d{4})-?(\d{2})-?(\d{2})[-_ T](\d{2})[-_:]?(\d{2})[-_:]?(\d{2})/.exec(name);
   return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime() : null;
@@ -442,7 +444,8 @@ function x5WifiDownload(dir, name, opts = {}) {
 
 // One pass at a time (controller INFLIGHT). Status can show the current search while a copy is awaiting I/O.
 let collecting = null;
-async function collect(dir, robot, progress, skipMissing = false) {
+// x5Part: the person goes on with the X5 files that are here. again: the person asked to look again.
+async function collect(dir, robot, progress, { skipMissing = false, x5Part = false, again = false } = {}) {
   const { session: sess, log } = progress;
   function report(message) {
     const line = `[${fmtTime(Date.now())}] ${message}`.replace(/[\x00-\x1f\x7f]/g, ' ');
@@ -458,9 +461,10 @@ async function collect(dir, robot, progress, skipMissing = false) {
     if (found) report('Found in session: ' + found);
     if (missing) report('Still needed: ' + missing);
   }
+  let x5Rest = null;       // why the other files of a long X5 recording are not here: the person can go on without them
   function snapshot(status) {
     if (status.rows.some((row, i) => row.need && row.ok !== fs.rows[i]?.ok)) describe(status);
-    return { ok: true, window: { from: w.from, to: w.to, known: w.known }, log, status, job: jobView() };
+    return { ok: true, window: { from: w.from, to: w.to, known: w.known }, log, status, job: jobView(), x5Rest };
   }
   report('Checking the session folder…');
   const fs = folderStatus(dir);
@@ -532,19 +536,24 @@ async function collect(dir, robot, progress, skipMissing = false) {
     else report(x.found.length ? `X5: card in, but no recording started between ${fmtTime(w.from - 180000)} and ${fmtTime(w.to)} (newest on the card: ${x.found[0].name})` : 'No X5 recording found. Insert the card or connect the X5 by USB.');
   }
   //    A recording over 30 minutes goes on in other files: what is here says so, the card has their names.
-  if (fs.x5More && !left.has('insv') && !busy) {
+  if (again) x5Tried.delete(sess);
+  if (fs.x5More && !left.has('insv') && !busy && !x5Part) {
     report('The X5 recording has more files than the ones here. Searching the X5 card for them…');
     const { found } = await actions.findX5(), names = restOnX5Card(dir, fs, found.map(f => f.name)), pick = found.find(f => names.includes(f.name));
     if (pick) { await actions.copyIn({ session: sess, what: 'x5', path: pick.path }); report(`X5: copying ${pick.name}${pick.lrv ? ' + ' + pick.lrv : ''}`); }
-    else if (fs.x5Bad.length) report(`X5: ${fs.x5Bad.join(', ')} is here but can't be read: cut short or damaged. Take it out of the x5 folder to copy it again. Process can show the rest.`);
-    else if (run.x5File && robot && !x5CardLacks.has(sess)) {
-      if (robotDone) x5WifiDownload(dir, [], { onCard: all => {
-        const rest = restOnX5Card(dir, fs, all);
-        if (!rest.length) { x5CardLacks.add(sess); throw new Error('The other files of this X5 recording are not on the card'); }
-        return rest;
-      } });
+    else if (fs.x5Bad.length) x5Rest = `${fs.x5Bad.join(', ')} is here but can't be read: cut short, damaged or still being copied. Take it out of the x5 folder to copy it again.`;
+    else if (run.x5File && robot && x5Tried.get(sess) !== fs.x5.length) {
+      if (robotDone) {
+        x5Tried.set(sess, fs.x5.length);
+        x5WifiDownload(dir, [], { onCard: all => {
+          const rest = restOnX5Card(dir, fs, all);
+          if (!rest.length) throw new Error('The other files of this X5 recording are not on the card');
+          return rest;
+        } });
+      }
       report(robotDone ? 'X5: downloading the other files over the X5 Wi-Fi' : 'X5: the other files download over the X5 Wi-Fi once the robot files are in (or put the X5 card in a card reader)');
-    } else report(`X5: ${found.length || x5CardLacks.has(sess) ? 'the other files are not on this X5 card. Process can still show the part that is here.' : 'put the X5 card in a card reader to copy the other files.'}`);
+    } else x5Rest = `The X5 recorded in several files, and not all of them are here. ${found.length ? 'The others are not on the card in the card reader.' : x5Tried.has(sess) ? 'The others did not come over the X5 Wi-Fi.' : 'The others were not found.'} Put the card of this walk in a card reader${run.x5File && robot ? ', or in the X5 and switch it on' : ''}, then check again.`;
+    if (x5Rest) report('X5: ' + x5Rest);
   }
   // 3. front camera: ShareMe drops the robot app's recording into Downloads; its name is when it started
   //    (not when the robot recorded its own cameras: those come with the robot files above)
@@ -598,7 +607,7 @@ export const actions = {
     const m = r.out.match(/RESULT: (PASS|WARN|FAIL)/);
     return { ok: !!m && m[1] === 'PASS', result: m ? m[1] : 'FAIL', out: r.out };
   },
-  async collect({ session, robot = true, skipMissing = false }) {
+  async collect({ session, robot = true, skipMissing, x5Part, again }) {
     const dir = sessionDir(session);
     collecting = { session, log: [], started: Date.now() };
     const heartbeat = setInterval(() => {
@@ -606,7 +615,7 @@ export const actions = {
         Math.floor((Date.now() - collecting.started) / 1000), collecting.log.at(-1));
     }, 15000);
     try {
-      return await collect(dir, robot, collecting, skipMissing === true);
+      return await collect(dir, robot, collecting, { skipMissing: skipMissing === true, x5Part: x5Part === true, again: again === true });
     } catch (e) {
       console.log('[Collect %s] Check failed. See Wizard for details.', session);
       return { ok: false, error: e.message, log: collecting.log };

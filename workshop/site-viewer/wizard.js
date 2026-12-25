@@ -201,6 +201,8 @@ addEventListener('pageshow',e=>{if(e.persisted)refresh()})
 let COL = null, colBusy = null, COL_ON = sessionStorage.getItem('r360Collect'), COL_DONE = null;
 // COL_SKIP: the session the operator chose to collect without the files whose typed path is missing.
 let COL_SKIP = sessionStorage.getItem('r360CollectSkip');
+// COL_PART: the same for a long walk of which not every X5 file could be found.
+let COL_PART = sessionStorage.getItem('r360CollectPart');
 let collectHistory = [];
 // Every collect that is not finished: session -> how many items are still missing (null = not known). Only the open
 // session is collected, because the X5 takes the laptop off the robot Wi-Fi. The others are paused and the header says so.
@@ -210,14 +212,14 @@ const collectingNow = () => !!S.session && COL_ON === S.session && S.session in 
 const shortName = n => { const x = (ST.sessions || []).find(v => v.name === n); return x?.site ? `${x.site} ${x.floor || ''}`.trim() : n; };
 const copyJob = n => ST.job?.state === 'copying' && ST.job.session === n ? ST.job : null;
 async function collectPass() {
-  const session = S.session, skipMissing = COL_SKIP === session;
+  const session = S.session, skipMissing = COL_SKIP === session, x5Part = COL_PART === session;
   if (colBusy || !session || COL_ON !== session || COL_DONE === session || COL?.paused) return;
   colBusy = session;
   let result;
-  try { result = await api('collect', { session, skipMissing }); }
+  try { result = await api('collect', { session, skipMissing, x5Part, again: !COL }); }
   catch (e) { result = { ok: false, error: e.message }; }
   finally { colBusy = null; }
-  const done = countLeft(session, result.status, result.job, skipMissing);
+  const done = countLeft(session, result.status, result.job, skipMissing, x5Part);
   if (COL_ON !== session) return header();
   // new files are here, so what the Process step checked before is out of date
   const have = (r) => (r?.status?.rows || []).map(x => !!x.ok).join();
@@ -229,9 +231,9 @@ async function collectPass() {
 }
 setInterval(collectPass, 5000);
 // how many items a session still misses, for the header; true when it has everything
-function countLeft(session, status, job, skipMissing) {
+function countLeft(session, status, job, skipMissing, x5Part) {
   const need = status?.rows?.filter(r => r.need);
-  const left = need?.length ? need.filter(r => !r.ok && !(skipMissing && r.unresolved)).length : null;
+  const left = need?.length ? need.filter(r => !r.ok && !(skipMissing && r.unresolved) && !(x5Part && r.part)).length : null;
   const done = left === 0 && job?.state !== 'copying';
   if (done) delete COLLECTS[session];
   else if (session in COLLECTS || COL_ON === session) COLLECTS[session] = left ?? COLLECTS[session] ?? null;
@@ -493,10 +495,13 @@ function drawCollect() {
   const choice = unknownRobot(lines) + (!issues?.length ? '' : `<div class="warnbox">${issues.map(esc).join('<br>')}<br>${COL.paused
     ? 'Collecting is paused. Put the file back or correct its path in session.json, then check again. You can also collect everything else now.'
     : 'Collecting everything else. The Process step asks about this file again and says if it can go on without it.'}
-    <div class="row"><button class="b" onclick="startCollect()">Check again</button>${COL.paused ? '<button class="b primary" onclick="continueCollect()">Collect everything else</button>' : ''}</div></div>`);
-  const headline = searching || (COL.paused ? 'Your choice is needed' : done ? issues?.length ? 'Everything else is in the session' : (mapOnly ? 'Map collected and saved' : 'All files of the run are in the session')
+    <div class="row"><button class="b" onclick="startCollect()">Check again</button>${COL.paused ? '<button class="b primary" onclick="continueCollect()">Collect everything else</button>' : ''}</div></div>`)
+    + (!COL.x5Rest || copying ? '' : `<div class="warnbox">${esc(COL.x5Rest)}<br>You can also go on with the part that is here.
+    <div class="row"><button class="b" onclick="startCollect()">Check again</button><button class="b primary" onclick="partCollect()">Go on with this part</button></div></div>`);
+  const partly = issues?.length || COL.status.rows?.some(r => r.need && !r.ok);
+  const headline = searching || (COL.paused || (COL.x5Rest && !copying) ? 'Your choice is needed' : done ? partly ? 'Everything else is in the session' : (mapOnly ? 'Map collected and saved' : 'All files of the run are in the session')
     : copying && mineJob.stage ? mineJob.stage : 'Collecting… (checks every 5 s)');
-  setBox(el, `${choice}<div class="verdict ${done && !issues?.length ? 'ok' : 'warn'}">${esc(headline)}</div>
+  setBox(el, `${choice}<div class="verdict ${done && !partly ? 'ok' : 'warn'}">${esc(headline)}</div>
     ${mapOnly ? '' : `<div class="note">Run: ${w.known ? `${f(w.from)} – ${f(w.to)} (from the on-board recording)` : `since the session was made, ${f(w.from)} (no recording start noted)`}</div>`}
     ${statusTable(COL.status)}${jobHtml(mineJob)}`, text);
 }
@@ -543,7 +548,8 @@ function forgetCollect(session) {
   delete COLLECTS[session]; keepCollects();
   if (COL_ON === session) { COL_ON = null; sessionStorage.removeItem('r360Collect'); }
 }
-function startCollect() { COLLECTS[S.session] = null; keepCollects(); COL_SKIP = null; sessionStorage.removeItem('r360CollectSkip'); collectHistory = []; robotLine = ''; COL_ON = S.session; COL_DONE = null; sessionStorage.setItem('r360Collect', COL_ON); COL = null; drawCollect(); collectPass(); }
+function partCollect() { COL_PART = S.session; sessionStorage.setItem('r360CollectPart', COL_PART); COL = null; drawCollect(); collectPass(); }
+function startCollect() { COLLECTS[S.session] = null; keepCollects(); COL_SKIP = COL_PART = null; sessionStorage.removeItem('r360CollectSkip'); sessionStorage.removeItem('r360CollectPart'); collectHistory = []; robotLine = ''; COL_ON = S.session; COL_DONE = null; sessionStorage.setItem('r360Collect', COL_ON); COL = null; drawCollect(); collectPass(); }
 function copyText(t, btn) {
   const done = () => { const o = btn.textContent; btn.textContent = 'Copied'; setTimeout(() => btn.textContent = o, 1200); };
   if (navigator.clipboard) navigator.clipboard.writeText(t).then(done, () => fallback()); else fallback();
