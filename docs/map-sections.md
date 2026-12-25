@@ -48,6 +48,7 @@ For a dependable join, start the new walk inside the mapped area, and meet the m
 ## What stays safe
 
 - Every revision is built from the original walks. Exports are never moved or thinned again.
+- Every revision stores how each walk lines up with the map. Notes, stops and measurements made on one of the walks can then follow it to the combined map.
 - Earlier revisions stay on disk. Going back does not rebuild or delete anything.
 - The same recording is refused the second time, even if the folder was renamed or the recording was trimmed.
 - If any stored file of a walk is missing or changed, or a section no longer lands on its accepted position, the tool names it and stops.

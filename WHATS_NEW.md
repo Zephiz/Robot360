@@ -1,5 +1,14 @@
 # What's new in Robot360
 
+## 25 Dec 2026
+
+- **Every visit is listed on the Site page**, also when its map is not lined up with the floor plan. It shows a warning and its own plan. Before, such a visit was left out.
+- **Line up the maps** in that warning finds the match and shows a picture to check. Accept it, or take it back later. Rooms and stop names from the other map are kept meanwhile.
+- **The newest map that shows the whole floor** becomes the floor plan once it is lined up.
+- **Compare** and **Another date** work between visits on lined-up maps.
+- **A joined map** stores how each walk in it lines up, so findings can follow it.
+- **A note whose moment was cut out of the video** says so, on its card, in the list and on the Site page. It opens at the nearest picture.
+
 ## 24 Dec 2026
 
 - **field.robot360.dev** offers the robot's certificate as a download, with the steps for Android and iPhone. A phone needs it once, so its browser can check that it's really the robot. Not tried on a real phone yet.
@@ -18,15 +27,15 @@
 - **Process** keeps track of which way the robot faces in the picture on long walks and through rooms with different light. It also measures the camera's position at places all over a long walk.
 - **Process** follows the X5's real frame rate. On long recordings the robot's position ran up to a quarter of a second off for every 30 minutes. It also corrects a robot clock that slowly drifts from the camera's on walks over 15 minutes.
 - **Process** no longer keeps large temporary picture files in the visit, so Google Drive has several gigabytes less to upload for a long visit. Processing an older visit again removes them there too.
-- **Notes, stops and rooms stay in place when a floor gets a new map.** Accept the alignment between the two maps and visits on both show on the same plan. The original positions are kept. Without an accepted alignment, a note shows on its picture only. Press **Refresh runs** once on each site. If its visits are on two maps that are not lined up, it stops and names them. See [the guide](docs/measuring-check.md#when-a-floor-gets-a-new-map).
+- **Notes, stops and rooms stay in place when a floor gets a new map.** Accept the alignment between the two maps and visits on both show on the same plan. The original positions are kept. Without an accepted alignment, a note shows on its picture only. Press **Refresh runs** once on each site. See [the guide](docs/measuring-check.md#when-a-floor-gets-a-new-map).
 - **Measurements** made before a visit was processed on a new map stay. When the two maps are lined up they are drawn dashed at the same place, marked as from the earlier map, with the length measured then. If the maps are not lined up, they are listed with the reason. You can move, rename and delete older measurements like the others.
 - **Measure** saves new lengths on a visit that already has saved ones. They were refused with "Another tab saved this run". If that happened to you, open the visit again in the same browser and they are saved.
 - **Ctrl+Z in Measure** takes back one thing at a time, including a name or a tape length, and **Ctrl+Y** puts it back. It used to remove the newest measurement and names typed since.
-- **Measurements that could not be saved** are kept and saved by themselves later. Two people can measure on the same visit without losing each other's work.
+- **Measurements that could not be saved** are kept and saved by themselves later. If someone else saved the same visit first, the page says so and keeps a copy of yours in the browser.
 - **Measure** tells you when the two ends are at different heights, such as the floor and the ceiling in a top view. **Make it level** gives the distance across.
 - **Notes** from two devices are saved side by side. A note or comment that could not be saved stays on the screen, says so and is tried again. Reload every open 360 and Site page once after this update.
 - **An issue from another visit** can't be deleted by mistake, and its picture stays. Delete it in the visit that raised it, or set it to **Closed**.
-- **Moving a visit to another floor** in the Wizard's Process step also works when its map differs from the other visits there. If the site can't be built that way, the move is refused with the reason and nothing changes.
+- **Moving a visit to another floor** in the Wizard's Process step also works when its map differs from the other visits there. The visit is then listed with a warning until the maps are lined up.
 - **Snap to edges** finds the side of a door at the frame. It could stop part way under the wall above the door and read the width up to 25 cm short. Measure door widths made with it again.
 - **Measure** responds faster on large point clouds.
 - **Process** now keeps notes, issues and measurements on the picture they were made on when a visit is cut again. The QA report names any that fall outside the new cut or whose place on the map changed. Close the visit's viewer first.

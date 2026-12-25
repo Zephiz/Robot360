@@ -348,10 +348,12 @@ try {
     await page.keyboard.press('p')
 
     // The other date fails to load beside this one, then works.
-    await page.route('**/api/track?run=Second', (route) => route.fulfill({ status: 500, json: {} }))
+    await page.route('**/api/track?run=Second&*', (route) =>
+      route.fulfill({ status: 500, json: {} }),
+    )
     await page.evaluate(() => window.__dateSplit.open('Second'))
     await page.getByText(/^Could not load .*try again/).waitFor()
-    await page.unroute('**/api/track?run=Second')
+    await page.unroute('**/api/track?run=Second&*')
     await page.evaluate(() => {
       window.__dateSplit.close()
       return window.__dateSplit.open('Second')
@@ -413,7 +415,7 @@ async function quickRoutes(url) {
   await page.waitForFunction(() => window.__compare.panes[1].run === 'b2')
   await page.selectOption('#routeSel', 'a')
   await page.waitForFunction(() => window.__compare.panes[1].run === 'a2')
-  const answered = page.waitForResponse('**/api/track?run=b2')
+  const answered = page.waitForResponse('**/api/track?run=b2&*')
   release()
   await answered
   await page.waitForTimeout(200)

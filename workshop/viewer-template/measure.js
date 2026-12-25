@@ -878,7 +878,7 @@ function refreshList() {
     const L = linkOf(e), off = L && L.rms ? ` The two maps match to about ${Math.max(1, Math.round(L.rms * 100))} cm, so an end can sit that far from the wall here.` : '';
     list.append(mk('div', 'ms-origin', L
       ? `From the earlier map ${e.map}. Drawn dashed at the same place on this map, with the length measured then.${off}`
-      : `From the earlier map ${e.map}. Not drawn, because that map is not lined up with this one. The lengths still hold. To draw them: in Wizard, Map a floor, line the two maps up and accept, then Refresh runs on the site.`));
+      : `From the earlier map ${e.map}. Not drawn, because that map is not lined up with this one. The lengths still hold. To draw them, line the two maps up on the Site page, then open this visit again.`));
     for (const q of e.items) list.append(L ? rowOf(placed().find(o => o.was === q)) : rowOf({ ...q, was: q, k: scaleOf(e.calib) }, false));
   }
 }
