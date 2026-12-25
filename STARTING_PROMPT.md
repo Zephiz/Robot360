@@ -4,7 +4,7 @@ Send this page and the task you want done. A GitHub-only reader can work from th
 
 > Work with our two-person Robot360 team on the task in my message. Read [the shared instructions](AGENTS.md), check the revision and local changes, then follow the relevant row below. Verify assumptions against the implementation and tests. Preserve operator controls and recovery paths. If you only received this link, ask what we want to work on. Do not select a project from the vision, old handoffs or release notes.
 >
-> Report what changed, what you tested and where the result is available. A source change, a desktop update, a Cloudflare publication and an installation on the robot are separate events. Reading this handoff does not authorise a deployment or a live robot test.
+> Report what changed, what you tested and where the result is available. A source change, a desktop update, a Cloudflare publication and an installation on the robot are separate events. Reading this handoff does not authorise a merge, a deployment or a live robot test.
 
 ## What to trust
 
