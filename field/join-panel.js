@@ -14,10 +14,16 @@ const STATE = {
   running: 'Joining the new part',
   ready: 'Ready for your answer',
   outdated: 'Out of date',
-  refused: 'Could not join',
   failed: 'Could not join',
   kept: 'Draft, not used',
 }
+// What a finished join says about the match. A person decides in every case.
+const MATCH = {
+  good: ['Lines up with the map', 'join-good'],
+  weak: ['Not sure', 'join-weak'],
+  poor: ['Poor match', 'join-weak'],
+}
+const far = (cm) => (cm < 100 ? `${Math.round(cm)} cm` : `${(cm / 100).toFixed(1)} m`)
 const when = (time) => new Date(time).toLocaleString()
 
 async function read(session) {
@@ -248,19 +254,12 @@ export function joinScreen(site, id) {
           el('p', 'The version before it is kept, so you can go back at any time.'),
           button('Open the map', () => mapScreen(site), ''),
         )
-      } else if (job.state === 'refused' || job.state === 'failed') {
-        host.append(el('h3', 'Could not join'))
-        if (job.report) host.append(list(job.report.reasons))
+      } else if (job.state === 'failed') {
         host.append(
-          el(
-            'p',
-            job.report
-              ? 'The map was not changed. Record this part again. Start on the map, and meet it again in a second place at least 8 m away.'
-              : 'The map was not changed.',
-          ),
+          el('h3', 'Could not join'),
+          el('p', 'The map was not changed.'),
+          retry('Try again'),
         )
-        if (job.report) host.append(walkAgain(''))
-        host.append(retry('Try again', job.report ? 'secondary' : ''))
       } else return review(host, site, job, { act, retry, walkAgain, run })
     })
   })
@@ -299,27 +298,41 @@ function progress(host, job) {
 
 function review(host, site, job, { act, retry, walkAgain, run }) {
   const { report } = job
-  const good = report.verdict === 'good'
+  const good = report.verdict === 'good',
+    poor = report.verdict === 'poor'
+  const [heading, look] = MATCH[report.verdict]
   const outdated = job.state === 'outdated'
-  host.append(
-    el(
-      'h3',
-      outdated ? 'Out of date' : good ? 'Lines up with the map' : 'Not sure',
-      'join-' + (good && !outdated ? 'good' : 'weak'),
-    ),
-  )
+  host.append(el('h3', outdated ? 'Out of date' : heading, outdated ? 'join-weak' : look))
   if (outdated)
     host.append(
       el('p', 'The map or this session changed after this join was made. Run it again to use it.'),
     )
+  if (poor)
+    host.append(
+      el(
+        'p',
+        'The new walk may be in the wrong place. Look at the picture before you decide.',
+        'caution',
+      ),
+    )
   host.append(
     el(
       'p',
-      `The least certain part of the new walk could be about ${Math.round(report.expected_error_cm)} cm off.`,
+      report.expected_error_cm == null
+        ? 'Field cannot tell how far off the new walk could be.'
+        : `The least certain part of the new walk could be about ${far(report.expected_error_cm)} off.`,
     ),
   )
   if (!good)
-    host.append(list(report.reasons), el('p', 'Check the picture closely before you use it.'))
+    host.append(
+      list(report.reasons),
+      el(
+        'p',
+        poor
+          ? 'You can still use it. The map you have now is kept, so you can go back at any time.'
+          : 'Check the picture closely before you use it.',
+      ),
+    )
   const picture = el('div')
   host.append(picture)
   let mark = () => {}
@@ -396,7 +409,7 @@ function review(host, site, job, { act, retry, walkAgain, run }) {
   }
   const use = control(
     button(
-      'Use the new map',
+      poor ? 'Use it anyway' : 'Use the new map',
       () => act('accept', { remove: [...removed] })(),
       good ? '' : 'secondary',
     ),
@@ -428,7 +441,8 @@ function mapScreen(site) {
     const rows = el('div', '', 'rows')
     for (const v of data.versions) {
       const text = button(`Version ${v.number}`, () => versionScreen(site, v, self), 'item')
-      text.append(el('small', `${when(v.created)} · ${v.sections.join(', ')}`))
+      const doubt = v.match && v.match !== 'good' ? ' · ' + MATCH[v.match][0] : ''
+      text.append(el('small', `${when(v.created)} · ${v.sections.join(', ')}${doubt}`))
       const row = line(text)
       if (v.number === data.current) row.append(el('strong', 'In use'))
       rows.append(row)

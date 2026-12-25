@@ -38,14 +38,15 @@ Open a session. **Joined map** at the bottom joins its sections into one map. Th
 | --- | --- |
 | **Lines up with the map** | Enough places match. Field shows how far off the least certain part could be. |
 | **Not sure** | The reasons are listed. Look closely before you use it. |
-| **Could not join** | The map is unchanged. Record that part again. |
+| **Poor match** | A warning. The walk may be in the wrong place. Walls that stand in open floor of the old map are blue too. Use it anyway, walk it again or keep the old map. |
+| **Could not join** | Something went wrong, such as a missing file. The map is unchanged. |
 
 4. Objects that seem to be gone are numbered. Tick the ones to remove. The others stay.
 5. Choose **Use the new map**, **Walk it again** or **Keep the old map**. Anyone who can control Field can choose.
 
 **Continue this map** is for filling a gap. It shows the current map and starts a new section, which joins by itself after you save the walk. Start on the map, and meet it again in a second place at least 8 m away.
 
-**Open the map** lists every version. **Use this version** goes back. A result is **Out of date** when the map changed after it was made. Walks in a joined map cannot be moved to Trash.
+**Open the map** lists every version and marks the ones with a poor match. **Use this version** goes back. A result is **Out of date** when the map changed after it was made. Walks in a joined map cannot be moved to Trash.
 
 To try it without a robot, double-click **Field preview.cmd** in the top folder or run `node field/run.mjs --practice`, then open **Sessions → Example office**. Practice uses made-up floor plans that already fit, so it shows the screens and not how well real walks join.
 

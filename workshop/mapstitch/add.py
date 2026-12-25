@@ -9,10 +9,11 @@ from .match import Plan, gps_heading, locate
 from .objects import find_gone
 from .solve import RANGE, Patch, Patches, at, expected_error, inner_links, link, miss, solve
 from .store import Section, compose
-from .walk import StitchError, apply, read_grid, thin
+from .walk import apply, read_grid, thin
 
 SPREAD = 8.0  # metres between two places that count as separate
 NEAR = 8.0  # metres around the robot that decide whether a piece lies on the map
+LOST = 100.0  # metres. A possible error above this means that nothing holds that part in place
 AGREE = (0.15, 1.5)  # a match farther than this from the solution, in metres or degrees, was wrong
 
 
@@ -85,10 +86,14 @@ def middle(values, share=50):
 
 
 def verdict(report):
-    """Good, weak or not joined, with the reasons in plain words."""
+    """Good, weak or poor, with the reasons in plain words. A person decides what to do with a weak or poor match."""
     if not report['matched_pieces']:
-        return 'not joined', ['No part of the walk matched the map.']
+        return 'poor', ['No part of the walk matched the map. Its place is only a guess.']
     bad, doubt = [], []
+    if report['few_walls']:
+        bad.append('There are too few walls to be sure of the place.')
+    if report['loose_part']:
+        bad.append('Tracking broke during this walk and one part does not meet the map. That part may be far off.')
     if report['matched_pieces'] < 3:
         bad.append('Too little of the walk overlaps the map.')
     if report['best_score'] <= 0 or report['next_score'] > 0.8 * report['best_score']:
@@ -115,7 +120,7 @@ def verdict(report):
         doubt.append('Part of the walk is so far from a match that its position is uncertain.')
     if report['largest_bend_deg'] > 1.5 or report['largest_stretch_cm'] > 8:
         doubt.append('The walk had to bend more than usual.')
-    return ('not joined' if bad else 'weak' if doubt else 'good'), bad + doubt
+    return ('poor' if bad else 'weak' if doubt else 'good'), bad + doubt
 
 
 def fit(sections, walk, guess=None, say=lambda step, text: print(text)):
@@ -128,7 +133,7 @@ def fit(sections, walk, guess=None, say=lambda step, text: print(text)):
     everything = np.vstack([points for _, points in clouds])
     image, origin, _, _ = compose(sections)
     heading = None if guess is not None else expected_heading(sections, walk)
-    placed, best, rival, clash = locate(
+    placed, best, rival, clash, few = locate(
         everything, Plan(image, origin), walk, Plan(*read_grid(walk.folder)), heading, guess,
     )
     say('match', f'Best position scores {best}. The next different one scores {rival}.')
@@ -156,8 +161,9 @@ def fit(sections, walk, guess=None, say=lambda step, text: print(text)):
             break
         links = agree
         pieces = solve(walk, start, inner, links, up) if links else start
+    covered = on_map(everything, walk, pieces)
     report = dict(best_score=best, next_score=rival, clashing_walls=None if clash is None else round(clash, 2), used_gps_heading=heading is not None, matched_pieces=0, pieces=len(centres),
-                  pieces_on_map=0, matched_share=0.0, dropped_matches=found - len(links), expected_error_cm=None,
+                  few_walls=few, loose_part=False, pieces_on_map=int(covered.sum()), matched_share=0.0, dropped_matches=found - len(links), expected_error_cm=None,
                   place_spread_m=0.0, match_gap_cm=None, hidden_match_cm=None, hidden_place_cm=None,
                   largest_bend_deg=0.0, largest_stretch_cm=0.0)
     if links:
@@ -172,19 +178,17 @@ def fit(sections, walk, guess=None, say=lambda step, text: print(text)):
             step = np.linalg.inv(pieces[i]) @ pieces[i + 1]
             bends.append(np.degrees(np.arccos(np.clip((np.trace(step[:3, :3]) - 1) / 2, -1, 1))))
             stretches.append(100 * np.linalg.norm(step[:3, 3] - (centres[i + 1] - centres[i])))
-        matched, covered = {k['piece'] for k in links}, on_map(everything, walk, pieces)
+        matched = {k['piece'] for k in links}
+        error = float(expected_error(walk, pieces, inner, links, up).max())
         report.update(
-            matched_pieces=len(matched), links=len(links), pieces_on_map=int(covered.sum()),
+            matched_pieces=len(matched), links=len(links),
+            loose_part=any({k['piece'] <= piece for k in links} != {True, False} for piece in walk.breaks),
             matched_share=round(len(matched) / max(len(matched | set(np.flatnonzero(covered).tolist())), 1), 2),
-            expected_error_cm=round(float(100 * expected_error(walk, pieces, inner, links, up).max()), 1),
+            expected_error_cm=round(100 * error, 1) if error < LOST else None,
             matched_sections=sorted({k['section'] for k in links}), place_spread_m=round(spread, 1),
             match_gap_cm=middle(miss(pieces, links)), hidden_match_cm=middle(some), hidden_match_worst_cm=middle(some, 90),
             hidden_place_cm=middle(ends), largest_bend_deg=round(float(max(bends)), 2), largest_stretch_cm=round(float(max(stretches)), 1),
         )
-    for piece in walk.breaks:
-        side = {k['piece'] <= piece for k in links}
-        if side != {True, False}:
-            raise StitchError('Tracking broke during this walk and one part does not meet the map. Record that part again.')
     report['verdict'], report['reasons'] = verdict(report)
     return pieces, report
 

@@ -1,5 +1,9 @@
 # What's new in Robot360
 
+## 25 Dec 2026
+
+- **Joining maps** no longer refuses a poor match. It warns that the walk may be in the wrong place, shows the result, and you decide. The map you have stays as it is if you say no, and you can go back after a yes.
+
 ## 23 Dec 2026
 
 - **Field → Sessions → Joined map** joins the sections of a session into one map from any device, without a PC. You see the new part in blue and choose whether to use it. Every older version is kept. **Continue this map** fills a gap and joins the new walk by itself. Draft, tested in practice mode only. It needs a setup on the robot's second computer that has not been tried yet.

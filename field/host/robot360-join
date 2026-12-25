@@ -107,7 +107,7 @@ class Tool:
         resource.setrlimit(resource.RLIMIT_DATA, (self.limit, self.limit))
 
     def run(self, *words):
-        """Returns the exit code and the result. Passes each step on to Field."""
+        """Returns the result. Passes each step on to Field."""
         errors = self.work / 'errors.txt'
         command = [sys.executable, '-B', '-m', 'mapstitch', '--json', *map(str, words)]
         quiet = shutil.which('ionice')
@@ -127,7 +127,7 @@ class Tool:
                 if 'step' in row:
                     send(step=row['step'])
                 last = row
-            code = self.child.wait()
+            self.child.wait()
         if 'error' in last:
             raise Refuse(last['error'])
         if 'result' not in last:
@@ -137,7 +137,7 @@ class Tool:
                 raise Refuse(f'This map needs more than the {self.limit / GB:.1f} GB of memory a join may use on the robot. '
                              'Split the site into smaller maps.')
             raise Refuse('The joining tool stopped unexpectedly. The map was not changed.')
-        return code, last['result']
+        return last['result']
 
     def pause(self, wanted):
         with self.lock:
@@ -167,13 +167,13 @@ def join(tool, work, order):
     else:
         before = {path for path in store.rglob('*') if path.is_file()}
     if order['kind'] == 'join':
-        code, result = tool.run('add', store, work / 'new' / order['walk'])
-        if code == 2 or result['verdict'] == 'already there':
+        result = tool.run('add', store, work / 'new' / order['walk'])
+        if result['verdict'] == 'already there':
             return result, []
     elif order['kind'] == 'remove':
-        _, result = tool.run('remove', store, *order['ids'], '--revision', order['version'])
+        result = tool.run('remove', store, *order['ids'], '--revision', order['version'])
     elif order['kind'] == 'rebuild':
-        _, result = tool.run('rebuild', store, order['version'])
+        result = tool.run('rebuild', store, order['version'])
         before = set()
     else:
         raise Refuse('This kind of join is not known here. Update the second computer.')

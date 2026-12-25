@@ -214,11 +214,56 @@ class AddSection(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn('Rename', text)
 
-    def test_rejects_a_walk_from_somewhere_else(self):
-        info = (self.map / 'map.json').read_bytes()
-        code, text = run('add', self.map, self.root / 'elsewhere')
-        self.assertEqual(code, 2, text)
-        self.assertEqual((self.map / 'map.json').read_bytes(), info)
+    def test_a_walk_from_somewhere_else_warns_and_waits_for_an_answer(self):
+        copy = self.copy()
+        before = {path: path.read_bytes() for path in (copy / 'revisions').rglob('*') if path.is_file()}
+        code, text = run('add', copy, self.root / 'elsewhere', '--accept-weak')
+        self.assertEqual(code, 3, text)
+        self.assertIn('Result: poor', text)
+        self.assertIn('Warning: this walk may be in the wrong place on the map.', text)
+        # No answer, or a no: the accepted map is the same as before
+        store = CombinedMap(copy)
+        self.assertEqual(store.info['current'], 2)
+        self.assertEqual([item['accepted'] for item in store.info['revisions']], [True, True, False])
+        self.assertEqual({path: path.read_bytes() for path in before}, before)
+        # Nothing is said to be gone by a walk that may be in the wrong place
+        self.assertEqual(len(store.recipe(3)['removed']), len(store.recipe(2)['removed']))
+        # A yes, and back again
+        self.assertEqual(run('use', copy, 3)[0], 0)
+        self.assertEqual(len(CombinedMap(copy).load()[0]), 3)
+        self.assertEqual(run('use', copy, 2)[0], 0)
+        self.assertEqual(len(CombinedMap(copy).load()[0]), 2)
+        self.assertEqual({path: path.read_bytes() for path in before}, before)
+
+    def test_a_walk_without_any_match_still_gets_a_place_to_look_at(self):
+        copy = self.copy()
+        self.assertEqual(run('use', copy, 1)[0], 0)
+        with mock.patch('mapstitch.add.map_links', lambda *args: []):
+            code, text = run('add', copy, self.root / 'elsewhere')
+        self.assertEqual(code, 3, text)
+        self.assertIn('Its place is only a guess.', text)
+        self.assertEqual(CombinedMap(copy).info['current'], 1)
+
+    def test_a_part_behind_broken_tracking_is_a_warning(self):
+        sections, walk = CombinedMap(self.map).load(1)[0], read_walk(self.second)
+        middle = len(walk.centres) // 2
+        walk.breaks = [middle]
+        real = add.map_links
+        with (
+            mock.patch('mapstitch.add.map_links', lambda *args: [k for k in real(*args) if k['piece'] <= middle]),
+            mock.patch('mapstitch.add.inner_links', lambda *args: []),
+        ):
+            pieces, report = add.fit(sections, walk, say=lambda step, text: None)
+        self.assertEqual(report['verdict'], 'poor')
+        self.assertTrue(any('Tracking broke' in reason for reason in report['reasons']))
+        self.assertIsNone(report['expected_error_cm'])
+        self.assertTrue(np.isfinite(pieces).all())
+
+    def test_too_few_walls_is_a_warning(self):
+        sections, walk = CombinedMap(self.map).load(1)[0], read_walk(self.second)
+        with mock.patch('mapstitch.match.FEW', 10 ** 9):
+            _, report = add.fit(sections, walk, say=lambda step, text: None)
+        self.assertEqual((report['verdict'], report['reasons']), ('poor', ['There are too few walls to be sure of the place.']))
 
     def test_goes_back_and_restores(self):
         copy = self.copy()
@@ -333,7 +378,7 @@ class AddSection(unittest.TestCase):
     def test_a_few_matches_on_a_long_walk_are_not_good(self):
         report = json.loads((self.map / 'revisions' / '0002' / 'recipe.json').read_text())['checks']
         self.assertEqual(add.verdict(report), ('good', []))
-        self.assertEqual(add.verdict(dict(report, matched_pieces=4, matched_share=4 / 114))[0], 'not joined')
+        self.assertEqual(add.verdict(dict(report, matched_pieces=4, matched_share=4 / 114))[0], 'poor')
         self.assertEqual(add.verdict(dict(report, matched_pieces=20, matched_share=20 / 114))[0], 'weak')
         self.assertEqual(add.verdict(dict(report, expected_error_cm=150))[0], 'weak')
 

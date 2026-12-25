@@ -104,9 +104,41 @@ test('a joined map changes only when somebody accepts it, and old versions stay'
     ['fulfilled', 'rejected'],
   )
   await joins.act({ op: 'start', session: id, walk: PARK })
-  const refused = await until(joins, id, PARK, 'refused')
-  assert.equal(refused.version, 0)
+  await until(joins, id, PARK, 'ready')
+  assert.deepEqual([joins.view(id).current, numbers(joins, id)], [3, [3, 2, 1]])
+})
+
+test('a poor match is a warning: no leaves the map as it was, and a yes can be undone', async (t) => {
+  const { example, open, id } = site(t)
+  const joins = open()
+  await joins.act({ op: 'start', session: id, walk: EAST, first: LOBBY })
+  await joins.act({ op: 'accept', session: id, job: (await until(joins, id, EAST, 'ready')).id })
+  const stored = () =>
+    ['0001', '0002'].flatMap((number) => {
+      const folder = join(example.dir, id, 'revisions', number)
+      return readdirSync(folder).map((name) => [name, readFileSync(join(folder, name), 'hex')])
+    })
+  const before = stored()
+  await joins.act({ op: 'start', session: id, walk: PARK })
+  const poor = await until(joins, id, PARK, 'ready')
+  assert.equal(poor.report.verdict, 'poor')
+  assert.ok(poor.report.reasons.length)
+  assert.deepEqual([joins.view(id).current, numbers(joins, id)], [2, [2, 1]])
+
+  await joins.act({ op: 'keep', session: id, job: poor.id })
+  assert.deepEqual([joins.view(id).current, numbers(joins, id)], [2, [2, 1]])
+  assert.deepEqual(stored(), before)
+
+  await joins.act({ op: 'reopen', session: id, job: poor.id })
+  await joins.act({ op: 'accept', session: id, job: poor.id })
   assert.equal(joins.view(id).current, 3)
+  assert.deepEqual(
+    joins.view(id).versions.map((v) => v.match),
+    ['poor', 'good', ''],
+  )
+  await joins.act({ op: 'use', session: id, version: 2 })
+  assert.deepEqual([joins.view(id).current, numbers(joins, id)], [2, [3, 2, 1]])
+  assert.deepEqual(stored(), before)
 })
 
 test('chosen objects are left out in a new version', async (t) => {
@@ -119,6 +151,17 @@ test('chosen objects are left out in a new version', async (t) => {
   assert.deepEqual([joins.view(id).current, numbers(joins, id)], [3, [3, 1]])
   const at = (version) => readFileSync(joins.file(id, version, 'occ_grid.pgm'))
   assert.notDeepEqual(at(3), at(1))
+})
+
+test('a waiting walk is joined to the map without the objects that were just removed', async (t) => {
+  const { open, id } = site(t)
+  const joins = open()
+  await joins.act({ op: 'start', session: id, walk: EAST, first: LOBBY })
+  await joins.act({ op: 'start', session: id, walk: PLANT, first: LOBBY })
+  const job = await until(joins, id, EAST, 'ready')
+  await joins.act({ op: 'accept', session: id, job: job.id, remove: [job.objects[0].id] })
+  const next = await until(joins, id, PLANT, 'ready', 'outdated')
+  assert.deepEqual([next.state, next.base, joins.view(id).current], ['ready', 3, 3])
 })
 
 test('two joins for one map run one after the other, each on the newest version', async (t) => {

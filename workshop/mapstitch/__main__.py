@@ -59,13 +59,13 @@ def add(args, tell):
     if args.near:
         guess = (args.near[0], args.near[1], np.radians(args.near[2]))
     pieces, report = fit(sections, walk, guess, tell.step)
-    if report['verdict'] == 'not joined':
-        tell.say(*lines(report), 'Not joined. The map was not changed.')
-        tell.result(**report)
-        return 2
     section = Section(walk, store.describe(walk, pieces=pieces.tolist()))
-    tell.step('gone', 'Looking for objects that are gone ...')
-    found, notes = gone_objects(sections, section)
+    if report['verdict'] == 'poor':
+        # A walk in the wrong place would look through half the map
+        found, notes = [], ['The match is poor, so this did not look for objects that are gone.']
+    else:
+        tell.step('gone', 'Looking for objects that are gone ...')
+        found, notes = gone_objects(sections, section)
     report['removal_notes'] = notes
     if any(sorted(np.ptp(old.points[index], axis=0))[1] > 1.5 for old, index in found):
         report['verdict'] = 'weak'
@@ -90,12 +90,14 @@ def add(args, tell):
     if found:
         tell.say('They stay in the map until you remove them with: remove')
     tell.step('save', 'Saving ...')
-    accept = report['verdict'] == 'good' or args.accept_weak
+    accept = report['verdict'] == 'good' or (report['verdict'] == 'weak' and args.accept_weak)
     number = store.publish([*sections, section], removed, f'Added {walk.name} ({report["verdict"]})', report, accept)
     tell.result(revision=number, **report)
     if accept:
         tell.say(f'Revision {number} is now the current map. Revision {store.recipe(number)["based_on"]} is still there.')
         return 0
+    if report['verdict'] == 'poor':
+        tell.say('Warning: this walk may be in the wrong place on the map.')
     tell.say(f'Revision {number} was saved as a draft. The current map is still revision {store.info["current"]}.',
              f'Inspect it, then accept it with: use {number}')
     return 3

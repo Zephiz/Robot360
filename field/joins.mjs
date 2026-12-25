@@ -246,7 +246,7 @@ export function createJoins({
       return {}
     },
     async drop({ session: id, job: jobId }) {
-      const job = find(id, jobId, ['ready', 'kept', 'refused', 'failed'])
+      const job = find(id, jobId, ['ready', 'kept', 'failed'])
       if (job.version) await dropDraft(id, job.version)
       const data = readJobs(id)
       writeJobs(id, { ...data, jobs: data.jobs.filter((j) => j.id !== jobId) })
@@ -263,7 +263,7 @@ export function createJoins({
       return {}
     },
     async retry({ session: id, job: jobId }) {
-      const job = find(id, jobId, ['ready', 'refused', 'failed', 'kept'])
+      const job = find(id, jobId, ['ready', 'failed', 'kept'])
       if (job.kind === 'rebuild') {
         change(id, jobId, { state: 'waiting', step: '', problem: '' })
         again = 0
@@ -408,6 +408,7 @@ export function createJoins({
       accepted,
       recipe_sha256: prints.get(inside + 'recipe.json'),
       sections: data.sections.map((s) => s.name),
+      match: data.checks?.verdict || '',
     }
     const revisions = [...map.revisions.filter((r) => r.number !== number), entry]
     return { ...map, last: Math.max(map.last || 0, number), revisions }
@@ -425,10 +426,6 @@ export function createJoins({
     const report = job.kind === 'join' ? result : job.report
     if (result.verdict === 'already there')
       throw new FieldError('This walk is already in the map, perhaps under another name.')
-    if (result.verdict === 'not joined') {
-      change(id, job.id, { state: 'refused', step: '', report, base })
-      return
-    }
     const number = result.revision
     let map = readMap(id) || { format: 1, name: 'joined', current: 0, revisions: [] }
     if (map.current !== base) {
@@ -471,7 +468,11 @@ export function createJoins({
       const waiting = known()
         .flatMap((id) => readJobs(id).jobs.map((job) => ({ id, job })))
         .filter(({ job }) => ['waiting', 'running'].includes(job.state))
-        .sort((a, b) => a.job.changed - b.job.changed)
+        // An accepted map without some objects comes first, so that the next walk is joined to that map
+        .sort(
+          (a, b) =>
+            (b.job.kind === 'remove') - (a.job.kind === 'remove') || a.job.changed - b.job.changed,
+        )
       const next = waiting.find(({ id, job }) => !reason(id, job))
       if (next) void work(next.id, next.job)
     } catch (e) {
@@ -548,7 +549,12 @@ export function createJoins({
       current: map?.current || 0,
       versions: (map?.revisions || [])
         .filter((r) => r.accepted)
-        .map((r) => ({ number: r.number, created: r.created, sections: r.sections.map(label) }))
+        .map((r) => ({
+          number: r.number,
+          created: r.created,
+          sections: r.sections.map(label),
+          match: r.match || '',
+        }))
         .reverse(),
       // Before the first join, every section can be the start. After it, only the ones that are left.
       missing: map || sections.length > 1 ? missing : [],

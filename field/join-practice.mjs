@@ -41,9 +41,9 @@ const WALKS = {
   'office-l3-section-car-park': {
     label: 'Car park',
     x: [118, 168],
-    report: report('not joined', { pieces_on_map: 1, matched_pieces: 1, expected_error_cm: 310 }, [
-      FAR,
-    ]),
+    // Joined in the wrong place, to show what a poor match looks like
+    shift: -83,
+    report: report('poor', { pieces_on_map: 16, matched_pieces: 1, expected_error_cm: 310 }, [FAR]),
   },
 }
 const BOX = { x: [70, 77], y: [88, 95] }
@@ -94,7 +94,8 @@ function readPlace(folder) {
     .exec(yaml)[1]
     .split(',')
     .map((n) => Math.round(n / CELL))
-  return { ...grid, left, bottom }
+  const { shift = 0 } = JSON.parse(readFileSync(join(folder, 'practice.json'), 'utf8'))
+  return { ...grid, left: left + shift, bottom }
 }
 function merge(grids) {
   const left = Math.min(...grids.map((g) => g.left)),
@@ -185,8 +186,7 @@ function practiceJoiner(root, stepMs) {
       const { report: found } = JSON.parse(
         readFileSync(join(root, order.walk, 'practice.json'), 'utf8'),
       )
-      if (found.verdict === 'not joined') return { result: found, prints }
-      await pause('gone')
+      if (found.verdict !== 'poor') await pause('gone')
       const walks = old ? old.sections.map((s) => s.name) : [order.first]
       if (!old) save(1, walks, [], 'Started', {})
       const removed = old ? [...old.removed] : []
@@ -219,7 +219,7 @@ export function practiceSite({ stepMs = 1500 } = {}) {
     writeWalk(join(maps, name), walk)
     writeFileSync(
       join(maps, name, 'practice.json'),
-      JSON.stringify({ report: walk.report || report('good') }),
+      JSON.stringify({ report: walk.report || report('good'), shift: walk.shift }),
     )
   }
   for (const [name, walk] of Object.entries(WALKS)) add(name, walk)

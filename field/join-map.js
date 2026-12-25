@@ -26,7 +26,8 @@ async function load(session, version, signal) {
   }
 }
 
-// The floor plan of one version. With `before`, everything that version did not know yet is blue.
+// The floor plan of one version. With `before`, everything that version did not know yet is blue, and so are walls that
+// stand in its open floor. Those show a walk that is in the wrong place.
 // `objects` are drawn as numbered boxes. Returns a function that marks the ones to be removed.
 export async function joinedMap(host, { session, version, before, objects = [], signal }) {
   const [now, old] = await Promise.all([
@@ -40,19 +41,19 @@ export async function joinedMap(host, { session, version, before, objects = [], 
   canvas.setAttribute('aria-label', old ? 'Floor plan with the new part in blue' : 'Floor plan')
   const ctx = canvas.getContext('2d'),
     img = ctx.createImageData(now.width, now.height)
-  const known = (i, j) => {
+  const same = (i, j, wall) => {
     const [x, y] = now.metres(i, j),
       u = Math.floor(old.x(x)),
       v = Math.floor(old.y(y))
-    return (
-      u >= 0 && v >= 0 && u < old.width && v < old.height && old.cells[v * old.width + u] !== 128
-    )
+    if (u < 0 || v < 0 || u >= old.width || v >= old.height) return false
+    const was = old.cells[v * old.width + u]
+    return was !== 128 && !(wall && was > 128)
   }
   for (let j = 0, at = 0; j < now.height; j++)
     for (let i = 0; i < now.width; i++, at++) {
       const value = now.cells[at]
       const colour =
-        old && value !== 128 && !known(i, j)
+        old && value !== 128 && !same(i, j, value < 128)
           ? value < 128
             ? NEW_WALL
             : NEW_FLOOR

@@ -97,7 +97,7 @@ try {
   assert.equal(job('ring').step, before, 'a paused join stands still')
   assert.equal(job('ring').reason, busy)
   busy = ''
-  const good = await until('ring', ['ready', 'refused'])
+  const good = await until('ring', ['ready'])
   assert.equal(good.report.verdict, 'good', JSON.stringify(good.report))
   assert.equal(good.objects.length, 1)
   assert.equal(joins.view(id).current, 1, 'nothing changes before somebody accepts')
@@ -116,9 +116,14 @@ try {
   assert.deepEqual([recipe.removed[0].restored, recipe.based_on], [false, 1])
   say(`accepted version ${view.current} without the object that is gone`)
 
-  const refused = await until('elsewhere', ['ready', 'refused'])
-  assert.equal(refused.state, 'refused')
+  const poor = await until('elsewhere', ['ready'])
+  assert.equal(poor.report.verdict, 'poor', JSON.stringify(poor.report))
   assert.equal(joins.view(id).current, 3)
+  await joins.act({ op: 'accept', session: id, job: poor.id })
+  assert.deepEqual([joins.view(id).current, joins.view(id).versions[0].match], [4, 'poor'])
+  await joins.act({ op: 'use', session: id, version: 3 })
+  assert.equal(joins.view(id).current, 3)
+  say('warned about a poor match, used it anyway and went back')
 
   await joins.act({ op: 'use', session: id, version: 1 })
   assert.equal(joins.view(id).current, 1)
@@ -136,7 +141,7 @@ try {
     'nothing is left on the second computer',
   )
   console.log(
-    'Joined, paused, refused, accepted, went back and repaired with the real joining tool.',
+    'Joined, paused, warned, accepted, went back and repaired with the real joining tool.',
   )
 } finally {
   joins?.close()
