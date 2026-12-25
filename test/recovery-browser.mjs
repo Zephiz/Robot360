@@ -12,8 +12,9 @@ const place = { root, home: join(root, 'library') }
 const browser = await launchBrowser()
 const errors = []
 
-async function tab(url) {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
+async function tab(url, context = null) {
+  context ||= await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  const page = await context.newPage()
   page.setDefaultTimeout(10000)
   page.on('pageerror', (e) => errors.push(e.message))
   await page.goto(url)
@@ -158,6 +159,156 @@ async function twoTabs(url) {
   assert.equal((await stored(url))[0].notes, 'while offline')
   await first.close()
   await second.close()
+  await leaving(url)
+}
+
+// A page that closes or loses its connection at a bad moment, while a colleague works on the same notes.
+async function leaving(url) {
+  const colleague = await tab(url)
+  await ready(colleague)
+  const first = async () => (await stored(url)).find((n) => n.num === 1)
+  const edit = (p, fields) =>
+    p.evaluate((f) => {
+      const { doc, save } = window.__notes
+      Object.assign(
+        doc.items.find((n) => n.num === 1),
+        f,
+        { updated: new Date().toISOString() },
+      )
+      save()
+    }, fields)
+  const correct = async (fields) => {
+    await colleague.reload()
+    await ready(colleague)
+    await saved(colleague, () => edit(colleague, fields))
+  }
+  // requests of one kind fail in this page; `arrives`: the server gets them, only the answer is lost
+  const fail = (p, method, arrives = false) =>
+    p.evaluate(
+      ([m, sent]) => {
+        const real = window.fetch
+        window.fetch = async (at, more = {}) => {
+          if (!String(at).startsWith('api/notes') || (more.method || 'GET') !== m)
+            return real(at, more)
+          if (sent) await real(at, more)
+          throw new TypeError('no connection')
+        }
+        window.mend = () => (window.fetch = real)
+      },
+      [method, arrives],
+    )
+  const line = (p) => p.locator('#noteWait')
+  let ann = await tab(url)
+  const open = async () => {
+    await ann.goto('about:blank')
+    await ann.goto(url)
+    await ready(ann)
+    await ann.waitForTimeout(500)
+  }
+  await ready(ann)
+
+  // Saved, but the page closed before it knew. The colleague puts the old value back, and it stays.
+  await correct({ status: 'Open' })
+  await open()
+  await fail(ann, 'PUT', true)
+  await edit(ann, { status: 'Closed' })
+  await line(ann)
+    .getByText(/not saved yet/)
+    .waitFor()
+  await correct({ status: 'Open' })
+  assert.equal((await first()).status, 'Open')
+  await open()
+  assert.equal((await first()).status, 'Open')
+  // the same while the page stays open
+  await fail(ann, 'PUT', true)
+  await edit(ann, { status: 'Closed' })
+  await line(ann)
+    .getByText(/not saved yet/)
+    .waitFor()
+  await correct({ status: 'Open' })
+  await ann.evaluate(() => window.mend())
+  await line(ann).getByRole('button', { name: 'Try now' }).click()
+  await line(ann).getByText('All notes saved').waitFor()
+  assert.equal((await first()).status, 'Open')
+  // and leaving at once, without waiting for anything
+  await edit(ann, { status: 'Closed' })
+  await ann.goto('about:blank')
+  for (let i = 0; i < 20 && (await first()).status !== 'Closed'; i++)
+    await colleague.waitForTimeout(100)
+  assert.equal((await first()).status, 'Closed', 'a change made just before leaving arrives')
+  await correct({ status: 'Open' })
+  await open()
+  assert.equal((await first()).status, 'Open')
+
+  // A note deleted without a connection stays when a colleague has changed it since, and the page says so.
+  await fail(ann, 'PUT')
+  const remove = async () => {
+    await ann.evaluate(() =>
+      window.__notes.openCard(window.__notes.doc.items.find((n) => n.num === 1)),
+    )
+    await ann.locator('#noteCard').getByRole('button', { name: 'Delete', exact: true }).click()
+    await ann.locator('#noteCard').locator('button.danger').click()
+  }
+  await remove()
+  await line(ann)
+    .getByText(/1 note not saved yet/)
+    .waitFor()
+  await correct({ notes: 'still needed' })
+  await open()
+  await ann.getByText(/#1 is not deleted, because someone else has changed it since/).waitFor()
+  assert.equal((await first()).notes, 'still needed')
+  assert.equal(await ann.evaluate(() => window.__notes.doc.items.some((n) => n.num === 1)), true)
+
+  // Two windows of one browser close with unsaved notes. Both notes arrive.
+  const twin = await tab(url, ann.context())
+  await ready(twin)
+  for (const p of [ann, twin]) await fail(p, 'PUT')
+  await addNote(ann, 'window one')
+  await addNote(twin, 'window two')
+  for (const p of [ann, twin])
+    await line(p)
+      .getByText(/1 note not saved yet/)
+      .waitFor()
+  await twin.close()
+  await open()
+  const both = await notesOf(url)
+  assert.ok(both.includes('window one') && both.includes('window two'), String(both))
+
+  // A new note whose picture is still on its way when the page closes is saved, and its picture follows.
+  await ann.evaluate(() => {
+    const real = window.fetch
+    window.fetch = (at, more) =>
+      String(at).startsWith('api/snapshot') ? new Promise(() => {}) : real(at, more)
+  })
+  await ann.evaluate(() => {
+    const c = document.createElement('canvas'),
+      { doc, save } = window.__notes
+    c.width = c.height = 8
+    doc.items.push({
+      id: 'slow',
+      num: 50,
+      category: 'Crack',
+      notes: 'slow line',
+      dirs: [[0, 0]],
+      frame: 0,
+      t: 0,
+      robot: { x: 0, y: 0, heading: 0 },
+      created: new Date().toISOString(),
+      updated: new Date().toISOString(),
+      snapshot: c.toDataURL('image/jpeg'),
+    })
+    save()
+  })
+  await ann.waitForTimeout(500)
+  await ann.goto('about:blank')
+  const slow = async () => (await stored(url)).find((n) => n.id === 'slow')
+  for (let i = 0; i < 20 && !(await slow()); i++) await colleague.waitForTimeout(100)
+  assert.equal((await slow())?.snapshot, null, 'the note is there without its picture')
+  await open()
+  assert.equal((await slow()).snapshot, 'data/snapshots/slow.jpg')
+  assert.equal((await fetch(url + 'data/snapshots/slow.jpg')).status, 200)
+  await ann.close()
+  await colleague.close()
 }
 
 try {
@@ -210,7 +361,7 @@ try {
 
     // A half-written comment on the Site page stays while the list around it is drawn again.
     const site = await tab(url + '/site.html')
-    const issue = site.locator('#issues tr').filter({ hasText: 'while offline' }).first()
+    const issue = site.locator('#issues tr').filter({ hasText: 'still needed' }).first()
     await issue.locator('.iss-cmtbtn, button').first().click()
     await site.locator('.iss-cby').fill('Ben')
     await site.locator('.iss-ctxt').fill('half a sentence')

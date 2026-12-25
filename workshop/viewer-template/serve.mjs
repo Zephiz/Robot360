@@ -226,7 +226,7 @@ async function notesApi(req, res, url) {
       if (!data || !Array.isArray(data.items)) return json(res, 400, { error: 'expected {items: [...]}' });
       const merged = mergeNotes(notesOnDisk(), data);
       writeNotes(merged.doc); merged.removed.forEach(dropPicture);
-      return json(res, 200, { ok: true, count: data.items.length, removed: merged.removed, lost: merged.lost, ...(data.edited ? { notes: merged.doc } : {}) });
+      return json(res, 200, { ok: true, count: data.items.length, removed: merged.removed, kept: merged.kept, lost: merged.lost, replaced: merged.replaced, ...(data.edited ? { notes: merged.doc } : {}) });
     }
     const nc = /^\/api\/notes\/([A-Za-z0-9_-]{1,64})\/comment$/.exec(url.pathname);
     if (nc && req.method === 'POST') {

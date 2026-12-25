@@ -110,12 +110,62 @@ test('an issue keeps its number, whatever number a page has for it', () => {
   assert.equal(later.length, 2)
 })
 
+test('a note that someone changed after the page saw it is not deleted, on the site or on its own', () => {
+  const doc = start(),
+    [a, b] = page(doc, first),
+    seen = { a: a.updated, b: b.updated }
+  addComment(doc.items[0], { by: 'Ben', text: 'Still leaking' })
+  const alone = structuredClone(doc)
+  const out = saveAs(doc, first, [], { removed: ['a', 'b'], seen })
+  assert.deepEqual([out.kept, out.removed], [['a'], ['b']])
+  assert.deepEqual(
+    doc.items.map((n) => n.id),
+    ['a'],
+  )
+  const own = mergeNotes(alone, { items: [], edited: {}, added: [], removed: ['a', 'b'], seen })
+  assert.deepEqual([own.kept, own.removed, own.doc.items.length], [['a'], ['b'], 1])
+})
+
+test('who replaces a change they had not seen is told, and the replaced text stays in the history', () => {
+  for (const save of [
+    (doc, body) => saveAs(doc, first, body.items, body),
+    (doc, body) => {
+      const out = mergeNotes(doc, { added: [], ...body })
+      doc.items = out.doc.items
+      return out
+    },
+  ]) {
+    const doc = start(),
+      [mine] = page(doc, first)
+    doc.items[0].notes = 'by Ben'
+    doc.items[0].updated = '2026-01-03T10:00:00Z'
+    const late = { ...mine, notes: 'by Ann', updated: '2026-01-04T10:00:00Z' }
+    const out = save(doc, { items: [late], edited: { a: { notes: 'a' } } })
+    assert.deepEqual(out.replaced, [{ id: 'a', num: 1, fields: ['notes'] }])
+    assert.equal(doc.items[0].notes, 'by Ann')
+    assert.ok(doc.items[0].history.some((h) => h.field === 'notes' && h.from === 'by Ben'))
+  }
+})
+
+test('the server remembers which saves of a page arrived', () => {
+  const doc = start(),
+    save = { page: 'page0001', n: 3 }
+  saveAs(doc, first, [], { save })
+  assert.equal(notesForRun(site, doc, first, T).saves.page0001, 3)
+  assert.equal(mergeNotes(null, { items: [], edited: {}, save }).doc.saves.page0001, 3)
+  for (let i = 0; i < 100; i++) saveAs(doc, first, [], { save: { page: 'other' + i, n: 1 } })
+  assert.equal(Object.keys(doc.saves).length, 60)
+  saveAs(doc, first, [], { save: { page: '__proto__', n: 1 } })
+  assert.equal(Object.keys(doc.saves).length, 60)
+})
+
 test('an issue of another visit is refused when a page deletes it, and says so', () => {
   const doc = start()
   assert.deepEqual(saveAs(doc, second, [], { removed: ['a'] }), {
     removed: [],
     kept: ['a'],
     lost: [],
+    replaced: [],
   })
 })
 

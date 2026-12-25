@@ -387,7 +387,9 @@ function commitCard(leaving = false) {
       if (after.status !== 'Closed') after.closed = null;
       after.history = [...(Array.isArray(note.history) ? note.history : []), ...diffHistory(note, after, t, moved)];
       Object.assign(note, after);
-      if (!doc.items.includes(note)) doc.items.push(note);   // deleted on another device while this card was open: changed here, so kept
+      if (!doc.items.includes(note)) {   // deleted on another device while this card was open: changed here, so kept
+        doc.items.push(note); if (!String(note.snapshot || '').startsWith('data:')) note.snapshot = null;   // its picture went with it
+      }
     }
   }
   closeCard();
@@ -415,7 +417,7 @@ function whyKept(n) {
 }
 // The server removes the picture together with the note.
 function deleteNote(n) {
-  doc.items = doc.items.filter(x => x.id !== n.id);
+  doc.items = doc.items.filter(x => x.id !== n.id); gone.set(n.id, n.updated || ''); unsent = unsent.filter(c => c.note !== n.id);
   if (selectedId === n.id) selectedId = null;
   closeCard(); save(); refreshAll(); if (!viewOnly()) toast(`Note #${n.num} deleted`);
 }
@@ -1093,28 +1095,54 @@ let waiting = false;                          // the last save failed: it is tri
 let unsaved = '';                             // after a refused save: what every later change says too
 // base: each note as the server last had it. What differs from it was changed on this page, and only that is sent, so
 // two devices can have the same notes open. A note without a base is new. known: every note the server has given this
-// page; one that is no longer in doc was deleted here. unsent: comments still to be added on the server.
-const base = new Map(); let known = new Set(), unsent = [];
-const changedIn = n => { const b = base.get(n.id); return b ? FIELDS.filter(k => !same(n[k], b[k])) : null; };
-function outbox() {
+// page; one that is no longer in doc was deleted here. gone: how new each deleted one was, so that a note someone has
+// changed since is not deleted with their work. unsent: comments still to be added on the server.
+// Each save says which page it comes from and its number, and the server remembers the last one (`saves`). sent: the
+// saves without an answer, { n, was: the notes in it }. What did arrive must not be made again over what someone else
+// has corrected since, so the next save also says what is new since each of them (`since`).
+const base = new Map(), gone = new Map(); let known = new Set(), unsent = [], sent = [];
+const newPage = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const page = newPage(), LS_COPY = LS_NOTES + '.copy.'; let sends = 0;
+const mapOf = items => new Map(items.map(n => [n.id, copy(n)]));
+function setBase(items) { base.clear(); for (const [id, n] of items) base.set(id, copy(n)); known = new Set(base.keys()); }
+function outbox(from = base, had = known) {
+  const changedIn = n => { const b = from.get(n.id); return b ? FIELDS.filter(k => !same(n[k], b[k])) : null; };
   const have = new Set(doc.items.map(n => n.id)), edited = {}, added = [];
   for (const n of doc.items) {
     const ks = changedIn(n); if (!ks) added.push(n.id);
-    else if (ks.length) edited[n.id] = Object.fromEntries(ks.map(k => [k, base.get(n.id)[k] ?? null]));
+    else if (ks.length) edited[n.id] = Object.fromEntries(ks.map(k => [k, from.get(n.id)[k] ?? null]));
   }
-  return { added, edited, removed: [...known].filter(id => !have.has(id)) };
+  const removed = [...had].filter(id => !have.has(id));
+  return { added, edited, removed, seen: Object.fromEntries(removed.map(id => [id, gone.get(id) ?? from.get(id)?.updated ?? ''])) };
+}
+// One save: what changed since the last answer. items: the notes as they go out.
+function bodyOf(items) {
+  const since = sent.map(({ n, was }) => ({ n, ...outbox(was, was.keys()) })), was = mapOf(items), last = sent.at(-1); sends++;
+  if (!last || JSON.stringify([...last.was]) !== JSON.stringify([...was])) sent = [...sent, { n: sends, was }].slice(-8);
+  return { ...doc, items, ...outbox(), since, save: { page, n: sends } };
 }
 function unsavedCount() { const o = outbox(); return { notes: new Set([...o.added, ...Object.keys(o.edited), ...o.removed]).size, comments: unsent.length }; }
-function keepLocal() {   // this browser's own copy, with what the server still has to get
-  const { notes, comments } = unsavedCount(), open = notes || comments;
-  const out = open ? { base: Object.fromEntries(doc.items.filter(n => changedIn(n)?.length).map(n => [n.id, base.get(n.id)])), known: [...known], comments: unsent } : undefined;
-  try { localStorage.setItem(LS_NOTES, JSON.stringify({ ...doc, storage: open ? 'browser' : storage, out })); return true; }
-  catch (e) { console.warn('local copy failed', e); return false; }
+// This browser's own copy, with what the server still has to get. Each opening of the page has its own, so two windows
+// don't overwrite each other's. LS_NOTES is what the page shows when it is opened while the server is away.
+function keepLocal() {
+  const { notes, comments } = unsavedCount(), open = notes || comments, mine = storage === 'file';
+  const differ = was => Object.fromEntries(doc.items.filter(n => was.has(n.id) && FIELDS.some(k => !same(n[k], was.get(n.id)[k]))).map(n => [n.id, was.get(n.id)]));
+  const ids = viewOnly() ? [...known].filter(id => doc.items.some(n => n.id === id)) : [...known];   // a guest can't delete, so it is there again next time
+  const out = open ? { base: differ(base), known: ids, gone: outbox().seen, comments: unsent, page, sent: sent.map(({ n, was }) => ({ n, base: differ(was), known: [...was.keys()] })) } : undefined;
+  let kept = true;
+  try { if (open && mine) localStorage.setItem(LS_COPY + page, JSON.stringify({ ...doc, storage: 'browser', at: nowIso(), out })); else localStorage.removeItem(LS_COPY + page); }
+  catch (e) { console.warn('local copy failed', e); kept = false; }
+  try { localStorage.setItem(LS_NOTES, JSON.stringify({ ...doc, storage, out })); } catch (e) { console.warn('local copy failed', e); if (!mine) kept = false; }
+  return kept;
 }
-function restoreLocal(local) {
-  doc = normalize(local); const out = local.out || {};
-  known = new Set(out.known || []); unsent = Array.isArray(out.comments) ? out.comments : []; base.clear();
-  for (const n of doc.items) if (known.has(n.id)) base.set(n.id, out.base?.[n.id] || copy(n));
+const stored = key => { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } };
+const copies = () => [...Object.keys(localStorage).filter(k => k.startsWith(LS_COPY) && k !== LS_COPY + page), LS_NOTES].map(key => ({ key, local: stored(key) }))
+  .filter(c => c.local && c.local.storage === 'browser' && Array.isArray(c.local.items)).sort((a, b) => (a.key === LS_NOTES) - (b.key === LS_NOTES) || String(a.local.at).localeCompare(String(b.local.at)));
+function restoreLocal(local, saves) {
+  doc = normalize(local); const out = local.out || {}, from = (out.sent || []).filter(q => saves && saves[out.page] >= q.n).at(-1) || out;
+  known = new Set(from.known || []); unsent = Array.isArray(out.comments) ? out.comments : []; base.clear(); gone.clear(); sent = [];
+  for (const [id, at] of Object.entries(out.gone || {})) gone.set(id, at);
+  for (const n of doc.items) if (known.has(n.id)) base.set(n.id, from.base?.[n.id] || copy(n));
 }
 const laterOf = (a, b) => String(a || '') > String(b || '') ? a : b;
 // The notes as the server has them now (j), put into this page. was: each note as this page last sent or got it. What
@@ -1124,7 +1152,7 @@ function takeIn(j, was, kept = []) {
   for (const c of fresh.categories) if (!doc.categories.some(x => x.name === c.name)) doc.categories.push(c);
   for (const s of fresh.items) {
     const n = doc.items.find(x => x.id === s.id), w = was.get(s.id);
-    if (!n && known.has(s.id) && !kept.includes(s.id)) { base.set(s.id, copy(s)); continue; }   // deleted here meanwhile
+    if (!n && (known.has(s.id) || gone.has(s.id)) && !kept.includes(s.id)) { if (!base.has(s.id)) base.set(s.id, copy(s)); continue; }   // deleted here meanwhile
     base.set(s.id, copy(s));
     if (!n) { doc.items.push(s); continue; }
     const newer = String(n.updated || '') > String(s.updated || '');
@@ -1142,12 +1170,17 @@ function takeIn(j, was, kept = []) {
     return true;
   });
   for (const id of [...base.keys()]) if (!here.has(id)) base.delete(id);
-  known = new Set(here);
+  known = new Set(here); for (const id of [...gone.keys()]) if (!here.has(id) || kept.includes(id)) gone.delete(id);
   for (const n of doc.items) if (!base.has(n.id) && doc.items.some(x => x !== n && x.num === n.num)) n.num = Math.max(...doc.items.map(x => x.num || 0)) + 1;
   return lost;
 }
 const FIELD_NAMES = { notes: 'description', author: 'noted by', assignee: 'assigned to', due: 'due date' };
-const sayLost = lost => { if (lost.length) toast(lost.map(l => `#${l.num}: ${[...new Set(l.fields.map(k => POSITION.includes(k) ? 'place' : FIELD_NAMES[k] || k))].join(', ')}`).join(' · ') + '. Someone else changed this after you, so theirs is kept.', 8000); };
+const fieldsOf = list => list.map(l => `#${l.num}: ${[...new Set(l.fields.map(k => POSITION.includes(k) ? 'place' : FIELD_NAMES[k] || k))].join(', ')}`).join(' · ');
+let warned = false;   // one of these messages came up: a 'saved' after it would cover it
+const warn = text => { warned = true; toast(text, 8000); };
+const sayLost = lost => { if (lost.length) warn(fieldsOf(lost) + '. Someone else changed this after you, so theirs is kept.'); };
+const sayReplaced = list => { if (list.length) warn(fieldsOf(list) + '. Someone else had changed this meanwhile. Yours is saved now; theirs is in the note\'s history.'); };
+const typedOnly = list => (list || []).filter(l => l.fields.some(k => TYPED.includes(k)));
 
 const waitEl = mk('div', 'panel hidden'), waitText = mk('span'), waitBtn = mk('button', '', 'Try now'); waitEl.id = 'noteWait'; waitEl.setAttribute('role', 'status');
 waitBtn.type = 'button'; waitBtn.onclick = () => { if (loadTimer) load(); else { pending = true; flush(); } }; waitEl.append(waitText, waitBtn); document.body.appendChild(waitEl);
@@ -1186,16 +1219,19 @@ async function sendPictures() {   // a new picture is held in the note until the
   }
 }
 async function send() {
-  const notes = pending; pending = false; doc.updated = nowIso(); keepLocal();
-  if (storage !== 'file') { if (unsaved) toast(unsaved, 8000); refreshList(); return false; }
+  const notes = pending; doc.updated = nowIso(); keepLocal();
+  if (storage !== 'file') { pending = false; if (unsaved) toast(unsaved, 8000); refreshList(); return false; }
   try {
     if (notes) {
       if (!viewOnly()) await sendPictures();
-      const was = new Map(doc.items.map(n => [n.id, copy(n)])), j = await answered(await put({ ...doc, ...outbox() }, { signal: inTime() }));
+      pending = false;   // only now: a page that closes while the pictures go still sends the notes
+      const was = mapOf(doc.items), body = bodyOf(doc.items); keepLocal();
+      const j = await answered(await put(body, { signal: inTime() }));
       const lost = j.notes ? takeIn(j.notes, was, j.kept) : [];
-      if (!j.notes) { base.clear(); for (const [id, n] of was) base.set(id, n); known = new Set(was.keys()); }   // a server from before `edited`
-      sayLost([...(j.lost || []).filter(l => l.fields.some(k => TYPED.includes(k))), ...lost]);
-      for (const id of j.kept || []) { const n = doc.items.find(x => x.id === id); if (n) toast(whyKept(n) || `#${n.num} can't be deleted in this visit.`, 8000); }
+      if (!j.notes) setBase(was);   // a server from before `edited`
+      sent = [];
+      sayReplaced(typedOnly(j.replaced)); sayLost([...typedOnly(j.lost), ...lost]);
+      for (const id of j.kept || []) { const n = doc.items.find(x => x.id === id); if (n) warn(whyKept(n) || `#${n.num} is not deleted, because someone else has changed it since. Look at it, then delete it again if you still want to.`); }
     }
     while (unsent.length) {
       const c = unsent[0], n = doc.items.find(x => x.id === c.note), r = await sendComment(c, { signal: inTime() });
@@ -1233,29 +1269,44 @@ async function postComment(n, by, text) {
 addEventListener('online', () => { if (waiting) flush(); else if (loadTimer) load(); });
 addEventListener('pagehide', () => {   // no time to wait for an answer: the copy in this browser settles it at the next opening
   if (storage !== 'file' || !(pending || unsent.length)) return;
-  keepLocal(); if (pending) put({ ...doc, ...outbox() }, { keepalive: true }).catch(() => { });
+  if (pending && !viewOnly()) {   // such a last request must be small: only what changed, and pictures follow at the next opening
+    const slim = doc.items.map(n => String(n.snapshot || '').startsWith('data:') ? { ...n, snapshot: base.get(n.id)?.snapshot ?? null } : n);
+    const body = bodyOf(slim), parts = [body, ...body.since]; for (const b of parts) for (const n of doc.items) if (b.edited[n.id] && String(n.snapshot || '').startsWith('data:')) delete b.edited[n.id].snapshot;
+    body.items = slim.filter(n => parts.some(b => b.edited[n.id] || b.added.includes(n.id)));
+    put(body, { keepalive: true }).catch(() => { });
+  }
+  keepLocal();
   for (const c of unsent) if (base.has(c.note)) sendComment(c, { keepalive: true }).catch(() => { });
 });
+addEventListener('pageshow', e => { if (e.persisted && (pending || unsent.length)) flush(); });
 let opened = false;
 async function load() {
   clearTimeout(loadTimer); loadTimer = 0;
   if (card || drawing) { loadTimer = setTimeout(load, RETRY_MS); return; }
-  let local = null, again = false; try { local = JSON.parse(localStorage.getItem(LS_NOTES) || 'null'); } catch { }
-  try {
-    // a page without a server behind it (a demo, a file) never gets one; a server that is busy or restarting comes back
+  let again = false; const local = stored(LS_NOTES);
+  // a page without a server behind it (a demo, a file) never gets one; a server that is busy or restarting comes back
+  const read = async () => {
     const r = await fetch('api/notes', { cache: 'no-store' }).catch(e => { again = location.protocol !== 'file:'; throw e; });
     again = r.status >= 500;
     if (!r.ok || !(r.headers.get('content-type') || '').includes('json')) throw new Error('no notes api');
     const j = await r.json(); if (!j || !Array.isArray(j.items)) throw new Error('bad notes file');
-    if (local && local.storage === 'browser' && Array.isArray(local.items)) {   // changed while it could not be saved
-      if (document.readyState === 'loading') await new Promise(r => document.addEventListener('DOMContentLoaded', r, { once: true }));   // feedback.js, last on the page, says if this link is view only
-      restoreLocal(local); storage = 'file'; sayLost(takeIn(j, new Map(base)));
-      const { notes, comments } = unsavedCount();
-      if (notes || comments) {
-        pending = notes > 0;
-        if (await flush()) toast(`Saved ${[notes && `${notes} note${notes > 1 ? 's' : ''}`, comments && `${comments} comment${comments > 1 ? 's' : ''}`].filter(Boolean).join(' and ')} that this browser had kept`, 4000);
-      } else keepLocal();
-    } else { doc = normalize(j); storage = 'file'; base.clear(); for (const n of doc.items) base.set(n.id, copy(n)); known = new Set(base.keys()); }
+    return j;
+  };
+  try {
+    let j = await read(); const list = copies(), count = { notes: 0, comments: 0 };
+    if (list.length && document.readyState === 'loading') await new Promise(r => document.addEventListener('DOMContentLoaded', r, { once: true }));   // feedback.js, last on the page, says if this link is view only
+    if (!list.length) { doc = normalize(j); setBase(mapOf(doc.items)); }
+    storage = 'file'; warned = false;
+    for (const { key, local: had } of list) {   // changed while it could not be saved
+      restoreLocal(had, j.saves); sayLost(takeIn(j, new Map(base)));
+      const { notes, comments } = unsavedCount(); pending = notes > 0;
+      const saved = !(notes || comments) || await flush();
+      if (keepLocal() && key !== LS_NOTES) localStorage.removeItem(key);   // what is left of it is this page's own now
+      if (!saved) break;
+      count.notes += notes; count.comments += comments; if (list.length > 1) j = await read();
+    }
+    const { notes, comments } = count;
+    if (!warned && (notes || comments)) toast(`Saved ${[notes && `${notes} note${notes > 1 ? 's' : ''}`, comments && `${comments} comment${comments > 1 ? 's' : ''}`].filter(Boolean).join(' and ')} that this browser had kept`, 4000);
   } catch (e) {
     storage = 'browser';
     if (local && Array.isArray(local.items)) restoreLocal(local);

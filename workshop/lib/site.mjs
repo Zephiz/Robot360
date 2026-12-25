@@ -14,7 +14,7 @@ import { join, basename, dirname, isAbsolute } from 'node:path';
 import { whileLocked } from './filelock.mjs';
 import { chain, linkBetween, moveNote, movePoint, SAME } from './mapframe.mjs';
 import { alignFor, SAFE } from './maplib.mjs';
-import { editsOf, keepInline, nextNum, pickEdits, POSITION } from '../viewer-template/notes-merge.mjs';
+import { changedSince, editsOf, keepInline, latest, nextNum, noteSave, pickEdits, POSITION } from '../viewer-template/notes-merge.mjs';
 
 export const STOP_MATCH_M = 0.5;   // a run's stop is the same stop as the route's when within this distance
 export const SAME_SPOT_M = 0.5;    // "same spot" across runs anywhere on the path
@@ -367,7 +367,7 @@ export const DEFAULT_CATEGORIES = [
 export function loadIssues(dir) {
   const d = readJson(join(dir, 'issues.json'), {items:[]});
   if(!Array.isArray(d?.items))throw new Error('Invalid issues file. Restore a backup before editing.');
-  return { version: 1, categories: d.categories && d.categories.length ? d.categories : DEFAULT_CATEGORIES.map(c => ({ ...c })), items: Array.isArray(d.items) ? d.items : [], imported: d.imported || {} };
+  return { version: 1, categories: d.categories && d.categories.length ? d.categories : DEFAULT_CATEGORIES.map(c => ({ ...c })), items: Array.isArray(d.items) ? d.items : [], imported: d.imported || {}, ...(d.saves ? { saves: d.saves } : {}) };
 }
 export const OBS_STATES = ['present', 'gone', 'not visible'];
 export const OBS_LABEL = { present: 'still there', gone: 'gone', 'not visible': 'not visible', 'not checked': 'not checked yet', new: 'new this run', closed: 'closed' };
@@ -451,16 +451,18 @@ export function notesForRun(site, doc, R, T) {
     }
     items.push(n);
   }
-  return { version: 1, title: T.title, video: T.video, categories: doc.categories, items };
+  return { version: 1, title: T.title, video: T.video, categories: doc.categories, items, ...(doc.saves ? { saves: doc.saves } : {}) };
 }
 // A save from run R's viewer: new notes become issues raised in R; edits to earlier issues change only the shared
 // fields; a note deleted in R is removed only if R raised it and no other run has looked at it. body.removed lists the
 // notes the page deleted; without it (a page from before it was sent) a missing note counts as deleted. body.edited and
 // body.added say what the page changed itself (viewer-template/notes-merge.mjs). Answers what was deleted, which notes
-// could not be deleted, and which fields someone else changed later.
-export function applyNotesFromRun(site, doc, R, body) {
+// could not be deleted, which fields someone else changed later, and where this save replaced someone else's change.
+export function applyNotesFromRun(site, doc, R, sent) {
+  const body = latest(sent, doc.saves);
   const seenIds = new Set(doc.items.filter(it => issueInRun(site, it, R) && (it.firstRun === R.id || (it.anchor === 'world' && it.world && it.world.c))).map(it => it.id));
-  const now = new Date().toISOString(), incoming = new Map(), edits = editsOf(body), lost = [];
+  const now = new Date().toISOString(), incoming = new Map(), edits = editsOf(body), lost = [], replaced = [];
+  const saves = noteSave(doc.saves, body.save); if (saves) doc.saves = saves;
   for (const c of body.categories || []) if (c && c.name && !doc.categories.some(x => x.name === c.name)) doc.categories.push({ name: String(c.name), color: c.color });
   for (const n of body.items || []) {
     if (!n || !n.id) continue; incoming.set(n.id, n);
@@ -487,6 +489,7 @@ export function applyNotesFromRun(site, doc, R, body) {
     const pick = edits && !(edits.added.has(n.id) && !edits.fields[n.id])
       ? pickEdits(shown, n, edits.fields[n.id], k => own ? !SITE_FIELDS.includes(k) : SHARED_FIELDS.includes(k)) : null;
     if (pick && pick.lost.length) lost.push({ id: it.id, num: it.num, fields: pick.lost });
+    if (pick && pick.replaced.length) replaced.push({ id: it.id, num: it.num, fields: pick.replaced });
     const moved = k => pick ? pick.take.includes(k) : newer && JSON.stringify(shown[k]) !== JSON.stringify(n[k]);
     const placed = shown !== it && (moved('world') || moved('dirs'));
     const keep = shown !== it && !placed ? POSITION : [];
@@ -513,11 +516,11 @@ export function applyNotesFromRun(site, doc, R, body) {
   const removed = [], kept = [], deleted = Array.isArray(body.removed) ? new Set(body.removed) : null;
   doc.items = doc.items.filter(it => {
     if (!seenIds.has(it.id) || incoming.has(it.id) || (deleted && !deleted.has(it.id))) return true;
-    const canDelete = it.firstRun === R.id && !(it.observations || []).some(o => o.run !== R.id);
+    const canDelete = it.firstRun === R.id && !(it.observations || []).some(o => o.run !== R.id) && !changedSince(it, body.seen);
     (canDelete ? removed : kept).push(it.id);
     return !canDelete;
   });
-  return { removed, kept, lost };
+  return { removed, kept, lost, replaced };
 }
 
 // ---------------------------------------------------------------- still / video source of a run
