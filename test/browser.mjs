@@ -257,6 +257,8 @@ try {
   assert.equal(await page.locator('.finding b').count(), 0)
   await click('Resolve')
   await click('Reopen')
+  // Resolve is back once the change is saved. A reload before that stops the save on its way.
+  await page.getByRole('button', { name: 'Resolve', exact: true }).waitFor()
   await page.reload()
   await videoReady()
   await click('Findings (1)')
