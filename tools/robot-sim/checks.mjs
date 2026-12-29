@@ -712,7 +712,7 @@ async function livePicture(who, view, after = 0, more = '') {
   const r = await who.ask(`/live?view=${view}&after=${after}${more}`, null, { raw: true })
   must(r.ok, `The live view answered ${r.status}`)
   const head = r.headers.get('x-live')
-  if (!head) return { waiting: (await r.json()).waiting }
+  if (!head) return r.json()
   return { ...JSON.parse(head), data: Buffer.from(await r.arrayBuffer()) }
 }
 const firstPicture = (who, view, seconds = 15) =>
