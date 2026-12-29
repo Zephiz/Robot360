@@ -20,8 +20,10 @@ Recordings show people and client sites, so they stay in the team's shared folde
 | `models/helmet_r18_416.onnx` | Helmet model, Apache 2.0 | [StatsGary/rtdetr-v2-r18-hard-hat](https://huggingface.co/StatsGary/rtdetr-v2-r18-hard-hat), exported to ONNX at 416 × 416 |
 | `models/Kev-0.8B-Q8_0.gguf` | Decision model, Apache 2.0 | [ggml-org/Kev-0.8B-GGUF](https://huggingface.co/ggml-org/Kev-0.8B-GGUF) |
 | `decide/bin/llama-server-amd64` and `-arm64` | llama.cpp v1.2.0 | `decide/build-llama.sh` makes the arm64 one. The amd64 one is an ordinary static build |
+| `models/ppyoloe_plus_l_640_int8_rk3588.rknn` | Detector for the robot's AI chip, robot only | Converted from the same model with rknn-toolkit2 2.3.2 |
+| `lib/librknnrt.so` | Library of the AI chip, version 2.3.2, robot only | [airockchip/rknn-toolkit2](https://github.com/airockchip/rknn-toolkit2) |
 
-The team has all of them ready in the folder `robot-ai-compute`.
+The team has them ready in the folder `robot-ai-compute/docker-chain`, except the decision model, which the link gives.
 
 ## Run it on a PC
 
@@ -82,13 +84,15 @@ docker buildx build --platform linux/arm64 -t robot-watch-decide:arm64 --load de
 docker buildx build --platform linux/arm64 --build-arg CHIP=1 -t robot-watch-watch:arm64 --load watch
 ```
 
-- The robot's own addresses, the access code and one group number go in a file called `.env`, which Git ignores. The top of `compose.robot.yml` lists them. The team's filled-in copy is in `robot-ai-compute`.
+- The robot's own addresses, the access code and one group number go in a file called `.env`, which Git ignores. The top of `compose.robot.yml` lists them. The team's `docker-chain/robot.env` has the two addresses. The other three values must be filled in.
 - `guard` holds the network. The program can reach the camera's video and the decision model, and nothing else on the robot or outside it. Phones can reach the page, and only Field can reach the answer.
 - When the checks stop for 30 seconds, the program starts again by itself.
+- After each restart of the robot's computer, run `docker compose -f compose.robot.yml up -d` again and look at the page. Docker doesn't try again when the Wi-Fi address comes late, and older versions sometimes leave `watch` off.
+- Before the first start, check four things there: `docker version` says 20.10.10 or newer, `docker info` names the cgroup driver (see `cpu_shares` in the compose file), `cat /proc/device-tree/compatible` names the RK3588, and the robot's network filter lets phones reach port 8080.
 
 | Setting | Why |
 | --- | --- |
-| Video is decoded on processor cores 0 to 3, the detector uses core 5, the helmet check core 4, the decision model cores 6 and 7 | On the detector's core, decoding made the detector slower. The robot's own programs share cores 0 to 3, so `cpu_shares` is there to let them go first |
+| Video is decoded on processor cores 0 to 3, the detector uses core 5, the helmet check core 4, the decision model cores 6 and 7 | On the detector's core, decoding made the detector slower. The robot's own programs share cores 0 to 3, so `cpu_shares` is there to let them go first (see the compose file) |
 | The detector always takes the newest picture | A fixed picture rate held pictures back |
 | PP-YOLOE+ L on one AI core | The most accurate one that stays under 0.2 seconds. With X, 95 of 100 checks took up to 0.24 seconds on the front camera |
 | The models load one after another (`load_gap_s`, and a wait of 20 seconds for the decision model) | Three large detectors that loaded in the same moment held up the robot's LiDAR program for almost a second. So also start the program only while the robot stands |
@@ -96,7 +100,7 @@ docker buildx build --platform linux/arm64 --build-arg CHIP=1 -t robot-watch-wat
 
 ### Speeds measured on the robot
 
-29 December 2026, robot parked in the office. Small test programs ran the same detector and decision model at the same time, together with a second detector on the rear camera, a small third one, a stand-in for the helmet check, the live LiDAR view and both camera streams.
+29 December 2026, robot parked in the office. Small test programs ran the same detector and a decision model at the same time, together with a second detector on the rear camera, a small third one, a stand-in for the helmet check, the live LiDAR view and both camera streams.
 
 | What | Result |
 | --- | --- |
@@ -104,23 +108,26 @@ docker buildx build --platform linux/arm64 --build-arg CHIP=1 -t robot-watch-wat
 | PP-YOLOE+ L, rear camera, on a second AI core | 8.6 checks a second, 95 of 100 within 0.19 seconds |
 | Decision model, two questions | 3 seconds with Kev, 4 seconds with d1-Omni-2B |
 | Hottest | 61 °C, steady after 3 minutes |
-| Harm to the robot's programs | No network data lost. The LiDAR program waited 4 ms a second for the processor instead of 0.5 |
+| Harm to the robot's programs | No network data lost. The LiDAR program waited 4 ms a second for the processor instead of 0.5, and 68 ms in its worst second. The test programs ran at low priority, which Docker doesn't do by itself |
+
+The detector rows and the temperature are from a run of 5 minutes with d1-Omni-2B. Kev ran beside the same detector at a fixed 8 pictures a second, in shorter runs. The longest run was 15 minutes, with the bigger detector X.
 
 - Kev stays the decision model. It is faster and its licence has no limit on company size. d1-Omni-2B was right more often in made-up scenes (91% against 85%) and fits too, but it is free for companies only below 10 million US dollars of yearly revenue.
-- With 3 seconds for an answer, 5 seconds of rest and two sure answers in a row, an AI note comes up to about 20 seconds after it became true. The fixed rules don't wait for it.
+- With 3 seconds for an answer, 5 seconds of rest and two sure answers in a row, an AI note comes up to about 25 seconds after it became true. The fixed rules don't wait for it.
 - This program watches the front camera only. The test shows that the rear one fits too, as a second program on its own AI core. Three detectors that shared one loaded model crashed.
 
 ### Still not measured
 
-- This program on the robot: resizing, Python, the rules, the page and the real helmet check come on top of the times above. Look at the number of checks a second on the page and at `age_ms` in the answer for Field.
+- This program on the robot: resizing, Python, the rules, the page and the real helmet check come on top of the times above. Open `http://address:8080/health` and look at `checks_a_second` and `age_ms`, the age of the newest checked picture.
 - The whole delay from the scene to the alert, with the camera and the network in it.
 - Walking, a route, recording or mapping while it runs, and whether navigation stays comfortable then. Also what happens when the program starts again by itself during a walk and loads its models.
 - An hour in the sun or in a hot room, and the battery.
 - People at known distances, in poor light or partly hidden, and a real car.
 - The decision model with real detections.
-- Whether `cpu_shares` works there: the LiDAR program must not wait much longer than 4 ms a second.
+- How long the LiDAR program waits beside this program. It must not be much longer than 4 ms a second.
 - Whether the newer FFmpeg in the image reads the robot's camera as well as the robot's own FFmpeg did in the test.
-- Whether everything comes back after the robot's computer starts again, and `cat /app/compatible` inside `watch`, which must name the RK3588.
+- Whether everything comes back after the robot's computer starts again.
+- Whether the AI chip works from inside Docker. The test ran outside it. If it fails, `watch` says so in its log and starts again and again.
 
 ## Checks
 

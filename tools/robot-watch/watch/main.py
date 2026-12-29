@@ -80,7 +80,7 @@ class Watch:
         w, h = int(size[0]), int(size[1])
         # Every picture comes through at once. A fixed rate set here (fps=) would hold pictures back and send them out in bursts.
         p = subprocess.Popen(self.video + ['ffmpeg', '-hide_banner', '-nostats', '-loglevel', 'level+info', '-nostdin', '-threads', '1', '-rtsp_transport', 'tcp', '-fflags', 'nobuffer', '-flags', 'low_delay',
-                              '-i', url, '-map', '0:v:0', '-vf', 'showinfo=checksum=0', '-fps_mode', 'passthrough', '-enc_time_base', '-1', '-f', 'rawvideo', '-pix_fmt', 'bgr24', '-flush_packets', '1', '-'],
+                              '-fpsprobesize', '0', '-i', url, '-map', '0:v:0', '-vf', 'showinfo=checksum=0', '-fps_mode', 'passthrough', '-enc_time_base', '-1', '-f', 'rawvideo', '-pix_fmt', 'bgr24', '-flush_packets', '1', '-'],
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         times = queue.Queue()
         threading.Thread(target=self.read_times, args=(p.stderr, times), daemon=True).start()
@@ -273,7 +273,7 @@ class Watch:
 
     def health(self):
         camera, checks = now() - self.last_raw < 3, now() - self.good < 3 and self.rate() > 0
-        return {'ok': camera and checks, 'camera': camera, 'checks_a_second': self.rate(), 'decision_model': self.decider.state['ok'], 'up_s': int(now() - self.started)}
+        return {'ok': camera and checks, 'camera': camera, 'checks_a_second': self.rate(), 'decision_model': self.decider.state['ok'], 'age_ms': self.for_field()['age_ms'], 'up_s': int(now() - self.started)}
 
     def for_field(self):
         word, picture, t = self.said

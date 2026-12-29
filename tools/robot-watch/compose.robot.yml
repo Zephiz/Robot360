@@ -7,7 +7,7 @@
 #   WATCH_BIND=     the address of GOS on the Wi-Fi that the phones use. The page is not encrypted, so use only the robot's own Wi-Fi.
 #   CAMERA=         the address of the computer that sends the front camera's video
 #   FIELD=          the address of the computer that Field runs on
-#   RENDER_GROUP=   the number that this prints: stat -c %g /dev/dri/renderD129
+#   CHIP_GROUP=     the number that this prints: stat -c %g /dev/dri/card1      Without it the program may not use the AI chip
 # Put this folder and Docker's own storage on the data partition. The base partition is nearly full.
 name: robot-watch
 x-log: &log {driver: json-file, options: {max-size: 10m, max-file: "2"}}
@@ -45,9 +45,9 @@ services:
       - /proc/device-tree/compatible:/app/compatible:ro # the name of the chip, from a place that Docker hides inside
       - alerts:/data
     devices: ["/dev/dri:/dev/dri"]
-    group_add: ["${RENDER_GROUP:?Set RENDER_GROUP to the number that stat -c %g /dev/dri/renderD129 prints}"]
+    group_add: ["${CHIP_GROUP:?Set CHIP_GROUP to the number that stat -c %g /dev/dri/card1 prints}"] # the AI chip's library opens the card files, not the render files
     cpuset: "0-5" # 0 to 3 only for video. The detector's own core must not decode video. See "pin" in config.robot.json
-    cpu_shares: 110 # meant to let the robot's own programs go first on cores 0 to 3. Whether it does depends on the robot's Docker
+    cpu_shares: 110 # lets the robot's own programs go first on cores 0 to 3. Where "docker info" says "Cgroup Driver: cgroupfs", it only works with a line more here: cgroup_parent: "/"
     mem_limit: 2g
     network_mode: service:guard
     depends_on: {guard: {condition: service_healthy}}
