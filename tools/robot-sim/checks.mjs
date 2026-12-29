@@ -862,7 +862,7 @@ checks.push(
         await until(
           'the front camera is missed',
           async () => /no picture/.test((await livePicture(p, 'front')).waiting),
-          5,
+          12, // FFmpeg waits 5 seconds for a silent camera
         )
         await delay(3000)
       } finally {
