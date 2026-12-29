@@ -371,11 +371,16 @@ test('the operator is asked before a live view joins a camera that the Wizard re
   await live.next('front', 0, { ...operator, anyway: true })
   await live.next('front', 0)
   assert.equal(seen.opened, 1)
+  // Once it is closed, only the device in control can open it again
+  await s.stop()
+  assert.equal((await live.next('front', 0)).ask, false)
+  await live.next('front', 0, operator)
+  assert.equal(seen.opened, 2)
   // The next recording of the Wizard gets the camera for itself, and the question comes again
   wizard = 2
   assert.equal((await live.next('front', 0, operator)).ask, true)
   await delay(50)
-  assert.deepEqual([seen.closed, s.running()], [1, false])
+  assert.deepEqual([seen.closed, s.running()], [2, false])
   // While Field records, its own picture is shown and nobody has to be asked
   const own = liveViews({ sources: { front: { ...s, recorded: () => true } }, wizard: () => 3 })
   assert.equal((await own.next('front', 0)).ask, undefined)
@@ -483,7 +488,7 @@ setTimeout(() => {
       { mode: 0o755 },
     )
     const started = () => readFileSync(starts, 'utf8').split('\n').filter(Boolean)
-    const read = savedMap({ dirs: { maps: dir }, python, failedMs: 300 })
+    const read = savedMap({ dirs: { maps: dir }, python, failedMs: 300, leftMs: 400 })
     const screens = [new AbortController(), new AbortController()]
     const both = screens.map((s) => read('a', s.signal))
     while (!started().length) await delay(20)
@@ -508,6 +513,9 @@ setTimeout(() => {
       } catch {
         on = false
       }
+    // Opening and leaving again and again does not start a program each time
+    await delay(100)
+    assert.match((await read('b')).waiting, /still preparing/)
     while ((await read('b')).waiting) await delay(20)
     assert.equal(started().length, 3)
 

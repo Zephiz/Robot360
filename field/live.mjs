@@ -15,6 +15,7 @@ const SILENT_MS = 10000 // a camera without a picture for this long is started a
 const MOST_WAITING = 24
 const MOST_OF_ONE = 4 // one device cannot take all the places
 const FAILED_MS = 60000 // a saved map that could not be read is not tried again for this long
+const LEFT_MS = 5000 // the same after everybody left while a map was being prepared
 const HOLD_MS = 4000 // a recording gets this long to take a camera
 // Runs a program after everything else on the robot. Linux may share the processor between groups of programs first, and
 // Field and what it starts are one group. So the program gets a group of its own, which also comes last. Linux takes one
@@ -397,8 +398,14 @@ export function cameraSource(
 // The points of a saved map, thinned to what a phone can turn. The last map stays in memory, not on the disk. One map is
 // thinned at a time, and only for as long as somebody waits for it.
 const THIN = fileURLToPath(new URL('host/map-points.py', import.meta.url))
-export function savedMap({ dirs, python = '/usr/bin/python3', failedMs = FAILED_MS }) {
+export function savedMap({
+  dirs,
+  python = '/usr/bin/python3',
+  failedMs = FAILED_MS,
+  leftMs = LEFT_MS,
+}) {
   let job = null
+  let rest = 0
   function thin(key, path) {
     const now = { key, screens: 0, state: 'works', until: Infinity }
     now.points = new Promise((done, failed) => {
@@ -435,9 +442,10 @@ export function savedMap({ dirs, python = '/usr/bin/python3', failedMs = FAILED_
     const { path, s } = await location(`maps/${name}/full_cloud.pcd`, dirs)
     const key = [path, s.size, s.mtimeMs].join()
     if (gone?.aborted) return null
-    if (job?.state === 'left' || (job?.state === 'works' && job.key !== key))
+    const kept = job?.key === key
+    if (job?.state === 'left' || (!kept && (job?.state === 'works' || performance.now() < rest)))
       return { waiting: 'The robot is still preparing another map. Trying again.' }
-    if (job?.key !== key || performance.now() > job.until) job = thin(key, path)
+    if (!kept || performance.now() > job.until) job = thin(key, path)
     const mine = job
     mine.screens++
     let leave
@@ -448,6 +456,7 @@ export function savedMap({ dirs, python = '/usr/bin/python3', failedMs = FAILED_
       gone?.removeEventListener('abort', leave)
       if (!--mine.screens && mine.state === 'works') {
         mine.state = 'left'
+        rest = performance.now() + leftMs
         mine.end()
       }
     }
@@ -477,7 +486,9 @@ export function liveViews({ sources, map, wizard = wizardRecords }) {
       if (!from) throw new FieldError(`${NAMES[name] || 'This view'} is not set up on this robot.`)
       // The operator decides, because nobody knows whether the camera serves two readers without a fault
       const recording = name !== 'lidar' && !from.recorded?.() && wizard(name)
-      if (recording && allowed[name] !== recording) {
+      // Its yes opens the camera. Others may look on, but not open it again after that device has closed it.
+      const allowedNow = allowed[name] === recording && (controls || from.running())
+      if (recording && !allowedNow) {
         if (!anyway || !controls) {
           void from.stop()
           return {
