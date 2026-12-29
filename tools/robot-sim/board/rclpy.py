@@ -126,6 +126,9 @@ class Node:
         assert raw, 'The pretend ROS only gives raw messages.'
         self.wanted[topic] = act
 
+    def destroy_node(self):
+        self.wanted = {}
+
     def pretend(self, t):
         r = robot()
         t0, x0, y0, yaw0 = self.last or (t - 0.1, r['x'], r['y'], r['yaw'])
@@ -167,8 +170,15 @@ class SingleThreadedExecutor:
     def spin_once(self, timeout_sec=None):
         self.node.turn(timeout_sec)
 
+    def shutdown(self):
+        self.node = None
+
 
 def init(args=None):
+    pass
+
+
+def shutdown():
     pass
 
 

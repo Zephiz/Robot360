@@ -872,6 +872,30 @@ checks.push(
     },
   },
   {
+    name: 'An open camera preview lets go when the Wizard starts to record that camera, and asks',
+    needs: 'live',
+    async run() {
+      const guest = phone(HOTSPOT)
+      await guest.watch()
+      await firstPicture(p, 'front')
+      const file = '/home/user/robot360_cams/front.run'
+      const asked = async (who, more) => (await livePicture(who, 'front', 0, more)).ask
+      try {
+        // As the Wizard marks its recording
+        await on('nos', `mkdir -p ${file.replace(/[^/]+$/, '')} && touch ${file}`)
+        await until('the question', () => asked(p), 5)
+        await until('the camera programs end', async () => !/ffmpeg/.test(await liveWorkers()), 4)
+        same(await asked(guest, '&anyway=1'), false, 'Question to a device that only watches')
+        await delay(3000)
+        same(/ffmpeg/.test(await liveWorkers()), false, 'Camera programs without a yes')
+        await livePicture(p, 'front', 0, '&anyway=1')
+        await firstPicture(p, 'front')
+      } finally {
+        await on('nos', `rm -f ${file}`)
+      }
+    },
+  },
+  {
     name: 'The live view says why there is no picture, and Field works on',
     needs: 'live',
     async run() {

@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -93,8 +93,12 @@ test('a screen that goes away frees its place, and there is a limit', async (t) 
   const { s } = handmade({ waitMs: 5000 })
   t.after(() => s.close())
   const gone = new AbortController()
-  const waits = Array.from({ length: 24 }, () => s.next(0, gone.signal))
+  const waits = Array.from({ length: 24 }, () => s.next(0, { gone: gone.signal }))
   await assert.rejects(() => s.next(0), /Too many screens/)
+  // Guests with the watch code cannot keep the operator out, and no device takes all the places
+  const operator = { gone: gone.signal, device: {}, guest: false }
+  for (let i = 0; i < 4; i++) waits.push(s.next(0, operator))
+  await assert.rejects(() => s.next(0, operator), /Too many screens/)
   gone.abort()
   assert.deepEqual(new Set(await Promise.all(waits)), new Set([null]))
 })
@@ -209,12 +213,38 @@ test('a camera pauses while the robot walks, and says so', async (t) => {
   writeFileSync(join(dir, 'front.jpg'), 'recorded')
   let feeds = [{ name: 'front' }]
   const recording = { feeds: () => feeds, live: () => join(dir, 'front.jpg') }
-  const options = { recording, walks: () => true, ffmpeg: '/nowhere' }
+  const options = { recording, walks: () => 'Paused while the robot walks.', ffmpeg: '/nowhere' }
   const camera = cameraSource('front', 'rtsp://camera.invalid/', options)
   t.after(() => camera.close())
   assert.equal(String((await camera.next(0)).data), 'recorded')
   feeds = []
   assert.match((await camera.next(0)).waiting, /while the robot walks/)
+})
+
+test('the reason of a pause ends with the pause, and a program that cannot start harms nothing', async (t) => {
+  let walks = 'It walks.'
+  const { s } = handmade({ blocked: () => walks })
+  t.after(() => s.close())
+  assert.equal((await s.next(0)).waiting, 'It walks.')
+  walks = ''
+  assert.equal((await s.next(0)).waiting, 'Waiting for the first picture.')
+
+  let tries = 0
+  const broken = source(
+    () => {
+      tries++
+      throw new Error('no more programs')
+    },
+    { retryMs: 50, waitMs: 60 },
+  )
+  t.after(() => broken.close())
+  assert.match((await broken.next(0)).waiting, /could not start/)
+  // The next try comes from a timer, where nobody would catch the error
+  await delay(700)
+  assert.ok(tries > 1)
+  const lidar = lidarSource(['/nowhere/robot360-lidar'], { waitMs: 60 })
+  t.after(() => lidar.close())
+  assert.match((await lidar.next(0)).waiting, /could not start/)
 })
 
 test('a camera that was handed to a recording is not taken back at once', async (t) => {
@@ -247,7 +277,8 @@ const url = process.argv[process.argv.indexOf('-i') + 1]
 if (url === 'pipe:0') {
   process.on('SIGTERM', () => {})
   process.stdin.on('data', () => {
-    if (!process.env.MUTE) process.stdout.write('Content-length: 4\\r\\n\\r\\njpeg')
+    if (!process.env.MUTE)
+      setTimeout(() => process.stdout.write('Content-length: 4\\r\\n\\r\\njpeg'), process.env.SLOW || 0)
   }).on('end', () => process.exit(0))
 } else {
   const unit = (kind) => Buffer.from([0, 0, 0, 1, kind << 1, 1, 0x80, 1, 2, 3])
@@ -278,6 +309,20 @@ test(
       'The converter was not ended by the end of its input',
     )
     while (!(await goes.next(0)).about);
+
+    // The converter needs a second for a picture. It never gets more than two, and their age is told as it is.
+    process.env.SLOW = '1000'
+    const slow = cameraSource('front', 'rtsp://stays/', { ffmpeg })
+    t.after(() => slow.close())
+    await slow.next(0)
+    delete process.env.SLOW
+    const ages = []
+    for (let n = 0; ages.length < 4;) {
+      const picture = await slow.next(n)
+      if (picture.about) ages.push(picture.age)
+      n = picture.n || n
+    }
+    assert.ok(Math.min(...ages) > 900 && Math.max(...ages) < 2500, ages.join())
 
     process.env.MUTE = '1'
     const silent = cameraSource('front', 'rtsp://stays/', { ffmpeg, silentMs: 1000, retryMs: 5000 })
@@ -314,12 +359,26 @@ test('while Field records a camera, the live view shows the picture of the recor
 test('the operator is asked before a live view joins a camera that the Wizard records', async (t) => {
   const { s, seen } = handmade()
   t.after(() => s.close())
-  const live = liveViews({ sources: { front: s }, wizard: () => true })
-  const answer = await live.next('front', 0)
-  assert.equal(answer.ask, true)
+  let wizard = 1
+  const live = liveViews({ sources: { front: s }, wizard: () => wizard })
+  const operator = { controls: true }
+  assert.equal((await live.next('front', 0, operator)).ask, true)
+  // Another device is not asked, and its yes does not count
+  const guest = await live.next('front', 0, { anyway: true })
+  assert.equal(guest.ask, false)
+  assert.match(guest.waiting, /Only the device in control/)
   assert.equal(seen.opened, 0)
-  await live.next('front', 0, { anyway: true })
+  await live.next('front', 0, { ...operator, anyway: true })
+  await live.next('front', 0)
   assert.equal(seen.opened, 1)
+  // The next recording of the Wizard gets the camera for itself, and the question comes again
+  wizard = 2
+  assert.equal((await live.next('front', 0, operator)).ask, true)
+  await delay(50)
+  assert.deepEqual([seen.closed, s.running()], [1, false])
+  // While Field records, its own picture is shown and nobody has to be asked
+  const own = liveViews({ sources: { front: { ...s, recorded: () => true } }, wizard: () => 3 })
+  assert.equal((await own.next('front', 0)).ask, undefined)
   await assert.rejects(() => live.next('rear', 0), /Rear camera is not set up/)
   await assert.rejects(() => live.next('constructor', 0), /not set up/)
 })
@@ -395,6 +454,72 @@ test('the points of a saved map are thinned and stay in place', { skip: !python 
   await assert.rejects(() => read('../office'))
   await assert.rejects(() => read('missing'))
 })
+
+test(
+  'one saved map is thinned at a time, and only while somebody waits',
+  { skip: !onRobotLike },
+  async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'field-live-'))
+    t.after(() => rmSync(dir, { recursive: true }))
+    for (const name of ['a', 'b', 'broken']) {
+      mkdirSync(join(dir, name))
+      writeFileSync(join(dir, name, 'full_cloud.pcd'), name)
+    }
+    const starts = join(dir, 'starts')
+    writeFileSync(starts, '')
+    const python = join(dir, 'python')
+    writeFileSync(
+      python,
+      `#!${process.execPath}
+const { appendFileSync, readFileSync } = require('node:fs')
+const cloud = readFileSync(process.argv.at(-1), 'utf8')
+appendFileSync(${JSON.stringify(starts)}, cloud + process.pid + '\\n')
+if (cloud === 'broken') process.exit(1)
+setTimeout(() => {
+  const sizes = Buffer.alloc(8)
+  sizes.writeUInt32LE(2, 0); sizes.writeUInt32LE(1, 4)
+  process.stdout.write(Buffer.concat([sizes, Buffer.from('{}' + cloud)]))
+}, 700)`,
+      { mode: 0o755 },
+    )
+    const started = () => readFileSync(starts, 'utf8').split('\n').filter(Boolean)
+    const read = savedMap({ dirs: { maps: dir }, python, failedMs: 300 })
+    const screens = [new AbortController(), new AbortController()]
+    const both = screens.map((s) => read('a', s.signal))
+    while (!started().length) await delay(20)
+    assert.match((await read('b')).waiting, /another map/)
+    // One of the two goes away, and the other one still gets the map
+    screens[0].abort()
+    assert.equal(await both[0], null)
+    assert.equal(String((await both[1]).data), 'a')
+    assert.equal(String((await read('a')).data), 'a')
+    assert.equal(started().length, 1)
+
+    // The only screen goes away, so the program ends
+    const alone = new AbortController()
+    const never = read('b', alone.signal)
+    while (started().length < 2) await delay(20)
+    alone.abort()
+    assert.equal(await never, null)
+    const pid = Number(started()[1].slice(1))
+    for (let on = true; on; await delay(20))
+      try {
+        process.kill(pid, 0)
+      } catch {
+        on = false
+      }
+    while ((await read('b')).waiting) await delay(20)
+    assert.equal(started().length, 3)
+
+    // A map that cannot be read is not tried again at once
+    await assert.rejects(() => read('broken'), /could not be read/)
+    await assert.rejects(() => read('broken'), /could not be read/)
+    assert.equal(started().length, 4)
+    await delay(350)
+    await assert.rejects(() => read('broken'), /could not be read/)
+    assert.equal(started().length, 5)
+  },
+)
 
 test('a position that runs away or lies on its side is not used', { skip: !onRobotLike }, () => {
   const code = `

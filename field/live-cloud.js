@@ -448,7 +448,11 @@ export function createCloud(canvas) {
           Math.hypot(where[0] - pose[0], where[1] - pose[1], where[2] - pose[2]) > 3)
       last = frame
       if (!where || jumped) while (shots.length) drop()
-      if (jumped) trail = []
+      if (jumped) {
+        trail = []
+        // The saved map belongs to the place before
+        if (map) map.model = null
+      }
       const model = matrixOf(where || HERE)
       shots.unshift({
         buffer: load(list, spare.pop()),
@@ -458,7 +462,7 @@ export function createCloud(canvas) {
       })
       const found = levels(list, unit, model)
       if (found) {
-        const k = shown ? 0.15 : 1
+        const k = shown && !jumped ? 0.15 : 1
         floor += (found.floor - floor) * k
         ceiling =
           found.ceiling === null || ceiling === null
@@ -466,6 +470,12 @@ export function createCloud(canvas) {
             : ceiling + (found.ceiling - ceiling) * k
       }
       pose = where || HERE
+      // Somebody who looks around on their own stays as far from the robot as before
+      if (jumped && shown && (moved || view === 'free')) {
+        cam.x += pose[0] - shown[0]
+        cam.y += pose[1] - shown[1]
+        cam.z += pose[2] - shown[2]
+      }
       if (!shown || jumped) shown = pose
       const end = trail.at(-1)
       if (!end || Math.hypot(pose[0] - end[0], pose[1] - end[1]) > 0.1) trail.push(pose.slice(0, 3))

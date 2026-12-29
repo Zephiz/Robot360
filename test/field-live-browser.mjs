@@ -5,9 +5,10 @@ import { once } from 'node:events'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { deflateSync } from 'node:zlib'
 import { practiceDriver } from '../field/driver.mjs'
 import { liveViews, source } from '../field/live.mjs'
-import { practiceLidar } from '../field/live-practice.mjs'
+import { practiceLidar, practicePicture } from '../field/live-practice.mjs'
 import { practiceNavClient } from '../field/nav.mjs'
 import { practiceCapture } from '../field/capture.mjs'
 import { createRouteRunner, PRACTICE_MAP } from '../field/routes.mjs'
@@ -36,7 +37,7 @@ const camera = (name) =>
     },
     { idleMs: 1000 },
   )
-let wizard = false
+let wizard = 0
 const live = liveViews({
   sources: { lidar: practiceLidar(), front: camera('front'), rear: camera('rear') },
   wizard: () => wizard,
@@ -65,6 +66,8 @@ try {
   ]) {
     const context = await browser.newContext({ viewport: { width, height }, hasTouch: width < 900 })
     const page = await context.newPage()
+    // Phones older than 2024 do not know it
+    await page.addInitScript(() => delete AbortSignal.any)
     page.setDefaultTimeout(8000)
     page.on('pageerror', (e) => errors.push(e.message))
     const snap = async (step) => {
@@ -114,8 +117,17 @@ try {
     await delay(400)
     assert.equal(await goesOn('front'), true)
     assert.equal(await goesOn('rear'), false)
+    assert.equal(await page.evaluate(() => document.fullscreenElement?.id), 'liveScreen')
     await snap('full')
+    // A picture from before does not come back as a live one
+    cameras = false
     await view('front').getByRole('button', { name: 'Smaller' }).click()
+    await view('rear').getByText('Waiting for a new picture.').waitFor()
+    assert.match(await view('rear').getAttribute('class'), /late/)
+    assert.equal(await page.evaluate(() => document.fullscreenElement), null)
+    cameras = true
+    await view('rear').getByText('Waiting for a new picture.').waitFor({ state: 'hidden' })
+    assert.doesNotMatch(await view('rear').getAttribute('class'), /late/)
     await view('lidar').waitFor()
     assert.equal(await goesOn('rear'), true)
 
@@ -151,7 +163,7 @@ try {
     await page.getByRole('button', { name: 'Done', exact: true }).click()
     await delay(1600)
     assert.equal(open.size, 0)
-    wizard = true
+    wizard = performance.now() // a new recording each time
     await page.getByRole('button', { name: 'Live', exact: true }).click()
     assert.equal(await page.locator('.live-view').count(), 2)
     await view('front')
@@ -161,7 +173,7 @@ try {
     await view('front').getByRole('button', { name: 'Show anyway' }).click()
     await page.locator('.live-view[data-view=front][data-n]').waitFor()
     assert.deepEqual([...open], ['front'])
-    wizard = false
+    wizard = 0
     await page.getByRole('button', { name: 'Done', exact: true }).click()
 
     // On a running route, Stop stays on the screen, also above a preview in full screen
@@ -174,12 +186,33 @@ try {
       ],
     })
     await routes.startRoute(route.id, { confirmed: true, acceptOffRoute: true })
+    // Opened with the keyboard: the next Enter must not land on Stop
+    await page.getByRole('button', { name: 'Live', exact: true }).focus()
+    await page.keyboard.press('Enter')
+    await page.locator('.live-view[data-view=front][data-n]').waitFor()
+    const stop = page.locator('#live .stop-now')
+    await stop.waitFor()
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'liveDone')
+    await page.keyboard.press('Enter')
+    await page.locator('#live').waitFor({ state: 'hidden' })
+    assert.equal(routes.statusSnapshot().run.status, 'running')
     await page.getByRole('button', { name: 'Live', exact: true }).click()
     await page.locator('.live-view[data-view=front][data-n]').waitFor()
     await view('front').getByRole('button', { name: 'Full screen' }).click()
-    const stop = page.locator('#live .stop-now')
     await stop.waitFor()
     await snap('stop')
+    // A stop that the robot refuses says so here
+    await page.route(
+      (address) => address.pathname === '/routes',
+      (r) =>
+        r.request().method() === 'POST'
+          ? r.fulfill({ status: 409, json: { error: 'Check robot status and refresh.' } })
+          : r.fallback(),
+    )
+    await stop.click()
+    await page.locator('#liveProblem').getByText('Check robot status').waitFor()
+    await page.unrouteAll()
+    await delay(2200) // until this window asks for pictures again
     // A second window of the same browser waits for pictures that do not come. The stop makes both let go.
     const other = await context.newPage()
     await other.goto(url)
@@ -198,6 +231,7 @@ try {
     assert.deepEqual(dropped, Array(2).fill({ asked: 0, failed: true }))
     cameras = true
     await page.waitForFunction(() => document.querySelector('#live .stop-now').hidden)
+    assert.equal(await page.locator('#liveProblem').isHidden(), true)
     assert.equal(routes.statusSnapshot().run.status, 'stopped')
     assert.equal(await goesOn('front').then((on) => on || goesOn('front')), true)
     await other.close()
@@ -209,6 +243,80 @@ try {
     await context.close()
     await delay(1600) // until the cameras are closed again
     console.log(width, height, 'live previews, full screen, old pictures and Stop passed')
+  }
+
+  // The saved map behind the live points
+  const { x, y } = await nav.queryPose()
+  let place = [x, y, 0.5]
+  const own = source((put, ended) => {
+    const { about, data } = practicePicture(3)
+    const timer = setInterval(() => {
+      const pose = [...place, 0, 0, 0, 1]
+      put({ about: { ...about, frame: 'map', pose }, data, type: 'points' })
+    }, 100)
+    return () => (clearInterval(timer), ended())
+  })
+  const COUNTS = { siteA: 1234, siteB: 2345 }
+  let readable = true
+  const maps = liveViews({
+    sources: { lidar: own },
+    map: async (name) => {
+      if (name === 'siteB') await delay(800)
+      if (!readable) return { waiting: 'The robot is still preparing another map. Trying again.' }
+      const data = deflateSync(Buffer.alloc(COUNTS[name] * 6))
+      return { about: { points: COUNTS[name], unit: 0.01, grid: 0.1, middle: [x, y, 0] }, data }
+    },
+  })
+  const second = serveField({ host: '127.0.0.1', port: 0, field, routes, live: maps })
+  await once(second, 'listening')
+  try {
+    const page = await browser.newPage()
+    page.setDefaultTimeout(8000)
+    page.on('pageerror', (e) => errors.push(e.message))
+    await page.addInitScript(() => {
+      const { drawArrays } = WebGL2RenderingContext.prototype
+      window.drawn = {}
+      WebGL2RenderingContext.prototype.drawArrays = function (kind, from, count) {
+        window.drawn[count] = performance.now()
+        return drawArrays.call(this, kind, from, count)
+      }
+    })
+    let activeMap = 'siteA'
+    await page.route('**/status', async (r) => {
+      const response = await r.fetch()
+      await r.fulfill({ response, json: { ...(await response.json()), activeMap } })
+    })
+    await page.goto('http://127.0.0.1:' + second.address().port)
+    await page.getByRole('button', { name: 'Live', exact: true }).click()
+    await page.locator('.live-view[data-n]').waitFor()
+    const isDrawn = (count) =>
+      page.evaluate((n) => performance.now() - (window.drawn[n] ?? -Infinity) < 300, count)
+    const until = async (check, what) => {
+      for (const end = performance.now() + 8000; !(await check()); await delay(50))
+        assert.ok(performance.now() < end, what)
+    }
+    assert.equal(await isDrawn(COUNTS.siteA), false)
+    await page.getByRole('button', { name: 'Saved map' }).click()
+    await until(() => isDrawn(COUNTS.siteA), 'The saved map was not drawn')
+    // Another map: the one before goes away first, and stays away when the new one cannot be read
+    readable = false
+    activeMap = 'siteB'
+    place = [x + 1, y + 1, 0.5]
+    await page.getByText('still preparing another map').waitFor()
+    await delay(400)
+    assert.equal(await isDrawn(COUNTS.siteA), false)
+    readable = true
+    await until(() => isDrawn(COUNTS.siteB), 'The second map was not drawn')
+    // The robot is somewhere else according to its navigation
+    place = [x + 50, y, 8.5]
+    await page.getByText('does not know where it is on this map').waitFor()
+    await delay(400)
+    assert.equal(await isDrawn(COUNTS.siteB), false)
+    console.log('the saved map passed')
+  } finally {
+    await maps.close()
+    second.closeAllConnections()
+    second.close()
   }
   assert.deepEqual(errors, [])
 } finally {

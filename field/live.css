@@ -8,9 +8,11 @@
   color: #e6edf3;
   background: #0b0d12;
 }
-#live[open] {
+#liveScreen {
+  height: 100%;
   display: flex;
   flex-direction: column;
+  background: #0b0d12;
 }
 #live button {
   width: auto;
@@ -50,12 +52,13 @@
   padding: 0 6px;
   font-size: 15px;
 }
-#live > p,
+#liveScreen > p,
 #live .not-stopped {
   margin: 0;
   padding: 8px 14px;
   border-radius: 0;
 }
+#liveProblem,
 #liveOffline {
   color: #8b2e1f;
   background: #fff0eb;

@@ -10,7 +10,6 @@ const views = byId('liveViews')
 const NAMES = { lidar: 'LiDAR', front: 'Front camera', rear: 'Rear camera' }
 const OPEN = 'robot360-live'
 const LATE_MS = 3000
-let signal = null // ends every request of this screen
 let available = []
 let state = null
 const tiles = new Map()
@@ -27,6 +26,7 @@ function makeRoom() {
   room = new AbortController()
 }
 addEventListener('robot360-stop', () => {
+  liveProblem('')
   makeRoom()
   windows.postMessage('')
 })
@@ -47,27 +47,40 @@ const awake = () =>
       ).then(awake)
     : null
 
-async function get(path, stop, limit) {
+// Asks, and reads the answer to its end. It gives up after `limit`, when `stop` aborts and when a stop needs the room.
+async function get(path, stop, limit, read) {
   for (let left; (left = quietUntil - performance.now()) > 0;) await wait(left, stop)
-  return fetch(path, {
-    cache: 'no-store',
-    signal: AbortSignal.any([stop, room.signal, AbortSignal.timeout(limit)]),
+  const abort = new AbortController()
+  const end = () => abort.abort()
+  const timer = setTimeout(end, limit)
+  const signals = [stop, room.signal]
+  for (const s of signals) s.addEventListener('abort', end)
+  if (signals.some((s) => s.aborted)) end()
+  try {
+    return await read(await fetch(path, { cache: 'no-store', signal: abort.signal }))
+  } finally {
+    clearTimeout(timer)
+    for (const s of signals) s.removeEventListener('abort', end)
+  }
+}
+const ask = (params, stop, limit = 12000) =>
+  get('/live?' + new URLSearchParams(params), stop, limit, async (r) => {
+    if (r.status === 401) throw Object.assign(Error('Sign in again to go on.'), { signedOut: true })
+    const about = r.headers.get('X-Live')
+    if (about) {
+      const began = performance.now()
+      const data = await r.arrayBuffer()
+      return { about: JSON.parse(about), data, took: performance.now() - began }
+    }
+    const answer = await r.json()
+    if (!r.ok) throw Object.assign(Error(answer.error), { answered: true })
+    return answer
   })
-}
-async function ask(params, stop, limit = 12000) {
-  const r = await get('/live?' + new URLSearchParams(params), stop, limit)
-  if (r.status === 401) throw Object.assign(Error('Sign in again to go on.'), { signedOut: true })
-  if (r.headers.get('X-Live')) return { about: JSON.parse(r.headers.get('X-Live')), r }
-  const data = await r.json()
-  if (!r.ok) throw Object.assign(Error(data.error), { answered: true })
-  return data
-}
 
 // The robot can be wrong about its place without a word in its live positions. Its navigation tells, and both have to
 // say the same place.
 async function located([x, y], stop) {
-  const r = await get('/routes?op=status', stop, 8000)
-  const { pose } = r.ok ? await r.json() : {}
+  const { pose } = await get('/routes?op=status', stop, 8000, (r) => (r.ok ? r.json() : {}))
   return pose?.loc === 0 && !(pose.age > 5) && Math.hypot(pose.x - x, pose.y - y) < 2
 }
 
@@ -81,23 +94,29 @@ async function follow(tile, stop) {
       await wait(200, stop)
       continue
     }
+    // One yes counts for the recording that goes on now. The robot remembers it.
+    const { anyway } = tile
     try {
       const {
         about,
-        r,
+        data,
+        took,
         waiting,
         ask: question,
-      } = await ask({ view: tile.name, after, ...(tile.anyway && { anyway: 1 }) }, stop)
+      } = await ask({ view: tile.name, after, ...(anyway && { anyway: 1 }) }, stop)
+      if (anyway) tile.anyway = false
       if (!about) {
         tile.say(waiting, question)
         if (question) await tile.allowed(stop)
         else await wait(300, stop)
         continue
       }
-      await tile.show(about, r)
+      await tile.show(about, data)
       if (stop.aborted) return
       after = about.n
-      tile.seen(about)
+      tile.seen({ ...about, age: about.age + took })
+      // On a weak connection the line is left free for as long as a picture filled it, so that Stop gets through
+      if (took > 20) await wait(Math.min(took, 2000), stop)
     } catch (e) {
       if (stop.aborted) return
       if (quietUntil > performance.now()) continue
@@ -140,17 +159,23 @@ function makeTile(name) {
       note.textContent = text
       message.hidden = !text
       anyway.hidden = !question
+      if (text === 'No new picture.') isLate()
     },
     allowed: (stop) =>
       new Promise((done) => {
         tile.go = done
         stop.addEventListener('abort', done)
       }),
-    seen({ recording, n }) {
-      lastAt = performance.now()
+    seen({ recording, n, age }) {
+      lastAt = performance.now() - age
       tile.say('')
+      isLate()
       box.dataset.n = n
       label.textContent = NAMES[name] + (recording ? ' · recording, 1 picture a second' : '')
+    },
+    cover(on) {
+      tile.covered = on
+      if (on) isLate()
     },
     full(on) {
       box.classList.toggle('full', on)
@@ -166,18 +191,20 @@ function makeTile(name) {
   }
   tile.full(false)
   // An old picture must not look like a live one
-  const timer = setInterval(() => {
-    if (tile.covered) lastAt &&= performance.now()
-    const late = lastAt && performance.now() - lastAt > LATE_MS
-    box.classList.toggle('late', !!late)
-    if (late && message.hidden)
-      tile.say(`No new picture for ${Math.round((performance.now() - lastAt) / 1000)} s.`)
-    else if (late && /^No new picture/.test(note.textContent))
-      note.textContent = `No new picture for ${Math.round((performance.now() - lastAt) / 1000)} s.`
-  }, 1000)
+  function isLate() {
+    const age = performance.now() - lastAt
+    const late = !!lastAt && (tile.covered || age > LATE_MS)
+    box.classList.toggle('late', late)
+    if (!late || !(message.hidden || /^(No new|Waiting for a new) picture/.test(note.textContent)))
+      return
+    // Behind a preview that fills the screen, nothing is asked for
+    if (tile.covered) tile.say('Waiting for a new picture.')
+    else if (age > LATE_MS) tile.say(`No new picture for ${Math.round(age / 1000)} s.`)
+  }
+  const timer = setInterval(isLate, 1000)
   if (name === 'lidar') lidar(tile, close.signal)
   else camera(tile)
-  void follow(tile, AbortSignal.any([signal.signal, close.signal]))
+  void follow(tile, close.signal)
   return tile
 }
 
@@ -185,8 +212,8 @@ function camera(tile) {
   const draw = tile.canvas.getContext('2d')
   tile.canvas.setAttribute('role', 'img')
   tile.canvas.setAttribute('aria-label', NAMES[tile.name] + ', live picture')
-  tile.show = async (about, r) => {
-    const picture = await createImageBitmap(await r.blob())
+  tile.show = async (about, data) => {
+    const picture = await createImageBitmap(new Blob([data], { type: 'image/jpeg' }))
     if (tile.canvas.width !== picture.width) tile.canvas.width = picture.width
     if (tile.canvas.height !== picture.height) tile.canvas.height = picture.height
     draw.drawImage(picture, 0, 0)
@@ -240,15 +267,14 @@ function lidar(tile, stop) {
   paint()
   tile.end = () => cloud.close()
   let latest = null
-  tile.show = async (about, r) => {
-    const data = unpack(await r.arrayBuffer())
+  tile.show = async (about, data) => {
     if (stop.aborted) return
     latest = about
-    cloud.add(data, about)
+    cloud.add(unpack(data), about)
   }
 
   // ---- The saved map, faintly behind the live points
-  let wanted = false
+  let wanted = null // changes with every tap
   let loaded = ''
   const problem = el('p', '', 'live-hint')
   problem.hidden = true
@@ -258,22 +284,25 @@ function lidar(tile, stop) {
     problem.hidden = !text
   }
   async function showMap(on) {
-    wanted = on
+    wanted = on && {}
     cloud.showMap(on)
     tell('')
-    if (on) await place()
+    if (on) await place(wanted)
   }
-  async function place() {
-    while (wanted && !stop.aborted) {
+  async function place(own) {
+    while (wanted === own && !stop.aborted) {
       const { activeMap } = state
       try {
         if (!activeMap) tell('No map is loaded on the robot.')
         else if (activeMap !== loaded) {
+          // The map before it belongs to another place
+          cloud.placeMap(null)
           tell('Loading the saved map…')
-          const { about, r, waiting } = await ask({ view: 'map', map: activeMap }, stop, 130000)
+          const { about, data, waiting } = await ask({ view: 'map', map: activeMap }, stop, 130000)
+          if (wanted !== own) return
           if (!about) tell(waiting)
           else {
-            cloud.setMap({ points: unpack(await r.arrayBuffer()), ...about })
+            cloud.setMap({ ...about, points: unpack(data) })
             loaded = activeMap
           }
         }
@@ -288,7 +317,7 @@ function lidar(tile, stop) {
           )
         } else cloud.placeMap(null)
       } catch (e) {
-        if (stop.aborted) return
+        if (stop.aborted || wanted !== own) return
         if (quietUntil > performance.now()) continue
         tell(e.answered ? e.message : 'The saved map could not be loaded. Trying again.')
       }
@@ -309,13 +338,16 @@ function remember() {
 function setFull(name) {
   for (const [id, tile] of tiles) {
     tile.full(id === name)
-    tile.covered = !!name && id !== name
+    tile.cover(!!name && id !== name)
   }
   views.classList.toggle('one-full', !!name)
   dialog.classList.toggle('full', !!name)
-  // The whole screen is enlarged, not the picture alone, so Stop stays on it. An iPhone has no such mode for pages:
-  // there the preview fills the page.
-  if (name && !document.fullscreenElement) dialog.requestFullscreen?.().catch(() => {})
+  // The whole screen is enlarged, not the picture alone, so Stop stays on it. A browser refuses this for the dialog
+  // itself. An iPhone has no such mode for pages: there the preview fills the page.
+  if (name && !document.fullscreenElement)
+    byId('liveScreen')
+      .requestFullscreen?.()
+      .catch(() => {})
   if (!name && document.fullscreenElement) document.exitFullscreen?.().catch(() => {})
 }
 document.addEventListener('fullscreenchange', () => {
@@ -346,8 +378,9 @@ function paint() {
 
 export function openLive() {
   if (dialog.open || !state?.live) return
+  clear()
   available = state.live.views
-  signal = new AbortController()
+  liveProblem('')
   dialog.showModal()
   choice.replaceChildren(
     ...available.map((name) => {
@@ -370,19 +403,14 @@ export function openLive() {
 export function closeLive() {
   if (dialog.open) dialog.close()
 }
-dialog.onclose = () => {
-  const keep = opened()
+function clear() {
   setFull(null)
-  signal?.abort()
   for (const tile of tiles.values()) tile.close()
   tiles.clear()
   views.replaceChildren()
-  try {
-    localStorage.setItem(OPEN, keep.join())
-  } catch {
-    // as above
-  }
 }
+// A busy phone says so late. By then the screen can be open again.
+dialog.onclose = () => dialog.open || clear()
 byId('liveDone').onclick = () => {
   if (dialog.classList.contains('full')) setFull(null)
   dialog.close()
@@ -398,6 +426,12 @@ export function updateLive(s) {
   state = s
   byId('liveButton').hidden = !s.live
   byId('liveOffline').hidden = true
+}
+// Why the robot did not stop. It stays until the next stop.
+export function liveProblem(text) {
+  byId('liveProblem').textContent = text
+  byId('liveProblem').hidden = !text
+  return dialog.open
 }
 export function liveOffline(text) {
   byId('liveOffline').textContent = text && 'No connection to the robot. ' + text

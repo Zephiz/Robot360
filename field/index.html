@@ -209,16 +209,19 @@
       </div>
     </dialog>
     <dialog id="live" aria-labelledby="liveTitle">
-      <div class="live-bar">
-        <h2 id="liveTitle">Live</h2>
-        <button class="stop-now" hidden></button>
-        <button id="liveDone">Done</button>
+      <div id="liveScreen">
+        <div class="live-bar">
+          <h2 id="liveTitle">Live</h2>
+          <button class="stop-now" hidden></button>
+          <button id="liveDone" autofocus>Done</button>
+        </div>
+        <div class="stop-waiting" role="alert" hidden><p></p></div>
+        <p class="not-stopped" role="alert" hidden></p>
+        <p id="liveProblem" role="alert" hidden></p>
+        <p id="liveOffline" role="alert" hidden></p>
+        <div id="liveChoice" role="group" aria-label="Previews"></div>
+        <div id="liveViews"></div>
       </div>
-      <div class="stop-waiting" role="alert" hidden><p></p></div>
-      <p class="not-stopped" role="alert" hidden></p>
-      <p id="liveOffline" role="alert" hidden></p>
-      <div id="liveChoice" role="group" aria-label="Previews"></div>
-      <div id="liveViews"></div>
     </dialog>
     <dialog id="ask" aria-labelledby="question" aria-describedby="warning">
       <div class="stop-waiting" role="alert" hidden><p></p></div>

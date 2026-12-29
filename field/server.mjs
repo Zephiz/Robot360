@@ -270,10 +270,13 @@ export function serveField({
           const name = query.get('view')
           const picture =
             name === 'map' && live.map
-              ? await live.map(query.get('map') || '')
+              ? await live.map(query.get('map') || '', gone.signal)
               : await live.next(name, Number(query.get('after')) || 0, {
                   anyway: query.get('anyway') === '1',
+                  controls: controls(),
                   gone: gone.signal,
+                  device,
+                  guest: !practice && !!device.viewer,
                 })
           if (gone.signal.aborted) return
           if (!paired()) return signIn()

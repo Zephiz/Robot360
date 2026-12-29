@@ -5,7 +5,7 @@ import { connectStop, showStop } from './stop-button.js'
 import { sendMarks, waitingMarks, watchMarks } from './marks.js'
 import { marksText } from './run-panel.js'
 import { watchCode } from './watch-code.js'
-import { closeLive, liveOffline, updateLive } from './live-panel.js'
+import { closeLive, liveOffline, liveProblem, updateLive } from './live-panel.js'
 
 const fieldPanel = createPanel(beginSection)
 const $ = (id) => document.getElementById(id)
@@ -578,6 +578,7 @@ watchMarks(({ lost, reason } = {}) => {
   showError(`The robot did not take the mark ${what}: ${reason}`)
 })
 connectStop((e) => {
+  if (liveProblem(e.message)) return
   const { open } = $('panel')
   // The screen already says that the robot may still be walking
   const says = '.not-stopped, .route-card.unconfirmed, .caution.unconfirmed'

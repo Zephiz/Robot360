@@ -600,6 +600,44 @@ test('a point that the robot takes after its connection was given up is stopped'
   await until(() => !now().unconfirmed, 'the robot to confirm')
 })
 
+test('an open camera preview only looks whether the robot walks', async (t) => {
+  let phase = 'idle'
+  const e = env(t, { points: line })
+  const field = { state: () => ({ phase }) }
+  const runner = e.open({ stopAgainMs: 10, keepAskingMs: 60, field })
+  const now = () => runner.statusSnapshot().run
+  const { robot, end } = stubborn(e)
+  t.after(end)
+  robot.stands = true
+  let point
+  let asked = 0
+  e.nav.issuePoint = async (to, value) => {
+    point = value
+    throw Object.assign(Error('no answer from the robot for 15 seconds'), { dropped: true })
+  }
+  e.nav.queryNavState = async () => (asked++, { status: robot.stands ? 0 : 3, point })
+  await runner.startRoute(e.route.id, { ...yes, acceptOffRoute: true })
+  await runner.settled()
+  assert.equal(runner.walks(), '')
+  await delay(200)
+  // Long after the run, the controller's own route has a point with the same number
+  robot.stands = false
+  robot.cancels = 0
+  await until(() => /while the robot walks/.test(runner.walks()), 'the preview to pause')
+  for (let i = 0; i < 10; i++) await delay(10, runner.walks())
+  assert.deepEqual([robot.cancels, now().unconfirmed], [0, ''])
+  robot.stands = true
+  await until(() => !runner.walks(), 'the picture to come back')
+  // Nobody looks any more, so Field stops asking
+  await delay(100)
+  const before = asked
+  await delay(100)
+  // One question may come from the first runner of this test
+  assert.ok(asked - before < 2)
+  phase = 'building'
+  assert.match(runner.walks(), /makes a map/)
+})
+
 test('Stop during a start leaves the robot alone, and an open stop stays until a point goes out', async (t) => {
   let ready = () => {}
   const capture = { ...practiceCapture(), start: async () => (await ready(), []) }

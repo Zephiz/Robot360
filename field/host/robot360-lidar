@@ -3,7 +3,7 @@
 
 It only listens. It sends nothing on any topic of the robot, calls no service, saves nothing and takes no options.
 It needs root, because this firmware gives its LiDAR to no other account. Field starts it when somebody opens the
-live view. It ends as soon as Field closes its input, also when Field dies.
+live view. It ends when Field closes its input, also when Field dies.
 
 Every picture is two lengths (uint32), a line of JSON and the points as numpy packs them in `pack`.
 Messages for the operator go to the error output and start with "LIVE: ".
@@ -30,9 +30,32 @@ STUCK_S = 20
 KINDS = {1: 'i1', 2: 'u1', 3: '<i2', 4: '<u2', 5: '<i4', 6: '<u4', 7: '<f4', 8: '<f8'}
 
 
+# Set when Field has closed the input
+closed = threading.Event()
+# Takes this program out of the robot's network of programs
+goodbye = []
+
+
+def leave(code=0):
+    """Ends the program. Without a goodbye, the robot's libraries would leave files in the memory of the computer."""
+    signal.alarm(2)
+    try:
+        while goodbye:
+            goodbye.pop()()
+    finally:
+        os._exit(code)
+
+
+def wait_for_field():
+    sys.stdin.buffer.read()
+    closed.set()
+    time.sleep(2)
+    os._exit(0)
+
+
 def end(text, code=1):
     print('LIVE: ' + text, file=sys.stderr, flush=True)
-    os._exit(code)
+    leave(code)
 
 
 class Message:
@@ -165,9 +188,12 @@ def listen(out):
 
     # No log files and nothing on /rosout
     rclpy.init(args=['--ros-args', '--disable-external-lib-logs', '--disable-rosout-logs'])
+    goodbye.append(rclpy.shutdown)
     node = rclpy.create_node('robot360_live', start_parameter_services=False, enable_rosout=False)
+    goodbye.append(node.destroy_node)
     turner = SingleThreadedExecutor()
     turner.add_node(node)
+    goodbye.append(turner.shutdown)
     # An old picture is lost, never waited for
     newest = lambda depth: QoSProfile(depth=depth, reliability=getattr(  # noqa: E731
         QoSReliabilityPolicy, 'BEST_EFFORT', None) or QoSReliabilityPolicy.RMW_QOS_POLICY_RELIABILITY_BEST_EFFORT)
@@ -177,7 +203,7 @@ def listen(out):
                              raw=True)
     heard = time.monotonic()
     sent = 0.0
-    while True:
+    while not closed.is_set():
         signal.alarm(STUCK_S)
         turner.spin_once(timeout_sec=0.02)
         now = time.monotonic()
@@ -208,7 +234,8 @@ def listen(out):
             out.write(struct.pack('<II', len(head), len(data)) + head + data)
             out.flush()
         except OSError:
-            os._exit(0)
+            break
+    leave()
 
 
 def main():
@@ -234,7 +261,7 @@ def main():
             group.write('19')
     except OSError:
         pass
-    threading.Thread(target=lambda: (sys.stdin.buffer.read(), os._exit(0)), daemon=True).start()
+    threading.Thread(target=wait_for_field, daemon=True).start()
     lock = open('/run/robot360-lidar.lock', 'w')
     for _ in range(30):
         try:

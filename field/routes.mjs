@@ -300,7 +300,10 @@ export function createRouteRunner({
   // The robot walks to a point although no run of Field is going on
   let stray = false
   let looking = false
+  // Until then, Field also stops a late point of its own
   let lookUntil = 0
+  // Until then, somebody only wants to know whether the robot walks
+  let watchUntil = 0
   // A point that got no answer before its connection was given up. The robot can still take it later.
   let late = null
   // The screen's permission to start one route, see ready()
@@ -668,21 +671,34 @@ export function createRouteRunner({
   // recording, and as long as another program moves it. Then every screen offers Stop.
   async function lookOut() {
     lookUntil = performance.now() + keepAskingMs
+    await watch()
+  }
+  async function watch() {
     if (looking || practice || !nav?.queryNavState) return
     looking = true
-    const recording = () => active() && !onRoute()
-    while (!closing && (stray || recording() || performance.now() < lookUntil)) {
-      if (!onRoute()) await robotTask()
+    const mayAct = () => (active() && !onRoute()) || performance.now() < lookUntil
+    while (!closing && (stray || mayAct() || performance.now() < watchUntil)) {
+      if (!onRoute()) await robotTask(!mayAct())
       await delay(stopAgainMs, null, { ref: false })
     }
     looking = false
   }
 
-  // True while the robot walks, or may be walking, as far as Field and the navigation know. Nobody notices here that
-  // somebody drives the robot with the sticks of the controller.
+  // For a camera preview: why it has to wait. That is while the robot walks, or may be walking, as far as Field and the
+  // navigation know. Nobody notices here that somebody drives the robot with the sticks of the controller. Asking only
+  // looks: it never makes Field stop something.
   function walks() {
-    if (!onRoute()) void lookOut()
-    return onRoute() || !!run.unconfirmed || stray
+    if (!onRoute()) {
+      watchUntil = performance.now() + 4 * stopAgainMs
+      void watch()
+    }
+    if (onRoute() || stray)
+      return 'Paused while the robot walks. The picture comes back when it stands still.'
+    if (OPEN_STOPS.includes(run.unconfirmed))
+      return 'Paused until the robot has confirmed the last stop. It may still be walking.'
+    if (!['idle', 'connected', 'finished'].includes(field?.state().phase || 'idle'))
+      return 'Paused while Field makes a map. The picture comes back after that.'
+    return ''
   }
 
   // Returns true when the robot reports the point as reached. Any other end of a leg says nothing about where the
@@ -951,7 +967,8 @@ export function createRouteRunner({
   }
 
   // What the robot says about its own task: 'still', 'moving', 'paused', or 'unknown' without a clear answer
-  async function robotTask() {
+  // With `onlyLook`, nothing is sent to the robot, whatever the answer is
+  async function robotTask(onlyLook = false) {
     const state = await nav?.queryNavState?.(1500).catch(() => null)
     const task = MOVING.includes(state?.status)
       ? 'moving'
@@ -964,6 +981,7 @@ export function createRouteRunner({
     if (task === 'still') stray = false
     if (task === 'moving') {
       stray = true
+      if (onlyLook) return task
       // The run ended and the robot stood, but it has taken the point after all
       if (late?.record === run && late.point === state.point && !asking) warn(STILL_WALKING, 0)
       void lookOut()
