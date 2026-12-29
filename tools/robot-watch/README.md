@@ -19,12 +19,12 @@ Recordings show people and client sites, so they stay in the team's shared folde
 | `camera/front.mp4` and `camera/rear.mp4` | Recordings of the two cameras, H.264 or H.265 | The team's shared folder |
 | `models/ppyoloe_plus_l.onnx` | Detector, Apache 2.0 | [PaddleDetection](https://github.com/PaddlePaddle/PaddleDetection), exported to ONNX with three output sizes |
 | `models/helmet_r18_416.onnx` | Helmet model, Apache 2.0 | [StatsGary/rtdetr-v2-r18-hard-hat](https://huggingface.co/StatsGary/rtdetr-v2-r18-hard-hat), exported to ONNX at 416 × 416 |
-| `models/d1-Omni-2B-Q4_0.gguf` | Decision model. Free for companies below 10 million US dollars of yearly revenue | The team's shared folder |
+| `models/d1-Omni-2B-Q4_0.gguf` | Decision model. Free for companies below 10 million US dollars of yearly revenue | [LiquidAI/d1-Omni-2B-GGUF](https://huggingface.co/LiquidAI/d1-Omni-2B-GGUF) |
 | `decide/bin/llama-server-amd64` and `-arm64` | llama.cpp v1.2.0 | `decide/build-llama.sh` makes the arm64 one. The amd64 one is an ordinary static build |
 | `models/ppyoloe_plus_l_640_int8_rk3588.rknn` | Detector for the robot's AI chip, robot only | Converted from the same model with rknn-toolkit2 2.3.2 |
 | `lib/librknnrt.so` | Library of the AI chip, version 2.3.2, robot only | [airockchip/rknn-toolkit2](https://github.com/airockchip/rknn-toolkit2) |
 
-The team has them ready in the folder `robot-ai-compute/docker-chain`. Another decision model needs only its file name in `.env`, for example `DECISION_MODEL=Kev-0.8B-Q8_0.gguf` ([Kev](https://huggingface.co/ggml-org/Kev-0.8B-GGUF), Apache 2.0).
+The team has them ready in the folder `robot-ai-compute/docker-chain`. There the decision model lies in three parts: `cat d1-Omni-2B-Q4_0.gguf.part* > d1-Omni-2B-Q4_0.gguf` puts them together. Another decision model needs only its file name in `.env`, for example `DECISION_MODEL=Kev-0.8B-Q8_0.gguf` ([Kev](https://huggingface.co/ggml-org/Kev-0.8B-GGUF), Apache 2.0).
 
 ## Run it on a PC
 
