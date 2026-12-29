@@ -795,30 +795,40 @@ checks.push(
           return kinds
         }),
       )
-      await route({ record: all })
-      await p.reached(1)
-      const readers = await on('nos', "pgrep -fc '^/usr/bin/ffmpeg|^ffmpeg'", {
-        allowFailure: true,
-      })
-      const began = Date.now()
-      const s = await p.routes('stop')
-      const took = Date.now() - began
-      same(s.run.status, 'stopped', 'Route')
-      must(await still(), 'The robot still moves after Stop')
-      must(took < 2000, `Stop took ${took} ms`)
-      const { run } = await p.ended()
-      open = false
+      let took, readers, run
+      try {
+        await route({ record: all })
+        await p.reached(1)
+        readers = await on('nos', "pgrep -fc '^/usr/bin/ffmpeg|^ffmpeg'", {
+          allowFailure: true,
+        })
+        const began = Date.now()
+        // Field answers after the robot has confirmed the stop. The robot itself has to stand still long before that.
+        const answer = p.routes('stop')
+        for (let last, at; ; last = at) {
+          at = await robot()
+          if (last && at.x === last.x && at.y === last.y) break
+          await delay(60)
+        }
+        took = Date.now() - began
+        same((await answer).run.status, 'stopped', 'Route')
+        must(took < 500, `The robot stood still after ${took} ms`)
+        ;({ run } = await p.ended())
+      } finally {
+        open = false
+      }
       const kinds = await Promise.all(watching)
       same(run.parts[0].files.map((f) => f.state).join(), 'saved,saved,saved', 'Recordings')
       must(kinds[1].has(true), 'The preview did not show the picture of the recording')
       same(readers.text, '2', 'Programs that read a camera during the recording')
-      return `Stop took ${took} ms`
+      return `The robot stood still after ${took} ms`
     },
   },
   {
     name: 'The live view says why there is no picture, and Field works on',
     needs: 'live',
     async run() {
+      await until('the live programs end', async () => !(await liveWorkers()), 12)
       await on('nos', 'mv /opt/ros/foxy/setup.bash /opt/ros/foxy/setup.off')
       try {
         const said = await until('a reason', async () => {

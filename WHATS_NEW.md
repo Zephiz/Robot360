@@ -1,5 +1,9 @@
 # What's new in Robot360
 
+## 29 Dec 2026
+
+- **Field → Live** shows what the robot's LiDAR sees now, with the look of the 360 viewer: from the robot, freely or from above, with or without the ceiling. Drag to look around while the robot walks. The saved map can lie faintly behind it. The front and rear camera open beside it. Open one, two or all three, and enlarge any of them. **Stop route** stays on the screen. Nothing is saved, and it only runs while somebody looks. Everybody who is signed in can open it, also with a watch code. Tried on the pretend robot, with one minute of LiDAR recorded on the real one. It needs a Field update on the robot.
+
 ## 24 Dec 2026
 
 - **Field: Stop route is at the top of every screen** while the robot walks, also on Runs, New route, a mark's description, the large map and a question. During a recording without a route it says **Stop recording**. Tested in simulation only, like the other changes of today. They need a Field update on the robot.
