@@ -351,7 +351,11 @@ function setFull(name) {
   if (!name && document.fullscreenElement) document.exitFullscreen?.().catch(() => {})
 }
 document.addEventListener('fullscreenchange', () => {
-  if (!document.fullscreenElement && dialog.classList.contains('full')) setFull(null)
+  const full = dialog.classList.contains('full')
+  if (!document.fullscreenElement && full) setFull(null)
+  // Somebody was faster than the browser. Left like this, the closed screen would take every tap on the page.
+  if (!full && document.fullscreenElement === byId('liveScreen'))
+    document.exitFullscreen().catch(() => {})
 })
 function toggle(name) {
   if (tiles.has(name)) {
@@ -431,10 +435,9 @@ export function updateLive(s) {
 export function liveProblem(text) {
   byId('liveProblem').textContent = text
   byId('liveProblem').hidden = !text
-  return dialog.open
 }
 export function liveOffline(text) {
-  byId('liveOffline').textContent = text && 'No connection to the robot. ' + text
-  byId('liveOffline').hidden = !text
+  byId('liveOffline').textContent = text
+  byId('liveOffline').hidden = false
 }
 byId('liveButton').onclick = openLive

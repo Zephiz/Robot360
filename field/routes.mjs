@@ -299,6 +299,8 @@ export function createRouteRunner({
   let asking = null
   // The robot walks to a point although no run of Field is going on
   let stray = false
+  // Only an open camera preview noticed that walk. Field then goes on looking and leaves the robot alone.
+  let onlySeen = false
   let looking = false
   // Until then, Field also stops a late point of its own
   let lookUntil = 0
@@ -676,7 +678,9 @@ export function createRouteRunner({
   async function watch() {
     if (looking || practice || !nav?.queryNavState) return
     looking = true
-    const mayAct = () => (active() && !onRoute()) || performance.now() < lookUntil
+    // A walk that Field noticed itself stays its own, however long the robot pauses
+    const mayAct = () =>
+      (active() && !onRoute()) || performance.now() < lookUntil || (stray && !onlySeen)
     while (!closing && (stray || mayAct() || performance.now() < watchUntil)) {
       if (!onRoute()) await robotTask(!mayAct())
       await delay(stopAgainMs, null, { ref: false })
@@ -980,6 +984,7 @@ export function createRouteRunner({
     if (onRoute() || practice) return task
     if (task === 'still') stray = false
     if (task === 'moving') {
+      onlySeen = onlyLook && (!stray || onlySeen)
       stray = true
       if (onlyLook) return task
       // The run ended and the robot stood, but it has taken the point after all

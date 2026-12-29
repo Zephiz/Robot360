@@ -409,10 +409,21 @@ export function savedMap({
   function thin(key, path) {
     const now = { key, screens: 0, state: 'works', until: Infinity }
     now.points = new Promise((done, failed) => {
-      const child = runLast(python, ['-I', THIN, path], ['ignore', 'pipe', 'ignore'], {
-        timeout: 120000,
-        killSignal: 'SIGKILL',
-      })
+      const over = () => {
+        if (now.state === 'left') job = null
+        if (now.state === 'works')
+          Object.assign(now, { state: 'failed', until: performance.now() + failedMs })
+        failed(new FieldError('The points of this map could not be read.'))
+      }
+      let child
+      try {
+        child = runLast(python, ['-I', THIN, path], ['ignore', 'pipe', 'ignore'], {
+          timeout: 120000,
+          killSignal: 'SIGKILL',
+        })
+      } catch {
+        return over()
+      }
       now.end = () => child.kill('SIGKILL')
       const read = readFrames((about, data) => {
         now.state = 'ready'
@@ -425,12 +436,6 @@ export function savedMap({
           now.end()
         }
       })
-      const over = () => {
-        if (now.state === 'left') job = null
-        if (now.state === 'works')
-          Object.assign(now, { state: 'failed', until: performance.now() + failedMs })
-        failed(new FieldError('The points of this map could not be read.'))
-      }
       child.once('error', over)
       child.once('close', over)
     })

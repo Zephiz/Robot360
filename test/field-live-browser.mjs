@@ -183,6 +183,8 @@ try {
       points: [
         { x: 1, y: 1 },
         { x: 9, y: 1 },
+        { x: 1, y: 1 },
+        { x: 9, y: 1 },
       ],
     })
     await routes.startRoute(route.id, { confirmed: true, acceptOffRoute: true })
@@ -196,11 +198,41 @@ try {
     await page.keyboard.press('Enter')
     await page.locator('#live').waitFor({ state: 'hidden' })
     assert.equal(routes.statusSnapshot().run.status, 'running')
+    // Done before the browser has made the screen full: the closed screen must not take the taps after that
+    await page.getByRole('button', { name: 'Live', exact: true }).click()
+    await page.locator('.live-view[data-view=front][data-n]').waitFor()
+    await page.evaluate(() => {
+      window.changes = 0
+      document.addEventListener('fullscreenchange', () => window.changes++)
+      // A busy phone takes a moment
+      const { requestFullscreen } = Element.prototype
+      Element.prototype.requestFullscreen = async function () {
+        Element.prototype.requestFullscreen = requestFullscreen
+        await new Promise((done) => setTimeout(done, 400))
+        return requestFullscreen.call(this)
+      }
+    })
+    await view('front').getByRole('button', { name: 'Full screen' }).click()
+    await page.getByRole('button', { name: 'Done', exact: true }).click()
+    await page.waitForFunction(() => window.changes > 1 && !document.fullscreenElement)
+    assert.equal(await page.locator('#live').evaluate((d) => d.open), false)
+    const free = await page.locator('header .stop-now').evaluate((b) => {
+      const { x, y, width, height } = b.getBoundingClientRect()
+      return document.elementFromPoint(x + width / 2, y + height / 2) === b
+    })
+    assert.ok(free, 'Something lies over Stop')
     await page.getByRole('button', { name: 'Live', exact: true }).click()
     await page.locator('.live-view[data-view=front][data-n]').waitFor()
     await view('front').getByRole('button', { name: 'Full screen' }).click()
     await stop.waitFor()
     await snap('stop')
+    // Without a connection, the screen says what still stops the robot
+    await context.setOffline(true)
+    await page.locator('#liveOffline').getByText('To stop it now, use the controller').waitFor()
+    await stop.waitFor()
+    await snap('offline')
+    await context.setOffline(false)
+    await page.locator('#liveOffline').waitFor({ state: 'hidden' })
     // A stop that the robot refuses says so here
     await page.route(
       (address) => address.pathname === '/routes',
@@ -209,8 +241,40 @@ try {
           ? r.fulfill({ status: 409, json: { error: 'Check robot status and refresh.' } })
           : r.fallback(),
     )
-    await stop.click()
+    if (width < 900) {
+      // One finger looks around on the picture while another one taps Stop
+      const cdp = await context.newCDPSession(page)
+      const touch = (type, ...touchPoints) =>
+        cdp.send('Input.dispatchTouchEvent', { type, touchPoints })
+      const middle = async (what, id) => {
+        const box = await what.boundingBox()
+        return { x: box.x + box.width / 2, y: box.y + box.height / 2, id }
+      }
+      const finger = await middle(view('front').locator('canvas'), 1)
+      const other = await middle(stop, 2)
+      await touch('touchStart', finger)
+      await touch('touchMove', { ...finger, x: finger.x + 20 })
+      await touch('touchStart', other)
+      await touch('touchEnd', other)
+      await page.locator('#liveProblem').getByText('Check robot status').waitFor()
+      await touch('touchEnd', finger)
+      await page.waitForFunction(() => !document.querySelector('#live .stop-now').disabled)
+      // One tap on its own is one stop
+      let sent = 0
+      const count = (r) => r.method() === 'POST' && sent++
+      page.on('request', count)
+      await page.touchscreen.tap(other.x, other.y)
+      await delay(700)
+      page.off('request', count)
+      assert.equal(sent, 1)
+    } else await stop.click()
     await page.locator('#liveProblem').getByText('Check robot status').waitFor()
+    // It is still there when Live closes
+    await page.getByRole('button', { name: 'Done', exact: true }).click()
+    await page.locator('#error').getByText('Check robot status').waitFor()
+    await page.getByRole('button', { name: 'Live', exact: true }).click()
+    await page.locator('.live-view[data-view=front][data-n]').waitFor()
+    await view('front').getByRole('button', { name: 'Full screen' }).click()
     await page.unrouteAll()
     await delay(2200) // until this window asks for pictures again
     // A second window of the same browser waits for pictures that do not come. The stop makes both let go.
@@ -232,6 +296,7 @@ try {
     cameras = true
     await page.waitForFunction(() => document.querySelector('#live .stop-now').hidden)
     assert.equal(await page.locator('#liveProblem').isHidden(), true)
+    assert.equal(await page.locator('#error').isHidden(), true)
     assert.equal(routes.statusSnapshot().run.status, 'stopped')
     assert.equal(await goesOn('front').then((on) => on || goesOn('front')), true)
     await other.close()

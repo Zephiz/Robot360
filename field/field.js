@@ -187,8 +187,13 @@ function lastKnown() {
 }
 function failed() {
   // An open screen stays, with a warning on top, so nothing typed is lost and Stop can still be tried.
-  fieldPanel.offline(current ? lastAnswer() + '.' : '')
-  liveOffline(current ? lastAnswer() + '.' : '')
+  const text =
+    (current?.routing && !current.routeStatus?.manual
+      ? 'No connection. The robot carries on with the route, and Stop on this screen may not reach it. To stop it now, use the controller. '
+      : 'No connection to the robot. What you see may be out of date, and the robot carries on by itself. ') +
+    (current ? lastAnswer() + '.' : '')
+  fieldPanel.offline(text)
+  liveOffline(text)
   $('lastKnown').textContent = current ? lastKnown() : ''
   $('current').hidden = $('watching').hidden = $('stray').hidden = true
   clearPlan()
@@ -577,8 +582,17 @@ watchMarks(({ lost, reason } = {}) => {
   const what = lost.note ? `“${lost.note}”` : new Date(lost.t).toLocaleTimeString()
   showError(`The robot did not take the mark ${what}: ${reason}`)
 })
+// Why the last stop did not work. The next one takes it away.
+let stopProblem = ''
+addEventListener('robot360-stop', () => {
+  for (const id of ['error', 'panelError'])
+    if (stopProblem && $(id).textContent === stopProblem) $(id).hidden = true
+  stopProblem = ''
+})
 connectStop((e) => {
-  if (liveProblem(e.message)) return
+  stopProblem = e.message
+  // Also below Live, so it is still there when Live closes
+  liveProblem(e.message)
   const { open } = $('panel')
   // The screen already says that the robot may still be walking
   const says = '.not-stopped, .route-card.unconfirmed, .caution.unconfirmed'

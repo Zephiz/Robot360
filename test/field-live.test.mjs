@@ -526,6 +526,13 @@ setTimeout(() => {
     await delay(350)
     await assert.rejects(() => read('broken'), /could not be read/)
     assert.equal(started().length, 5)
+
+    // When the computer cannot start the program, it is tried again later, also for another map
+    const none = savedMap({ dirs: { maps: dir }, python: 'a\0', failedMs: 50, leftMs: 10 })
+    for (const name of ['a', 'a', 'b', 'a']) {
+      await assert.rejects(() => none(name), /could not be read/)
+      await delay(60)
+    }
   },
 )
 

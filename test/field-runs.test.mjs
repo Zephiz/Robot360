@@ -638,6 +638,49 @@ test('an open camera preview only looks whether the robot walks', async (t) => {
   assert.match(runner.walks(), /makes a map/)
 })
 
+test('a walk that Field noticed itself keeps its Stop, however long the robot pauses', async (t) => {
+  const e = env(t, { points: line })
+  const runner = e.open({ stopAgainMs: 10, keepAskingMs: 60 })
+  const now = () => runner.statusSnapshot()
+  const { robot, end } = stubborn(e)
+  t.after(end)
+  let point = 0
+  let own
+  e.nav.issuePoint = async (to, value) => {
+    own = value
+    throw Object.assign(Error('no answer from the robot for 15 seconds'), { dropped: true })
+  }
+  const state = (status, number) => {
+    Object.assign(robot, { status, stands: !status })
+    point = number
+  }
+  e.nav.queryNavState = async () => ({ status: robot.stands ? 0 : robot.status, point })
+  state(0, 0)
+  await runner.startRoute(e.route.id, { ...yes, acceptOffRoute: true })
+  await runner.settled()
+  await until(() => !now().run.unconfirmed, 'the last stop to be confirmed')
+  // A route on the controller, with a pause that is longer than Field goes on asking after a run
+  state(3, 77)
+  await until(() => now().stray, 'the walk to be noticed')
+  state(255, 77)
+  await delay(200)
+  assert.equal(now().stray, true)
+  for (const leg of [78, 79]) {
+    state(3, leg)
+    await delay(40)
+    state(0, leg)
+    await until(() => !now().stray, 'the robot to stand still')
+    state(3, leg)
+    await until(() => now().stray, 'the next leg to be noticed')
+  }
+  state(255, 79)
+  await delay(200)
+  // The late point of Field itself is still stopped
+  robot.cancels = 0
+  state(3, own)
+  await until(() => robot.cancels, 'the cancel')
+})
+
 test('Stop during a start leaves the robot alone, and an open stop stays until a point goes out', async (t) => {
   let ready = () => {}
   const capture = { ...practiceCapture(), start: async () => (await ready(), []) }

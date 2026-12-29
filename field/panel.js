@@ -763,12 +763,7 @@ export function createPanel(beginSection) {
     offline(text) {
       byId('panelOffline').hidden = false
       if (problem.textContent === NO_ANSWER) problem.hidden = true
-      const route = panel.state?.routing && !panel.state.routeStatus?.manual
-      byId('panelOffline').textContent =
-        (route
-          ? 'No connection. The robot carries on with the route, and Stop on this screen may not reach it. To stop it now, use the controller. '
-          : 'No connection to the robot. What you see may be out of date, and the robot carries on by itself. ') +
-        text
+      byId('panelOffline').textContent = text
     },
     update(s) {
       if (!byId('panelOffline').hidden) {

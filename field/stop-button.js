@@ -73,5 +73,14 @@ export function showRefused(e) {
 // `onProblem` shows what the robot answered when it could not stop
 export function connectStop(onProblem) {
   report = onProblem
-  for (const b of document.querySelectorAll('.stop-now')) b.onclick = stop
+  for (const b of document.querySelectorAll('.stop-now')) {
+    b.onclick = stop
+    // While another finger rests on the screen, a browser makes no click from a tap
+    b.ontouchend = (e) => {
+      const { clientX, clientY } = e.changedTouches[0]
+      if (b.disabled || document.elementFromPoint(clientX, clientY) !== b) return
+      if (e.cancelable) e.preventDefault()
+      stop()
+    }
+  }
 }
