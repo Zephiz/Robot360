@@ -12,6 +12,7 @@
     <script src="/field.js" type="module"></script>
     <link rel="stylesheet" href="/panel.css" />
     <link rel="stylesheet" href="/live.css" />
+    <link rel="stylesheet" href="/live-ai.css" />
   </head>
   <body>
     <header>
@@ -219,6 +220,10 @@
         <div class="stop-waiting" role="alert" hidden><p></p></div>
         <p class="not-stopped" role="alert" hidden></p>
         <p id="liveOffline" role="alert" hidden></p>
+        <section id="liveAi" aria-label="Warnings and decision of the AI" hidden>
+          <p class="ai-decision"><span>AI decision, view only: </span><span></span></p>
+          <p id="liveAiSay" role="status"></p>
+        </section>
         <div id="liveChoice" role="group" aria-label="Previews"></div>
         <div id="liveViews"></div>
       </div>

@@ -121,7 +121,7 @@ export function aiCamera(
       const { why, warnings, decision, at, heard } = said
       // With a reason, such as a camera that can't see, the picture may be old but the words are not
       const age = Math.round(now - (why ? heard : at))
-      if (age > OLD_MS) return { why: 'The AI sees no new picture.', warnings: [], decision: null }
+      if (age > OLD_MS) return { why: 'No new picture.', warnings: [], decision: null }
       const decided = decision && Math.round(decision.age + now - heard)
       return {
         ...{ why, warnings, age },

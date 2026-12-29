@@ -1,0 +1,357 @@
+// What the AI says in the live view, in a real browser. Run with `node test/field-live-ai-browser.mjs`.
+import { chromium } from 'playwright'
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import http from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { practiceCapture } from '../field/capture.mjs'
+import { practiceDriver } from '../field/driver.mjs'
+import { aiCamera } from '../field/live-ai.mjs'
+import { liveViews, source } from '../field/live.mjs'
+import { practiceLidar } from '../field/live-practice.mjs'
+import { practiceNavClient } from '../field/nav.mjs'
+import { createRouteRunner, PRACTICE_MAP } from '../field/routes.mjs'
+import { serveField } from '../field/server.mjs'
+import { createField } from '../field/session.mjs'
+
+const browser = await chromium.launch({
+  ...(process.env.BROWSER_PATH
+    ? { executablePath: process.env.BROWSER_PATH }
+    : { channel: process.platform === 'win32' ? 'msedge' : undefined }),
+  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+})
+// Made-up pictures: a yard with a person and a car
+const draw = async (front) => {
+  const page = await browser.newPage()
+  const text = await page.evaluate((isFront) => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: 800, height: 600 })
+    const g = canvas.getContext('2d')
+    const box = (colour, ...at) => ((g.fillStyle = colour), g.fillRect(...at))
+    box(isFront ? '#b9cbd6' : '#c6d2d9', 0, 0, 800, 300)
+    box(isFront ? '#8f9a9f' : '#a39a8a', 0, 290, 800, 310)
+    box('#d9d4c8', 60, 90, 360, 200)
+    box('#a33', 540, 300, 190, 60)
+    box('#a33', 580, 262, 110, 40)
+    const x = isFront ? 290 : 110
+    box(isFront ? '#e2662f' : '#c9d43a', x, 240, 110, 150)
+    box('#2c3a4c', x + 10, 390, 90, 155)
+    box('#c99373', x + 30, 185, 50, 55)
+    return canvas.toDataURL('image/jpeg', 0.8)
+  }, front)
+  await page.close()
+  return Buffer.from(text.split(',')[1], 'base64')
+}
+const PICTURES = { front: await draw(true), rear: await draw(false) }
+const PERSON = { box: [0.36, 0.3, 0.5, 0.92], name: 'person', level: 'now', more: 'no helmet' }
+const CAR = { box: [0.67, 0.43, 0.92, 0.61], name: 'car', level: null, more: null }
+const REAR = { box: [0.13, 0.3, 0.28, 0.92], name: 'person', level: 'look', more: null }
+const red = (title) => ({ level: 'now', title, more: null })
+const yellow = (title) => ({ level: 'look', title, more: null })
+const QUIET = { age_ms: 200, why: null, boxes: [], warnings: [] }
+const ALL = {
+  front: { ...QUIET, boxes: [PERSON, CAR], warnings: [red('Person close in front')] },
+  rear: { ...QUIET, boxes: [REAR], warnings: [yellow('Person close on the left')] },
+}
+
+// The detection program, as far as Field sees it
+let says = ALL
+const decision = { text: 'Wait', sure: 0.57, age_ms: 4200 }
+const program = http.createServer((req, res) => {
+  const name = new URL(req.url, 'http://x').searchParams.get('camera')
+  if (!says) return res.destroy()
+  res.flushHeaders()
+  const timer = setInterval(() => {
+    if (!says) return res.destroy()
+    const about = { decision, ...says[name] }
+    const head = Buffer.from(JSON.stringify(about))
+    const data = about.age_ms === null ? Buffer.alloc(0) : PICTURES[name]
+    const sizes = Buffer.alloc(8)
+    sizes.writeUInt32LE(head.length, 0)
+    sizes.writeUInt32LE(data.length, 4)
+    res.write(Buffer.concat([sizes, head, data]))
+  }, 200)
+  res.on('close', () => clearInterval(timer))
+})
+program.listen(0, '127.0.0.1')
+await once(program, 'listening')
+const address = '127.0.0.1:' + program.address().port
+
+const camera = (name) =>
+  source(
+    (put, ended) => {
+      const picture = { about: {}, data: PICTURES[name], type: 'image/jpeg' }
+      const timer = setInterval(put, 200, picture)
+      return () => (clearInterval(timer), ended())
+    },
+    { idleMs: 1000 },
+  )
+const store = { read: () => null, write: () => {} }
+const field = createField({ connect: practiceDriver, practice: true, store })
+const nav = practiceNavClient({ speedMps: 0.2, tickMs: 60 })
+const routes = createRouteRunner({
+  ...{ practice: true, nav, field, capture: practiceCapture({}), pollMs: 120, watchMs: 300 },
+})
+const start = async (ai) => {
+  const live = liveViews({
+    sources: { lidar: practiceLidar(), front: camera('front'), rear: camera('rear') },
+    wizard: () => 0,
+    ...(ai && { ai: (name, options) => aiCamera(name, address, { ...options, retryMs: 300 }) }),
+  })
+  const server = serveField({ host: '127.0.0.1', port: 0, field, routes, live })
+  await once(server, 'listening')
+  const url = 'http://127.0.0.1:' + server.address().port
+  return { live, server, url }
+}
+const servers = [await start(true), await start(false)]
+const errors = []
+try {
+  for (const [width, height] of [
+    [390, 844],
+    [360, 640],
+    [844, 390],
+    [667, 375],
+    [820, 1180],
+    [1366, 768],
+  ]) {
+    says = ALL
+    const context = await browser.newContext({
+      viewport: { width, height },
+      hasTouch: width < 900,
+      deviceScaleFactor: process.env.R360_SHOTS ? 2 : 1,
+    })
+    const open = async (url) => {
+      const page = await context.newPage()
+      page.setDefaultTimeout(8000)
+      page.on('pageerror', (e) => errors.push(e.message))
+      await page.goto(url)
+      await page.getByRole('button', { name: 'Live', exact: true }).click()
+      await page.locator('.live-view[data-view=lidar][data-n]').waitFor()
+      return page
+    }
+    const page = await open(servers[0].url)
+    const snap = async (step) => {
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+      if (process.env.R360_SHOTS)
+        await page.screenshot({ path: join(tmpdir(), `ai-${width}-${step}.png`) })
+    }
+    const view = (name) => page.locator(`.live-view[data-view=${name}]`)
+    const row = (name) => page.locator(`.ai-row[data-camera=${name}]`)
+    const says_ = (name, text) => row(name).getByText(text, { exact: true }).waitFor()
+    const place = (p, what) =>
+      p.evaluate(
+        (all) =>
+          [...document.querySelectorAll(all)].map((e) => {
+            const { x, y, width: w, height: h } = e.getBoundingClientRect()
+            return [e.className || e.id, x, y, w, h].join(' ')
+          }),
+        what,
+      )
+    const SCREEN = '#live .stop-now, #liveDone, #live .not-stopped, #liveViews, .live-view'
+
+    // Hafiz's view: the LiDAR, the front camera, what the AI sees and its decision, all on one screen
+    await view('front').locator('.live-boxes i').nth(1).waitFor()
+    assert.equal(await page.locator('.live-view').count(), 2)
+    await says_('front', 'Person close in front')
+    await says_('rear', 'Person close on the left')
+    assert.match(
+      await page.locator('.ai-decision').textContent(),
+      /^AI decision, view only: Wait, 57% sure, \d+ s old$/,
+    )
+    assert.deepEqual(
+      [await row('front').getAttribute('class'), await row('rear').getAttribute('class')],
+      ['ai-row now', 'ai-row look'],
+    )
+    await snap('two')
+    // Every text is there in full, and the rows lie beside everything that can be tapped
+    const parts = await page.evaluate(() =>
+      [...document.querySelectorAll('.ai-text, .ai-more, .ai-decision, .ai-decision span')]
+        .filter(
+          (e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline',
+        )
+        .map((e) => e.textContent),
+    )
+    assert.deepEqual(parts, [])
+    const overlaps = await page.evaluate(() => {
+      const a = document.querySelector('#liveAi').getBoundingClientRect()
+      return [...document.querySelectorAll('#live button, #liveTitle')]
+        .filter((e) => {
+          // The words, because the title's box is as wide as the free room
+          const words = document.createRange()
+          words.selectNodeContents(e)
+          const b = (e.id === 'liveTitle' ? words : e).getBoundingClientRect()
+          const side = a.left < b.right && a.right > b.left
+          return b.width && side && a.top < b.bottom - 0.5 && a.bottom > b.top + 0.5
+        })
+        .map((e) => e.textContent)
+    })
+    assert.deepEqual(overlaps, [])
+
+    // The boxes lie on the picture where the AI saw them, and their names are free
+    const boxes = await view('front').evaluate((tile) => {
+      const canvas = tile.querySelector('canvas').getBoundingClientRect()
+      const scale = Math.min(canvas.width / 800, canvas.height / 600)
+      const x0 = canvas.x + (canvas.width - 800 * scale) / 2
+      const y0 = canvas.y + (canvas.height - 600 * scale) / 2
+      return [...tile.querySelectorAll('.live-boxes i')].map((e) => {
+        const b = e.getBoundingClientRect()
+        const name = e.firstChild.getBoundingClientRect()
+        const middle = [name.x + name.width / 2, name.y + name.height / 2]
+        const under = [...tile.querySelectorAll('.live-top > *')].some((t) => {
+          const r = t.getBoundingClientRect()
+          return middle[0] > r.x && middle[0] < r.right && middle[1] > r.y && middle[1] < r.bottom
+        })
+        const at = [b.x - x0, b.y - y0, b.right - x0, b.bottom - y0]
+        return {
+          at: at.map((v, i) => v / scale / (i % 2 ? 600 : 800)),
+          text: e.textContent,
+          kind: e.className.split(' ')[0],
+          under,
+        }
+      })
+    })
+    for (const [i, { box }] of [PERSON, CAR].entries())
+      box.forEach((v, k) => assert.ok(Math.abs(boxes[i].at[k] - v) < 0.01, JSON.stringify(boxes)))
+    assert.deepEqual(
+      boxes.map((b) => [b.text, b.kind, b.under]),
+      [
+        ['person, no helmet', 'now', false],
+        ['car', '', false],
+      ],
+    )
+
+    // Warnings come and go, and nothing else moves
+    const before = await place(page, SCREEN)
+    says = { front: QUIET, rear: { ...QUIET, why: 'The AI is starting' } }
+    await says_('front', 'Checking. Look yourself too.')
+    await says_('rear', 'Not checking. The AI is starting.')
+    assert.deepEqual(await place(page, SCREEN), before)
+    await snap('quiet')
+    // A name from the program is text and nothing else
+    says = {
+      front: { ...QUIET, warnings: [red('<b>One</b>'), red('Two'), yellow('Three')] },
+      rear: { age_ms: null, why: 'No picture', warnings: [red("Camera can't see")] },
+    }
+    await says_('front', '<b>One</b>')
+    await row('front').getByText('+1 red', { exact: true }).waitFor()
+    await says_('rear', "Camera can't see")
+    assert.deepEqual(await place(page, SCREEN), before)
+    // New red warnings are read out once
+    const spoken = page.locator('#liveAiSay')
+    await spoken.getByText("Rear camera: Camera can't see.").waitFor()
+    const mark = await spoken.evaluate((e) => (e.firstChild.dataset.seen = 'yes'))
+    await delay(600)
+    assert.equal(await spoken.evaluate((e) => e.firstChild.dataset.seen), mark)
+
+    // The switch hides the boxes, and stays that way
+    says = ALL
+    const boxSwitch = page.getByRole('switch', { name: 'Boxes' })
+    await view('front').locator('.live-boxes i').first().waitFor()
+    await boxSwitch.click()
+    assert.equal(await boxSwitch.getAttribute('aria-checked'), 'false')
+    await view('front').locator('.live-boxes i').first().waitFor({ state: 'hidden' })
+    await says_('front', 'Person close in front')
+    await page.reload()
+    await page.getByRole('button', { name: 'Live', exact: true }).click()
+    assert.equal(await boxSwitch.getAttribute('aria-checked'), 'false')
+    await boxSwitch.click()
+    await view('front').locator('.live-boxes i').first().waitFor()
+
+    // The front camera fills the screen, and the rear one can still warn
+    await view('front').getByRole('button', { name: 'Full screen' }).click()
+    assert.equal(await boxSwitch.count(), 1)
+    assert.ok(await view('front').getByRole('switch', { name: 'Boxes' }).isVisible())
+    says = { ...ALL, rear: { ...QUIET, warnings: [red('Vehicle coming closer')] } }
+    await says_('rear', 'Vehicle coming closer')
+    await delay(300)
+    await snap('full')
+    await view('front').getByRole('button', { name: 'Smaller' }).click()
+
+    // The program ends, and so does what it said
+    says = null
+    await says_('front', 'Not checking. The AI does not answer.')
+    await view('front').locator('.live-boxes i').first().waitFor({ state: 'hidden' })
+    assert.equal(await page.locator('.ai-decision span').last().textContent(), 'none now')
+    const n = await view('front').getAttribute('data-n')
+    await page.waitForFunction(
+      (old) => document.querySelector('.live-view[data-view=front]').dataset.n !== old,
+      n,
+    )
+    await snap('dead')
+    says = ALL
+    await says_('front', 'Person close in front')
+    // The same without a connection to the robot
+    await context.setOffline(true)
+    await says_('front', 'Not checking. Waiting for an answer.')
+    assert.equal(await page.locator('.ai-decision span').last().textContent(), 'none now')
+    await context.setOffline(false)
+    await says_('front', 'Person close in front')
+    for (const name of ['LiDAR', 'Front camera'])
+      await page.locator('#liveChoice').getByRole('button', { name, exact: true }).click()
+    await says_('front', 'Not checking. No preview is open.')
+    assert.equal(await boxSwitch.count(), 0)
+    for (const name of ['LiDAR', 'Front camera'])
+      await page.locator('#liveChoice').getByRole('button', { name, exact: true }).click()
+    await page.locator('#liveOffline').waitFor({ state: 'hidden' })
+
+    // On a route, Stop and its messages are exactly where they are without the AI
+    const route = routes.saveRoute({
+      name: 'Loop',
+      map: PRACTICE_MAP,
+      points: [
+        { x: 1, y: 1 },
+        { x: 9, y: 1 },
+      ],
+    })
+    await routes.startRoute(route.id, { confirmed: true, acceptOffRoute: true })
+    const plain = await open(servers[1].url)
+    assert.equal(await plain.locator('#liveAi').isHidden(), true)
+    const STOP = '#live .stop-now, #liveDone, #live .not-stopped, #liveTitle'
+    for (const p of [plain, page]) await p.locator('#live .stop-now').waitFor()
+    assert.deepEqual(await place(page, STOP), await place(plain, STOP))
+    for (const p of [plain, page]) {
+      await p.route(
+        (at) => at.pathname === '/routes',
+        (r) =>
+          r.request().method() === 'POST'
+            ? r.fulfill({ status: 409, json: { error: 'Check robot status and refresh.' } })
+            : r.fallback(),
+      )
+      await p.bringToFront()
+      await p.locator('#live .stop-now').click()
+      await p.locator('#live .not-stopped').getByText('Check robot status').waitFor()
+    }
+    assert.deepEqual(await place(page, STOP), await place(plain, STOP))
+    await says_('front', 'Person close in front')
+    await snap('stop')
+    const onTop = await page.locator('#live .stop-now').evaluate((b) => {
+      const { x, y, width: w, height: h } = b.getBoundingClientRect()
+      const at = [0.1, 0.5, 0.9]
+      return at.every((i) =>
+        at.every((k) => document.elementFromPoint(x + w * i, y + h * k)?.closest('button') === b),
+      )
+    })
+    assert.ok(onTop, 'Something lies over Stop')
+    await page.unrouteAll()
+    await page.waitForFunction(() => !document.querySelector('#live .stop-now').disabled)
+    await page.locator('#live .stop-now').click()
+    await page.waitForFunction(() => document.querySelector('#live .stop-now').hidden)
+    assert.equal(routes.statusSnapshot().run.status, 'stopped')
+    await routes.settled()
+    routes.clearHistory()
+    await context.close()
+    console.log(width, height, 'boxes, warnings, decision, switch and Stop passed')
+  }
+  assert.deepEqual(errors, [])
+} finally {
+  nav.close()
+  await browser.close()
+  program.close()
+  program.closeAllConnections()
+  for (const { live, server } of servers) {
+    await live.close()
+    server.closeAllConnections()
+    server.close()
+  }
+}

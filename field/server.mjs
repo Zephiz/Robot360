@@ -32,7 +32,9 @@ const assets = new Map(
     ['/route-map.js', ['text/javascript', 'route-map.js']],
     ['/panel.js', ['text/javascript', 'panel.js']],
     ['/live.css', ['text/css', 'live.css']],
+    ['/live-ai.css', ['text/css', 'live-ai.css']],
     ['/live-panel.js', ['text/javascript', 'live-panel.js']],
+    ['/live-ai.js', ['text/javascript', 'live-ai.js']],
     ['/live-cloud.js', ['text/javascript', 'live-cloud.js']],
     ['/field.js', ['text/javascript', 'field.js']],
   ].map(([path, [type, name]]) => [path, [type, readFileSync(new URL(name, import.meta.url))]]),
@@ -109,7 +111,7 @@ export function serveField({
       hasLibrary: !!api,
       hasSessions: !!(api && sessions),
       hasRoutes: !!routeService,
-      live: live ? { views: live.list(), map: live.hasMap, ai: live.hasAi } : null,
+      live: live ? { views: live.list(), map: live.hasMap, ai: live.watched } : null,
       routing: !!r?.active,
       stop: stopFor(device),
       // The robot walks, and not for a route of Field

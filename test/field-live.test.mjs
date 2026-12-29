@@ -411,7 +411,7 @@ test('the page asks for one picture after the other, and only for what is there'
   assert.deepEqual((await (await get('/status')).json()).live, {
     views: ['lidar'],
     map: true,
-    ai: false,
+    ai: [],
   })
   const first = get('/live?view=lidar&after=0')
   await delay(50)

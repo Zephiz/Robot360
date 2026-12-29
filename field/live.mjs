@@ -409,7 +409,7 @@ export function cameraSource(
     ...options,
     blocked,
   })
-  return { ...camera, recorded, busy: () => recorded() || !!walks() }
+  return { ...camera, recorded, walks }
 }
 
 // The points of a saved map, thinned to what a phone can turn. The last map stays in memory, not on the disk. One map is
@@ -504,10 +504,11 @@ export function liveViews({ sources, map, ai, wizard = wizardRecords }) {
   const eyes = {}
   for (const name of ai ? ['front', 'rear'].filter((n) => sources[n]) : []) {
     // Nobody has measured yet what a second reader of the camera does to a recording or to a robot that walks
-    const blocked = () =>
-      sources[name].busy?.() || wizard(name)
-        ? 'The AI waits while the robot walks, maps or records.'
-        : ''
+    const { recorded, walks } = sources[name]
+    const blocked = () => {
+      if (recorded?.() || wizard(name)) return 'The camera is being recorded.'
+      return walks?.() ? 'The robot may be walking.' : ''
+    }
     eyes[name] = ai(name, { blocked })
   }
   // The next picture of a camera. While the AI watches it, its picture is the one that everybody gets, because its boxes
@@ -523,7 +524,7 @@ export function liveViews({ sources, map, ai, wizard = wizardRecords }) {
   return {
     list: () => Object.keys(NAMES).filter((name) => sources[name]),
     hasMap: !!map,
-    hasAi: !!Object.keys(eyes).length,
+    watched: Object.keys(eyes), // the cameras that the AI can watch
     map,
     // `who` is the device that asks. Only the one in control may answer the question about the Wizard.
     // `watch` names the cameras that this screen wants the AI to watch. What it says about them comes with every answer.

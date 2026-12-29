@@ -3,6 +3,7 @@
 // leaves room for Stop.
 import { byId, button, el } from './panel-view.js'
 import { LEVEL, createCloud, unpack } from './live-cloud.js'
+import { aiWatches, boxSwitch, closeAi, createBoxes, hearAi, openAi } from './live-ai.js'
 
 const dialog = byId('live')
 const choice = byId('liveChoice')
@@ -65,13 +66,16 @@ async function get(path, stop, limit, read) {
 const ask = (params, stop, limit = 12000) =>
   get('/live?' + new URLSearchParams(params), stop, limit, async (r) => {
     if (r.status === 401) throw Object.assign(Error('Sign in again to go on.'), { signedOut: true })
-    const about = r.headers.get('X-Live')
+    const about = JSON.parse(r.headers.get('X-Live'))
     if (about) {
+      // It comes ahead of the picture, which can take a while
+      if (about.ai) hearAi(about.ai)
       const began = performance.now()
       const data = await r.arrayBuffer()
-      return { about: JSON.parse(about), data, took: performance.now() - began }
+      return { about, data, took: performance.now() - began }
     }
     const answer = await r.json()
+    if (answer.ai) hearAi(answer.ai)
     if (!r.ok) throw Object.assign(Error(answer.error), { answered: true })
     return answer
   })
@@ -102,10 +106,11 @@ async function follow(tile, stop) {
         took,
         waiting,
         ask: question,
-      } = await ask({ view: tile.name, after, ...(anyway && { anyway: 1 }) }, stop)
+      } = await ask({ view: tile.name, after, ...(anyway && { anyway: 1 }), ai: aiWatches() }, stop)
       if (anyway) tile.anyway = false
       if (!about) {
-        tile.say(waiting, question)
+        if (waiting === 'No new picture.') tile.isLate()
+        else tile.say(waiting, question)
         if (question) await tile.allowed(stop)
         else await wait(300, stop)
         continue
@@ -158,8 +163,9 @@ function makeTile(name) {
       note.textContent = text
       message.hidden = !text
       anyway.hidden = !question
-      if (text === 'No new picture.') isLate()
+      if (text) tile.mark?.()
     },
+    isLate,
     allowed: (stop) =>
       new Promise((done) => {
         tile.go = done
@@ -209,6 +215,7 @@ function makeTile(name) {
 
 function camera(tile) {
   const draw = tile.canvas.getContext('2d')
+  tile.mark = createBoxes(tile.box)
   tile.canvas.setAttribute('role', 'img')
   tile.canvas.setAttribute('aria-label', NAMES[tile.name] + ', live picture')
   tile.show = async (about, data) => {
@@ -216,6 +223,7 @@ function camera(tile) {
     if (tile.canvas.width !== picture.width) tile.canvas.width = picture.width
     if (tile.canvas.height !== picture.height) tile.canvas.height = picture.height
     draw.drawImage(picture, 0, 0)
+    tile.mark(about.boxes, picture.width / picture.height)
     picture.close()
   }
 }
@@ -339,6 +347,7 @@ function setFull(name) {
     tile.full(id === name)
     tile.cover(!!name && id !== name)
   }
+  placeSwitch(name)
   views.classList.toggle('one-full', !!name)
   dialog.classList.toggle('full', !!name)
   // The whole screen is enlarged, not the picture alone, so Stop stays on it. A browser refuses this for the dialog
@@ -356,6 +365,13 @@ document.addEventListener('fullscreenchange', () => {
   if (!full && document.fullscreenElement === byId('liveScreen'))
     document.exitFullscreen().catch(() => {})
 })
+// The switch for the boxes is where the camera pictures are
+function placeSwitch(full) {
+  const cameras = state?.live?.ai?.filter((name) => tiles.has(name)) || []
+  if (cameras.includes(full)) tiles.get(full).box.querySelector('.live-full').before(boxSwitch)
+  else if (cameras.length) choice.append(boxSwitch)
+  else boxSwitch.remove()
+}
 function toggle(name) {
   if (tiles.has(name)) {
     if (tiles.get(name).box.classList.contains('full')) setFull(null)
@@ -370,7 +386,9 @@ function toggle(name) {
   paint()
 }
 function paint() {
-  for (const b of choice.children) b.setAttribute('aria-pressed', String(tiles.has(b.dataset.view)))
+  for (const b of choice.querySelectorAll('[data-view]'))
+    b.setAttribute('aria-pressed', String(tiles.has(b.dataset.view)))
+  placeSwitch()
   views.dataset.count = tiles.size
   let empty = views.querySelector('.live-empty')
   if (!tiles.size && !empty) {
@@ -391,14 +409,19 @@ export function openLive() {
       return b
     }),
   )
-  choice.hidden = available.length < 2
+  const { ai } = state.live
+  choice.hidden = available.length < 2 && !ai.length
+  openAi(ai, () => tiles.size > 0)
   let last = null
   try {
     last = localStorage.getItem(OPEN)
   } catch {
     // as above
   }
-  const first = (last ?? 'lidar').split(',').filter((n) => available.includes(n))
+  // What the AI says belongs together with what the front camera sees
+  const first = (last ?? (ai.length ? 'lidar,front' : 'lidar'))
+    .split(',')
+    .filter((n) => available.includes(n))
   for (const name of first.length ? first : available.slice(0, 1)) toggle(name)
   paint()
 }
@@ -409,6 +432,7 @@ function clear() {
   setFull(null)
   for (const tile of tiles.values()) tile.close()
   tiles.clear()
+  closeAi()
   views.replaceChildren()
 }
 // A busy phone says so late. By then the screen can be open again.

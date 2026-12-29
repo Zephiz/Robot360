@@ -1,0 +1,235 @@
+/* What the AI says in the live view. Its height never changes, so the previews never move. It lies under the bar and the
+   messages about a stop, and on a wide screen over the empty part of the bar. It leaves the bar and Stop alone, takes no
+   taps, and its red is not the red of Stop. */
+#liveAi {
+  --side: max(12px, env(safe-area-inset-left), env(safe-area-inset-right));
+  flex: none;
+  display: grid;
+  grid-template-rows: 24px 24px 22px;
+  height: 78px;
+  overflow: hidden;
+  container-type: inline-size;
+  color: #b4c0cb;
+  pointer-events: none;
+}
+#liveAi[hidden] {
+  display: none;
+}
+#liveAi p {
+  margin: 0;
+  overflow: hidden;
+  color: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#liveAi .ai-row {
+  display: grid;
+  grid-template-columns: 24px 42px minmax(0, max-content) 1fr;
+  align-items: center;
+  padding: 0 var(--side);
+  font-size: clamp(13px, 3.85cqi, 17px);
+  line-height: 24px;
+}
+.ai-row svg {
+  display: block;
+  width: 18px;
+  height: 18px;
+  fill: currentcolor;
+  stroke: currentcolor;
+  stroke-width: 2.2;
+}
+.ai-row path:first-child {
+  stroke: none;
+}
+.ai-row path:last-child {
+  fill: none;
+}
+.ai-row span:nth-child(2) {
+  font-size: 13px;
+}
+.ai-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ai-more {
+  margin-left: 6px;
+}
+#liveAi .now {
+  background: #8a1c12;
+  color: white;
+  font-weight: 700;
+  box-shadow: inset 5px 0 #ff6a55;
+}
+.ai-row.now path:last-child {
+  stroke: #8a1c12;
+}
+#liveAi .look {
+  color: #ffd485;
+  font-weight: 600;
+}
+.ai-row.look path:last-child {
+  stroke: #0b0d12;
+}
+#liveAi .off {
+  color: white;
+  font-weight: 600;
+  background: repeating-linear-gradient(-45deg, #26333f 0 6px, #18222c 6px 12px);
+}
+#liveAi .ai-decision {
+  padding: 0 var(--side);
+  font-size: clamp(12px, 3.6cqi, 14px);
+  line-height: 22px;
+}
+#liveAi #liveAiSay {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+}
+@media (min-width: 540px) {
+  #liveAi {
+    grid-template: 24px 24px / minmax(0, 1fr) 160px;
+    height: 48px;
+    margin: 0 var(--side) 6px;
+  }
+  #liveAi .ai-row {
+    grid-column: 1;
+    padding: 0 6px;
+    border-radius: 6px;
+    font-size: clamp(13px, 2.9cqi, 17px);
+  }
+  #liveAi .ai-decision {
+    grid-area: 1 / 2 / 3 / 3;
+    align-self: center;
+    padding: 0 0 0 10px;
+    font-size: 13px;
+    line-height: 20px;
+  }
+  .ai-decision span {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+/* Beside the title, with room kept for "Stop recording" and Done */
+@media (min-width: 780px) {
+  #liveScreen {
+    position: relative;
+  }
+  #liveAi {
+    position: absolute;
+    top: max(8px, env(safe-area-inset-top));
+    right: calc(max(12px, env(safe-area-inset-right)) + 232px);
+    left: calc(max(12px, env(safe-area-inset-left)) + 44px);
+    max-width: 660px;
+    margin: 0;
+  }
+}
+@media (min-width: 780px) and (orientation: landscape) and (max-height: 520px) {
+  #liveAi {
+    top: max(4px, env(safe-area-inset-top));
+  }
+}
+
+/* The switch: beside the previews, and beside Smaller while a camera fills the screen */
+#live #liveChoice:has(.ai-switch) button {
+  flex: 1 1 auto;
+  font-size: clamp(13px, 3.85vw, 15px);
+}
+#live .live-top .ai-switch,
+#live #liveChoice:has(.ai-switch) .ai-switch {
+  flex: none;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 3px;
+  width: 56px;
+  padding: 0;
+  font-size: 13px;
+  line-height: 15px;
+}
+.ai-switch i {
+  width: 32px;
+  height: 16px;
+  border: 2px solid #b4c0cb;
+  border-radius: 9px;
+  background: radial-gradient(circle at 6px 50%, #b4c0cb 4.5px, #0000 5px);
+}
+.ai-switch[aria-checked='true'] i {
+  border-color: #75e6d3;
+  background: radial-gradient(circle at 22px 50%, #102437 4.5px, #0000 5px) #75e6d3;
+}
+.live-top .ai-switch {
+  margin-left: auto !important;
+}
+#live .live-top button {
+  flex: none;
+  white-space: nowrap;
+}
+
+/* The boxes lie on the picture, below its label and buttons, and follow its shape */
+.live-boxes {
+  position: absolute;
+  inset: 0;
+  container-type: size;
+  display: grid;
+  place-content: center;
+  pointer-events: none;
+}
+:is(.no-boxes, .late) .live-boxes {
+  display: none;
+}
+.live-boxes > div {
+  position: relative;
+  width: min(100cqw, 100cqh * var(--shape));
+  aspect-ratio: var(--shape);
+}
+.live-boxes i {
+  --colour: #75e6d3;
+  --line: 2px;
+  position: absolute;
+  border: var(--line) solid var(--colour);
+  border-radius: 3px;
+  box-shadow:
+    0 0 0 1px rgb(11 20 28 / 75%),
+    inset 0 0 0 1px rgb(11 20 28 / 75%);
+  font-style: normal;
+}
+.live-boxes .look {
+  --colour: #ffd485;
+  --line: 3px;
+}
+.live-boxes .now {
+  --colour: #ff6a55;
+  --line: 4px;
+}
+.live-boxes span {
+  position: absolute;
+  bottom: 100%;
+  left: calc(-1 * var(--line));
+  padding: 0 6px;
+  border-radius: 4px 4px 0 0;
+  color: white;
+  background: rgb(11 20 28 / 85%);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.live-boxes .now span {
+  background: #8a1c12;
+}
+.live-boxes .below span {
+  top: 100%;
+  bottom: auto;
+  border-radius: 0 0 4px 4px;
+}
+.live-boxes .inside span {
+  bottom: 0;
+  left: 0;
+  border-radius: 0 4px 0 0;
+}
+.live-boxes .leftwards span {
+  right: calc(-1 * var(--line));
+  left: auto;
+}

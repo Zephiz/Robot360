@@ -169,13 +169,13 @@ test('what the AI says ends with its picture, and a program that is gone is trie
   await until(async () => !(await now()).decision)
   // An old picture says nothing about now, also when the program goes on talking
   ai.say({ age_ms: 1600 }, 'ai')
-  await until(async () => (await now()).why === 'The AI sees no new picture.')
+  await until(async () => (await now()).why === 'No new picture.')
   assert.deepEqual((await now()).warnings, [])
   ai.say({}, 'ai')
   await until(async () => !(await now()).why)
   const at = performance.now()
   ai.hush()
-  await until(async () => (await now()).why === 'The AI sees no new picture.')
+  await until(async () => (await now()).why === 'No new picture.')
   assert.ok(performance.now() - at < 1700)
   assert.equal(ai.asked.length, 1)
   // After 3 seconds without a word, Field asks again
@@ -295,13 +295,13 @@ test('only what the screen knows is passed on', () => {
 test('the AI lets go of a camera for a recording and while the robot walks', async (t) => {
   let busy = false
   let recorded = 0
-  const own = ownCamera({ busy: () => busy })
+  const own = ownCamera({ walks: () => (busy ? 'Paused.' : '') })
   const { ai, live, front } = await views(t, { sources: { front: own }, wizard: () => recorded })
   await front()
   await until(() => ai.open.size)
   busy = true
   await until(() => !ai.open.size, 1000)
-  assert.match((await front()).ai.front.why, /^The AI waits while the robot walks/)
+  assert.match((await front()).ai.front.why, /^The robot may be walking/)
   await delay(200)
   assert.equal(ai.asked.length, 1)
   busy = false
@@ -333,7 +333,7 @@ test('what the AI says travels with every live answer, in any language', async (
   })
   await once(server, 'listening')
   const url = 'http://127.0.0.1:' + server.address().port
-  assert.deepEqual((await (await fetch(url + '/status')).json()).live.ai, true)
+  assert.deepEqual((await (await fetch(url + '/status')).json()).live.ai, ['front'])
   const ask = async (query) => {
     const answer = await fetch(url + '/live?' + query)
     await answer.arrayBuffer()
