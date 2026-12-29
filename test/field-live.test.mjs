@@ -64,6 +64,29 @@ test('a live source starts for the first screen, serves all of them and ends aft
   assert.deepEqual([seen.closed, s.running()], [1, false])
 })
 
+test('a live source ends soon after the last screen was closed, and later after a slow one', async (t) => {
+  const { s, seen } = handmade({ idleMs: 6000, waitMs: 5000 })
+  t.after(() => s.close())
+  const [first, last] = [new AbortController(), new AbortController()]
+  const waits = [first, last].map(({ signal }) => s.next(0, { gone: signal }))
+  first.abort()
+  await delay(3200)
+  // Somebody else still waits
+  assert.equal(seen.closed, 0)
+  last.abort()
+  assert.deepEqual(await Promise.all(waits), [null, null])
+  const at = performance.now()
+  while (!seen.closed) await delay(20)
+  const took = performance.now() - at
+  assert.ok(took > 2000 && took < 3200, String(took))
+  // An answer on its way to a slow screen says nothing about when it asks again
+  const picture = s.next(0)
+  seen.put('one')
+  await picture
+  await delay(3200)
+  assert.equal(seen.closed, 1)
+})
+
 test('a live source that ends by itself says why and starts again', async (t) => {
   const { s, seen } = handmade()
   t.after(() => s.close())

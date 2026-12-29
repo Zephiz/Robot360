@@ -613,6 +613,14 @@ dialog::backdrop {
   top: 82px;
   z-index: 2;
 }
+/* That message says the same and more, and both would lie at the same place */
+:is(.content, #panel) > .stop-waiting:not([hidden]) ~ .not-stopped:not([hidden]) {
+  display: none;
+}
+/* Beside a keyboard there is no room for a message that stays in sight. Stop stays there. */
+.content:has(#pair input:focus) > :is(.stop-waiting, .not-stopped):not([hidden]) {
+  position: static;
+}
 #viewer .not-stopped {
   margin: 0;
   border-radius: 0;

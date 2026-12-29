@@ -11,6 +11,7 @@ import { FieldError, location } from './storage.mjs'
 // A source ends this long after the last screen asked. On a slow connection a screen takes up to 12 s to get a picture
 // and then waits 2 s, and its source must not end meanwhile.
 const IDLE_MS = 15000
+const CLOSED_MS = 2500 // the same after the last screen was closed
 const WAIT_MS = 4000 // how long a screen waits for the next picture before it asks again
 const RETRY_MS = 2000
 const SILENT_MS = 10000 // a camera without a picture for this long is started again
@@ -150,7 +151,11 @@ export function source(
           gone?.addEventListener('abort', go)
         })
       }
-      if (gone?.aborted) return null
+      if (gone?.aborted) {
+        // A screen that goes away while it waits was closed, or it leaves the line to Stop for two seconds
+        if (!waiting.size) asked = Math.min(asked, performance.now() - idleMs + CLOSED_MS)
+        return null
+      }
       if (end) asked = performance.now()
       return latest && latest.n !== after
         ? { ...latest, age: performance.now() - latest.at }
