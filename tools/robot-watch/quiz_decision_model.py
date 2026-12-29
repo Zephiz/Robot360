@@ -23,7 +23,8 @@ def view():
     people = [dict(how_near=near(), where=rnd.choice(['left', 'in front', 'right']), helmet=rnd.choice(['yes', 'no', 'not clear'])) for _ in range(rnd.choice([0, 1, 1, 2, 3]))]
     for p in people:
         p['helmet'] = p['helmet'] if p['how_near'] != 'far away' else 'not clear'  # as in the real program
-    return dict(people=people, vehicles=[dict(kind=rnd.choice(['car', 'truck']), how_near=near(), where=rnd.choice(['left', 'in front', 'right'])) for _ in range(rnd.choice([0, 0, 1]))])
+    return dict(people=people, vehicles=[dict(kind=rnd.choice(['car', 'truck']), how_near=near(), where=rnd.choice(['left', 'in front', 'right'])) for _ in range(rnd.choice([0, 0, 1]))],
+                animals=[dict(kind='dog', how_near=near(), where=rnd.choice(['left', 'in front', 'right'])) for _ in range(rnd.choice([0, 0, 0, 0, 1]))])
 
 
 everybody = lambda s: [p for v in s.values() for p in v['people']]

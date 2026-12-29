@@ -31,8 +31,10 @@ def scene_of(tracks, w, h, near):
     return s
 
 
-def level(x):
-    """How urgent one person, vehicle or animal of a scene is: now, look or None."""
+def level(group, x):
+    """How urgent one person, vehicle or animal of a scene is, as in the warnings below: now, look or None."""
+    if group == 'animals':
+        return 'look'
     return 'now' if x['coming'] or x['how_near'] == 'close' and x['where'] == 'in front' else 'look' if x['how_near'] == 'close' else None
 
 
@@ -69,7 +71,7 @@ class Sight:
 
 
 SIDES = {'front': {'in front': 'in front', 'left': 'on the left', 'right': 'on the right'},
-         'rear': {'in front': 'behind', 'left': 'behind, left in the picture', 'right': 'behind, right in the picture'}}  # the rear picture shows the robot's left on the right
+         'rear': {'in front': 'behind', 'left': 'at rear right', 'right': 'at rear left'}}  # the robot's own sides: the rear picture shows its left on the right
 
 
 def holds(scene, why_blind, camera='front'):
@@ -86,13 +88,13 @@ def holds(scene, why_blind, camera='front'):
         out.append(('person', 'look', 'Person close ' + side[close[0]['where']], '%d close, %d in view' % (len(close), len(scene['people'])), .8))
     bare = [p for p in close if p['helmet'] == 'no']
     if bare:
-        out.append(('helmet', 'look', '%s without a helmet%s' % ('1 person' if len(bare) == 1 else '%d people' % len(bare), ' behind' if camera == 'rear' else ''), 'Checked only for people who are close', .3))
+        out.append(('helmet', 'look', ('%s behind, no helmet' if camera == 'rear' else '%s without a helmet') % ('1 person' if len(bare) == 1 else '%d people' % len(bare)), 'Checked only for people who are close', .3))
     cars = scene['vehicles']
     first = next((x for x in cars if x['how_near'] == 'close' and x['where'] == 'in front'), None) or next((x for x in cars if x['coming']), None) or next((x for x in cars if x['how_near'] == 'close'), None)
     if first:
         where, more = side[first['where']], '%d vehicle%s in view' % (len(cars), '' if len(cars) == 1 else 's')
         if first['coming']:
-            out.append(('vehicle', 'now', 'Vehicle coming closer ' + where, more, .3))  # far away, a car is easily taken for a bus
+            out.append(('vehicle', 'now', 'Vehicle coming ' + where, more, .3))  # far away, a car is easily taken for a bus
         else:
             out.append(('vehicle', 'now' if first['where'] == 'in front' else 'look', '%s close %s' % (first['kind'].capitalize(), where), more, .3 if first['where'] == 'in front' else .8))
     if scene['animals']:

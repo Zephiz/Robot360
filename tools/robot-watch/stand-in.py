@@ -12,6 +12,7 @@ import argparse
 import json
 import os
 import secrets
+import select
 import struct
 import threading
 import time
@@ -95,7 +96,9 @@ class Answer(BaseHTTPRequestHandler):
         first, long, opened = frames[0][0]['at'], frames[-1][0]['at'] - frames[0][0]['at'] + .2, time.monotonic()
         count, numbers = frames[-1][0]['n'] - frames[0][0]['n'] + 1, frames[0][0]['n']
         loop, at = divmod(opened - BEGIN, long)
-        i = next((i for i, (w, _) in enumerate(frames) if w['at'] - first >= at), 0)
+        i = next((i for i, (w, _) in enumerate(frames) if w['at'] - first >= at), None)
+        if i is None:  # just after the last frame
+            i, loop = 0, loop + 1
         while True:
             w, jpg = frames[i]
             wait = BEGIN + loop * long + w['at'] - first - time.monotonic()
@@ -106,8 +109,8 @@ class Answer(BaseHTTPRequestHandler):
             bad_s = time.monotonic() - opened - a.after
             if a.bad and bad_s >= 0:
                 if a.bad == 'silent':
-                    time.sleep(1)
-                    continue
+                    select.select([self.connection], [], [])  # until Field closes it
+                    return
                 w, jpg = misbehave(w, jpg, bad_s)
             text = json.dumps(w, separators=(',', ':')).encode()
             jpg = jpg if pictures else b''

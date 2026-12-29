@@ -1,9 +1,11 @@
 """What Field may read. No address here changes anything or talks to the robot's movement. Nobody else gets an answer."""
+import fcntl
 import ipaddress
 import json
 import select
 import socket
 import struct
+import termios
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -52,18 +54,26 @@ def serve(hub, cfg):
             finally:
                 places.release()
 
+        def on_the_way(self):
+            """How much of what was sent hasn't arrived yet."""
+            return struct.unpack('i', fcntl.ioctl(self.connection, termios.TIOCOUTQ, bytes(4)))[0]
+
         def live(self, camera, pictures):
             """Frames until Field closes the connection. The camera is only read meanwhile."""
             self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 16)  # a slow reader gets fewer frames, not old ones
             camera.watch(self, eye.PICTURES if pictures else eye.WORDS)
             try:
                 self.send(200, 'application/octet-stream')
                 last, sent = 0, -1e9
                 while not select.select([self.connection], [], [], 0)[0]:  # it says something or has gone
-                    wait = sent + GAP_S - time.monotonic()
-                    if wait > 0:
-                        time.sleep(min(wait, GAP_S))
+                    since = time.monotonic() - sent
+                    if since < GAP_S:
+                        time.sleep(GAP_S - since)
+                        continue
+                    if self.on_the_way():  # a slow reader gets fewer frames, not old ones
+                        if since > self.timeout:
+                            return
+                        time.sleep(.01)
                         continue
                     r, jpg = camera.next(last, pictures, .2)
                     if not jpg and (pictures or r['n'] == last) and time.monotonic() - sent < .75:  # nothing new: one frame a second says that the program lives

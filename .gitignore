@@ -9,6 +9,7 @@ Robot360-Handoff*.md
 *.pcd
 *.las
 *.mp4
+*.r3a
 *.insv
 *.mkv
 *.jpg

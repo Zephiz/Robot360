@@ -1,4 +1,5 @@
 """Checks of the fixed rules, without a camera or a model: python3 test_rules.py"""
+import json
 import os
 import sys
 import time
@@ -8,8 +9,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'wat
 import numpy as np
 
 import rules
-from decide import Decider
-from eye import Lateness
+from decide import Decider, care
+from eye import EMPTY, PICTURES, Lateness
+from main import Hub
 from track import Tracker
 from words import scene_text
 
@@ -127,7 +129,7 @@ class Rules(unittest.TestCase):
     def test_vehicle_that_comes_closer_is_told_early(self):
         far = [30 / (3.2 - .2 * i) for i in range(15)]  # 9.6 m/s from far away: the height goes with 1 / time left
         out, _ = self.follow([(400 - 60 * h / 9, 300 - 30 * h / 9, 400 + 60 * h / 9, 300 + 45 * h / 9) for h in far], 'car')
-        self.assertEqual(out[0][1:], ('now', 'Vehicle coming closer in front'))
+        self.assertEqual(out[0][1:], ('now', 'Vehicle coming in front'))
         self.assertLessEqual(out[0][0], 1.6)  # at least 1.6 s before it is here
 
     def test_walking_towards_a_parked_vehicle_far_away_is_quiet(self):
@@ -187,22 +189,70 @@ class Rules(unittest.TestCase):
         text = scene_text({'front': scene([('close', 'left', 'no')]), 'rear': scene([('close', 'in front', 'yes')])})
         self.assertIn('front camera. One person is in view. Person 1 is close, left, not wearing a helmet.', text)
         self.assertIn('rear camera. One person is in view. Person 1 is close, behind the robot, wearing a helmet.', text)
+        self.assertTrue(text.endswith('The nearest is a person, close, left.'))
         self.assertIn("The robot looks back with its rear camera. This camera can't see anything now.", scene_text({'front': scene(), 'rear': None}))
 
     def test_rear_words(self):
-        self.assertEqual(titles(scene([('close', 'in front', 'no')]), camera='rear'), [('now', 'Person close behind'), ('look', '1 person without a helmet behind')])
-        self.assertEqual(titles(scene([('close', 'left', 'yes')]), camera='rear'), [('look', 'Person close behind, left in the picture')])
-        self.assertEqual(titles(scene(vehicles=[('far away', 'in front', 'coming')]), camera='rear'), [('now', 'Vehicle coming closer behind')])
+        self.assertEqual(titles(scene([('close', 'in front', 'no')]), camera='rear'), [('now', 'Person close behind'), ('look', '1 person behind, no helmet')])
+        self.assertEqual(titles(scene([('close', 'left', 'yes')]), camera='rear'), [('look', 'Person close at rear right')])
+        self.assertEqual(titles(scene(vehicles=[('far away', 'in front', 'coming')]), camera='rear'), [('now', 'Vehicle coming behind')])
         self.assertEqual(titles(scene(), rules.STOPPED, 'rear'), [('now', "Rear camera isn't watched")])
+
+    def test_box_colours_follow_the_warnings(self):
+        at = lambda near, where, coming=False: dict(how_near=near, where=where, coming=coming)
+        self.assertEqual([rules.level('people', at(*x)) for x in (('close', 'in front'), ('close', 'left'), ('at middle distance', 'in front'))], ['now', 'look', None])
+        self.assertEqual([rules.level('vehicles', at(*x)) for x in (('far away', 'left', True), ('close', 'right'))], ['now', 'look'])
+        self.assertEqual(rules.level('animals', at('close', 'in front')), 'look')
+
+    def test_care(self):
+        ahead, dog = scene([('at middle distance', 'in front', 'yes')]), scene(animals=[dict(kind='dog', how_near='close', where='left', helmet='not clear')])
+        self.assertEqual([care(x) for x in ({'front': ahead}, {'rear': ahead}, {'front': dog}, {'front': None, 'rear': scene(vehicles=[('close', 'right')])}, {'front': scene([('far away', 'in front', 'yes')])})], [1, 0, 2, 2, 0])
+        self.assertIn('One animal is in view. Animal 1 is a dog, close, left. The nearest is an animal, close, left.', scene_text({'front': dog}))
+
+    def hub(self, front, rear):
+        """The main program as if both cameras had just told it something. A camera without words isn't watched."""
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config.json')) as f:
+            h = Hub(json.load(f))
+        for c, r in zip(h.cameras.values(), (front, rear)):
+            if r is not None:
+                c.watch('Field', PICTURES)
+                c.ready, c.heard, c.newest = True, time.monotonic(), dict(dict(n=1, t=time.monotonic(), size=[800, 600], why=None, warnings=[], scene=EMPTY, said='none', boxes=[]), **r)
+        return h
+
+    def test_go_on_is_only_shown_when_all_is_well(self):
+        red, yellow = [{'level': 'now', 'title': '', 'more': ''}], [{'level': 'look', 'title': '', 'more': ''}]
+        dog = lambda near: {'scene': scene(animals=[dict(kind='dog', how_near=near, where='left', helmet='not clear')])}
+        for front, rear, shown in (({}, {}, 1), ({}, None, 1), ({'warnings': yellow}, {}, 1), (None, {}, 0), ({'why': rules.PART}, {}, 0), ({}, {'why': rules.HANGS}, 0), ({}, {'warnings': red}, 0), (dog('far away'), {}, 1), ({}, {'why': 'The camera is starting', 't': None}, 0)):
+            h = self.hub(front, rear)
+            for text in ('Go on', 'Wait'):
+                h.decider.said, h.decider.of = (text, .6, time.monotonic() - 1), {'front', 'rear'}
+                got = [h.frame(c, c.result(), None)['decision'] for c in h.cameras.values() if c.wanted()]
+                starting = rear and 't' in rear  # no answer at all, because it was about one camera only
+                self.assertEqual([bool(d) for d in got], [bool(shown or text == 'Wait' and not starting)] * len(got), (front, rear, text))
+        h = self.hub(dog('close'), {})
+        h.decider.of, h.decider.about = {'front', 'rear'}, 2
+        for text, shown in (('Go on', False), ('Wait', True)):
+            h.decider.said = text, .6, time.monotonic() - 1
+            self.assertEqual(bool(h.frame(h.cameras['rear'], h.cameras['rear'].result(), None)['decision']), shown)
+
+    def test_titles_fit_on_a_small_phone(self):  # Field shows about 31 letters there
+        long = max((t for camera in rules.SIDES for why in (None, rules.STOPPED, rules.PART) for side in ('in front', 'left', 'right') for coming in ((), (1,))
+                    for _, t in titles(dict(scene([('close', side, 'no')] * 12, [('close', side, *coming)]), vehicles=[dict(kind='motorcycle', how_near='close', where=side, coming=bool(coming))]), why, camera)), key=len)
+        self.assertLessEqual(len(long), 31, long)
 
     def test_decision_never_plays_down_a_red_warning(self):
         now = [{'front': scene()}]
         d = Decider({'answers': {'Go on': '', 'Slow down': '', 'Wait': ''}}, lambda: (now[0], 0))
         self.assertIsNone(d.answer(False))
+        d.of = {'front'}
         for word, red, shown in (('Go on', False, True), ('Go on', True, False), ('Slow down', True, False), ('Wait', True, True)):
             d.said = word, .6, time.monotonic() - 3
             self.assertEqual(bool(d.answer(red)), shown, (word, red))
         d.said, now[0] = ('Go on', .6, time.monotonic() - 3), {'front': None, 'rear': scene([('close', 'left', 'yes')])}
+        self.assertIsNone(d.answer(False))
+        d.about = 2
+        self.assertIsNone(d.answer(False))  # the rear camera was opened since
+        d.about, d.of = 0, {'front', 'rear'}
         self.assertIsNone(d.answer(False))  # somebody has come close since
         d.about = 2
         self.assertEqual(d.answer(False)['text'], 'Go on')  # it knew that, so its mistake may be seen

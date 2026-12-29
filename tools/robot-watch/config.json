@@ -11,10 +11,10 @@
     "animals": ["cat", "dog", "cow"]
   },
   "close": {"person_height": 0.45, "person_feet": 0.7, "vehicle_height": 0.28, "vehicle_bottom": 0.72, "vehicle_here_in_s": 3},
-  "quiet_s": 15,
+  "quiet_s": 15, "log": true,
   "decision": {
     "url": "http://decide:9931/v1/systemone",
-    "rest_s": 5,
+    "rest_s": 4, "log": true,
     "ask": "What should the robot do now?",
     "answers": {"Go on": "No person or vehicle is close", "Slow down": "A person or vehicle is at middle distance in front", "Wait": "A person or vehicle is close"}
   },

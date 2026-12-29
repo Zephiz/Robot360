@@ -1,8 +1,8 @@
 # Robot watch
 
-An experiment. It watches the robot's front and rear cameras, finds people, vehicles and helmets, and tells Field what it sees: boxes with names, warnings, and a decision ("Go on", "Slow down" or "Wait") with how sure it is. Field shows that in its Live view. It is view only: nothing in it can move, slow or stop the robot, it sends nothing to navigation or movement, and it saves no pictures.
+An experiment. It watches the robot's front and rear cameras, finds people, vehicles and helmets, and tells Field what it sees: boxes with names, warnings, and a decision ("Go on", "Slow down" or "Wait") with how sure it is. Field shows that in its Live view. It is view only: nothing in it can move, slow or stop the robot, it sends no commands to anybody, and it saves no pictures.
 
-**Status:** runs in Docker on a PC with recordings and made-up scenes in place of the cameras. Field's side of it is being built. This program has not run on the robot. Its detector and decision model have, in a [speed test](#speeds-measured-on-the-robot). It is not a safety device.
+**Status:** runs in Docker on a PC with recordings and made-up scenes in place of the cameras. It also ran together with Field's new Live view, which is still a draft, on the [pretend robot](../robot-sim/). This program has not run on the real robot. Its detector and decision model have, in a [speed test](#speeds-measured-on-the-robot). It is not a safety device.
 
 ```
 front camera → detector → helmet check → fixed rules → boxes and warnings ─┐
@@ -45,8 +45,8 @@ To work on Field without the models, cameras or Docker, use `stand-in.py`. It pl
 
 - **The connection is the switch.** A camera is only read, and the models only work, while a connection for it is open. The camera is let go within half a second after the last one closes.
 - `why` says why a camera isn't watched, in a sentence. An empty list of warnings never means that the way is free.
-- `age_ms` is the age of the checked picture, counted from its arrival. What the camera itself needs is not in it.
-- At most five frames a second, and at least one, also when there is nothing new. The first comes within a second. No frame for 3 seconds means that the program is gone.
+- `age_ms` is the age of the checked picture, counted from its arrival. What the camera itself needs is not in it, nor the time that FFmpeg holds it back, one or two pictures long (about 0.1 seconds).
+- At most five frames a second, and at least one, also when there is nothing new. The first comes within a second. No frame for 3 seconds means that the program is gone. A frame is only sent when the last one has arrived. After 5 seconds without that, the connection ends.
 - At most 8 connections, 40 boxes and 8 warnings.
 - Only the addresses in `only_from` get an answer. No request changes a setting.
 
@@ -55,7 +55,7 @@ To work on Field without the models, cameras or Docker, use `stand-in.py`. It pl
 | Warning | Level | Who decides |
 | --- | --- | --- |
 | Person or vehicle close in front, or close behind | Now | Fixed rule |
-| Vehicle coming closer: it grows so fast in the picture that it is here within 3 seconds, also when the robot walks up to a parked one | Now | Fixed rule |
+| Vehicle coming: it grows so fast in the picture that it is here within 3 seconds, also when the robot walks up to a parked one | Now | Fixed rule |
 | A camera can't see: dark, too bright, covered, blurred, late or no picture, or the checks have stopped | Now | Fixed rule |
 | Check the camera: the picture doesn't change, or part of it is covered | Look | Fixed rule |
 | Person or vehicle close at the side, animal in view | Look | Fixed rule |
@@ -65,17 +65,16 @@ Limits and the question for the decision model are in `config.json`.
 
 ## The decision
 
-The decision model reads what both cameras see as plain sentences and picks "Go on", "Slow down" or "Wait". It answers about every 8 seconds, and is asked at once when somebody comes close. It is only an opinion: it can't change or hide a warning. It isn't shown when it is older than 20 seconds, when somebody has come close since it was asked, or when it is less careful than a red warning.
+The decision model reads what both cameras see as plain sentences and picks "Go on", "Slow down" or "Wait". It answers about every 8 seconds, and is asked at once when somebody comes close. It is only an opinion: it can't change or hide a warning. It isn't shown when it is older than 20 seconds or when somebody has come close since it was asked. While there is a red warning, an animal close, a camera that can't see, or nobody watching the front camera, only "Wait" is shown.
 
-In made-up scenes (`quiz_decision_model.py`, 29 December 2026):
+The same 39 made-up scenes for both (`quiz_decision_model.py`, 29 December 2026):
 
 | | d1-Omni-2B | Kev |
 | --- | --- | --- |
-| Decision right | 33 of 36 | 53 of 81 |
-| "Go on" with somebody close | 0 of 12 | 3 of 27 |
-| Helmet questions right | 68 of 90 | 80 of 90 |
+| Decision right | 32 of 39 | 25 of 39 |
+| "Go on" with somebody close | 0 of 13 | 0 of 13 |
 
-d1-Omni-2B was chosen, because the decision doesn't depend on helmets, and the helmet warnings come from the picture.
+d1-Omni-2B was chosen. Kev was better at questions about helmets (80 of 90 right against 68, with an earlier wording), but the helmet warnings come from the picture and not from this model.
 
 ## An answer for "slower", off by default
 
@@ -96,7 +95,7 @@ Field refuses an answer that is more than 1 second old, so `age_ms` should stay 
 - It doesn't know safety vests, cones, tools, fire, smoke or site equipment.
 - "Close" is judged from the size in the picture. It is not a measured distance, and somebody who sits looks further away.
 - Helmets are only checked on close people, and it takes a moment. Until then the box has no word about it.
-- The rear picture shows the robot's left on its right side, so warnings there say "left in the picture".
+- The rear picture shows the robot's left on its right side. Warnings name the robot's own side, for example "at rear left".
 - Small, far or half-hidden people are sometimes missed.
 - The delay inside the camera itself isn't known. The program only notices when pictures get later than they were.
 - When it checks fewer than about 2 pictures a second, fast people and vehicles can pass between two checks. `rate` in the stream is that number.
@@ -112,8 +111,9 @@ docker buildx build --platform linux/arm64 --build-arg CHIP=1 -t robot-watch-wat
 ```
 
 - The robot's own addresses and one group number go in a file called `.env`, which Git ignores. The top of `compose.robot.yml` lists them.
-- `guard` holds the network. The program can reach the cameras' video and the decision model, and nothing else on the robot or outside it. Only Field's computer can reach the program. Phones see it through Field, after signing in there.
-- Each camera has its own program. When one ends or hangs for 30 seconds, only that one starts again.
+- `guard` holds the network. The program can reach the cameras' video and the decision model, and nothing else on the robot or outside it. It answers Field, which runs on the navigation computer, so the pictures go there. Only Field's computer can reach the program. Phones see it through Field, after signing in there.
+- Each camera has its own program. When one ends or hangs for 30 seconds, only that one starts again. The pause before that grows with each failure, up to 5 minutes, because loading a model is work for the robot's computer.
+- With `"log": true` in the config the log also names each alert and decision in words, never with pictures. It is off on the robot.
 - After each restart of the robot's computer, run `docker compose -f compose.robot.yml up -d` again. Older versions of Docker sometimes leave `watch` off.
 - Before the first start, check three things there: `docker version` says 20.10.10 or newer, `docker info` names the cgroup driver (see `cpu_shares` in the compose file), and `cat /proc/device-tree/compatible` names the RK3588.
 
@@ -135,7 +135,7 @@ docker buildx build --platform linux/arm64 --build-arg CHIP=1 -t robot-watch-wat
 | PP-YOLOE+ L, rear camera, on a second AI core | 8.6 checks a second, 95 of 100 within 0.19 seconds |
 | Decision model, two questions | 3 seconds with Kev, 4 seconds with d1-Omni-2B |
 | Hottest | 61 °C, steady after 3 minutes |
-| Harm to the robot's programs | No network data lost. The LiDAR program waited 4 ms a second for the processor instead of 0.5, and 68 ms in its worst second. The test programs ran at low priority, which Docker doesn't do by itself |
+| Harm to the robot's programs | No network data lost. The LiDAR program waited 4 ms a second for the processor instead of 0.5. In the 15 minutes with X, its worst second had 68 ms. The test programs ran at low priority, which Docker doesn't do by itself |
 
 The detector rows and the temperature are from a run of 5 minutes with d1-Omni-2B. Kev ran beside the same detector at a fixed 8 pictures a second, in shorter runs. The longest run was 15 minutes, with the bigger detector X.
 
@@ -144,6 +144,7 @@ The detector rows and the temperature are from a run of 5 minutes with d1-Omni-2
 - This program on the robot: resizing, Python, the rules, the pictures for Field and the real helmet checks of two cameras come on top of the times above. `rate` and `age_ms` in the stream show it.
 - The whole delay from the scene to the alert, with the camera and the network in it.
 - Two readers on a camera while the robot walks or Field records. Field closes the connection then.
+- The load on the navigation computer while Field passes on both streams.
 - Walking, a route, recording or mapping while it runs, and whether navigation stays comfortable then. Also what happens when the program starts again by itself during a walk and loads its models.
 - An hour in the sun or in a hot room, and the battery.
 - People at known distances, in poor light or partly hidden, and a real car.

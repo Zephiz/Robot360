@@ -1,6 +1,7 @@
 # The same chain on GOS, the robot's computer for our own programs. NOT TRIED ON THE ROBOT YET.
 # The cores, the detector and the memory follow the speed test of 29 December 2026 on the parked robot. It used small test programs, not this one.
-# It only reads the two cameras, each only while Field asks for it. It sends nothing to NOS (navigation) or AOS (movement), and the guard below makes sure of that.
+# It only reads the two cameras, each only while Field asks for it. It sends no command to anybody, and the guard below lets nothing but Field's stream out.
+# Field runs on NOS, next to the navigation, so the pictures go there.
 #   docker compose -f compose.robot.yml up -d      only while the robot stands, because large models load
 # First write a file called .env next to this one:
 #   CAMERA=         the address of the computer that sends the cameras' video
@@ -23,9 +24,10 @@ services:
     logging: *log
   decide:
     image: robot-watch-decide:arm64
-    # It waits, so that it never loads in the same moment as the detectors. Large models that load together held up the robot's LiDAR program.
-    command: [sh, -c, "sleep 60; exec llama-server --host 0.0.0.0 --port 9931 --offline --no-ui -c 2048 -b 2048 -ub 2048 -t 2 --cpu-range 6-7 --cpu-strict 1 --cpu-range-batch 6-7 --cpu-strict-batch 1 -m /models/decision.gguf"]
-    volumes: ["./models/${DECISION_MODEL:-d1-Omni-2B-Q4_0.gguf}:/models/decision.gguf:ro"]
+    init: true
+    # It waits, longer after each end, so that it never loads in the same moment as the detectors. Large models that load together held up the robot's LiDAR program.
+    command: [sh, -c, "n=60; while sleep $$n; do llama-server --host 0.0.0.0 --port 9931 --offline --no-ui -c 2048 -b 2048 -ub 2048 -t 2 --cpu-range 6-7 --cpu-strict 1 --cpu-range-batch 6-7 --cpu-strict-batch 1 -m /models/decision.gguf; n=$$((n * 2)); done"]
+    volumes: [{type: bind, source: "./models/${DECISION_MODEL:-d1-Omni-2B-Q4_0.gguf}", target: /models/decision.gguf, read_only: true, bind: {create_host_path: false}}]
     cpuset: "6,7"
     mem_limit: 3g # Kev used 2.0 GB on the robot, d1-Omni-2B 2.1 GB
     networks: [inside]
@@ -40,7 +42,7 @@ services:
     volumes:
       - ./config.robot.json:/app/config.json:ro
       - ./models:/app/models:ro
-      - ./lib/librknnrt.so:/usr/lib/librknnrt.so:ro
+      - {type: bind, source: ./lib/librknnrt.so, target: /usr/lib/librknnrt.so, read_only: true, bind: {create_host_path: false}}
       - /proc/device-tree/compatible:/app/compatible:ro # the name of the chip, from a place that Docker hides inside
     devices: ["/dev/dri:/dev/dri"]
     group_add: ["${CHIP_GROUP:?Set CHIP_GROUP to the number that stat -c %g /dev/dri/card1 prints}"] # the AI chip's library opens the card files, not the render files

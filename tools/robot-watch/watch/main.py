@@ -24,13 +24,13 @@ class Camera:
     def __init__(self, cfg, name, always):
         self.cfg, self.name, self.always, self.viewers, self.new = cfg, name, always, {}, threading.Condition()
         self.n, self.starts, self.fails, self.again, self.program, self.newest, self.shown = 0, 0, 0, 0, None, None, None
-        self.checked, self.ready, self.started, self.since, self.heard, self.want = [], False, 0, 0, 0, None
+        self.checked, self.ready, self.hung, self.started, self.since, self.heard, self.want = [], False, False, 0, 0, 0, None
 
     def start(self):
         ctx = multiprocessing.get_context('spawn')
         mine, its = ctx.Pipe(False)
         with self.new:
-            self.ready, self.started, self.starts, self.want = False, now(), self.starts + 1, ctx.Value('i', self.wanted(), lock=False)
+            self.ready, self.hung, self.started, self.starts, self.want = False, False, now(), self.starts + 1, ctx.Value('i', self.wanted(), lock=False)
         self.program = ctx.Process(target=eye.start, args=(self.cfg, self.name, its, self.want), daemon=True)
         self.program.start()
         its.close()
@@ -39,7 +39,7 @@ class Camera:
     def bad(self):
         """Its program has ended, hangs, or takes too long to load."""
         silent = now() - max(self.since, self.heard)
-        return not self.program.is_alive() or (self.wanted() and silent > 30 if self.ready else now() - self.started > 180)
+        return self.hung or not self.program.is_alive() or (self.wanted() and silent > 30 if self.ready else now() - self.started > 180)
 
     def end(self):
         """Ends its program, and says when to try again: later after each failure, because loading a model is work for the robot's computer."""
@@ -84,9 +84,11 @@ class Camera:
             before = self.wanted()
             self.viewers.pop(who, None)
             if what:
-                self.viewers[who] = what
+                self.viewers[who], self.shown = what, None  # it starts with a new picture, not with the last one of an earlier viewer
             if self.wanted() and not before:
-                self.since, self.newest, self.shown, self.checked = now(), None, None, []
+                self.since, self.newest, self.checked = now(), None, []
+            if before and not self.wanted() and self.ready and now() - max(self.since, self.heard) > 5:
+                self.hung = True  # somebody who switches off and on again must not find it still hanging
             if self.want is not None:  # a shared 0 counts as nothing in an "if"
                 self.want.value = self.wanted()
 
@@ -99,9 +101,10 @@ class Camera:
 
     def result(self):
         """What is true now."""
-        no = self.trouble()
+        with self.new:
+            no, newest = self.trouble(), self.newest
         if not no:
-            return self.newest
+            return newest
         warnings = [{'level': level, 'title': title, 'more': more} for _, level, title, more, _ in rules.holds(eye.EMPTY, rules.STOPPED, self.name)] if no[1] else []
         return {'n': self.n, 't': None, 'size': None, 'why': no[0], 'warnings': warnings, 'boxes': [], 'scene': eye.EMPTY, 'said': 'none'}
 
@@ -121,7 +124,8 @@ class Hub:
 
     def run(self):
         """Loads the models one after another, and starts a camera's program again when it has ended, hangs or keeps failing."""
-        wired, free = len(socket.if_nameindex()) > 1, 0
+        links = lambda: any(name.startswith('eth') for _, name in socket.if_nameindex())  # the ones that Docker makes
+        wired, free = links(), 0
         self.decider.start()
         while True:
             for c in self.cameras.values():
@@ -134,7 +138,7 @@ class Hub:
             waiting = [c for c in self.cameras.values() if not c.program and now() >= c.again]
             if waiting and not loading and now() >= free:
                 waiting[0].start()
-            if wired and len(socket.if_nameindex()) < 2:  # the network container was started again without this one
+            if wired and not links():  # the network container was started again without this one
                 print('the network is gone, and the program starts again', flush=True)
                 for c in self.cameras.values():
                     if c.program:
@@ -152,10 +156,11 @@ class Hub:
 
     def frame(self, camera, r, jpg):
         """The words of one frame for Field, as the contract says."""
-        red = any(w['level'] == 'now' for c in self.cameras.values() if c.wanted() for w in c.result()['warnings'])
+        seen = [c.result() for c in self.cameras.values() if c.wanted()]
+        wary = not (self.cameras.get('front') or camera).wanted() or any(x['why'] or any(w['level'] == 'now' for w in x['warnings']) or any(a['how_near'] == 'close' for a in x['scene']['animals']) for x in seen)
         checked = [t for t in camera.checked if now() - t < 3]
         return {'name': self.name, 'n': r['n'], 'camera': camera.name, 'age_ms': int((now() - r['t']) * 1000) if r['t'] else None, 'size': r['size'], 'why': r['why'],
-                'boxes': r['boxes'][:MOST['boxes']], 'warnings': r['warnings'][:MOST['warnings']], 'decision': self.decider.answer(red),
+                'boxes': r['boxes'][:MOST['boxes']], 'warnings': r['warnings'][:MOST['warnings']], 'decision': self.decider.answer(wary),
                 'rate': round((len(checked) - 1) / (checked[-1] - checked[0]), 1) if len(checked) > 2 else 0}
 
     def ask(self):
@@ -175,6 +180,7 @@ if __name__ == '__main__':
         cfg = json.loads(os.path.expandvars(f.read()))  # addresses come from .env, so they stay out of this public repository
     if 'pin' in cfg:
         os.sched_setaffinity(0, cfg['pin']['rest'])
+    signal.signal(signal.SIGTERM, lambda *a: os._exit(0))  # the camera programs end by themselves when this one is gone
     hub = Hub(cfg)
     threading.Thread(target=serve, args=(hub, cfg['field']), daemon=True).start()
     hub.run()

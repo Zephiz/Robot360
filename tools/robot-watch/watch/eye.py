@@ -57,6 +57,7 @@ class Eye:
             threading.Thread(target=self.forever, args=(self.helmets, make('helmet', h['file'], **of(h))), daemon=True).start()
         threading.Thread(target=self.forever, args=(self.camera,), daemon=True).start()
         threading.Thread(target=self.forever, args=(self.mind_camera,), daemon=True).start()
+        self.awake = now()  # loading has taken a while
         self.out.send(('ready', None))
         self.forever(self.detect, find)
 
@@ -78,7 +79,7 @@ class Eye:
         # Every picture comes through at once. A fixed rate set here (fps=) would hold pictures back and send them out in bursts.
         p = self.ffmpeg = subprocess.Popen((['taskset', '-c', ','.join(map(str, cores))] if cores else []) + [
             'ffmpeg', '-hide_banner', '-nostats', '-loglevel', 'level+info', '-nostdin', '-threads', '1', '-rtsp_transport', 'tcp', '-fflags', 'nobuffer', '-flags', 'low_delay', '-fpsprobesize', '0',
-            '-i', self.cfg['cameras'][self.name]['url'], '-map', '0:v:0', '-vf', 'showinfo=checksum=0', '-fps_mode', 'passthrough', '-enc_time_base', '-1', '-f', 'rawvideo', '-pix_fmt', 'bgr24', '-flush_packets', '1', '-'],
+            '-i', self.cfg['cameras'][self.name]['url'], '-map', '0:v:0', '-vf', 'showinfo=checksum=0', '-fps_mode', 'passthrough', '-autoscale', '0', '-enc_time_base', '-1', '-f', 'rawvideo', '-pix_fmt', 'bgr24', '-flush_packets', '1', '-'],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         coming, lateness, t, late_since = queue.Queue(), Lateness(), 0, None
         threading.Thread(target=self.read_times, args=(p.stderr, coming), daemon=True).start()
@@ -164,28 +165,29 @@ class Eye:
             h, w = im.shape[:2]
             tracks = self.tracker.update([f for f in found if rules.real(f[1], f[0], h, self.tracker.group, self.near)], done)
             scene, age = rules.scene_of(tracks, w, h, self.near), now() - done
-            if why == rules.HANGS or age > 2.5:  # what it shows may be long gone
+            if age > 2.5:  # what it shows may be long gone
                 scene, why = EMPTY, why or 'The picture comes %d seconds late' % round(age)
             known = {x['no']: x for g in scene.values() for x in g}
             with self.lock:
                 close = lambda k: known.get(k.no, {}).get('how_near') == 'close'
                 self.heads = (im, [(k, k.box, close(k)) for k in tracks if k.group == 'people' and (close(k) or k.box[3] - k.box[1] > h * .3)])
-            self.said = self.answer.step(scene)
+            self.said = self.answer.step(EMPTY if why == rules.HANGS else scene)
             self.tell(raw, scene, why, {k.no: k for k in tracks if k.no in known})
 
     def tell(self, raw, scene, why, tracks, starts=False):
         """Hands the main program what is true now, with the picture that was checked if somebody wants to see it."""
         for a in self.episodes.step([] if starts else rules.holds(scene, why, self.name), now()):
-            print('ALERT', self.name, a['level'], a['title'], '|', a['more'], flush=True)
+            if self.cfg.get('log'):
+                print('ALERT', self.name, a['level'], a['title'], '|', a['more'], flush=True)
         on = sorted(self.episodes.on.values(), key=lambda a: (a['level'] != 'now', a['key'] not in ('blind', 'hangs', 'part'), a['t']))
         r = {'t': None, 'size': None, 'why': why, 'warnings': [{k: a[k] for k in ('level', 'title', 'more')} for a in on], 'scene': scene, 'said': self.said if raw else 'none', 'boxes': []}
         jpg = None
         if raw:
             (t, im), (h, w) = raw, raw[1].shape[:2]
             r.update(t=t, size=[w, h])
-            for x in (x for g in scene.values() for x in g):
+            for group, x in ((g, x) for g in scene for x in scene[g]):
                 k = tracks[x['no']]
-                r['boxes'].append({'box': [round(v / s, 4) for v, s in zip(k.box, (w, h, w, h))], 'name': k.name, 'score': round(k.score, 2), 'id': k.no, 'level': rules.level(x),
+                r['boxes'].append({'box': [round(v / s, 4) for v, s in zip(k.box, (w, h, w, h))], 'name': k.name, 'score': round(k.score, 2), 'id': k.no, 'level': rules.level(group, x),
                                    'more': {'no': 'no helmet', 'yes': 'helmet'}.get(x['helmet']) if k.group == 'people' else None})
             if self.want.value == PICTURES and t >= self.next_picture:
                 self.next_picture = t + self.cfg['pictures']['gap_s']

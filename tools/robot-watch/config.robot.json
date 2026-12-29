@@ -15,7 +15,7 @@
   "quiet_s": 15,
   "decision": {
     "url": "http://decide:9931/v1/systemone",
-    "rest_s": 5,
+    "rest_s": 4,
     "ask": "What should the robot do now?",
     "answers": {"Go on": "No person or vehicle is close", "Slow down": "A person or vehicle is at middle distance in front", "Wait": "A person or vehicle is close"}
   },

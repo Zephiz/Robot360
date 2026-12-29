@@ -9,7 +9,7 @@ services:
     restart: unless-stopped
   decide:
     build: ./decide
-    volumes: ["./models/${DECISION_MODEL:-d1-Omni-2B-Q4_0.gguf}:/models/decision.gguf:ro"]
+    volumes: [{type: bind, source: "./models/${DECISION_MODEL:-d1-Omni-2B-Q4_0.gguf}", target: /models/decision.gguf, read_only: true, bind: {create_host_path: false}}]
     networks: [inside]
     read_only: true
     cap_drop: [ALL]

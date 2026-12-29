@@ -24,7 +24,7 @@ def frames(base, camera, pictures=True):
 def draw(words, jpg):
     import cv2
     import numpy as np
-    im = cv2.imdecode(np.frombuffer(jpg, np.uint8), 1)
+    im = cv2.imdecode(np.frombuffer(jpg, np.uint8), 1) if jpg else np.zeros((600, 800, 3), np.uint8)
     h, w = im.shape[:2]
     for b in words['boxes']:
         (x0, y0, x1, y1), c = [int(v * s) for v, s in zip(b['box'], (w, h, w, h))], COLOURS[b['level']]
@@ -51,13 +51,12 @@ if __name__ == '__main__':
             record.write(struct.pack('<II', len(text), len(jpg)) + text + jpg)
         elif jpg and out and t - last >= 1:
             sheet, last = sheet + [draw(words, jpg)], t
-        elif jpg and not out:
+        elif not out:
             import cv2
-            cv2.imshow(camera, draw(words, jpg))
+            if jpg or words['why']:  # black when the camera can't see
+                cv2.imshow(camera, draw(words, jpg))
             if cv2.waitKey(1) == ord('q'):
                 break
-        elif not jpg:
-            print(words, flush=True)
         if out and t > seconds:
             break
     if sheet:
