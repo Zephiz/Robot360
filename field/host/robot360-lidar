@@ -116,10 +116,13 @@ class Poses:
         """
         if len(self.last) < 6 or not -0.3 < t - self.last[-1][0] < 0.3:
             return None
-        for (t0, _, a), (t1, _, b) in zip(self.last, self.last[1:]):
-            if t1 - t0 > 0.5 or math.dist(a[:3], b[:3]) > 3 * (t1 - t0) + 0.05:
+        for _, _, p in self.last:
+            if not all(map(math.isfinite, p)) or 1 - 2 * (p[3] ** 2 + p[4] ** 2) < 0.7:  # leans over 45 degrees
                 return None
-            if not all(map(math.isfinite, b)) or 1 - 2 * (b[3] ** 2 + b[4] ** 2) < 0.7:  # leans over 45 degrees
+        for (t0, _, a), (t1, _, b) in zip(self.last, self.last[1:]):
+            turned = 2 * math.acos(min(1, abs(sum(p * q for p, q in zip(a[3:], b[3:])))))
+            # Faster than 3 metres or 3 radians a second is a jump, not a step
+            if t1 - t0 > 0.5 or max(math.dist(a[:3], b[:3]), turned) > 3 * (t1 - t0) + 0.05:
                 return None
         after = next((i for i, p in enumerate(self.last) if p[0] >= t), len(self.last) - 1) or 1
         (t0, _, a), (t1, frame, b) = self.last[after - 1:after + 1]

@@ -114,20 +114,31 @@ class Recorded:
         row = self.pictures[step // 2 % len(self.pictures)]
         pose = bytearray(struct.pack('<4siI', b'\0\1\0\0', int(t), round(t % 1 * 1e9))
                          + self.poses[step % len(self.poses)])
-        return cloud_message(t, row['p'] * 0.005, row['i']), bytes(pose)
+        return cloud_message(t - 0.1, row['p'] * 0.005, row['i']), bytes(pose)
 
 
 class Node:
     def __init__(self, *_, **__):
-        self.wanted, self.step, self.due, self.queue = {}, 0, time.time(), []
+        self.wanted, self.step, self.due, self.queue, self.last = {}, 0, time.time(), [], None
         self.recorded = Recorded() if RECORDED.exists() else None
 
     def create_subscription(self, kind, topic, act, qos, raw=False):
         assert raw, 'The pretend ROS only gives raw messages.'
         self.wanted[topic] = act
 
+    def pretend(self, t):
+        r = robot()
+        t0, x0, y0, yaw0 = self.last or (t - 0.1, r['x'], r['y'], r['yaw'])
+        # The pretend robot turns on the spot in no time. A real one needs a moment, and its LiDAR sees that.
+        turn = math.atan2(math.sin(r['yaw'] - yaw0), math.cos(r['yaw'] - yaw0))
+        x, y, yaw = r['x'], r['y'], yaw0 + max(-0.12, min(0.12, turn))
+        self.last = t, x, y, yaw
+        # A picture is gathered between two positions and carries the time of the first one
+        points = cloud_message(t0, *look((x0 + x) / 2, (y0 + y) / 2, (yaw0 + yaw) / 2, self.step))
+        return points, pose_message(t, [x, y, EYE, 0, 0, math.sin(yaw / 2), math.cos(yaw / 2)])
+
     def turn(self, timeout):
-        """Prepares each picture on time and delivers what is due. The points take 0.12 s to arrive, a position 0.04."""
+        """Prepares each picture on time and delivers what is due: points 0.12 s after their time, a position 0.04 s."""
         until = time.time() + (timeout or 0)
         while True:
             now = time.time()
@@ -136,10 +147,8 @@ class Node:
                 if self.recorded:
                     points, pose = self.recorded.at(t, self.step)
                 else:
-                    r = robot()
-                    points = cloud_message(t, *look(r['x'], r['y'], r['yaw'], self.step))
-                    pose = pose_message(t, [r['x'], r['y'], EYE, 0, 0, math.sin(r['yaw'] / 2), math.cos(r['yaw'] / 2)])
-                self.queue += [(t + 0.04, '/ODOM', pose), (t + 0.12, '/LIDAR/POINTS', points)]
+                    points, pose = self.pretend(t)
+                self.queue += [(t + 0.04, '/ODOM', pose), (t + 0.02, '/LIDAR/POINTS', points)]
                 self.queue.sort(key=lambda row: row[0])
             if self.queue and self.queue[0][0] <= time.time():
                 _, topic, message = self.queue.pop(0)

@@ -278,10 +278,11 @@ print(json.dumps(dict(
     walks=ask(lambda i: [i / 10, 2, 0] + turned(i / 10)),
     sign=ask(lambda i: [0, 0, 0] + [v * (-1) ** i for v in turned(1)]),
     few=ask(lambda i: [0, 0, 0, 0, 0, 0, 1], n=5),
+    spins=ask(lambda i: [0, 0, 0] + turned(i * 0.5)),
     runs=ask(lambda i: [i * 0.5, 0, 0, 0, 0, 0, 1]),
     lies=ask(lambda i: [0, 0, 0, 0.7, 0, 0, 0.714]),
     new=ask(lambda i: [0, 0, 0, 0, 0, 0, 1], frame=lambda i: 'map' if i > 3 else 'odom'),
-    broken=ask(lambda i: [float('nan'), 0, 0, 0, 0, 0, 1]))))`
+    broken=ask(lambda i: [0 if i else float('nan'), 0, 0, 0, 0, 0, 1]))))`
   const r = spawnSync('python3', ['-B', '-c', code], { encoding: 'utf8' })
   assert.equal(r.status, 0, r.stderr)
   const { walks, sign, ...unknown } = JSON.parse(r.stdout)
@@ -289,5 +290,12 @@ print(json.dumps(dict(
   assert.deepEqual(walks[1].slice(0, 3), [0.45, 2, 0])
   assert.ok(Math.abs(2 * Math.asin(walks[1][5]) - 0.45) < 0.001)
   assert.ok(Math.abs(Math.abs(walks[1][6]) - Math.cos(0.225)) < 0.001 && sign)
-  assert.deepEqual(unknown, { few: null, runs: null, lies: null, new: null, broken: null })
+  assert.deepEqual(unknown, {
+    few: null,
+    spins: null,
+    runs: null,
+    lies: null,
+    new: null,
+    broken: null,
+  })
 })
