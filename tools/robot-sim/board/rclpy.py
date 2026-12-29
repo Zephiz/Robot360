@@ -68,7 +68,7 @@ def pose_message(t, pose):
 
 
 def robot():
-    with urllib.request.urlopen('http://10.21.31.103:9100/', timeout=1) as answer:
+    with urllib.request.urlopen('http://aos:9100/', timeout=1) as answer:
         return json.load(answer)
 
 
