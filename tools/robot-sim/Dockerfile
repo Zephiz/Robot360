@@ -31,11 +31,12 @@ RUN chmod 755 /opt/wheels && ln -sf /usr/share/zoneinfo/Asia/Shanghai /etc/local
   && systemctl mask -- systemd-udevd.service systemd-resolved.service systemd-logind.service apt-daily.timer \
     apt-daily-upgrade.timer motd-news.timer e2scrub_all.timer fstrim.timer getty.target systemd-networkd.service \
     systemd-networkd-wait-online.service
-# Test pictures for the two robot cameras, in H.265 like the real ones. The size and rate are a guess.
+# Test pictures for the two robot cameras, in H.265 like the real ones: the same size and rate, and every
+# second picture complete by itself.
 RUN mkdir -p /opt/robot-sim/video && cd /opt/robot-sim/video \
   && for v in front:testsrc2 rear:testsrc; do ffmpeg -nostdin -loglevel error -f lavfi \
-    -i "${v#*:}=size=1280x720:rate=15:duration=10" -pix_fmt yuv420p -c:v libx265 -preset fast -b:v 1500k \
-    -x265-params keyint=15:min-keyint=15:bframes=0:repeat-headers=1:log-level=error -f hevc "${v%:*}.h265"; done
+    -i "${v#*:}=size=800x600:rate=30:duration=10" -pix_fmt yuv420p -c:v libx265 -preset fast -b:v 1500k \
+    -x265-params keyint=2:min-keyint=2:open-gop=0:bframes=0:repeat-headers=1:log-level=error -f hevc "${v%:*}.h265"; done
 COPY --chmod=755 board /opt/robot-sim
 COPY --chmod=755 desk /opt/robot-sim/desk
 RUN install -m 644 /opt/robot-sim/units/* /etc/systemd/system/ && systemctl enable robot-sim-board.service ssh.service

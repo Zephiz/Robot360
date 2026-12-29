@@ -8,7 +8,7 @@ import threading
 import time
 from pathlib import Path
 
-FPS = 15
+FPS = 30
 FOLDER = Path('/opt/robot-sim/video')
 VIEWS = {'video1': 'front', 'video2': 'rear'}
 

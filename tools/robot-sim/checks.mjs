@@ -760,7 +760,7 @@ checks.push(
       ])
       must(points.length > 15, `Only ${points.length} LiDAR pictures in 5 s`)
       for (const camera of [front, rear]) {
-        must(camera.length > 30, `Only ${camera.length} camera pictures in 5 s`)
+        must(camera.length > 15, `Only ${camera.length} camera pictures in 5 s`)
         same(camera[0].data.subarray(0, 2).toString('hex'), 'ffd8', 'Camera picture')
       }
       const last = points.at(-1)
@@ -822,6 +822,26 @@ checks.push(
       must(kinds[1].has(true), 'The preview did not show the picture of the recording')
       same(readers.text, '2', 'Programs that read a camera during the recording')
       return `The robot stood still after ${took} ms`
+    },
+  },
+  {
+    name: 'The camera previews pause while the robot walks, and the LiDAR goes on',
+    needs: 'live',
+    async run() {
+      await Promise.all(['front', 'rear'].map((view) => firstPicture(p, view)))
+      await route()
+      const paused = async (view) =>
+        /while the robot walks/.test((await livePicture(p, view)).waiting)
+      await until(
+        'both cameras pause',
+        async () => (await paused('front')) && (await paused('rear')),
+        3,
+      )
+      same(/ffmpeg/.test(await liveWorkers()), false, 'Camera programs')
+      await firstPicture(p, 'lidar')
+      await p.routes('stop')
+      await p.ended()
+      await firstPicture(p, 'front')
     },
   },
   {

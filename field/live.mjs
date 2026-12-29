@@ -4,6 +4,7 @@
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
+import { cpus } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { FieldError, location } from './storage.mjs'
 
@@ -11,10 +12,33 @@ const IDLE_MS = 5000 // a source ends this long after the last screen asked
 const WAIT_MS = 4000 // how long a screen waits for the next picture before it asks again
 const RETRY_MS = 2000
 const MOST_WAITING = 24
-const NICE = ['/usr/bin/nice', '-n', '19']
+const HOLD_MS = 4000 // a recording gets this long to take a camera
+// Runs a program after everything else on the robot. Linux may share the processor between groups of programs first, and
+// Field and what it starts are one group. So the program gets a group of its own, which also comes last.
+const LAST = ['/bin/sh', '-c', 'echo 19 >/proc/self/autogroup; exec nice -n 19 "$0" "$@"']
+const runLast = (command, args, stdio, options) =>
+  spawn(LAST[0], [...LAST.slice(1), command, ...args], { stdio, detached: true, ...options })
 
-// One source and its newest picture. `open(put, ended)` starts it and returns the function that ends it.
-export function source(open, { idleMs = IDLE_MS, waitMs = WAIT_MS, retryMs = RETRY_MS } = {}) {
+// How long to wait from one picture to the next: five a second, and fewer while the robot's computer is busy
+const load = { read: 0, ticks: [0, 0], gap: 190 }
+function gap() {
+  if (performance.now() - load.read > 1000) {
+    const times = cpus().map((c) => c.times)
+    const all = times.reduce((t, c) => t + c.user + c.nice + c.sys + c.idle + c.irq, 0)
+    const idle = times.reduce((t, c) => t + c.idle, 0)
+    const busy = 1 - (idle - load.ticks[1]) / Math.max(1, all - load.ticks[0])
+    Object.assign(load, { read: performance.now(), ticks: [all, idle] })
+    load.gap = busy < 0.6 ? 190 : busy < 0.8 ? 490 : 990
+  }
+  return load.gap
+}
+
+// One source and its newest picture. `open(put, ended)` starts it and returns the function that ends it. `blocked()`
+// says why it must not run now, if it must not.
+export function source(
+  open,
+  { idleMs = IDLE_MS, waitMs = WAIT_MS, retryMs = RETRY_MS, blocked = () => '' } = {},
+) {
   let n = 0
   let latest = null
   let problem = ''
@@ -54,17 +78,25 @@ export function source(open, { idleMs = IDLE_MS, waitMs = WAIT_MS, retryMs = RET
     }
     end = stop
   }
+  function stopped() {
+    const why = blocked()
+    if (!why) return false
+    end?.()
+    problem = why
+    wake()
+    return true
+  }
   // Ends the source when nobody looks any more, and starts it again when it ended by itself
   const timer = setInterval(() => {
     if (performance.now() - asked > idleMs) end?.()
-    else start()
+    else if (!stopped()) start()
   }, 250)
   timer.unref()
   return {
     async next(after, gone) {
       if (waiting.size >= MOST_WAITING) throw new FieldError('Too many screens are open.')
       asked = performance.now()
-      start()
+      if (!stopped()) start()
       // Between two tries there is nothing to wait for, so the screen hears the reason at once
       if (!latest && problem && !end) return { waiting: problem }
       if (!latest || latest.n === after) {
@@ -86,8 +118,11 @@ export function source(open, { idleMs = IDLE_MS, waitMs = WAIT_MS, retryMs = RET
         ? { ...latest, age: performance.now() - latest.at }
         : { waiting: problem || 'Waiting for the first picture.' }
     },
-    // Resolves when the source has ended, so that a recording finds the camera free
-    release: () => (end ? end() : ending) || Promise.resolve(),
+    // Resolves when the source has ended, so that a recording finds the camera free. It stays free for a moment.
+    release() {
+      retry = performance.now() + HOLD_MS
+      return (end ? end() : ending) || Promise.resolve()
+    },
     running: () => !!end,
     close() {
       clearInterval(timer)
@@ -168,8 +203,51 @@ export function readJpegs(onPicture) {
   }
 }
 
-const CAMERA_FPS = 10
-export function cameraSource(name, url, { recording, ffmpeg = '/usr/bin/ffmpeg', ...options }) {
+// Tells the converter that a picture is complete, so that it does not wait for the next one
+const NEXT = Buffer.from('00000001460150', 'hex')
+// Finds the pictures in H.265 that are complete by themselves
+export function wholePictures(onPicture) {
+  let rest = Buffer.alloc(0)
+  let at = 0 // looked through up to here
+  let from = -1 // where the next picture starts, with what belongs to it
+  let whole = false // it is there and complete by itself
+  return (chunk) => {
+    rest = Buffer.concat([rest, chunk])
+    for (;;) {
+      const i = rest.indexOf('000001', at, 'hex')
+      if (i < 0 || i + 6 > rest.length) break
+      const begin = i && !rest[i - 1] ? i - 1 : i
+      const kind = (rest[i + 3] >> 1) & 63
+      const isPicture = kind < 32
+      const another = !isPicture || rest[i + 5] & 0x80 // not one more part of the same picture
+      if (whole && another) {
+        onPicture(rest.subarray(from, begin))
+        whole = false
+        from = -1
+      }
+      if (from < 0) from = begin
+      if (isPicture && another) {
+        whole = kind >= 16 && kind <= 23
+        if (!whole) from = -1
+      }
+      at = i + 3
+    }
+    const keep = from < 0 ? Math.max(at, rest.length - 6) : from
+    if (rest.length - keep > 1 << 22) throw new Error('Unexpected data from the camera.')
+    rest = Buffer.from(rest.subarray(keep))
+    at = Math.max(0, at - keep)
+    from = from < 0 ? -1 : 0
+  }
+}
+
+// `walks()` is true while Field knows that the robot walks. Then nothing is converted, because nobody has measured yet
+// what that does to a robot that walks.
+const WALKS = 'Paused while the robot walks. The picture comes back when it stands still.'
+export function cameraSource(
+  name,
+  url,
+  { recording, walks = () => false, ffmpeg = '/usr/bin/ffmpeg', ...options },
+) {
   const recorded = () => !!recording?.feeds().some((f) => f.name === name)
   // While Field records this camera, its own small picture is shown. The recording stays the camera's only reader.
   function follow(put, ended) {
@@ -195,34 +273,88 @@ export function cameraSource(name, url, { recording, ffmpeg = '/usr/bin/ffmpeg',
     }
     return finish
   }
+  // The camera takes turns: a picture that is complete by itself, then one that only holds what changed. One program
+  // hands the video on as it is. Of the complete pictures, Field gives a few each second to a second program, which
+  // turns them into JPEG. Converting everything kept a whole core of the robot's computer busy.
   function read(put, ended) {
-    const args = [
-      ...['-nostdin', '-hide_banner', '-nostats', '-loglevel', 'error'],
-      ...['-stimeout', '5000000', '-rtsp_transport', 'tcp'],
-      ...['-fflags', 'nobuffer', '-flags', 'low_delay', '-i', url],
-      ...['-map', '0:v:0', '-an', '-vf', `fps=${CAMERA_FPS}`, '-c:v', 'mjpeg', '-q:v', '6'],
-      ...['-threads', '1', '-flush_packets', '1', '-f', 'mpjpeg', 'pipe:1'],
-    ]
-    const child = spawn(NICE[0], [...NICE.slice(1), ffmpeg, ...args], {
-      stdio: ['ignore', 'pipe', 'ignore'],
-    })
-    const pictures = readJpegs((data) => put({ about: {}, data, type: 'image/jpeg' }))
-    child.stdout.on('data', (d) => {
+    const quiet = ['-nostdin', '-hide_banner', '-nostats', '-loglevel', 'error']
+    const camera = runLast(
+      ffmpeg,
+      [
+        ...[...quiet, '-stimeout', '5000000', '-rtsp_transport', 'tcp', '-fflags', 'nobuffer'],
+        ...[
+          '-i',
+          url,
+          '-map',
+          '0:v:0',
+          '-c',
+          'copy',
+          '-flush_packets',
+          '1',
+          '-f',
+          'hevc',
+          'pipe:1',
+        ],
+      ],
+      ['ignore', 'pipe', 'ignore'],
+    )
+    const converter = runLast(
+      ffmpeg,
+      [
+        ...[...quiet, '-threads', '1', '-flags', 'low_delay', '-fflags', 'nobuffer'],
+        ...['-probesize', '32', '-analyzeduration', '0', '-f', 'hevc', '-i', 'pipe:0'],
+        ...['-vsync', 'passthrough', '-c:v', 'mjpeg', '-q:v', '6', '-threads', '1'],
+        ...['-flush_packets', '1', '-f', 'mpjpeg', 'pipe:1'],
+      ],
+      ['pipe', 'pipe', 'ignore'],
+    )
+    const programs = [camera, converter]
+    const end = () => programs.forEach((p) => p.kill('SIGTERM'))
+    const guard = (work) => (data) => {
       try {
-        pictures(d)
+        work(data)
       } catch {
-        child.kill('SIGTERM')
+        end()
       }
+    }
+    let last = -Infinity
+    const pick = wholePictures((picture) => {
+      // The converter is behind, so this one is left out
+      if (performance.now() - last < gap() || converter.stdin.writableLength) return
+      last = performance.now()
+      converter.stdin.write(Buffer.concat([picture, NEXT]))
     })
-    child.once('error', () => ended('The camera program could not start.'))
-    child.once('close', () => ended('The camera gives no picture. Trying again.'))
+    camera.stdout.on('data', guard(pick))
+    converter.stdin.on('error', () => {})
+    const show = readJpegs((data) => put({ about: {}, data, type: 'image/jpeg' }))
+    converter.stdout.on('data', guard(show))
+    // One doesn't go on without the other, and both have to be gone before a recording takes the camera
+    let left = programs.length
+    let why = 'The camera gives no picture. Trying again.'
+    let force
+    for (const program of programs) {
+      let over = false
+      const gone = () => {
+        if (over) return
+        over = true
+        end()
+        if (--left) return
+        clearTimeout(force)
+        ended(why)
+      }
+      program.once('error', () => {
+        why = 'The camera program could not start.'
+        gone()
+      })
+      program.once('close', gone)
+    }
     return () => {
-      child.kill('SIGTERM')
-      const force = setTimeout(() => child.kill('SIGKILL'), 1500)
-      child.once('close', () => clearTimeout(force))
+      end()
+      force = setTimeout(() => programs.forEach((p) => p.kill('SIGKILL')), 1500)
     }
   }
-  return source((put, ended) => (recorded() ? follow : read)(put, ended), options)
+  const blocked = () => (walks() && !recorded() ? WALKS : '')
+  return source((put, ended) => (recorded() ? follow : read)(put, ended), { ...options, blocked })
 }
 
 // The points of a saved map, thinned to what a phone can turn. The last map stays in memory, not on the disk.
@@ -234,8 +366,7 @@ export function savedMap({ dirs, python = '/usr/bin/python3' }) {
     const key = [path, s.size, s.mtimeMs].join()
     if (kept?.key !== key) {
       const work = new Promise((done, failed) => {
-        const child = spawn(NICE[0], [...NICE.slice(1), python, '-I', THIN, path], {
-          stdio: ['ignore', 'pipe', 'ignore'],
+        const child = runLast(python, ['-I', THIN, path], ['ignore', 'pipe', 'ignore'], {
           timeout: 120000,
         })
         const read = readFrames((about, data) => done({ about, data }))

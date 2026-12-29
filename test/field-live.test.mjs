@@ -9,6 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { deflateSync, inflateSync } from 'node:zlib'
 import {
   cameraSource,
+  wholePictures,
   lidarSource,
   liveViews,
   readFrames,
@@ -154,6 +155,77 @@ test('the LiDAR helper ends when its input closes, and its last word reaches the
   t.after(() => bad.close())
   while ((picture = await bad.next(0)).about) await delay(50)
   assert.equal(picture.waiting, 'The LiDAR is still in use.')
+})
+
+test('only the pictures that are complete by themselves are taken from the camera', () => {
+  const unit = (kind, text, first = true) =>
+    Buffer.concat([Buffer.from([0, 0, 0, 1, kind << 1, 1, first ? 0x80 : 0]), Buffer.from(text)])
+  const settings = Buffer.concat([unit(32, 'v'), unit(33, 's'), unit(34, 'p')])
+  const one = Buffer.concat([settings, unit(19, 'whole'), unit(19, 'second part', false)])
+  const two = Buffer.concat([settings, unit(19, 'next')])
+  const video = Buffer.concat([
+    unit(1, 'half'),
+    one,
+    unit(1, 'change'),
+    two,
+    two,
+    unit(1, 'change'),
+  ])
+  for (const step of [1, 3, 11, 1000]) {
+    const got = []
+    const read = wholePictures((picture) => got.push(Buffer.from(picture)))
+    for (let i = 0; i < video.length; i += step) read(video.subarray(i, i + step))
+    assert.deepEqual(got, [one, two, two])
+  }
+  assert.throws(() => {
+    const read = wholePictures(() => {})
+    read(settings)
+    for (let i = 0; i < 6; i++) read(Buffer.alloc(1 << 20, 1))
+  }, /Unexpected data/)
+})
+
+test('a camera pauses while the robot walks, and says so', async (t) => {
+  let walks = false
+  const { s, seen } = handmade({
+    ...{ idleMs: 1e9, waitMs: 5000, retryMs: 0 },
+    blocked: () => (walks ? 'It walks.' : ''),
+  })
+  t.after(() => s.close())
+  const waits = s.next(0)
+  assert.equal(seen.opened, 1)
+  walks = true
+  assert.deepEqual(await waits, { waiting: 'It walks.' })
+  assert.equal(s.running(), false)
+  assert.deepEqual(await s.next(0), { waiting: 'It walks.' })
+  assert.equal(seen.opened, 1)
+  walks = false
+  void s.next(0)
+  await delay(400)
+  assert.equal(seen.opened, 2)
+
+  // The picture of a recording costs nothing more, so it stays
+  const dir = mkdtempSync(join(tmpdir(), 'field-live-'))
+  t.after(() => rmSync(dir, { recursive: true }))
+  writeFileSync(join(dir, 'front.jpg'), 'recorded')
+  let feeds = [{ name: 'front' }]
+  const recording = { feeds: () => feeds, live: () => join(dir, 'front.jpg') }
+  const options = { recording, walks: () => true, ffmpeg: '/nowhere' }
+  const camera = cameraSource('front', 'rtsp://camera.invalid/', options)
+  t.after(() => camera.close())
+  assert.equal(String((await camera.next(0)).data), 'recorded')
+  feeds = []
+  assert.match((await camera.next(0)).waiting, /while the robot walks/)
+})
+
+test('a camera that was handed to a recording is not taken back at once', async (t) => {
+  const { s, seen } = handmade()
+  t.after(() => s.close())
+  void s.next(0)
+  assert.equal(seen.opened, 1)
+  await s.release()
+  void s.next(0)
+  await delay(600)
+  assert.equal(seen.opened, 1)
 })
 
 test('while Field records a camera, the live view shows the picture of the recording', async (t) => {

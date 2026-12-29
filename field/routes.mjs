@@ -678,6 +678,13 @@ export function createRouteRunner({
     looking = false
   }
 
+  // True while the robot walks, or may be walking, as far as Field and the navigation know. Nobody notices here that
+  // somebody drives the robot with the sticks of the controller.
+  function walks() {
+    if (!onRoute()) void lookOut()
+    return onRoute() || !!run.unconfirmed || stray
+  }
+
   // Returns true when the robot reports the point as reached. Any other end of a leg says nothing about where the
   // robot is going, so Field stops it and the run ends.
   async function goTo(point, name, signal) {
@@ -1591,6 +1598,7 @@ export function createRouteRunner({
     usePass,
     startRoute,
     startManual: (options) => recordRun(null, options),
+    walks,
     continueRun,
     mark,
     describeMark,

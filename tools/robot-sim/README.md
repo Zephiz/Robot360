@@ -33,7 +33,7 @@ A version is `today` (what the robot runs, d69ed4f), `newest` (the Field branch)
 | Navigation messages | Written from DEEP Robotics' Development Guide V1.3.1, not from Field's own code |
 | Mapping, `drmap` and `ros2 bag` | Pretend programs with the names, services and files that Field uses. No ROS 2 |
 | LiDAR for the live view | The messages, their size, rate and delay as read from the robot on 29 December 2026. The points are made up from the pretend building, or come from a recording |
-| Robot cameras | Real H.265 video over RTSP, showing a test picture. Size and rate are a guess |
+| Robot cameras | Real H.265 video over RTSP, showing a test picture. Size, rate and build are those of the real recordings of 14 December 2026 |
 | X5 | Answers over a pretend Bluetooth and Wi-Fi with the packets and times seen on the real one. Nothing about its Bluetooth range is copied |
 
 Guesses, because no file or test shows them yet: the robot waits 20 seconds at an obstacle before it gives up, relocation works within 1.5 m and 45 degrees, and the robot walks on to its current point when the navigation connection drops.

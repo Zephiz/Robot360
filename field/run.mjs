@@ -160,7 +160,7 @@ live = liveViews(
           ...Object.fromEntries(
             recording.configured.map((name) => [
               name,
-              cameraSource(name, recording.urls[name], { recording }),
+              cameraSource(name, recording.urls[name], { recording, walks: () => routes.walks() }),
             ]),
           ),
         },

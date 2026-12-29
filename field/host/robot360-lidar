@@ -12,6 +12,7 @@ import fcntl
 import json
 import math
 import os
+import signal
 import struct
 import sys
 import threading
@@ -25,6 +26,7 @@ ENV = dict(PATH='/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', 
 GRID = 0.05  # metres: one point is kept in each cube of this size
 UNIT = 0.01  # metres: what the whole numbers count
 SILENT_S = 6.0
+STUCK_S = 20
 KINDS = {1: 'i1', 2: 'u1', 3: '<i2', 4: '<u2', 5: '<i4', 6: '<u4', 7: '<f4', 8: '<f8'}
 
 
@@ -176,6 +178,7 @@ def listen(out):
     heard = time.monotonic()
     sent = 0.0
     while True:
+        signal.alarm(STUCK_S)
         turner.spin_once(timeout_sec=0.02)
         now = time.monotonic()
         if not waiting:
@@ -220,6 +223,17 @@ def main():
     # pictures reach Field.
     out = os.fdopen(os.dup(1), 'wb')
     os.dup2(2, 1)
+    # Field cannot end a program of root. If this one hangs, the system ends it.
+    signal.alarm(STUCK_S)
+    # Linux may share the processor between groups of programs first. A group of its own, which comes last, keeps this
+    # one behind the robot's own programs.
+    try:
+        if os.getpgrp() != os.getpid():
+            os.setsid()
+        with open('/proc/self/autogroup', 'w') as group:
+            group.write('19')
+    except OSError:
+        pass
     threading.Thread(target=lambda: (sys.stdin.buffer.read(), os._exit(0)), daemon=True).start()
     lock = open('/run/robot360-lidar.lock', 'w')
     for _ in range(30):
