@@ -59,7 +59,7 @@ async function until(check, ms = 3000) {
     await delay(10)
   }
 }
-const quick = { idleMs: 400, waitMs: 60, retryMs: 50, letGoMs: 20 }
+const quick = { retryMs: 50, letGoMs: 20 }
 
 // A camera whose own preview gives a new picture every 30 ms while somebody wants it
 function ownCamera(more) {
@@ -81,11 +81,11 @@ function ownCamera(more) {
   )
   return { ...s, ...more, seen }
 }
-async function views(t, { sources, answer, idleMs = quick.idleMs, ...more } = {}) {
+async function views(t, { sources, answer, idleMs = 400, waitMs = 60, ...more } = {}) {
   const ai = await program(t, answer)
   const live = liveViews({
     sources: sources || { front: ownCamera(), rear: ownCamera(), lidar: ownCamera() },
-    ai: (name, options) => aiCamera(name, ai.address, { ...quick, idleMs, ...options }),
+    ai: (name, options) => aiCamera(name, ai.address, { ...quick, idleMs, waitMs, ...options }),
     wizard: () => 0,
     ...more,
   })
@@ -187,6 +187,28 @@ test('what the AI says ends with its picture, and a program that is gone is trie
   await until(async () => (await now()).why === 'The AI does not answer.')
   const before = ai.asked.length
   await until(async () => (await now()) && ai.asked.length > before + 1)
+})
+
+test('a camera that goes blind is a warning on the screen within a second or so', async (t) => {
+  const { ai, live, front } = await views(t, {
+    // It never gives a picture
+    sources: { front: source((put, ended) => ended, { waitMs: 4000 }) },
+    ...{ waitMs: 4000, idleMs: 15000 },
+  })
+  void front()
+  await until(() => ai.open.size)
+  ai.say({}, 'ai')
+  await until(async () => String((await front()).data).endsWith('ai'))
+  const at = performance.now()
+  const why = 'No picture from the camera'
+  ai.say({ age_ms: null, why, boxes: [], warnings: [{ level: 'now', title: 'Blind' }] })
+  let { n } = await front()
+  for (let said = []; !said.length;) {
+    const answer = await live.next('front', n, { watch: ['front'] })
+    n = answer.n || n
+    said = answer.ai.front.warnings.filter((w) => w.title === 'Blind')
+  }
+  assert.ok(performance.now() - at < 1500, String(performance.now() - at))
 })
 
 test('nonsense from the program ends the connection and never reaches the screen', async (t) => {

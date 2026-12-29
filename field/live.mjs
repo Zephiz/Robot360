@@ -20,6 +20,7 @@ const FAILED_MS = 60000 // a saved map that could not be read is not tried again
 const LEFT_MS = 5000 // the same after everybody left while a map was being prepared
 const HOLD_MS = 4000 // a recording gets this long to take a camera
 const FRESH_MS = 3000 // the screen calls an older picture late
+const AI_MS = 1000 // a screen hears this often from the AI, also when the camera gives nothing
 const WANTED_MS = 5000 // a screen that is still open has asked within this time
 // Runs a program after everything else on the robot. Linux may share the processor between groups of programs first, and
 // Field and what it starts are one group. So the program gets a group of its own, which also comes last. Linux takes one
@@ -137,8 +138,9 @@ export function source(
     // Runs on for a while, as if a screen had asked
     keep,
     // `device` is who asks. `guest` is one that came in with the watch code. Guests share the places, and never take one
-    // from the operator. One that only `looks` takes what there is and does not keep the source running.
-    async next(after, { gone, device, guest = true, looks = false } = {}) {
+    // from the operator. One that only `looks` takes what there is and does not keep the source running. `within` is the
+    // longest wait of a screen that wants to hear something also without a new picture.
+    async next(after, { gone, device, guest = true, looks = false, within = waitMs } = {}) {
       const own = [...waiting.values()].filter((w) => device && w.device === device).length
       if (own >= MOST_OF_ONE || (guest && waiting.size >= MOST_WAITING))
         throw new FieldError('Too many screens are open.')
@@ -153,7 +155,7 @@ export function source(
             gone?.removeEventListener('abort', go)
             done()
           }
-          const timeout = setTimeout(go, waitMs)
+          const timeout = setTimeout(go, Math.min(within, waitMs))
           waiting.set(go, { device, looks })
           gone?.addEventListener('abort', go)
         })
@@ -550,7 +552,8 @@ export function liveViews({ sources, map, ai, wizard = wizardRecords }) {
         }
         allowed[name] = recording
       }
-      return says(await look(name, after, watched.includes(name), who))
+      const quick = watched.length ? { within: AI_MS } : {}
+      return says(await look(name, after, watched.includes(name), { ...who, ...quick }))
     },
     // A recording goes first. It waits for the camera for a moment only.
     async release(names) {
