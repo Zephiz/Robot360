@@ -234,6 +234,8 @@ try {
     await context.setOffline(false)
     await page.locator('#liveOffline').waitFor({ state: 'hidden' })
     // A stop that the robot refuses says so here
+    const refused = (screen) =>
+      page.locator(screen + ' .not-stopped').getByText('Check robot status')
     await page.route(
       (address) => address.pathname === '/routes',
       (r) =>
@@ -256,22 +258,48 @@ try {
       await touch('touchMove', { ...finger, x: finger.x + 20 })
       await touch('touchStart', other)
       await touch('touchEnd', other)
-      await page.locator('#liveProblem').getByText('Check robot status').waitFor()
+      await refused('#live').waitFor()
       await touch('touchEnd', finger)
       await page.waitForFunction(() => !document.querySelector('#live .stop-now').disabled)
-      // One tap on its own is one stop
       let sent = 0
       const count = (r) => r.method() === 'POST' && sent++
       page.on('request', count)
+      // Some browsers report both fingers together when they leave the screen at the same moment
+      await stop.evaluate((b) => {
+        const canvas = document.querySelector('.live-view[data-view=front] canvas')
+        const { x, y } = b.getBoundingClientRect()
+        const at = { clientX: x + 9, clientY: y + 9 }
+        const both = [
+          new Touch({ ...at, identifier: 1, target: canvas, clientY: y + 300 }),
+          new Touch({ ...at, identifier: 2, target: b }),
+        ]
+        const say = (type, changedTouches) =>
+          b.dispatchEvent(new TouchEvent(type, { changedTouches, bubbles: true, cancelable: true }))
+        say('touchstart', both.slice(1))
+        say('touchend', both)
+      })
+      await delay(700)
+      assert.equal(sent, 1)
+      // One tap on its own is one stop, and a finger that slides over the button and back is none
       await page.touchscreen.tap(other.x, other.y)
       await delay(700)
+      assert.equal(sent, 2)
+      await touch('touchStart', other)
+      for (const y of [30, 60, 30, 0]) await touch('touchMove', { ...other, y: other.y + y })
+      await touch('touchEnd')
+      await delay(700)
+      assert.equal(sent, 2)
       page.off('request', count)
-      assert.equal(sent, 1)
     } else await stop.click()
-    await page.locator('#liveProblem').getByText('Check robot status').waitFor()
-    // It is still there when Live closes
+    await refused('#live').waitFor()
+    // It is still there when Live closes, also after an answer got lost
     await page.getByRole('button', { name: 'Done', exact: true }).click()
-    await page.locator('#error').getByText('Check robot status').waitFor()
+    await refused('.content').waitFor()
+    await context.setOffline(true)
+    await page.locator('#offline').waitFor()
+    await context.setOffline(false)
+    await page.locator('#offline').waitFor({ state: 'hidden' })
+    assert.ok(await refused('.content').isVisible())
     await page.getByRole('button', { name: 'Live', exact: true }).click()
     await page.locator('.live-view[data-view=front][data-n]').waitFor()
     await view('front').getByRole('button', { name: 'Full screen' }).click()
@@ -295,8 +323,8 @@ try {
     assert.deepEqual(dropped, Array(2).fill({ asked: 0, failed: true }))
     cameras = true
     await page.waitForFunction(() => document.querySelector('#live .stop-now').hidden)
-    assert.equal(await page.locator('#liveProblem').isHidden(), true)
-    assert.equal(await page.locator('#error').isHidden(), true)
+    assert.equal(await refused('#live').isHidden(), true)
+    assert.equal(await refused('.content').isHidden(), true)
     assert.equal(routes.statusSnapshot().run.status, 'stopped')
     assert.equal(await goesOn('front').then((on) => on || goesOn('front')), true)
     await other.close()

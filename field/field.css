@@ -603,7 +603,7 @@ dialog::backdrop {
   font-size: 15px;
 }
 /* The home screen says in its own way that the robot may still be walking */
-.content:has(#pair[hidden]) > .not-stopped:not(.late) {
+.content:has(#pair[hidden]) > .not-stopped:not(.refused) {
   display: none;
 }
 .content > .stop-waiting:not([hidden]),

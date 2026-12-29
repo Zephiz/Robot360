@@ -26,7 +26,6 @@ function makeRoom() {
   room = new AbortController()
 }
 addEventListener('robot360-stop', () => {
-  liveProblem('')
   makeRoom()
   windows.postMessage('')
 })
@@ -384,7 +383,6 @@ export function openLive() {
   if (dialog.open || !state?.live) return
   clear()
   available = state.live.views
-  liveProblem('')
   dialog.showModal()
   choice.replaceChildren(
     ...available.map((name) => {
@@ -430,11 +428,6 @@ export function updateLive(s) {
   state = s
   byId('liveButton').hidden = !s.live
   byId('liveOffline').hidden = true
-}
-// Why the robot did not stop. It stays until the next stop.
-export function liveProblem(text) {
-  byId('liveProblem').textContent = text
-  byId('liveProblem').hidden = !text
 }
 export function liveOffline(text) {
   byId('liveOffline').textContent = text

@@ -1,11 +1,10 @@
 import { createPanel } from './panel.js'
 import { STALE_S } from './route-api.js'
-import { error } from './panel-view.js'
 import { connectStop, showStop } from './stop-button.js'
 import { sendMarks, waitingMarks, watchMarks } from './marks.js'
 import { marksText } from './run-panel.js'
 import { watchCode } from './watch-code.js'
-import { closeLive, liveOffline, liveProblem, updateLive } from './live-panel.js'
+import { closeLive, liveOffline, updateLive } from './live-panel.js'
 
 const fieldPanel = createPanel(beginSection)
 const $ = (id) => document.getElementById(id)
@@ -582,25 +581,7 @@ watchMarks(({ lost, reason } = {}) => {
   const what = lost.note ? `“${lost.note}”` : new Date(lost.t).toLocaleTimeString()
   showError(`The robot did not take the mark ${what}: ${reason}`)
 })
-// Why the last stop did not work. The next one takes it away.
-let stopProblem = ''
-addEventListener('robot360-stop', () => {
-  for (const id of ['error', 'panelError'])
-    if (stopProblem && $(id).textContent === stopProblem) $(id).hidden = true
-  stopProblem = ''
-})
-connectStop((e) => {
-  stopProblem = e.message
-  // Also below Live, so it is still there when Live closes
-  liveProblem(e.message)
-  const { open } = $('panel')
-  // The screen already says that the robot may still be walking
-  const says = '.not-stopped, .route-card.unconfirmed, .caution.unconfirmed'
-  const notes = (open ? $('panel') : document.querySelector('.content')).querySelectorAll(says)
-  if ([...notes].some((note) => note.offsetHeight)) return
-  if (open) error(e)
-  else showError(e.message)
-})
+connectStop()
 $('unpair').onclick = () => choose('unpair')
 $('retry').onclick = () => request()
 window.addEventListener('field-map-changed', () => request())
