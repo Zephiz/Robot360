@@ -11,11 +11,17 @@ import { FieldError, location } from './storage.mjs'
 const IDLE_MS = 5000 // a source ends this long after the last screen asked
 const WAIT_MS = 4000 // how long a screen waits for the next picture before it asks again
 const RETRY_MS = 2000
+const SILENT_MS = 10000 // a camera without a picture for this long is started again
 const MOST_WAITING = 24
 const HOLD_MS = 4000 // a recording gets this long to take a camera
 // Runs a program after everything else on the robot. Linux may share the processor between groups of programs first, and
-// Field and what it starts are one group. So the program gets a group of its own, which also comes last.
-const LAST = ['/bin/sh', '-c', 'echo 19 >/proc/self/autogroup; exec nice -n 19 "$0" "$@"']
+// Field and what it starts are one group. So the program gets a group of its own, which also comes last. Linux takes one
+// such change in a tenth of a second and refuses the others, so each program tries again.
+const LAST = [
+  '/bin/sh',
+  '-c',
+  'for i in 1 2 3 4 5 6 7 8 9 10; do echo 19 >/proc/self/autogroup && break; sleep 0.1; done; exec nice -n 19 "$0" "$@"',
+]
 const runLast = (command, args, stdio, options) =>
   spawn(LAST[0], [...LAST.slice(1), command, ...args], { stdio, detached: true, ...options })
 
@@ -58,9 +64,13 @@ export function source(
   function start() {
     if (end || ending || performance.now() < retry) return
     let over
+    let on = true
     ending = null
     const gone = new Promise((done) => (over = done))
-    const close = open(put, (why = '') => {
+    // A picture that arrives after the end would look like a new one to the next screen
+    const take = (picture) => on && put(picture)
+    const close = open(take, (why = '') => {
+      on = false
       if (end !== stop) return over()
       end = null
       latest = null
@@ -70,6 +80,7 @@ export function source(
       wake()
     })
     const stop = () => {
+      on = false
       end = null
       latest = null
       ending = gone.finally(() => (ending = null))
@@ -246,7 +257,7 @@ const WALKS = 'Paused while the robot walks. The picture comes back when it stan
 export function cameraSource(
   name,
   url,
-  { recording, walks = () => false, ffmpeg = '/usr/bin/ffmpeg', ...options },
+  { recording, walks = () => false, ffmpeg = '/usr/bin/ffmpeg', silentMs = SILENT_MS, ...options },
 ) {
   const recorded = () => !!recording?.feeds().some((f) => f.name === name)
   // While Field records this camera, its own small picture is shown. The recording stays the camera's only reader.
@@ -309,7 +320,13 @@ export function cameraSource(
       ['pipe', 'pipe', 'ignore'],
     )
     const programs = [camera, converter]
-    const end = () => programs.forEach((p) => p.kill('SIGTERM'))
+    let force
+    // The converter does not hear the signal while it waits for a picture, but it notices the end of its input
+    const end = () => {
+      converter.stdin.end()
+      for (const p of programs) p.kill('SIGTERM')
+      force ??= setTimeout(() => programs.forEach((p) => p.kill('SIGKILL')), 1500)
+    }
     const guard = (work) => (data) => {
       try {
         work(data)
@@ -326,12 +343,15 @@ export function cameraSource(
     })
     camera.stdout.on('data', guard(pick))
     converter.stdin.on('error', () => {})
-    const show = readJpegs((data) => put({ about: {}, data, type: 'image/jpeg' }))
+    const silent = setTimeout(end, silentMs)
+    const show = readJpegs((data) => {
+      silent.refresh()
+      put({ about: {}, data, type: 'image/jpeg' })
+    })
     converter.stdout.on('data', guard(show))
     // One doesn't go on without the other, and both have to be gone before a recording takes the camera
     let left = programs.length
     let why = 'The camera gives no picture. Trying again.'
-    let force
     for (const program of programs) {
       let over = false
       const gone = () => {
@@ -340,6 +360,7 @@ export function cameraSource(
         end()
         if (--left) return
         clearTimeout(force)
+        clearTimeout(silent)
         ended(why)
       }
       program.once('error', () => {
@@ -348,10 +369,7 @@ export function cameraSource(
       })
       program.once('close', gone)
     }
-    return () => {
-      end()
-      force = setTimeout(() => programs.forEach((p) => p.kill('SIGKILL')), 1500)
-    }
+    return end
   }
   const blocked = () => (walks() && !recorded() ? WALKS : '')
   return source((put, ended) => (recorded() ? follow : read)(put, ended), { ...options, blocked })

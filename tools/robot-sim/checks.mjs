@@ -848,6 +848,30 @@ checks.push(
     },
   },
   {
+    name: 'A camera preview comes back by itself after the camera was away, and comes last on the computer',
+    needs: 'live',
+    async run() {
+      await Promise.all(['front', 'rear'].map((view) => firstPicture(p, view)))
+      const { text } = await on(
+        'nos',
+        "for p in $(pgrep -f '^/usr/bin/ffmpeg'); do sed 's/.* nice //' /proc/$p/autogroup; done",
+      )
+      same(text.split('\n').join(), '19,19,19,19', 'Place of the four camera programs')
+      await setRobot({ front: false })
+      try {
+        await until(
+          'the front camera is missed',
+          async () => /no picture/.test((await livePicture(p, 'front')).waiting),
+          5,
+        )
+        await delay(3000)
+      } finally {
+        await setRobot({ front: true })
+      }
+      await firstPicture(p, 'front', 8)
+    },
+  },
+  {
     name: 'The live view says why there is no picture, and Field works on',
     needs: 'live',
     async run() {

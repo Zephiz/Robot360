@@ -228,6 +228,67 @@ test('a camera that was handed to a recording is not taken back at once', async 
   assert.equal(seen.opened, 1)
 })
 
+test('a picture that arrives after the end is not shown to the next screen', async (t) => {
+  const { s, seen } = handmade()
+  t.after(() => s.close())
+  void s.next(0)
+  const { put } = seen
+  const gone = s.release()
+  put('late')
+  await gone
+  put('later')
+  assert.equal((await s.next(0)).about, undefined)
+})
+
+// Stands in for FFmpeg. As the camera's program it sends pictures and then does what its address says. As the
+// converter it does not hear SIGTERM while it waits for its input, like the real one.
+const FAKE_FFMPEG = `#!${process.execPath}
+const url = process.argv[process.argv.indexOf('-i') + 1]
+if (url === 'pipe:0') {
+  process.on('SIGTERM', () => {})
+  process.stdin.on('data', () => {
+    if (!process.env.MUTE) process.stdout.write('Content-length: 4\\r\\n\\r\\njpeg')
+  }).on('end', () => process.exit(0))
+} else {
+  const unit = (kind) => Buffer.from([0, 0, 0, 1, kind << 1, 1, 0x80, 1, 2, 3])
+  const send = () => process.stdout.write(Buffer.concat([32, 33, 34, 19, 1].map(unit)))
+  send()
+  if (url.includes('goes')) setTimeout(() => process.exit(1), 400)
+  else setInterval(send, 60)
+}
+`
+test(
+  'a camera that goes away or falls silent is started again',
+  { skip: !onRobotLike },
+  async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'field-live-'))
+    t.after(() => rmSync(dir, { recursive: true }))
+    const ffmpeg = join(dir, 'ffmpeg')
+    writeFileSync(ffmpeg, FAKE_FFMPEG, { mode: 0o755 })
+    const goes = cameraSource('front', 'rtsp://goes/', { ffmpeg, retryMs: 0 })
+    t.after(() => goes.close())
+    let seen
+    while (!(seen = await goes.next(0)).about);
+    assert.equal(String(seen.data), 'jpeg')
+    const began = performance.now()
+    while ((seen = await goes.next(seen.n || 0)).about);
+    assert.match(seen.waiting, /no picture/)
+    assert.ok(
+      performance.now() - began < 1400,
+      'The converter was not ended by the end of its input',
+    )
+    while (!(await goes.next(0)).about);
+
+    process.env.MUTE = '1'
+    const silent = cameraSource('front', 'rtsp://stays/', { ffmpeg, silentMs: 1000, retryMs: 5000 })
+    t.after(() => silent.close())
+    await silent.next(0)
+    delete process.env.MUTE
+    for (;;) if (/no picture/.test((await silent.next(0)).waiting)) break
+    assert.equal(silent.running(), false)
+  },
+)
+
 test('while Field records a camera, the live view shows the picture of the recording', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'field-live-'))
   t.after(() => rmSync(dir, { recursive: true }))
