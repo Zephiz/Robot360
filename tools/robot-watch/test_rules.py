@@ -7,6 +7,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'wat
 import numpy as np
 
 import rules
+from main import Lateness
 from track import Tracker
 from words import scene_text
 
@@ -25,6 +26,27 @@ titles = lambda s, why=None: [(r[1], r[2]) for r in rules.holds(s, why)]
 def cv2_noise(rng):
     """A made-up picture with as much detail as a real one."""
     return np.kron(rng.normal(120, 45, (75, 100)), np.ones((2, 2))) + rng.normal(0, 8, (150, 200))
+
+
+class Late(unittest.TestCase):
+    def run_it(self, pictures):
+        late = Lateness()
+        return [late.of(read, taken) for read, taken in pictures]
+
+    def test_uneven_pictures_are_not_late(self):  # like the robot's rear camera: 14 a second, two close together after a gap of half a second
+        rng, t, out = np.random.default_rng(0), 0, []
+        for i in range(800):
+            t += .5 if i % 50 == 0 else float(rng.uniform(.03, .1))
+            out.append((1000 + t + .08 + float(rng.uniform(0, .06)), t))
+        self.assertLess(max(self.run_it(out)), .1)
+
+    def test_a_queue_shows(self):
+        out = self.run_it([(5 + i / 30 + (3 if i > 300 else 0), i / 30) for i in range(600)])
+        self.assertLess(max(out[:300]), .01)
+        self.assertAlmostEqual(out[-1], 3, delta=.05)
+
+    def test_clocks_that_run_apart_are_not_late(self):  # half a millisecond a second, for three hours
+        self.assertLess(max(self.run_it([(i * 1.0005, i) for i in range(10800)])), .01)
 
 
 class Rules(unittest.TestCase):

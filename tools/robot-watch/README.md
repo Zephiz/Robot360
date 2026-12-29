@@ -2,7 +2,7 @@
 
 An experiment. It watches the robot's front camera, finds people, vehicles and helmets, and shows alerts on a phone page. It is view only: nothing in it can move or stop the robot, and it sends nothing to navigation, movement or Field.
 
-**Status:** runs in Docker on a PC with a recording and made-up scenes in place of the camera. It has not run on the robot. It is not a safety device.
+**Status:** runs in Docker on a PC with a recording and made-up scenes in place of the camera. This program has not run on the robot. Its detector and decision model have, in a [speed test](#speeds-measured-on-the-robot). It is not a safety device.
 
 ```
 camera or recording → detector → helmet check → fixed rules → alerts with photo and clip → phone page
@@ -74,7 +74,7 @@ Field refuses an answer that is more than 1 second old, so `age_ms` should stay 
 
 ## On the robot
 
-`compose.robot.yml` and `config.robot.json` are written for the robot's computer for our own programs and are **not tried yet**. The detector runs there on the AI chip as an INT8 `.rknn` file. Build the images on a PC and copy them over:
+`compose.robot.yml` and `config.robot.json` are written for the robot's computer for our own programs. Their settings follow the speed test below, but the program itself is **not tried there yet**. The detector runs there on the AI chip as an INT8 `.rknn` file. Build the images on a PC and copy them over:
 
 ```
 docker buildx build --platform linux/arm64 -t robot-watch-guard:arm64 --load guard
@@ -84,13 +84,45 @@ docker buildx build --platform linux/arm64 --build-arg CHIP=1 -t robot-watch-wat
 
 - The robot's own addresses, the access code and one group number go in a file called `.env`, which Git ignores. The top of `compose.robot.yml` lists them. The team's filled-in copy is in `robot-ai-compute`.
 - `guard` holds the network. The program can reach the camera's video and the decision model, and nothing else on the robot or outside it. Phones can reach the page, and only Field can reach the answer.
-- The program keeps to four processor cores that the robot doesn't use for other work, and to a fixed amount of memory.
 - When the checks stop for 30 seconds, the program starts again by itself.
-- Still to check there: that everything comes back after the robot's computer starts again, and `cat /app/compatible` inside `watch`, which must name the RK3588.
 
-Measure the speed on the robot itself, and also `age_ms` in the answer for Field. Speeds from a PC say nothing about it. If the detector is too slow there, take a smaller size of the same model.
+| Setting | Why |
+| --- | --- |
+| Video is decoded on processor cores 0 to 3, the detector uses core 5, the helmet check core 4, the decision model cores 6 and 7 | On the detector's core, decoding made the detector slower. The robot's own programs share cores 0 to 3, so `cpu_shares` is there to let them go first |
+| The detector always takes the newest picture | A fixed picture rate held pictures back |
+| PP-YOLOE+ L on one AI core | The most accurate one that stays under 0.2 seconds. With X, 95 of 100 checks took up to 0.24 seconds on the front camera |
+| The models load one after another (`load_gap_s`, and a wait of 20 seconds for the decision model) | Three large detectors that loaded in the same moment held up the robot's LiDAR program for almost a second. So also start the program only while the robot stands |
+| 3 GB of memory for the decision model | It used 2.0 GB there |
+
+### Speeds measured on the robot
+
+29 December 2026, robot parked in the office. Small test programs ran the same detector and decision model at the same time, together with a second detector on the rear camera, a small third one, a stand-in for the helmet check, the live LiDAR view and both camera streams.
+
+| What | Result |
+| --- | --- |
+| PP-YOLOE+ L, front camera | 9.8 checks a second, 95 of 100 done within 0.16 seconds of the decoded picture |
+| PP-YOLOE+ L, rear camera, on a second AI core | 8.6 checks a second, 95 of 100 within 0.19 seconds |
+| Decision model, two questions | 3 seconds with Kev, 4 seconds with d1-Omni-2B |
+| Hottest | 61 °C, steady after 3 minutes |
+| Harm to the robot's programs | No network data lost. The LiDAR program waited 4 ms a second for the processor instead of 0.5 |
+
+- Kev stays the decision model. It is faster and its licence has no limit on company size. d1-Omni-2B was right more often in made-up scenes (91% against 85%) and fits too, but it is free for companies only below 10 million US dollars of yearly revenue.
+- With 3 seconds for an answer, 5 seconds of rest and two sure answers in a row, an AI note comes up to about 20 seconds after it became true. The fixed rules don't wait for it.
+- This program watches the front camera only. The test shows that the rear one fits too, as a second program on its own AI core. Three detectors that shared one loaded model crashed.
+
+### Still not measured
+
+- This program on the robot: resizing, Python, the rules, the page and the real helmet check come on top of the times above. Look at the number of checks a second on the page and at `age_ms` in the answer for Field.
+- The whole delay from the scene to the alert, with the camera and the network in it.
+- Walking, a route, recording or mapping while it runs, and whether navigation stays comfortable then. Also what happens when the program starts again by itself during a walk and loads its models.
+- An hour in the sun or in a hot room, and the battery.
+- People at known distances, in poor light or partly hidden, and a real car.
+- The decision model with real detections.
+- Whether `cpu_shares` works there: the LiDAR program must not wait much longer than 4 ms a second.
+- Whether the newer FFmpeg in the image reads the robot's camera as well as the robot's own FFmpeg did in the test.
+- Whether everything comes back after the robot's computer starts again, and `cat /app/compatible` inside `watch`, which must name the RK3588.
 
 ## Checks
 
-- `python3 test_rules.py` checks the fixed rules and how people and vehicles are followed. It needs OpenCV and NumPy, but no camera and no models.
+- `python3 test_rules.py` checks the fixed rules, how people and vehicles are followed, and how late pictures are noticed. It needs OpenCV and NumPy, but no camera and no models.
 - `python3 quiz_decision_model.py <port> <name> <scenes> w` asks a running decision model questions about made-up scenes and counts the right answers.

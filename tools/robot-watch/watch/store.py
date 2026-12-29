@@ -9,8 +9,9 @@ import time
 
 
 class Store:
-    def __init__(self, cfg, fps):
-        self.cfg, self.fps, self.dir, self.jobs = cfg, fps, cfg['folder'], queue.Queue()
+    def __init__(self, cfg, fps, cores=()):
+        """cores: how to start ffmpeg on the processor cores for video, or nothing."""
+        self.cfg, self.fps, self.cores, self.dir, self.jobs = cfg, fps, list(cores), cfg['folder'], queue.Queue()
         os.makedirs(self.dir, exist_ok=True)
         threading.Thread(target=self.work, daemon=True).start()
 
@@ -63,7 +64,9 @@ class Store:
         with open(os.path.join(d, 'photo.jpg'), 'wb') as f:
             f.write(min(pics, key=lambda p: abs(p[0] - a['at'] - .2))[1])
         part = os.path.join(d, 'clip.part.mp4')
-        p = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'mjpeg', '-r', str(self.fps), '-i', '-', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '27', '-threads', '1',
+        long = pics[-1][0] - pics[0][0]
+        rate = '%.2f' % ((len(pics) - 1) / long) if long > 1 else str(self.fps)  # a slow camera gives fewer pictures, and the clip still runs at the right speed
+        p = subprocess.run(self.cores + ['ffmpeg', '-v', 'error', '-y', '-f', 'mjpeg', '-r', rate, '-i', '-', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '27', '-threads', '1',
                             '-pix_fmt', 'yuv420p', '-movflags', '+faststart', part], input=b''.join(p[1] for p in pics), timeout=120)
         if p.returncode == 0:
             os.replace(part, os.path.join(d, 'clip.mp4'))

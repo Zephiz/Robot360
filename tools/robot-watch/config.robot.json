@@ -3,7 +3,8 @@
   "source_note": "",
   "video_fps": 10,
   "detector": {"kind": "ppyoloe", "file": "models/ppyoloe_plus_l_640_int8_rk3588.rknn", "cores": "0", "sure": 0.5, "least": 0.3},
-  "helmet": {"file": "models/helmet_r18_416.onnx", "threads": 1, "every_s": 0.5},
+  "load_gap_s": 5,
+  "helmet": {"file": "models/helmet_r18_416.onnx", "threads": 1, "every_s": 0.1},
   "watch": {
     "people": ["person"],
     "vehicles": ["bicycle", "car", "motorcycle", "bus", "truck"],
@@ -22,5 +23,5 @@
   "alerts": {"folder": "/data/alerts", "keep_mb": 5000, "before_s": 4, "after_s": 4, "quiet_s": 15},
   "page": {"port": 8080},
   "ask": {"on": false, "port": 8091, "only_from": ["${FIELD}"]},
-  "pin": {"helmet": [4], "rest": [5]}
+  "pin": {"video": [0, 1, 2, 3], "helmet": [4], "rest": [5]}
 }

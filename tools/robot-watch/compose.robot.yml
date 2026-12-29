@@ -1,6 +1,7 @@
 # The same chain on GOS, the robot's computer for our own programs. NOT TRIED ON THE ROBOT YET.
+# The cores, the detector and the memory follow the speed test of 29 December 2026 on the parked robot. It used small test programs, not this one.
 # It only reads the front camera. It sends nothing to NOS (navigation) or AOS (movement), and the guard below makes sure of that.
-#   docker compose -f compose.robot.yml up -d
+#   docker compose -f compose.robot.yml up -d      only while the robot stands, because large models load
 # First write a file called .env next to this one:
 #   WATCH_CODE=     your own access code, at least 6 letters or numbers
 #   WATCH_BIND=     the address of GOS on the Wi-Fi that the phones use. The page is not encrypted, so use only the robot's own Wi-Fi.
@@ -23,10 +24,11 @@ services:
     logging: *log
   decide:
     image: robot-watch-decide:arm64
-    command: [llama-server, --host, 0.0.0.0, --port, "9931", --offline, --no-ui, -c, "2048", -b, "2048", -ub, "2048", -t, "2", --cpu-range, 6-7, --cpu-strict, "1", --cpu-range-batch, 6-7, --cpu-strict-batch, "1", -m, /models/decision.gguf]
+    # It waits, so that it never loads in the same moment as the detector. Large models that load together held up the robot's LiDAR program.
+    command: [sh, -c, "sleep 20; exec llama-server --host 0.0.0.0 --port 9931 --offline --no-ui -c 2048 -b 2048 -ub 2048 -t 2 --cpu-range 6-7 --cpu-strict 1 --cpu-range-batch 6-7 --cpu-strict-batch 1 -m /models/decision.gguf"]
     volumes: ["./models/Kev-0.8B-Q8_0.gguf:/models/decision.gguf:ro"]
     cpuset: "6,7"
-    mem_limit: 2g
+    mem_limit: 3g # Kev used 2.0 GB on the robot, d1-Omni-2B 2.1 GB
     networks: [inside]
     read_only: true
     cap_drop: [ALL]
@@ -44,7 +46,8 @@ services:
       - alerts:/data
     devices: ["/dev/dri:/dev/dri"]
     group_add: ["${RENDER_GROUP:?Set RENDER_GROUP to the number that stat -c %g /dev/dri/renderD129 prints}"]
-    cpuset: "4,5"
+    cpuset: "0-5" # 0 to 3 only for video. The detector's own core must not decode video. See "pin" in config.robot.json
+    cpu_shares: 110 # meant to let the robot's own programs go first on cores 0 to 3. Whether it does depends on the robot's Docker
     mem_limit: 2g
     network_mode: service:guard
     depends_on: {guard: {condition: service_healthy}}

@@ -3,6 +3,8 @@ import bisect
 import collections
 import json
 import os
+import queue
+import re
 import secrets
 import socket
 import subprocess
@@ -26,14 +28,28 @@ EMPTY = {'people': [], 'vehicles': [], 'animals': []}
 now = time.monotonic  # never jumps, unlike the clock on the wall
 
 
+class Lateness:
+    """How late a picture comes. The camera's own time and the clock here differ by a fixed amount, so the quickest picture so far counts as not late."""
+    def __init__(self):
+        self.least, self.before = 1e18, None
+
+    def of(self, read, taken):
+        """read: when it came in. taken: the camera's own time. Pictures may come unevenly or in bursts."""
+        passed = 0 if self.before is None else max(0, taken - self.before)
+        self.least, self.before = min(self.least + .001 * passed, read - taken), taken  # goes up by 1 ms a second, because two clocks never run the same
+        return read - taken - self.least
+
+
 class Watch:
     def __init__(self, cfg):
         self.cfg, self.fps, self.near = cfg, cfg['video_fps'], cfg['close']
         d, h = cfg['detector'], cfg.get('helmet')
         k = lambda c: {x: c[x] for x in ('threads', 'cores') if x in c}
+        self.video = ['taskset', '-c', ','.join(map(str, cfg['pin']['video']))] if 'video' in cfg.get('pin', {}) else []
         self.find = make(d['kind'], d['file'], **k(d))
+        time.sleep(cfg.get('load_gap_s', 0))  # large models that load in the same moment held up the robot's LiDAR program
         self.helmet = make('helmet', h['file'], **k(h)) if h else None
-        self.tracker, self.episodes, self.store = Tracker(cfg['watch'], d['sure']), rules.Episodes(cfg['alerts']['quiet_s']), Store(cfg['alerts'], self.fps)
+        self.tracker, self.episodes, self.store = Tracker(cfg['watch'], d['sure']), rules.Episodes(cfg['alerts']['quiet_s']), Store(cfg['alerts'], self.fps, self.video)
         self.sight, self.answer, self.said = rules.Sight(), rules.Answer(), ('none', 0, 0)
         self.lock, self.judging, self.new = threading.Lock(), threading.RLock(), threading.Condition()
         self.raw, self.waiting, self.shown = None, collections.deque(), collections.deque(maxlen=self.fps * 30)
@@ -62,9 +78,13 @@ class Watch:
         size = subprocess.run(['ffprobe', '-v', 'error', '-rtsp_transport', 'tcp', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', url],
                               stdout=subprocess.PIPE, timeout=15).stdout.decode().strip().split('\n')[0].split(',')
         w, h = int(size[0]), int(size[1])
-        p = subprocess.Popen(['ffmpeg', '-v', 'error', '-nostdin', '-rtsp_transport', 'tcp', '-fflags', 'nobuffer', '-flags', 'low_delay', '-i', url, '-vf', 'fps=%d' % self.fps,
-                              '-f', 'rawvideo', '-pix_fmt', 'bgr24', '-'], stdout=subprocess.PIPE)
-        lost, n, least, t, late_since = threading.Timer(1e9, p.kill), 0, 1e18, 0, None
+        # Every picture comes through at once. A fixed rate set here (fps=) would hold pictures back and send them out in bursts.
+        p = subprocess.Popen(self.video + ['ffmpeg', '-hide_banner', '-nostats', '-loglevel', 'level+info', '-nostdin', '-threads', '1', '-rtsp_transport', 'tcp', '-fflags', 'nobuffer', '-flags', 'low_delay',
+                              '-i', url, '-map', '0:v:0', '-vf', 'showinfo=checksum=0', '-fps_mode', 'passthrough', '-enc_time_base', '-1', '-f', 'rawvideo', '-pix_fmt', 'bgr24', '-flush_packets', '1', '-'],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        times = queue.Queue()
+        threading.Thread(target=self.read_times, args=(p.stderr, times), daemon=True).start()
+        lost, lateness, t, late_since, show = threading.Timer(1e9, p.kill), Lateness(), 0, None, 0
         try:
             while True:
                 lost.cancel()
@@ -73,24 +93,34 @@ class Watch:
                 b = p.stdout.read(w * h * 3)
                 if len(b) < w * h * 3:
                     raise RuntimeError('the camera stream ended')
-                # A picture can wait in a queue on its way here. How late it is shows when it comes later than its number says.
-                read, n = now(), n + 1
-                behind = read - n / self.fps
-                least = min(least + .001 / self.fps, behind)  # goes up by 1 ms a second, because two clocks never run the same
-                self.late = behind - least
+                # A picture can wait in a queue on its way here. How late it is shows when it comes later than the camera's own time says.
+                read, taken = now(), times.get(timeout=2)
+                self.late = self.late if taken is None else lateness.of(read, taken)
                 late_since = None if self.late < 2 else late_since or read
                 if late_since and read - late_since > 5:
                     raise RuntimeError('the pictures come %.1f s late' % self.late)
                 t, im = max(t + .001, read - self.late), np.frombuffer(b, np.uint8).reshape(h, w, 3)
                 with self.lock:
                     self.raw, self.last_raw = (t, im), read
-                    self.waiting.append((t, im))
+                    if t >= show:  # the page and the clips get video_fps pictures a second, the detector always the newest one
+                        self.waiting.append((t, im))
+                        show = max(show + 1 / self.fps, t)
                     while len(self.waiting) > self.fps * 5:
                         self.waiting.popleft()
         finally:
             lost.cancel()
             p.kill()
             p.wait()
+
+    @staticmethod
+    def read_times(lines, times):
+        """ffmpeg says the camera's own time of each picture just before it sends the picture."""
+        for line in lines:
+            m = re.search(rb'pts_time:(\S+)', line)
+            if m:
+                times.put(None if m[1] == b'NOPTS' else float(m[1]))  # one for each picture, also when the camera gave no time
+            elif b'[error]' in line or b'[fatal]' in line:
+                print('camera:', line.decode(errors='replace').strip()[:200], flush=True)
 
     # detection and rules
     def detect(self):
