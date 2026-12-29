@@ -57,6 +57,8 @@ let sending = null
 // after a few seconds it goes on as a normal stop. Returns null when a newer stop took over.
 export async function sendStop(op, { mayWalk = true, onSilence } = {}) {
   const own = (sending = {})
+  // The live view lets go of the connection, so that the stop never waits behind a picture
+  globalThis.dispatchEvent?.(new Event('robot360-stop'))
   // The time of day can jump while the stop waits, and the other clock can stand still while the phone sleeps. Too
   // small an age only stops the robot. Too small a time for the Soft E-stop could drop it, so that takes the longer one.
   const began = performance.now()

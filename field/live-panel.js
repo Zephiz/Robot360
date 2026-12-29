@@ -15,6 +15,23 @@ let available = []
 let state = null
 const tiles = new Map()
 
+// A stop goes first. A browser has few connections to one address, and they are shared by all of its windows, so every
+// window drops its requests and asks for no picture for a moment.
+const QUIET_MS = 2000
+const windows = new BroadcastChannel('robot360-stop')
+let room = new AbortController()
+let quietUntil = 0
+function makeRoom() {
+  quietUntil = performance.now() + QUIET_MS
+  room.abort()
+  room = new AbortController()
+}
+addEventListener('robot360-stop', () => {
+  makeRoom()
+  windows.postMessage('')
+})
+windows.onmessage = makeRoom
+
 const wait = (ms, stop) =>
   new Promise((done) => {
     const timer = setTimeout(done, ms)
@@ -30,11 +47,15 @@ const awake = () =>
       ).then(awake)
     : null
 
-async function ask(params, stop, limit = 12000) {
-  const r = await fetch('/live?' + new URLSearchParams(params), {
+async function get(path, stop, limit) {
+  for (let left; (left = quietUntil - performance.now()) > 0;) await wait(left, stop)
+  return fetch(path, {
     cache: 'no-store',
-    signal: AbortSignal.any([stop, AbortSignal.timeout(limit)]),
+    signal: AbortSignal.any([stop, room.signal, AbortSignal.timeout(limit)]),
   })
+}
+async function ask(params, stop, limit = 12000) {
+  const r = await get('/live?' + new URLSearchParams(params), stop, limit)
   if (r.status === 401) throw Object.assign(Error('Sign in again to go on.'), { signedOut: true })
   if (r.headers.get('X-Live')) return { about: JSON.parse(r.headers.get('X-Live')), r }
   const data = await r.json()
@@ -45,10 +66,7 @@ async function ask(params, stop, limit = 12000) {
 // The robot can be wrong about its place without a word in its live positions. Its navigation tells, and both have to
 // say the same place.
 async function located([x, y], stop) {
-  const r = await fetch('/routes?op=status', {
-    cache: 'no-store',
-    signal: AbortSignal.any([stop, AbortSignal.timeout(8000)]),
-  })
+  const r = await get('/routes?op=status', stop, 8000)
   const { pose } = r.ok ? await r.json() : {}
   return pose?.loc === 0 && !(pose.age > 5) && Math.hypot(pose.x - x, pose.y - y) < 2
 }
@@ -82,6 +100,7 @@ async function follow(tile, stop) {
       tile.seen(about)
     } catch (e) {
       if (stop.aborted) return
+      if (quietUntil > performance.now()) continue
       if (e.signedOut) return tile.say(e.message)
       tile.say(e.answered ? e.message : 'No connection to the robot. Trying again.')
       await wait(1500, stop)
@@ -270,6 +289,7 @@ function lidar(tile, stop) {
         } else cloud.placeMap(null)
       } catch (e) {
         if (stop.aborted) return
+        if (quietUntil > performance.now()) continue
         tell(e.answered ? e.message : 'The saved map could not be loaded. Trying again.')
       }
       await wait(1000, stop)

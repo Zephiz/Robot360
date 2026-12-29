@@ -180,9 +180,27 @@ try {
     const stop = page.locator('#live .stop-now')
     await stop.waitFor()
     await snap('stop')
+    // A second window of the same browser waits for pictures that do not come. The stop makes both let go.
+    const other = await context.newPage()
+    await other.goto(url)
+    await other.getByRole('button', { name: 'Live', exact: true }).click()
+    await other.locator('.live-view[data-view=front][data-n]').waitFor()
+    cameras = false
+    await delay(300)
+    const dropped = [page, other].map((p) => {
+      const seen = { asked: 0 }
+      p.on('requestfailed', (r) => r.url().includes('/live?') && (seen.failed = true))
+      p.on('request', (r) => r.url().includes('/live?') && seen.failed && seen.asked++)
+      return seen
+    })
     await stop.click()
+    await delay(1000)
+    assert.deepEqual(dropped, Array(2).fill({ asked: 0, failed: true }))
+    cameras = true
     await page.waitForFunction(() => document.querySelector('#live .stop-now').hidden)
     assert.equal(routes.statusSnapshot().run.status, 'stopped')
+    assert.equal(await goesOn('front').then((on) => on || goesOn('front')), true)
+    await other.close()
     await page.keyboard.press('Escape')
     await page.waitForFunction(() => !document.querySelector('#live').classList.contains('full'))
     assert.equal(await page.locator('#live').evaluate((d) => d.open), true)
