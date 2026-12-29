@@ -124,6 +124,12 @@ const ready = (board) => async () =>
 const archive = async (commit, ...paths) =>
   (await git(['-c', 'core.autocrlf=false', 'archive', '--format=tar', commit, ...paths])).out
 
+// The recording that the pretend LiDAR plays, or the made-up rooms without one
+export const playLidar = (file) =>
+  file
+    ? compose(['cp', resolve(process.cwd(), file), 'nos:/opt/robot-sim/lidar.r3l'])
+    : on('nos', 'rm -f /opt/robot-sim/lidar.r3l')
+
 // Which files on the pretend robot are not exactly those of this version of Field
 export async function differences(version) {
   const source = await archive(await commitOf(version), 'field', 'workshop')

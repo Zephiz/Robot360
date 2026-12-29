@@ -18,6 +18,7 @@ On a Mac or Linux, run `node tools/robot-sim/sim.mjs`. Use Chrome or Edge. Leave
 | `install [version] [installer version]` | Runs the real installer over the version that is running |
 | `test [words]` | Runs the checks whose names contain these words, or all of them |
 | `all [version]` | `start` and then every check, as GitHub does |
+| `lidar [file]` | Plays a LiDAR recording of the real robot in the live view. Without a file, the made-up rooms come back |
 | `stop` | Turns it off and deletes everything in it |
 
 A version is `today` (what the robot runs, d2a6df6), `newest` (the Field branch), `main`, `here` (your own files) or any commit. The real installer comes from `main` unless you name another version, because that is what **Install Field on robot.cmd** uses on a PC.
@@ -30,7 +31,8 @@ A version is `today` (what the robot runs, d2a6df6), `newest` (the Field branch)
 | Processor | ARM on GitHub, as on the robot. A normal PC runs the same programs for its own processor |
 | Field, its installer, its service, sudo rules and certificates | The real files from this repository, except on versions before the X5 helper, which are put in place without the installer |
 | Navigation messages | Written from DEEP Robotics' Development Guide V1.3.1, not from Field's own code |
-| Mapping, `drmap` and `ros2 bag` | Pretend programs with the names, services and files that Field uses. No ROS 2 and no lidar |
+| Mapping, `drmap` and `ros2 bag` | Pretend programs with the names, services and files that Field uses. No ROS 2 |
+| LiDAR for the live view | The messages, their size, rate and delay as read from the robot on 29 December 2026. The points are made up from the pretend building, or come from a recording |
 | Robot cameras | Real H.265 video over RTSP, showing a test picture. Size and rate are a guess |
 | X5 | Answers over a pretend Bluetooth and Wi-Fi with the packets and times seen on the real one. Nothing about its Bluetooth range is copied |
 

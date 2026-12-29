@@ -707,7 +707,141 @@ const checks = [
   },
 ]
 
+// The live view as the page asks for it: one picture after the other
+async function livePicture(who, view, after = 0, more = '') {
+  const r = await who.ask(`/live?view=${view}&after=${after}${more}`, null, { raw: true })
+  must(r.ok, `The live view answered ${r.status}`)
+  const head = r.headers.get('x-live')
+  if (!head) return { waiting: (await r.json()).waiting }
+  return { ...JSON.parse(head), data: Buffer.from(await r.arrayBuffer()) }
+}
+const firstPicture = (who, view, seconds = 15) =>
+  until(
+    `the first live picture (${view})`,
+    async () => {
+      const seen = await livePicture(who, view)
+      return seen.data && seen
+    },
+    seconds,
+  )
+async function follow(who, view, ms) {
+  const seen = []
+  for (let after = 0, end = Date.now() + ms; Date.now() < end;) {
+    const picture = await livePicture(who, view, after)
+    if (picture.data) seen.push(picture)
+    after = picture.n || 0
+  }
+  return seen
+}
+const liveWorkers = async () =>
+  (await on('nos', "pgrep -af 'robot360-lidar|[m]pjpeg' | grep -v pgrep", { allowFailure: true }))
+    .text
+
 checks.push(
+  {
+    name: 'The live view shows the LiDAR and both cameras to two devices and ends by itself',
+    needs: 'live',
+    async run() {
+      const { live } = await p.ask('/status')
+      same(live.views.join(), 'lidar,front,rear', 'Live views')
+      await refused(() => phone().ask('/live?view=lidar'), 'Pair this device')
+      const second = phone(HOTSPOT)
+      await second.watch()
+      await Promise.all(live.views.map((view) => firstPicture(p, view)))
+      same(
+        (await liveWorkers()).split('\n').filter((l) => l.includes('--listen')).length,
+        1,
+        'LiDAR programs',
+      )
+      const [points, front, rear] = await Promise.all([
+        ...live.views.map((view) => follow(p, view, 5000)),
+        follow(second, 'lidar', 5000),
+        follow(second, 'front', 5000),
+      ])
+      must(points.length > 15, `Only ${points.length} LiDAR pictures in 5 s`)
+      for (const camera of [front, rear]) {
+        must(camera.length > 30, `Only ${camera.length} camera pictures in 5 s`)
+        same(camera[0].data.subarray(0, 2).toString('hex'), 'ffd8', 'Camera picture')
+      }
+      const last = points.at(-1)
+      same(last.data.length, last.points * 6, 'Size of a LiDAR picture')
+      const at = await robot()
+      must(last.pose, 'The LiDAR picture has no position')
+      same(last.frame, 'map', 'Frame')
+      must(Math.hypot(last.pose[0] - at.x, last.pose[1] - at.y) < 0.1, `Position ${last.pose}`)
+      const map = await livePicture(p, 'map', 0, '&map=' + encodeURIComponent(mapName))
+      must(map.points > 1000, `The saved map has ${map.points} points`)
+      await until('the live programs end', async () => !(await liveWorkers()), 12)
+      return `${points.length / 5} LiDAR and ${front.length / 5} camera pictures a second`
+    },
+  },
+  {
+    name: 'Stop is quick and a recording goes first while every live preview is open',
+    needs: 'live',
+    async run() {
+      const second = phone(HOTSPOT)
+      await second.watch()
+      const views = ['lidar', 'front', 'rear']
+      await Promise.all(views.map((view) => firstPicture(p, view)))
+      let open = true
+      const watching = [p, second].flatMap((who) =>
+        views.map(async (view) => {
+          const kinds = new Set()
+          for (let after = 0; open;) {
+            const seen = await livePicture(who, view, after)
+            after = seen.n || 0
+            if (seen.data) kinds.add(!!seen.recording)
+          }
+          return kinds
+        }),
+      )
+      await route({ record: all })
+      await p.reached(1)
+      const readers = await on('nos', "pgrep -fc '^/usr/bin/ffmpeg|^ffmpeg'", {
+        allowFailure: true,
+      })
+      const began = Date.now()
+      const s = await p.routes('stop')
+      const took = Date.now() - began
+      same(s.run.status, 'stopped', 'Route')
+      must(await still(), 'The robot still moves after Stop')
+      must(took < 2000, `Stop took ${took} ms`)
+      const { run } = await p.ended()
+      open = false
+      const kinds = await Promise.all(watching)
+      same(run.parts[0].files.map((f) => f.state).join(), 'saved,saved,saved', 'Recordings')
+      must(kinds[1].has(true), 'The preview did not show the picture of the recording')
+      same(readers.text, '2', 'Programs that read a camera during the recording')
+      return `Stop took ${took} ms`
+    },
+  },
+  {
+    name: 'The live view says why there is no picture, and Field works on',
+    needs: 'live',
+    async run() {
+      await on('nos', 'mv /opt/ros/foxy/setup.bash /opt/ros/foxy/setup.off')
+      try {
+        const said = await until('a reason', async () => {
+          const { waiting } = await livePicture(p, 'lidar')
+          return waiting !== 'Waiting for the first picture.' && waiting
+        })
+        must(said.includes('was not found'), said)
+        await p.see()
+      } finally {
+        await on('nos', 'mv /opt/ros/foxy/setup.off /opt/ros/foxy/setup.bash')
+      }
+      await firstPicture(p, 'lidar')
+      const { text } = await on(
+        'nos',
+        'runuser -u robot360-field -- sudo -n /usr/local/sbin/robot360-lidar --listen 2>&1',
+        { allowFailure: true },
+      )
+      must(
+        /password is required|not allowed/.test(text),
+        `The LiDAR program takes options: ${text}`,
+      )
+    },
+  },
   {
     name: 'The installer changes nothing while the robot runs a route',
     needs: 'x5',
@@ -755,11 +889,12 @@ checks.push(
 async function functions() {
   // Before the X5 helper, Field had no recordings with a route, no Continue and no list of recorders
   const { recorders } = await p.ask('/routes?op=recorders').catch(() => ({}))
-  const { control, stop } = await p.ask('/status')
+  const { control, stop, live } = await p.ask('/status')
   return {
     anyStop: stop !== undefined,
     runs: !!recorders,
     x5: !!recorders?.x5,
+    live: !!live,
     details: !!recorders?.x5?.canRead,
     control: !!control,
     watchCode: control?.viewer !== undefined,

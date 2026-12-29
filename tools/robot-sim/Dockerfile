@@ -11,7 +11,7 @@ FROM ubuntu:20.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update -q && apt-get install -y -q --no-install-recommends \
     systemd systemd-sysv dbus libpam-systemd sudo openssh-server openssh-client iproute2 iptables procps curl \
-    ca-certificates tzdata xz-utils python3 python3-cryptography ffmpeg git \
+    ca-certificates tzdata xz-utils python3 python3-cryptography python3-numpy ffmpeg git \
   && rm -rf /var/lib/apt/lists/*
 COPY --from=node /node.tar.xz /tmp/
 RUN mkdir /opt/node && tar -xJf /tmp/node.tar.xz -C /opt/node --strip-components=1 --no-same-owner \

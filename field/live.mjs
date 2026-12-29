@@ -65,6 +65,8 @@ export function source(open, { idleMs = IDLE_MS, waitMs = WAIT_MS, retryMs = RET
       if (waiting.size >= MOST_WAITING) throw new FieldError('Too many screens are open.')
       asked = performance.now()
       start()
+      // Between two tries there is nothing to wait for, so the screen hears the reason at once
+      if (!latest && problem && !end) return { waiting: problem }
       if (!latest || latest.n === after) {
         await new Promise((done) => {
           const go = () => {

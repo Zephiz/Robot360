@@ -8,6 +8,7 @@ cd /
 SRC=/home/user/field-stage; APP=/opt/robot360-field; HOME_F=/var/lib/robot360-field; CONF=$HOME_F/.robot360-field
 AS="runuser -u robot360-field --"
 DROP=/etc/systemd/system/robot360-field.service.d/restart.conf
+LIDAR=/usr/local/sbin/robot360-lidar; LIDAR_RULE=/etc/sudoers.d/robot360-lidar
 echo '1. Checking that the robot computer is idle'
 if pgrep -af 'ros2 bag|rosbag2|ffmpeg|drmap (start|mapping)|[s]lam_mapping'; then echo 'STOP: something is recording or mapping. Nothing was changed.'; exit 1; fi
 for u in mapping.service robot360-path.service; do if systemctl is-active --quiet $u; then echo "STOP: $u is running. Nothing was changed."; exit 1; fi; done
@@ -22,6 +23,8 @@ echo '2. Saving the current version'
 BK=$(mktemp -d /var/backups/field-before-install-XXXXXXXX); chmod 700 "$BK"
 cp -a $APP/field $APP/workshop "$BK"/; cp -a /etc/robot360-field.conf "$BK"/; cp -a "$CONF" "$BK"/private-config
 [ ! -f $DROP ] || cp -a $DROP "$BK"/restart.conf
+[ ! -f $LIDAR ] || cp -a $LIDAR "$BK"/lidar
+[ ! -f $LIDAR_RULE ] || cp -a $LIDAR_RULE "$BK"/lidar.sudoers
 diff -r $APP/field "$BK/field"; diff -r $APP/workshop "$BK/workshop"
 cat > "$BK/rollback.sh" <<RB
 #!/bin/sh
@@ -34,6 +37,9 @@ rm -rf $APP/field.back $APP/workshop.back
 cp -a $BK/field $APP/field.back; cp -a $BK/workshop $APP/workshop.back
 rm -rf $APP/field $APP/workshop; mv $APP/field.back $APP/field; mv $APP/workshop.back $APP/workshop
 rm -f $DROP; [ ! -f $BK/restart.conf ] || cp -a $BK/restart.conf $DROP
+rm -f $LIDAR_RULE $LIDAR
+[ ! -f $BK/lidar ] || cp -a $BK/lidar $LIDAR
+[ ! -f $BK/lidar.sudoers ] || cp -a $BK/lidar.sudoers $LIDAR_RULE
 systemctl daemon-reload
 systemctl restart robot360-field; sleep 5; systemctl is-active robot360-field
 RB
@@ -60,6 +66,12 @@ JSON
 chown robot360-field:robot360-field "$CONF/x5.json.new"; chmod 600 "$CONF/x5.json.new"; mv "$CONF/x5.json.new" "$CONF/x5.json"
 install -m 644 $HOME_F/.ssh/x5_helper.pub $SRC/x5_helper.pub
 echo '4. Installing the new Field'
+# Field may start this one program as root, without options. It only listens to the LiDAR.
+if [ -f $SRC/field/host/robot360-lidar ]; then
+  visudo -cqf $SRC/field/host/robot360-lidar.sudoers || { echo 'STOP: the rule for the LiDAR is not valid. Field was not changed.'; exit 1; }
+  install -m 755 -o root -g root $SRC/field/host/robot360-lidar $LIDAR
+  install -m 440 -o root -g root $SRC/field/host/robot360-lidar.sudoers $LIDAR_RULE
+else rm -f $LIDAR_RULE $LIDAR; fi
 rm -rf $APP/field.new $APP/workshop.new
 cp -r $SRC/field $APP/field.new; cp -r $SRC/workshop $APP/workshop.new
 chown -R root:root $APP/field.new $APP/workshop.new; chmod -R u=rwX,go=rX $APP/field.new $APP/workshop.new

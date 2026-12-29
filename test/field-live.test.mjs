@@ -1,0 +1,293 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { inflateSync } from 'node:zlib'
+import {
+  cameraSource,
+  lidarSource,
+  liveViews,
+  readFrames,
+  readJpegs,
+  savedMap,
+  source,
+} from '../field/live.mjs'
+import { practicePicture } from '../field/live-practice.mjs'
+import { serveField } from '../field/server.mjs'
+import { createField } from '../field/session.mjs'
+import { practiceDriver } from '../field/driver.mjs'
+
+const python = spawnSync('python3', ['-c', 'import numpy']).status === 0
+const onRobotLike = process.platform !== 'win32' && spawnSync('python3', ['--version']).status === 0
+
+// A source that the test feeds by hand
+function handmade(options) {
+  const seen = { opened: 0, closed: 0 }
+  const s = source(
+    (put, ended) => {
+      seen.opened++
+      seen.put = (text) => put({ about: {}, data: Buffer.from(text), type: 'points' })
+      seen.ended = ended
+      return () => {
+        seen.closed++
+        setTimeout(ended, 20)
+      }
+    },
+    { idleMs: 200, waitMs: 60, retryMs: 50, ...options },
+  )
+  return { s, seen }
+}
+
+test('a live source starts for the first screen, serves all of them and ends after the last one', async (t) => {
+  const { s, seen } = handmade()
+  t.after(() => s.close())
+  await delay(300)
+  assert.equal(seen.opened, 0)
+  assert.equal((await s.next(0)).waiting, 'Waiting for the first picture.')
+  const both = [s.next(0), s.next(0)]
+  seen.put('one')
+  for (const p of await Promise.all(both)) assert.equal(String(p.data), 'one')
+  assert.equal(seen.opened, 1)
+  // The same picture is not sent twice, and only the newest one is kept
+  assert.ok((await s.next(1)).waiting)
+  seen.put('two')
+  seen.put('three')
+  assert.equal(String((await s.next(1)).data), 'three')
+  await delay(600)
+  assert.deepEqual([seen.closed, s.running()], [1, false])
+})
+
+test('a live source that ends by itself says why and starts again', async (t) => {
+  const { s, seen } = handmade()
+  t.after(() => s.close())
+  const first = s.next(0)
+  seen.ended('Cable out.')
+  assert.equal((await first).waiting, 'Cable out.')
+  await delay(60)
+  const again = s.next(0)
+  assert.equal(seen.opened, 2)
+  seen.put('back')
+  assert.equal(String((await again).data), 'back')
+})
+
+test('a recording waits until the live source has let go, and it stays off in the meantime', async (t) => {
+  const { s, seen } = handmade()
+  t.after(() => s.close())
+  void s.next(0)
+  const released = s.release()
+  void s.next(0)
+  assert.equal(seen.opened, 1)
+  await released
+  assert.equal(seen.closed, 1)
+  assert.equal(s.running(), false)
+})
+
+test('a screen that goes away frees its place, and there is a limit', async (t) => {
+  const { s } = handmade({ waitMs: 5000 })
+  t.after(() => s.close())
+  const gone = new AbortController()
+  const waits = Array.from({ length: 24 }, () => s.next(0, gone.signal))
+  await assert.rejects(() => s.next(0), /Too many screens/)
+  gone.abort()
+  assert.deepEqual(new Set(await Promise.all(waits)), new Set([null]))
+})
+
+test('pictures survive any cut in the stream, and nonsense ends it', () => {
+  const frame = (about, data) => {
+    const head = Buffer.from(JSON.stringify(about))
+    const sizes = Buffer.alloc(8)
+    sizes.writeUInt32LE(head.length, 0)
+    sizes.writeUInt32LE(data.length, 4)
+    return Buffer.concat([sizes, head, data])
+  }
+  const all = Buffer.concat([frame({ n: 1 }, Buffer.from('abc')), frame({ n: 2 }, Buffer.alloc(0))])
+  for (const step of [1, 5, 13, 100]) {
+    const got = []
+    const read = readFrames((about, data) => got.push([about.n, String(data)]))
+    for (let i = 0; i < all.length; i += step) read(all.subarray(i, i + step))
+    assert.deepEqual(got, [
+      [1, 'abc'],
+      [2, ''],
+    ])
+  }
+  assert.throws(() => readFrames(() => {})(Buffer.from('a line of text')), /Unexpected data/)
+
+  const jpegs = Buffer.from(
+    '--ffmpeg\r\nContent-type: image/jpeg\r\nContent-length: 4\r\n\r\nabcd' +
+      '\r\n--ffmpeg\r\nContent-type: image/jpeg\r\nContent-length: 2\r\n\r\nef\r\n',
+  )
+  for (const step of [1, 7, 1000]) {
+    const got = []
+    const read = readJpegs((data) => got.push(String(data)))
+    for (let i = 0; i < jpegs.length; i += step) read(jpegs.subarray(i, i + step))
+    assert.deepEqual(got, ['abcd', 'ef'])
+  }
+  assert.throws(() => readJpegs(() => {})(Buffer.from('Content-length: 0\r\n\r\n')), /Unexpected/)
+})
+
+test('the LiDAR helper ends when its input closes, and its last word reaches the screen', async (t) => {
+  const helper = `
+    const head = Buffer.from('{"points":1}'), sizes = Buffer.alloc(8)
+    sizes.writeUInt32LE(head.length, 0); sizes.writeUInt32LE(2, 4)
+    process.stdout.write(Buffer.concat([sizes, head, Buffer.from('ok')]))
+    console.error('another library talks')
+    process.stdin.resume().on('end', () => process.exit(0))
+    if (process.argv[1] === 'fails') setTimeout(() => {
+      console.error('LIVE: The LiDAR is still in use.\\nmore talk'); process.exit(1) }, 200)`
+  const good = lidarSource([process.execPath, '-e', helper])
+  t.after(() => good.close())
+  let picture
+  while (!(picture = await good.next(0)).about);
+  assert.deepEqual([picture.about.points, String(picture.data)], [1, 'ok'])
+  const began = performance.now()
+  await good.release()
+  assert.ok(performance.now() - began < 2000)
+  assert.equal(good.running(), false)
+
+  const bad = lidarSource([process.execPath, '-e', helper, 'fails'])
+  t.after(() => bad.close())
+  while ((picture = await bad.next(0)).about) await delay(50)
+  assert.equal(picture.waiting, 'The LiDAR is still in use.')
+})
+
+test('while Field records a camera, the live view shows the picture of the recording', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'field-live-'))
+  t.after(() => rmSync(dir, { recursive: true }))
+  const file = join(dir, 'front.jpg')
+  writeFileSync(file, 'picture of the recording')
+  let feeds = [{ name: 'front' }]
+  const recording = { feeds: () => feeds, live: () => file }
+  // This program does not exist. A picture proves that the camera itself was left alone.
+  const s = cameraSource('front', 'rtsp://camera.invalid/', { recording, ffmpeg: '/nowhere' })
+  t.after(() => s.close())
+  const picture = await s.next(0)
+  assert.deepEqual(
+    [picture.about, String(picture.data)],
+    [{ recording: true }, 'picture of the recording'],
+  )
+  feeds = []
+  rmSync(file)
+  let said
+  while ((said = await s.next(picture.n)).about);
+  assert.match(said.waiting, /picture|camera/i)
+})
+
+test('the operator is asked before a live view joins a camera that the Wizard records', async (t) => {
+  const { s, seen } = handmade()
+  t.after(() => s.close())
+  const live = liveViews({ sources: { front: s }, wizard: () => true })
+  const answer = await live.next('front', 0)
+  assert.equal(answer.ask, true)
+  assert.equal(seen.opened, 0)
+  await live.next('front', 0, { anyway: true })
+  assert.equal(seen.opened, 1)
+  await assert.rejects(() => live.next('rear', 0), /Rear camera is not set up/)
+  await assert.rejects(() => live.next('constructor', 0), /not set up/)
+})
+
+test('live pictures need a sign-in, and watching is enough', async (t) => {
+  const { s, seen } = handmade({ waitMs: 200 })
+  const field = createField({
+    connect: practiceDriver,
+    store: { read: () => null, write: () => {} },
+    practice: true,
+  })
+  const live = liveViews({
+    sources: { lidar: s },
+    map: async (name) => ({ about: { points: 1, name }, data: Buffer.from('map') }),
+  })
+  const server = serveField({ host: '127.0.0.1', port: 0, field, live })
+  t.after(() => {
+    server.close()
+    server.closeAllConnections()
+    return live.close()
+  })
+  await once(server, 'listening')
+  const url = 'http://127.0.0.1:' + server.address().port
+  const get = (path, options) => fetch(url + path, options)
+  assert.deepEqual((await (await get('/status')).json()).live, { views: ['lidar'], map: true })
+  const first = get('/live?view=lidar&after=0')
+  await delay(50)
+  const picture = practicePicture(3)
+  seen.put('')
+  await first
+  const next = get('/live?view=lidar&after=1')
+  await delay(50)
+  // As the LiDAR gives it: packed, and unpacked by the browser itself
+  const { s: real, seen: fed } = handmade()
+  t.after(() => real.close())
+  assert.equal(fed.opened, 0)
+  seen.put('')
+  assert.equal(JSON.parse((await next).headers.get('x-live')).n, 2)
+  assert.equal(inflateSync(picture.data).length, picture.about.points * 6)
+  assert.equal((await get('/live?view=nothing')).status, 422)
+  assert.equal((await get('/live?view=lidar', { method: 'POST' })).status !== 200, true)
+  const map = await get('/live?view=map&map=office').catch((e) => e)
+  assert.equal(JSON.parse(map.headers.get('x-live')).name, 'office')
+})
+
+test('the points of a saved map are thinned and stay in place', { skip: !python }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'field-live-'))
+  t.after(() => rmSync(dir, { recursive: true }))
+  mkdirSync(join(dir, 'office'))
+  const rows = []
+  for (let x = 0; x < 40; x++) for (let i = 0; i < 5; i++) rows.push([x, 100 + i / 1000, 2])
+  rows.push([NaN, 0, 0])
+  const cloud = Buffer.concat([
+    Buffer.from(
+      `# .PCD v0.7\nVERSION 0.7\nFIELDS x y z intensity\nSIZE 4 4 4 1\nTYPE F F F U\nCOUNT 1 1 1 1\nWIDTH ${rows.length}\nHEIGHT 1\nPOINTS ${rows.length}\nDATA binary\n`,
+    ),
+    ...rows.map((row) => {
+      const b = Buffer.alloc(13)
+      row.forEach((v, i) => b.writeFloatLE(v, i * 4))
+      return b
+    }),
+  ])
+  writeFileSync(join(dir, 'office', 'full_cloud.pcd'), cloud)
+  const read = savedMap({ dirs: { maps: dir }, python: 'python3' })
+  const { about, data } = await read('office')
+  assert.equal(about.points, 40)
+  const steps = new Int16Array(new Uint8Array(inflateSync(data)).buffer)
+  const whole = [0, 1, 2].map((axis) => {
+    let sum = 0
+    return [...steps.subarray(axis * 40, axis * 40 + 40)].map((s) => (sum += s))
+  })
+  const place = (axis, i) => about.middle[axis] + whole[axis][i] * about.unit
+  assert.deepEqual([Math.min(...whole[0].map((_, i) => place(0, i))), place(2, 0)], [0, 2])
+  assert.ok(Math.abs(place(1, 0) - 100) < 0.01)
+  await assert.rejects(() => read('../office'))
+  await assert.rejects(() => read('missing'))
+})
+
+test('a position that runs away or lies on its side is not used', { skip: !onRobotLike }, () => {
+  const code = `
+import importlib.machinery, importlib.util, json, math
+loader = importlib.machinery.SourceFileLoader('lidar', 'field/host/robot360-lidar')
+lidar = importlib.util.module_from_spec(importlib.util.spec_from_loader('lidar', loader))
+loader.exec_module(lidar)
+def ask(pose, n=6, frame=lambda i: 'map'):
+    p = lidar.Poses()
+    for i in range(n): p.add(100 + i / 10, frame(i), pose(i))
+    return p.at(100.45)
+turned = lambda a: [0, 0, math.sin(a / 2), math.cos(a / 2)]
+print(json.dumps(dict(
+    walks=ask(lambda i: [i / 10, 2, 0] + turned(i / 10)),
+    sign=ask(lambda i: [0, 0, 0] + [v * (-1) ** i for v in turned(1)]),
+    few=ask(lambda i: [0, 0, 0, 0, 0, 0, 1], n=5),
+    runs=ask(lambda i: [i * 0.5, 0, 0, 0, 0, 0, 1]),
+    lies=ask(lambda i: [0, 0, 0, 0.7, 0, 0, 0.714]),
+    new=ask(lambda i: [0, 0, 0, 0, 0, 0, 1], frame=lambda i: 'map' if i > 3 else 'odom'),
+    broken=ask(lambda i: [float('nan'), 0, 0, 0, 0, 0, 1]))))`
+  const r = spawnSync('python3', ['-B', '-c', code], { encoding: 'utf8' })
+  assert.equal(r.status, 0, r.stderr)
+  const { walks, sign, ...unknown } = JSON.parse(r.stdout)
+  assert.equal(walks[0], 'map')
+  assert.deepEqual(walks[1].slice(0, 3), [0.45, 2, 0])
+  assert.ok(Math.abs(2 * Math.asin(walks[1][5]) - 0.45) < 0.001)
+  assert.ok(Math.abs(Math.abs(walks[1][6]) - Math.cos(0.225)) < 0.001 && sign)
+  assert.deepEqual(unknown, { few: null, runs: null, lies: null, new: null, broken: null })
+})
