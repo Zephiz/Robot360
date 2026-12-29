@@ -734,8 +734,11 @@ async function follow(who, view, ms) {
   return seen
 }
 const liveWorkers = async () =>
-  (await on('nos', "pgrep -af 'robot360-lidar|[m]pjpeg' | grep -v pgrep", { allowFailure: true }))
-    .text
+  (
+    await on('nos', "pgrep -af 'robot360-lidar|[m]pjpeg|[h]evc pipe:1' | grep -v pgrep", {
+      allowFailure: true,
+    })
+  ).text
 
 checks.push(
   {
