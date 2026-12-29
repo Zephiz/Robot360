@@ -81,7 +81,7 @@ export function aiCamera(
       const at = now - age
       if (data.length && data.readUInt16BE(0) !== 0xffd8)
         throw new Error('This is no JPEG picture.')
-      said = { ...rest, at, now }
+      said = { ...rest, at, heard: now }
       if (data.length && age < Infinity) put({ about: { boxes }, data, type: 'image/jpeg', at })
     }, MOST_PICTURE)
     request.once('response', (answer) => {
@@ -118,11 +118,11 @@ export function aiCamera(
           decision: null,
         }
       const now = performance.now()
-      const { why, warnings, decision } = said
-      const age = Math.round(now - said.at)
-      if (age > OLD_MS)
-        return { why: why || 'The AI sees no new picture.', warnings: [], decision: null }
-      const decided = decision && Math.round(decision.age + now - said.now)
+      const { why, warnings, decision, at, heard } = said
+      // With a reason, such as a camera that can't see, the picture may be old but the words are not
+      const age = Math.round(now - (why ? heard : at))
+      if (age > OLD_MS) return { why: 'The AI sees no new picture.', warnings: [], decision: null }
+      const decided = decision && Math.round(decision.age + now - heard)
       return {
         ...{ why, warnings, age },
         decision: decision && decided < OLD_DECISION_MS ? { ...decision, age: decided } : null,

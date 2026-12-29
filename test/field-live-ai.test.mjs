@@ -158,6 +158,11 @@ test('what the AI says ends with its picture, and a program that is gone is trie
   // It is there, but has no picture yet
   ai.say({ age_ms: null, why: 'The AI is starting', boxes: [], warnings: [], decision: null })
   await until(async () => (await now()).why === 'The AI is starting')
+  // A camera that can't see gives no new picture, and that is worth a warning
+  const blind = { level: 'now', title: "Camera can't see" }
+  ai.say({ age_ms: 9000, why: 'The picture is dark', boxes: [], warnings: [blind] })
+  await until(async () => (await now()).warnings[0]?.title === blind.title)
+  assert.equal((await now()).why, 'The picture is dark')
   ai.say({}, 'ai')
   await until(async () => (await now()).warnings.length === 1)
   ai.say({ decision: { text: 'Wait', sure: 0.5, age_ms: 25000 } }, 'ai')
