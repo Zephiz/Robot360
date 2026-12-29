@@ -21,7 +21,7 @@ On a Mac or Linux, run `node tools/robot-sim/sim.mjs`. Use Chrome or Edge. Leave
 | `lidar [file]` | Plays a LiDAR recording of the real robot in the live view. Without a file, the made-up rooms come back |
 | `stop` | Turns it off and deletes everything in it |
 
-A version is `today` (what the robot runs, d2a6df6), `newest` (the Field branch), `main`, `here` (your own files) or any commit. The real installer comes from `main` unless you name another version, because that is what **Install Field on robot.cmd** uses on a PC.
+A version is `today` (what the robot runs, d69ed4f), `newest` (the Field branch), `main`, `here` (your own files) or any commit. Each version is put on by its own installer, unless you name another one.
 
 ## What is real and what is pretend
 

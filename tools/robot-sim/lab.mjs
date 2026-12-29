@@ -12,9 +12,9 @@ export const HOTSPOT = 'http://localhost:8389'
 export const PAGE = 'http://localhost:8390'
 export const PASSWORD = 'robot'
 
-// The real robot's history. Before 22 December it ran the 18 December version, then the first of the new Field.
+// The real robot's history. Before 22 December it ran the 18 December version, then versions of the new Field.
 const BEFORE = 'dbb6a4d7'
-const ON_ROBOT = 'd2a6df6'
+const ON_ROBOT = 'd69ed4f'
 const NEW_FIELD = 'claude/project-thread-o1wbfq'
 const HELPER = 'field/host/robot360-x5'
 
@@ -178,11 +178,11 @@ export async function start(version, say = () => {}) {
 const installed = (commit) => on('laptop', `echo ${commit} > ~/installed`)
 export const running = async () => (await on('laptop', 'cat ~/installed')).text
 
-// Runs the repository's real installer on the laptop. The installer itself comes from what is checked out on the PC,
-// normally main, and can differ from the Field that it installs.
+// Runs the repository's real installer on the laptop. Each version is put on by its own installer, unless another one is
+// named. The one on main only takes the version that it is made for.
 export async function install(version, { installer, say = () => {}, quiet = false } = {}) {
   const field = await commitOf(version)
-  const from = await commitOf(installer || (version === 'here' ? 'here' : 'main'))
+  const from = await commitOf(installer || version)
   // The installer takes Field from main once main has the X5 helper, and from its own branch before that.
   const main = (await has(from, HELPER)) ? field : from
   // Only these three commits, without their history

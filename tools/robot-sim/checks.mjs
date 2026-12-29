@@ -870,7 +870,7 @@ checks.push(
     needs: 'x5',
     async run() {
       const version = await running()
-      const { code, text } = await install(version, { installer: 'here', quiet: true })
+      const { code, text } = await install(version, { quiet: true })
       same(code, 0, 'Installer')
       const back = /To go back: sudo (sh \S+)/.exec(text)[1]
       same((await differences(version)).join('; '), '', 'Differences')
