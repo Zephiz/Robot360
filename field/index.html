@@ -11,6 +11,7 @@
     <link rel="stylesheet" href="/field.css" />
     <script src="/field.js" type="module"></script>
     <link rel="stylesheet" href="/panel.css" />
+    <link rel="stylesheet" href="/live.css" />
   </head>
   <body>
     <header>
@@ -167,6 +168,7 @@
         <button id="sessionsButton" hidden>Sessions</button>
         <button id="recordButton">Record</button>
         <button id="routesButton">Routes</button>
+        <button id="liveButton" hidden>Live</button>
       </nav>
       <footer>
         <span id="foot">Checking Field…</span
@@ -205,6 +207,18 @@
         <button id="fit">Fit map</button>
         <button id="in" aria-label="Zoom in">+</button>
       </div>
+    </dialog>
+    <dialog id="live" aria-labelledby="liveTitle">
+      <div class="live-bar">
+        <h2 id="liveTitle">Live</h2>
+        <button class="stop-now" hidden></button>
+        <button id="liveDone">Done</button>
+      </div>
+      <div class="stop-waiting" role="alert" hidden><p></p></div>
+      <p class="not-stopped" role="alert" hidden></p>
+      <p id="liveOffline" role="alert" hidden></p>
+      <div id="liveChoice" role="group" aria-label="Previews"></div>
+      <div id="liveViews"></div>
     </dialog>
     <dialog id="ask" aria-labelledby="question" aria-describedby="warning">
       <div class="stop-waiting" role="alert" hidden><p></p></div>

@@ -5,6 +5,7 @@ import { connectStop, showStop } from './stop-button.js'
 import { sendMarks, waitingMarks, watchMarks } from './marks.js'
 import { marksText } from './run-panel.js'
 import { watchCode } from './watch-code.js'
+import { closeLive, liveOffline, updateLive } from './live-panel.js'
 
 const fieldPanel = createPanel(beginSection)
 const $ = (id) => document.getElementById(id)
@@ -187,6 +188,7 @@ function lastKnown() {
 function failed() {
   // An open screen stays, with a warning on top, so nothing typed is lost and Stop can still be tried.
   fieldPanel.offline(current ? lastAnswer() + '.' : '')
+  liveOffline(current ? lastAnswer() + '.' : '')
   $('lastKnown').textContent = current ? lastKnown() : ''
   $('current').hidden = $('watching').hidden = $('stray').hidden = true
   clearPlan()
@@ -224,6 +226,7 @@ function pairing({ stop }) {
   offerStop(stop)
   selectGroup('')
   fieldPanel.reset()
+  closeLive()
   clearPlan()
   current = null
   last = ''
@@ -392,6 +395,7 @@ function render(s) {
     switched || s.recovered || !['building', 'stopping', 'checking', 'finished'].includes(s.phase)
   $('time').textContent = elapsed(s.seconds)
   fieldPanel.update(s)
+  updateLive(s)
   if (last === s.version && !mapChanged) return
   $('ask').close()
   last = s.version

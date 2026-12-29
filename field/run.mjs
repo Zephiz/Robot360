@@ -20,8 +20,11 @@ import { recorder, robotLogin } from './record.mjs'
 import { createNavClient, practiceNavClient } from './nav.mjs'
 import { createRouteRunner } from './routes.mjs'
 import { readJson, writeAtomic } from './runs.mjs'
+import { roots } from './storage.mjs'
 import { fieldCapture, practiceCapture } from './capture.mjs'
 import { helperLink, practiceX5, x5Camera } from './x5.mjs'
+import { cameraSource, lidarSource, liveViews, savedMap } from './live.mjs'
+import { practiceLidar } from './live-practice.mjs'
 import { serveField } from './server.mjs'
 
 const args = process.argv.slice(2)
@@ -141,7 +144,29 @@ const nav = practice
       host: process.env.FIELD_ROBOT_HOST || undefined,
       port: process.env.FIELD_ROBOT_PORT ? Number(process.env.FIELD_ROBOT_PORT) : undefined,
     })
-const recording = practice ? null : recorder(config)
+let live = null
+const recording = practice
+  ? null
+  : recorder(config, { before: (names) => live?.release(names).catch(() => {}) })
+const LIDAR_HELPER = '/usr/local/sbin/robot360-lidar'
+live = liveViews(
+  practice
+    ? { sources: { lidar: practiceLidar() } }
+    : {
+        sources: {
+          ...(existsSync(LIDAR_HELPER) && {
+            lidar: lidarSource(['/usr/bin/sudo', '-n', '--', LIDAR_HELPER]),
+          }),
+          ...Object.fromEntries(
+            recording.configured.map((name) => [
+              name,
+              cameraSource(name, recording.urls[name], { recording }),
+            ]),
+          ),
+        },
+        map: savedMap({ dirs: roots }),
+      },
+)
 // Like the real camera, which gives its battery and card space only on request
 const PRACTICE_DETAILS = { battery: 98, card: 'pass', free: 84e9, total: 128e9 }
 const fileMemory = (file) => ({
@@ -181,6 +206,7 @@ const server = serveField({
   signIns: practice ? null : fileMemory(join(config, 'signin.json')),
   recording,
   routes,
+  live,
 })
 server.on('listening', () => {
   const url = (practice ? 'http' : 'https') + '://' + host + ':' + server.address().port + '/'
@@ -195,6 +221,7 @@ server.on('listening', () => {
 function close() {
   x5?.close()
   nav.close()
+  void live.close()
   process.exit(0)
 }
 // How systemd stops Field, also when the robot computer shuts down

@@ -65,7 +65,8 @@ async function property(unit, key) {
   return stdout.trim()
 }
 
-export function recorder(config) {
+// `before` frees the cameras for a recording. It must not hold the recording up.
+export function recorder(config, { before } = {}) {
   const path = join(config, 'camera.json')
   const urls = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {}
   const feeds = new Map()
@@ -211,6 +212,8 @@ export function recorder(config) {
       throw new FieldError('Wizard recording is active.')
     const space = await statfs(roots.cameras)
     if (space.bavail * space.bsize < 1024 ** 3) throw new FieldError('Less than 1 GiB free.')
+    await before?.(names)
+    if (feeds.size) throw new FieldError('Cameras are already recording.')
     last = ''
     const epoch = Date.now()
     for (const name of names) {
@@ -244,6 +247,7 @@ export function recorder(config) {
   }
   return {
     configured,
+    urls,
     status,
     operate,
     startCameras,
