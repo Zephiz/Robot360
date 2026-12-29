@@ -2,7 +2,7 @@
 // nothing is saved. Every preview asks for one picture at a time, so a slow connection shows fewer pictures and
 // leaves room for Stop.
 import { byId, button, el } from './panel-view.js'
-import { createCloud, headingOf, matrixOf } from './live-cloud.js'
+import { LEVEL, createCloud, unpack } from './live-cloud.js'
 
 const dialog = byId('live')
 const choice = byId('liveChoice')
@@ -30,10 +30,10 @@ const awake = () =>
       ).then(awake)
     : null
 
-async function ask(params, stop) {
+async function ask(params, stop, limit = 12000) {
   const r = await fetch('/live?' + new URLSearchParams(params), {
     cache: 'no-store',
-    signal: AbortSignal.any([stop, AbortSignal.timeout(12000)]),
+    signal: AbortSignal.any([stop, AbortSignal.timeout(limit)]),
   })
   if (r.status === 401) throw Object.assign(Error('Sign in again to go on.'), { signedOut: true })
   if (r.headers.get('X-Live')) return { about: JSON.parse(r.headers.get('X-Live')), r }
@@ -42,15 +42,15 @@ async function ask(params, stop) {
   return data
 }
 
-// Read on its own, so that a screen below this one never takes a run for read that nobody has seen
-async function whereIs(stop) {
+// The robot can be wrong about its place without a word in its live positions. Its navigation tells, and both have to
+// say the same place.
+async function located([x, y], stop) {
   const r = await fetch('/routes?op=status', {
     cache: 'no-store',
-    signal: AbortSignal.any([stop, AbortSignal.timeout(7000)]),
+    signal: AbortSignal.any([stop, AbortSignal.timeout(8000)]),
   })
-  const data = await r.json()
-  if (!r.ok) throw Object.assign(Error(data.error), { answered: true })
-  return data
+  const { pose } = r.ok ? await r.json() : {}
+  return pose?.loc === 0 && !(pose.age > 5) && Math.hypot(pose.x - x, pose.y - y) < 2
 }
 
 // Follows one source for as long as its preview is open
@@ -216,7 +216,7 @@ function lidar(tile, stop) {
   tile.end = () => cloud.close()
   let latest = null
   tile.show = async (about, r) => {
-    const data = new Int16Array(await r.arrayBuffer())
+    const data = unpack(await r.arrayBuffer())
     if (stop.aborted) return
     latest = about
     cloud.add(data, about)
@@ -240,47 +240,34 @@ function lidar(tile, stop) {
   }
   async function place() {
     while (wanted && !stop.aborted) {
+      const { activeMap } = state
       try {
-        const { pose, activeMap } = await whereIs(stop)
         if (!activeMap) tell('No map is loaded on the robot.')
         else if (activeMap !== loaded) {
           tell('Loading the saved map…')
-          const { about, r, waiting } = await ask({ view: 'map', map: activeMap }, stop)
+          const { about, r, waiting } = await ask({ view: 'map', map: activeMap }, stop, 130000)
           if (!about) tell(waiting)
           else {
-            cloud.setMap({ points: new Int16Array(await r.arrayBuffer()), ...about })
+            cloud.setMap({ points: unpack(await r.arrayBuffer()), ...about })
             loaded = activeMap
           }
         }
-        if (loaded && loaded === activeMap) fit(pose)
+        if (activeMap && loaded === activeMap) {
+          // The live points and the map share one frame, but only while the robot knows its place on the map
+          const known = latest?.frame === 'map' && (await located(latest.pose, stop))
+          cloud.placeMap(known ? LEVEL : null)
+          tell(
+            known || !latest
+              ? ''
+              : 'The robot does not know where it is on this map, so the map stays hidden.',
+          )
+        } else cloud.placeMap(null)
       } catch (e) {
         if (stop.aborted) return
         tell(e.answered ? e.message : 'The saved map could not be loaded. Trying again.')
       }
       await wait(1000, stop)
     }
-  }
-  // The robot says where it is on the map, and the LiDAR picture where it is in its own frame. Together they say how
-  // the map lies behind the picture.
-  function fit(pose) {
-    const known = pose && pose.loc === 0 && !(pose.age > 3)
-    if (!known) {
-      cloud.placeMap(null)
-      return tell('The robot does not know where it is on this map, so the map stays hidden.')
-    }
-    if (!latest?.pose) return
-    const turn = headingOf(latest.pose) - pose.yaw
-    const [x, y, z] = latest.pose
-    const [c, s] = [Math.cos(turn), Math.sin(turn)]
-    cloud.placeMap(
-      matrixOf([
-        x - (c * pose.x - s * pose.y),
-        y - (s * pose.x + c * pose.y),
-        z - (pose.z || 0),
-        ...[0, 0, Math.sin(turn / 2), Math.cos(turn / 2)],
-      ]),
-    )
-    tell('')
   }
 }
 

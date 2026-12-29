@@ -117,7 +117,6 @@ export function readFrames(onFrame) {
   }
 }
 
-const LAST_LINE = /([^\n]+)\s*$/
 export function lidarSource(command, options) {
   return source((put, ended) => {
     const child = spawn(command[0], command.slice(1), { stdio: ['pipe', 'pipe', 'pipe'] })
@@ -134,8 +133,8 @@ export function lidarSource(command, options) {
     })
     child.once('error', () => ended('The LiDAR helper could not start.'))
     child.once('close', () => {
-      const why = LAST_LINE.exec(said)?.[1] || ''
-      ended(/^LIVE: /.test(why) ? why.slice(6) : 'The LiDAR gave no picture. Trying again.')
+      const why = [...said.matchAll(/^LIVE: (.+)$/gm)].at(-1)?.[1]
+      ended(why || 'The LiDAR gave no picture. Trying again.')
     })
     // The helper runs as root, so Field cannot stop it with a signal. It ends when its input closes.
     return () => child.stdin.end()

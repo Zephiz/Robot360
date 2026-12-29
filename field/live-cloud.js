@@ -49,7 +49,17 @@ export function matrixOf([x, y, z, a, b, c, d]) {
 export const headingOf = ([, , , a, b, c, d]) =>
   Math.atan2(2 * (d * c + a * b), 1 - 2 * (b * b + c * c))
 const HERE = [0, 0, 0, 0, 0, 0, 1]
-const LEVEL = matrixOf(HERE)
+export const LEVEL = matrixOf(HERE)
+
+// The points come as all x, then all y, then all z, each as the step from the point before. That is a third smaller.
+export function unpack(buffer) {
+  const steps = new Int16Array(buffer)
+  const n = steps.length / 3
+  const points = new Int16Array(steps.length)
+  for (let axis = 0; axis < 3; axis++)
+    for (let i = 0, v = 0; i < n; i++) points[i * 3 + axis] = v += steps[axis * n + i]
+  return points
+}
 
 // Where the floor and the ceiling are, from how many points lie at each height. Outdoors there is no ceiling.
 export function levels(points, unit, m) {
@@ -88,6 +98,7 @@ export function createCloud(canvas) {
   let pose = null // where the newest picture was taken
   let shown = null // the same, moving smoothly
   let trail = []
+  let last = '' // the frame that the positions count in
   let floor = -0.5
   let ceiling = null
   let dirty = true
@@ -428,10 +439,14 @@ export function createCloud(canvas) {
 
   return {
     // A new picture. Without a position the pictures cannot be fitted together, so only the newest one is shown.
-    add(list, { pose: where, unit, grid }) {
+    add(list, { pose: where, frame = '', unit, grid }) {
       if (gl.isContextLost()) return
       const jumped =
-        where && pose && Math.hypot(where[0] - pose[0], where[1] - pose[1], where[2] - pose[2]) > 3
+        frame !== last ||
+        (where &&
+          pose &&
+          Math.hypot(where[0] - pose[0], where[1] - pose[1], where[2] - pose[2]) > 3)
+      last = frame
       if (!where || jumped) while (shots.length) drop()
       if (jumped) trail = []
       const model = matrixOf(where || HERE)

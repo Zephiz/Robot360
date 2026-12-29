@@ -75,7 +75,9 @@ export function practicePicture(seconds, step = 0) {
   const [x, y, yaw] = placeAt(seconds)
   const walker = 3 + 2.5 * Math.sin(seconds / 2)
   const boxes = [...BOXES, [walker, 2.9, walker + 0.4, 3.3, 0, 1.75]]
-  const points = new Int16Array(LINES * TURN * 3)
+  const count = LINES * TURN
+  const points = new Int16Array(count * 3)
+  const last = [0, 0, 0]
   let n = 0
   for (let line = 0; line < LINES; line++) {
     // Both LiDARs of the robot together see nearly everything around it
@@ -86,14 +88,20 @@ export function practicePicture(seconds, step = 0) {
       const [c, s] = [Math.cos(yaw), Math.sin(yaw)]
       const world = [c * d[0] - s * d[1], s * d[0] + c * d[1], d[2]]
       const far = reach([x, y, EYE], world, boxes) + 0.01 * Math.sin(i * 12.9 + line * 78.2)
-      for (const v of d) points[n++] = Math.round(v * far * 100)
+      d.forEach((v, axis) => {
+        const whole = Math.round(v * far * 100)
+        points[axis * count + n] = whole - last[axis]
+        last[axis] = whole
+      })
+      n++
     }
   }
   return {
     about: {
-      points: n / 3,
+      points: count,
       unit: 0.01,
       grid: 0.05,
+      frame: 'practice',
       pose: [x, y, EYE, 0, 0, Math.sin(yaw / 2), Math.cos(yaw / 2)],
     },
     data: deflateSync(new Uint8Array(points.buffer), { level: 1 }),

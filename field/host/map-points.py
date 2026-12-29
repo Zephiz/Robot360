@@ -1,7 +1,7 @@
 """Thins the point cloud of a saved map for the live view: python3 map-points.py <full_cloud.pcd>
 
 Reads one file as the Field account and writes nothing to disk. Out come two lengths, a line of JSON and the packed
-points, in the same form as the live pictures.
+points, in the same form as robot360-lidar.
 """
 import json
 import struct
@@ -58,7 +58,9 @@ def main(path):
     unit = 0.01
     while np.abs(kept - middle).max() / unit > 32000:
         unit *= 2
-    data = zlib.compress(np.rint((kept - middle) / unit).astype('<i2').tobytes(), 1)
+    whole = np.rint((kept - middle) / unit).astype('<i2')
+    steps = np.diff(whole, axis=0, prepend=np.zeros((1, 3), '<i2')).astype('<i2')
+    data = zlib.compress(steps.T.tobytes(), 1)
     about = json.dumps(dict(points=len(kept), unit=unit, grid=round(grid, 2),
                             middle=[float(v) for v in middle])).encode()
     sys.stdout.buffer.write(struct.pack('<II', len(about), len(data)) + about + data)
