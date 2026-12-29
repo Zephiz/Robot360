@@ -109,7 +109,7 @@ export function serveField({
       hasLibrary: !!api,
       hasSessions: !!(api && sessions),
       hasRoutes: !!routeService,
-      live: live ? { views: live.list(), map: live.hasMap } : null,
+      live: live ? { views: live.list(), map: live.hasMap, ai: live.hasAi } : null,
       routing: !!r?.active,
       stop: stopFor(device),
       // The robot walks, and not for a route of Field
@@ -274,15 +274,21 @@ export function serveField({
               : await live.next(name, Number(query.get('after')) || 0, {
                   anyway: query.get('anyway') === '1',
                   controls: controls(),
+                  watch: (query.get('ai') || '').split(','),
                   gone: gone.signal,
                   device,
                   guest: !practice && !!device.viewer,
                 })
           if (gone.signal.aborted) return
           if (!paired()) return signIn()
-          const { about, data, type, n, age } = picture
+          const { about, data, type, n, age, ai } = picture
           if (!about) return send(200, picture)
-          res.setHeader('X-Live', JSON.stringify({ ...about, n, age: Math.round(age) || 0 }))
+          // A header holds plain letters only
+          const said = JSON.stringify({ ...about, n, age: Math.round(age) || 0, ai })
+          res.setHeader(
+            'X-Live',
+            said.replace(/[^ -~]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0')),
+          )
           if (type?.startsWith('image/')) return send(200, data, type)
           res.setHeader('Content-Encoding', 'deflate')
           return send(200, data, 'application/octet-stream')

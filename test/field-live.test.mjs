@@ -408,7 +408,11 @@ test('the page asks for one picture after the other, and only for what is there'
   await once(server, 'listening')
   const url = 'http://127.0.0.1:' + server.address().port
   const get = (path, options) => fetch(url + path, options)
-  assert.deepEqual((await (await get('/status')).json()).live, { views: ['lidar'], map: true })
+  assert.deepEqual((await (await get('/status')).json()).live, {
+    views: ['lidar'],
+    map: true,
+    ai: false,
+  })
   const first = get('/live?view=lidar&after=0')
   await delay(50)
   // The points travel packed, and the browser unpacks them by itself

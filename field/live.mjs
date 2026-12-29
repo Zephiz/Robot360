@@ -19,6 +19,8 @@ const MOST_OF_ONE = 4 // one device cannot take all the places
 const FAILED_MS = 60000 // a saved map that could not be read is not tried again for this long
 const LEFT_MS = 5000 // the same after everybody left while a map was being prepared
 const HOLD_MS = 4000 // a recording gets this long to take a camera
+const FRESH_MS = 3000 // the screen calls an older picture late
+const WANTED_MS = 5000 // a screen that is still open has asked within this time
 // Runs a program after everything else on the robot. Linux may share the processor between groups of programs first, and
 // Field and what it starts are one group. So the program gets a group of its own, which also comes last. Linux takes one
 // such change in a tenth of a second and refuses the others, so each program tries again.
@@ -53,12 +55,12 @@ function gap() {
 }
 
 // One source and its newest picture. `open(put, ended)` starts it and returns the function that ends it. `blocked()`
-// says why it must not run now, if it must not.
+// says why it must not run now, if it must not. The pictures count up from `first`.
 export function source(
   open,
-  { idleMs = IDLE_MS, waitMs = WAIT_MS, retryMs = RETRY_MS, blocked = () => '' } = {},
+  { idleMs = IDLE_MS, waitMs = WAIT_MS, retryMs = RETRY_MS, blocked = () => '', first = 0 } = {},
 ) {
-  let n = 0
+  let n = first
   let latest = null
   let problem = ''
   let end = null
@@ -122,19 +124,25 @@ export function source(
   }
   // Ends the source when nobody looks any more, and starts it again when it ended by itself
   const timer = setInterval(() => {
-    if (!waiting.size && performance.now() - asked > idleMs) end?.()
+    const kept = [...waiting.values()].some((w) => !w.looks)
+    if (!kept && performance.now() - asked > idleMs) end?.()
     else if (!stopped()) start()
   }, 250)
   timer.unref()
+  const keep = () => {
+    asked = performance.now()
+    if (!stopped()) start()
+  }
   return {
+    // Runs on for a while, as if a screen had asked
+    keep,
     // `device` is who asks. `guest` is one that came in with the watch code. Guests share the places, and never take one
-    // from the operator.
-    async next(after, { gone, device, guest = true } = {}) {
-      const own = [...waiting.values()].filter((d) => device && d === device).length
+    // from the operator. One that only `looks` takes what there is and does not keep the source running.
+    async next(after, { gone, device, guest = true, looks = false } = {}) {
+      const own = [...waiting.values()].filter((w) => device && w.device === device).length
       if (own >= MOST_OF_ONE || (guest && waiting.size >= MOST_WAITING))
         throw new FieldError('Too many screens are open.')
-      asked = performance.now()
-      if (!stopped()) start()
+      if (!looks) keep()
       // Between two tries there is nothing to wait for, so the screen hears the reason at once
       if (!latest && problem && !end) return { waiting: problem }
       if (!latest || latest.n === after) {
@@ -146,12 +154,12 @@ export function source(
             done()
           }
           const timeout = setTimeout(go, waitMs)
-          waiting.set(go, device)
+          waiting.set(go, { device, looks })
           gone?.addEventListener('abort', go)
         })
       }
       if (gone?.aborted) return null
-      if (end) asked = performance.now()
+      if (end && !looks) asked = performance.now()
       return latest && latest.n !== after
         ? { ...latest, age: performance.now() - latest.at }
         : { waiting: problem || (latest ? 'No new picture.' : 'Waiting for the first picture.') }
@@ -167,6 +175,11 @@ export function source(
       return this.stop()
     },
     running: () => !!end,
+    // Whether somebody still wants it, and not only looks
+    wanted: () => performance.now() - asked < WANTED_MS,
+    // It has a picture that still passes for a live one
+    fresh: () => !!latest && performance.now() - latest.at < FRESH_MS,
+    problem: () => problem,
     close() {
       clearInterval(timer)
       return this.release()
@@ -174,8 +187,8 @@ export function source(
   }
 }
 
-// The LiDAR helper writes two lengths, a line of JSON about the picture and the packed points
-export function readFrames(onFrame) {
+// Two lengths, a line of JSON about the picture, and the picture. The LiDAR helper and the detection program send this.
+export function readFrames(onFrame, most = 1 << 24) {
   let chunks = []
   let size = 0
   return (chunk) => {
@@ -186,7 +199,7 @@ export function readFrames(onFrame) {
       if (chunks[0].length < 8) chunks = [Buffer.concat(chunks)]
       const head = chunks[0].readUInt32LE(0)
       const data = chunks[0].readUInt32LE(4)
-      if (head > 65536 || data > 1 << 24) throw new Error('Unexpected data from the LiDAR helper.')
+      if (head > 65536 || data > most) throw new Error('Unexpected data for a live picture.')
       const all = 8 + head + data
       if (size < all) return
       const whole = chunks.length > 1 ? Buffer.concat(chunks) : chunks[0]
@@ -394,7 +407,7 @@ export function cameraSource(
     ...options,
     blocked,
   })
-  return { ...camera, recorded }
+  return { ...camera, recorded, busy: () => recorded() || !!walks() }
 }
 
 // The points of a saved map, thinned to what a phone can turn. The last map stays in memory, not on the disk. One map is
@@ -483,16 +496,44 @@ function wizardRecords(name) {
 }
 
 // `sources` holds what this robot has: lidar, front, rear. `map(name)` gives the thinned points of a saved map.
-export function liveViews({ sources, map, wizard = wizardRecords }) {
+// `ai(name, options)` is what the detection program sees in a camera, on a robot that has one.
+export function liveViews({ sources, map, ai, wizard = wizardRecords }) {
   const allowed = {} // the recording of the Wizard that somebody said yes to, for each camera
+  const eyes = {}
+  for (const name of ai ? ['front', 'rear'].filter((n) => sources[n]) : []) {
+    // Nobody has measured yet what a second reader of the camera does to a recording or to a robot that walks
+    const blocked = () =>
+      sources[name].busy?.() || wizard(name)
+        ? 'The AI waits while the robot walks, maps or records.'
+        : ''
+    eyes[name] = ai(name, { blocked })
+  }
+  // The next picture of a camera. While the AI watches it, its picture is the one that everybody gets, because its boxes
+  // fit no other one and the camera then has one reader only. `mine` says whether this screen wants the AI.
+  function look(name, after, mine, who) {
+    const own = sources[name]
+    const seen = eyes[name]
+    if (!seen?.fresh() || (!mine && !seen.wanted() && own.fresh())) return own.next(after, who)
+    // The camera's own preview takes over when nobody wants the AI any more
+    if (!mine && !seen.wanted()) own.keep()
+    return seen.next(after, { ...who, looks: !mine })
+  }
   return {
     list: () => Object.keys(NAMES).filter((name) => sources[name]),
     hasMap: !!map,
+    hasAi: !!Object.keys(eyes).length,
     map,
     // `who` is the device that asks. Only the one in control may answer the question about the Wizard.
-    async next(name, after, { anyway, controls, ...who } = {}) {
+    // `watch` names the cameras that this screen wants the AI to watch. What it says about them comes with every answer.
+    async next(name, after, { anyway, controls, watch = [], ...who } = {}) {
       const from = Object.hasOwn(sources, name) && sources[name]
       if (!from) throw new FieldError(`${NAMES[name] || 'This view'} is not set up on this robot.`)
+      const watched = Object.keys(eyes).filter((n) => watch.includes(n))
+      for (const n of watched) eyes[n].keep()
+      const says = (answer) =>
+        answer && watched.length
+          ? { ...answer, ai: Object.fromEntries(watched.map((n) => [n, eyes[n].now()])) }
+          : answer
       // The operator decides, because nobody knows whether the camera serves two readers without a fault
       const recording = name !== 'lidar' && !from.recorded?.() && wizard(name)
       // Its yes opens the camera. Others may look on, but not open it again after that device has closed it.
@@ -500,22 +541,23 @@ export function liveViews({ sources, map, wizard = wizardRecords }) {
       if (recording && !allowedNow) {
         if (!anyway || !controls) {
           void from.stop()
-          return {
+          return says({
             waiting:
               'The Wizard is recording this camera. A live picture at the same time could disturb the recording.' +
               (controls ? '' : ' Only the device in control can show it anyway.'),
             ask: !!controls,
-          }
+          })
         }
         allowed[name] = recording
       }
-      return from.next(after, who)
+      return says(await look(name, after, watched.includes(name), who))
     },
     // A recording goes first. It waits for the camera for a moment only.
     async release(names) {
-      const all = Promise.all(names.map((name) => sources[name]?.release()))
+      const all = Promise.all(names.flatMap((n) => [sources[n]?.release(), eyes[n]?.release()]))
       await Promise.race([all, new Promise((done) => setTimeout(done, 2000))])
     },
-    close: () => Promise.all(Object.values(sources).map((s) => s.close())),
+    close: () =>
+      Promise.all([sources, eyes].flatMap((s) => Object.values(s)).map((s) => s.close())),
   }
 }
