@@ -31,6 +31,11 @@ def scene_of(tracks, w, h, near):
     return s
 
 
+def level(x):
+    """How urgent one person, vehicle or animal of a scene is: now, look or None."""
+    return 'now' if x['coming'] or x['how_near'] == 'close' and x['where'] == 'in front' else 'look' if x['how_near'] == 'close' else None
+
+
 STOPPED = 'The checks have stopped'
 HANGS, PART = "The picture doesn't change", 'Part of the view is covered or blank'
 
@@ -63,30 +68,35 @@ class Sight:
             return PART
 
 
-def holds(scene, why_blind):
+SIDES = {'front': {'in front': 'in front', 'left': 'on the left', 'right': 'on the right'},
+         'rear': {'in front': 'behind', 'left': 'behind, left in the picture', 'right': 'behind, right in the picture'}}  # the rear picture shows the robot's left on the right
+
+
+def holds(scene, why_blind, camera='front'):
     """Every rule that is true right now: key, level, words, seconds it must last."""
+    side = SIDES[camera]
     out, close = [], [p for p in scene['people'] if p['how_near'] == 'close']
     if why_blind:
         sure = why_blind not in (HANGS, PART)  # a robot in a calm yard or in front of a wall can look like these two
-        out.append(('blind', 'now', 'Not watching' if why_blind == STOPPED else "Camera can't see", why_blind, 1.0) if sure else ('hangs' if why_blind == HANGS else 'part', 'look', 'Check the camera', why_blind, 1.0))
+        out.append(('blind', 'now', "%s camera %s" % (camera.capitalize(), "isn't watched" if why_blind == STOPPED else "can't see"), why_blind, 1.0) if sure else ('hangs' if why_blind == HANGS else 'part', 'look', 'Check the %s camera' % camera, why_blind, 1.0))
     front = [p for p in close if p['where'] == 'in front']
     if front:
-        out.append(('person', 'now', 'Person close in front', '%d close, %d in view' % (len(close), len(scene['people'])), .3))
+        out.append(('person', 'now', 'Person close ' + side['in front'], '%d close, %d in view' % (len(close), len(scene['people'])), .3))
     elif close:
-        out.append(('person', 'look', 'Person close on the ' + close[0]['where'], '%d close, %d in view' % (len(close), len(scene['people'])), .8))
+        out.append(('person', 'look', 'Person close ' + side[close[0]['where']], '%d close, %d in view' % (len(close), len(scene['people'])), .8))
     bare = [p for p in close if p['helmet'] == 'no']
     if bare:
-        out.append(('helmet', 'look', '%s without a helmet' % ('1 person' if len(bare) == 1 else '%d people' % len(bare)), 'Checked only for people who are close', .3))
+        out.append(('helmet', 'look', '%s without a helmet%s' % ('1 person' if len(bare) == 1 else '%d people' % len(bare), ' behind' if camera == 'rear' else ''), 'Checked only for people who are close', .3))
     cars = scene['vehicles']
     first = next((x for x in cars if x['how_near'] == 'close' and x['where'] == 'in front'), None) or next((x for x in cars if x['coming']), None) or next((x for x in cars if x['how_near'] == 'close'), None)
     if first:
-        side, more = first['where'] if first['where'] == 'in front' else 'on the ' + first['where'], '%d vehicle%s in view' % (len(cars), '' if len(cars) == 1 else 's')
+        where, more = side[first['where']], '%d vehicle%s in view' % (len(cars), '' if len(cars) == 1 else 's')
         if first['coming']:
-            out.append(('vehicle', 'now', 'Vehicle coming closer ' + side, more, .3))  # far away, a car is easily taken for a bus
+            out.append(('vehicle', 'now', 'Vehicle coming closer ' + where, more, .3))  # far away, a car is easily taken for a bus
         else:
-            out.append(('vehicle', 'now' if first['where'] == 'in front' else 'look', '%s close %s' % (first['kind'].capitalize(), side), more, .3 if first['where'] == 'in front' else .8))
+            out.append(('vehicle', 'now' if first['where'] == 'in front' else 'look', '%s close %s' % (first['kind'].capitalize(), where), more, .3 if first['where'] == 'in front' else .8))
     if scene['animals']:
-        out.append(('animal', 'look', scene['animals'][0]['kind'].capitalize() + ' in view', scene['animals'][0]['how_near'].capitalize(), .8))
+        out.append(('animal', 'look', scene['animals'][0]['kind'].capitalize() + (' behind' if camera == 'rear' else ' in view'), scene['animals'][0]['how_near'].capitalize(), .8))
     return out
 
 

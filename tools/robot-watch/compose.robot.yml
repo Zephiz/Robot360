@@ -1,22 +1,21 @@
 # The same chain on GOS, the robot's computer for our own programs. NOT TRIED ON THE ROBOT YET.
 # The cores, the detector and the memory follow the speed test of 29 December 2026 on the parked robot. It used small test programs, not this one.
-# It only reads the front camera. It sends nothing to NOS (navigation) or AOS (movement), and the guard below makes sure of that.
+# It only reads the two cameras, each only while Field asks for it. It sends nothing to NOS (navigation) or AOS (movement), and the guard below makes sure of that.
 #   docker compose -f compose.robot.yml up -d      only while the robot stands, because large models load
 # First write a file called .env next to this one:
-#   WATCH_CODE=     your own access code, at least 6 letters or numbers
-#   WATCH_BIND=     the address of GOS on the Wi-Fi that the phones use. The page is not encrypted, so use only the robot's own Wi-Fi.
-#   CAMERA=         the address of the computer that sends the front camera's video
+#   CAMERA=         the address of the computer that sends the cameras' video
 #   FIELD=          the address of the computer that Field runs on
+#   GOS=            the address of this computer on the robot's inner network, never the one on a Wi-Fi: the stream shows people and is not encrypted
 #   CHIP_GROUP=     the number that this prints: stat -c %g /dev/dri/card1      Without it the program may not use the AI chip
 # Put this folder and Docker's own storage on the data partition. The base partition is nearly full.
 name: robot-watch
 x-log: &log {driver: json-file, options: {max-size: 10m, max-file: "2"}}
 services:
-  guard: # holds the network of watch: the camera and the decision model may be reached, nothing else on the robot
+  guard: # holds the network of watch: the cameras and the decision model may be reached, nothing else on the robot
     image: robot-watch-guard:arm64
     environment: ["CAMERA=${CAMERA:?Set CAMERA in .env}", "FIELD=${FIELD:?Set FIELD in .env}", "MODEL=172.30.91.0/28"]
-    networks: [inside, phone]
-    ports: ["${WATCH_BIND:?Set WATCH_BIND to the address of GOS on the Wi-Fi that the phones use}:8080:8080"] # for Field add "address-of-GOS-inside-the-robot:8091:8091"
+    networks: [inside, field]
+    ports: ["${GOS:?Set GOS in .env}:8091:8091"]
     cap_drop: [ALL]
     cap_add: [NET_ADMIN, NET_RAW]
     security_opt: ["no-new-privileges:true"]
@@ -24,9 +23,9 @@ services:
     logging: *log
   decide:
     image: robot-watch-decide:arm64
-    # It waits, so that it never loads in the same moment as the detector. Large models that load together held up the robot's LiDAR program.
-    command: [sh, -c, "sleep 20; exec llama-server --host 0.0.0.0 --port 9931 --offline --no-ui -c 2048 -b 2048 -ub 2048 -t 2 --cpu-range 6-7 --cpu-strict 1 --cpu-range-batch 6-7 --cpu-strict-batch 1 -m /models/decision.gguf"]
-    volumes: ["./models/Kev-0.8B-Q8_0.gguf:/models/decision.gguf:ro"]
+    # It waits, so that it never loads in the same moment as the detectors. Large models that load together held up the robot's LiDAR program.
+    command: [sh, -c, "sleep 60; exec llama-server --host 0.0.0.0 --port 9931 --offline --no-ui -c 2048 -b 2048 -ub 2048 -t 2 --cpu-range 6-7 --cpu-strict 1 --cpu-range-batch 6-7 --cpu-strict-batch 1 -m /models/decision.gguf"]
+    volumes: ["./models/${DECISION_MODEL:-d1-Omni-2B-Q4_0.gguf}:/models/decision.gguf:ro"]
     cpuset: "6,7"
     mem_limit: 3g # Kev used 2.0 GB on the robot, d1-Omni-2B 2.1 GB
     networks: [inside]
@@ -37,18 +36,19 @@ services:
     logging: *log
   watch:
     image: robot-watch-watch:arm64
-    environment: ["WATCH_CODE=${WATCH_CODE:?Set WATCH_CODE to an access code of at least 6 letters or numbers}", "CAMERA=${CAMERA}", "FIELD=${FIELD}", "TZ=Asia/Kuala_Lumpur"]
+    environment: ["CAMERA=${CAMERA}", "FIELD=${FIELD}", "TZ=Asia/Kuala_Lumpur"]
     volumes:
       - ./config.robot.json:/app/config.json:ro
       - ./models:/app/models:ro
       - ./lib/librknnrt.so:/usr/lib/librknnrt.so:ro
       - /proc/device-tree/compatible:/app/compatible:ro # the name of the chip, from a place that Docker hides inside
-      - alerts:/data
     devices: ["/dev/dri:/dev/dri"]
     group_add: ["${CHIP_GROUP:?Set CHIP_GROUP to the number that stat -c %g /dev/dri/card1 prints}"] # the AI chip's library opens the card files, not the render files
-    cpuset: "0-5" # 0 to 3 only for video. The detector's own core must not decode video. See "pin" in config.robot.json
+    cpuset: "0-5" # 0 to 3 only for video. The detectors' own core must not decode video. See "pin" in config.robot.json
     cpu_shares: 110 # lets the robot's own programs go first on cores 0 to 3. Where "docker info" says "Cgroup Driver: cgroupfs", it only works with a line more here: cgroup_parent: "/"
-    mem_limit: 2g
+    mem_limit: 3g
+    read_only: true
+    tmpfs: [/tmp]
     network_mode: service:guard
     depends_on: {guard: {condition: service_healthy}}
     cap_drop: [ALL]
@@ -57,6 +57,4 @@ services:
     logging: *log
 networks:
   inside: {internal: true, ipam: {config: [{subnet: 172.30.91.0/28}]}}
-  phone: {}
-volumes:
-  alerts: {}
+  field: {}

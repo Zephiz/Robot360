@@ -1,12 +1,13 @@
 # Robot watch
 
-An experiment. It watches the robot's front camera, finds people, vehicles and helmets, and shows alerts on a phone page. It is view only: nothing in it can move or stop the robot, and it sends nothing to navigation, movement or Field.
+An experiment. It watches the robot's front and rear cameras, finds people, vehicles and helmets, and tells Field what it sees: boxes with names, warnings, and a decision ("Go on", "Slow down" or "Wait") with how sure it is. Field shows that in its Live view. It is view only: nothing in it can move, slow or stop the robot, it sends nothing to navigation or movement, and it saves no pictures.
 
-**Status:** runs in Docker on a PC with a recording and made-up scenes in place of the camera. This program has not run on the robot. Its detector and decision model have, in a [speed test](#speeds-measured-on-the-robot). It is not a safety device.
+**Status:** runs in Docker on a PC with recordings and made-up scenes in place of the cameras. Field's side of it is being built. This program has not run on the robot. Its detector and decision model have, in a [speed test](#speeds-measured-on-the-robot). It is not a safety device.
 
 ```
-camera or recording → detector → helmet check → fixed rules → alerts with photo and clip → phone page
-                          └→ plain sentences → decision model → notes only
+front camera → detector → helmet check → fixed rules → boxes and warnings ─┐
+rear camera  → detector → helmet check → fixed rules → boxes and warnings ─┼→ Field's Live view
+                 both → plain sentences → decision model → one decision ───┘
 ```
 
 ## Files that are not in GitHub
@@ -15,45 +16,70 @@ Recordings show people and client sites, so they stay in the team's shared folde
 
 | Put it in | What | Where from |
 | --- | --- | --- |
-| `camera/front.mp4` | A recording of the front camera, H.264 or H.265 | The team's shared folder |
+| `camera/front.mp4` and `camera/rear.mp4` | Recordings of the two cameras, H.264 or H.265 | The team's shared folder |
 | `models/ppyoloe_plus_l.onnx` | Detector, Apache 2.0 | [PaddleDetection](https://github.com/PaddlePaddle/PaddleDetection), exported to ONNX with three output sizes |
 | `models/helmet_r18_416.onnx` | Helmet model, Apache 2.0 | [StatsGary/rtdetr-v2-r18-hard-hat](https://huggingface.co/StatsGary/rtdetr-v2-r18-hard-hat), exported to ONNX at 416 × 416 |
-| `models/Kev-0.8B-Q8_0.gguf` | Decision model, Apache 2.0 | [ggml-org/Kev-0.8B-GGUF](https://huggingface.co/ggml-org/Kev-0.8B-GGUF) |
+| `models/d1-Omni-2B-Q4_0.gguf` | Decision model. Free for companies below 10 million US dollars of yearly revenue | The team's shared folder |
 | `decide/bin/llama-server-amd64` and `-arm64` | llama.cpp v1.2.0 | `decide/build-llama.sh` makes the arm64 one. The amd64 one is an ordinary static build |
 | `models/ppyoloe_plus_l_640_int8_rk3588.rknn` | Detector for the robot's AI chip, robot only | Converted from the same model with rknn-toolkit2 2.3.2 |
 | `lib/librknnrt.so` | Library of the AI chip, version 2.3.2, robot only | [airockchip/rknn-toolkit2](https://github.com/airockchip/rknn-toolkit2) |
 
-The team has them ready in the folder `robot-ai-compute/docker-chain`, except the decision model, which the link gives.
+The team has them ready in the folder `robot-ai-compute/docker-chain`. Another decision model needs only its file name in `.env`, for example `DECISION_MODEL=Kev-0.8B-Q8_0.gguf` ([Kev](https://huggingface.co/ggml-org/Kev-0.8B-GGUF), Apache 2.0).
 
 ## Run it on a PC
 
-Write your own access code (at least 6 letters or numbers) in a file called `.env` in this folder:
+`docker compose up --build`, then see it in Field, or without Field in a small window: `python3 look.py http://localhost:8091 front`. It needs Python 3 with OpenCV. A PC without a graphics card manages only one or two checks a second on each camera with the big detector. For five or six, put `ppyoloe_plus_s.onnx` in `config.json`.
 
+To work on Field without the models, cameras or Docker, use `stand-in.py`. It plays recorded answers and can also be told to misbehave.
+
+## What Field gets
+
+`GET /live?camera=front` (or `rear`) on port 8091 answers with a stream that goes on until Field closes it. Each frame is two unsigned 32-bit numbers, little endian (length of the JSON, length of the picture), then the JSON, then the JPEG that the detector looked at, so the boxes always fit it. With `&pictures=0` there are no pictures.
+
+```json
+{"name":"3f9c0a1be2d4","n":1234,"camera":"front","age_ms":190,"size":[800,600],"why":null,
+ "boxes":[{"box":[0.41,0.22,0.55,0.93],"name":"person","score":0.91,"id":12,"level":"now","more":"no helmet"}],
+ "warnings":[{"level":"now","title":"Person close in front","more":"1 close, 2 in view"}],
+ "decision":{"text":"Wait","sure":0.57,"age_ms":4200},"rate":9.6}
 ```
-WATCH_CODE=your-own-code
-```
 
-Then start it with `docker compose up --build`, open `http://this-computer:8080` on a phone in the same network and enter the code. The page isn't encrypted, so use it only on a Wi-Fi network that you trust.
+- **The connection is the switch.** A camera is only read, and the models only work, while a connection for it is open. The camera is let go within half a second after the last one closes.
+- `why` says why a camera isn't watched, in a sentence. An empty list of warnings never means that the way is free.
+- `age_ms` is the age of the checked picture, counted from its arrival. What the camera itself needs is not in it.
+- At most five frames a second, and at least one, also when there is nothing new. The first comes within a second. No frame for 3 seconds means that the program is gone.
+- At most 8 connections, 40 boxes and 8 warnings.
+- Only the addresses in `only_from` get an answer. No request changes a setting.
 
-## What gives an alert
+## What gives a warning
 
-| Alert | Level | Who decides |
+| Warning | Level | Who decides |
 | --- | --- | --- |
-| Person or vehicle close in front | Now | Fixed rule |
+| Person or vehicle close in front, or close behind | Now | Fixed rule |
 | Vehicle coming closer: it grows so fast in the picture that it is here within 3 seconds, also when the robot walks up to a parked one | Now | Fixed rule |
-| Camera can't see: dark, too bright, covered, blurred, late or no picture, or the checks have stopped | Now | Fixed rule |
+| A camera can't see: dark, too bright, covered, blurred, late or no picture, or the checks have stopped | Now | Fixed rule |
 | Check the camera: the picture doesn't change, or part of it is covered | Look | Fixed rule |
 | Person or vehicle close at the side, animal in view | Look | Fixed rule |
 | Close person without a helmet | Look | Fixed rule on the helmet model |
-| Vehicle and people together, a group has gathered | AI note | Decision model, sure two times in a row |
 
-The big line on the page always shows what is true now. The list gets one entry for each event. When the same thing comes back within 15 seconds (5 for Now), it counts as the same event. The decision model can only add notes. When it stops, the rules go on. Limits and questions are in `config.json`.
+Limits and the question for the decision model are in `config.json`.
 
-Photos and clips show people. The oldest are deleted when the space is used up (`keep_mb`). To delete them all, for example before the robot leaves a client's site, run `docker compose down -v`.
+## The decision
 
-## An answer for Field, off by default
+The decision model reads what both cameras see as plain sentences and picks "Go on", "Slow down" or "Wait". It answers about every 8 seconds, and is asked at once when somebody comes close. It is only an opinion: it can't change or hide a warning. It isn't shown when it is older than 20 seconds, when somebody has come close since it was asked, or when it is less careful than a red warning.
 
-`GET /ask` on port 8091 tells Field what the camera sees, for example `{"answer":"slower","name":"3f9c0a1be2d4","picture":1234,"age_ms":180}`. It is an answer, never a command: Field asks just before it sends a point and decides by itself. Only fixed rules make the answer, never the decision model.
+In made-up scenes (`quiz_decision_model.py`, 29 December 2026):
+
+| | d1-Omni-2B | Kev |
+| --- | --- | --- |
+| Decision right | 33 of 36 | 53 of 81 |
+| "Go on" with somebody close | 0 of 12 | 3 of 27 |
+| Helmet questions right | 68 of 90 | 80 of 90 |
+
+d1-Omni-2B was chosen, because the decision doesn't depend on helmets, and the helmet warnings come from the picture.
+
+## An answer for "slower", off by default
+
+`GET /ask` on the same port tells Field what the front camera sees, for example `{"answer":"slower","name":"3f9c0a1be2d4","picture":1234,"age_ms":180}`. It is an answer, never a command: Field asks just before it sends a point and decides by itself. Only fixed rules make the answer, never the decision model.
 
 | Answer | Meaning |
 | --- | --- |
@@ -61,7 +87,7 @@ Photos and clips show people. The oldest are deleted when the space is used up (
 | `wait` | A person is close, three checks in a row |
 | `none` | Nothing to say, or the camera can't see. It never means that the way is free |
 
-`name` is new at each start and `picture` goes up with each checked picture, so Field can tell when an answer is old. To turn it on, set `"on": true` under `ask` in the config, list who may ask in `only_from`, and open the port in the compose file. It is meant for the pretend robot only until it has been tried and approved.
+`name` is new at each start and `picture` goes up with each checked picture, so Field can tell when an answer is old. To turn it on, set `"ask": true` under `field` in the config. The front camera is then watched all the time. It is meant for the pretend robot only until it has been tried and approved.
 
 Field refuses an answer that is more than 1 second old, so `age_ms` should stay under about 700. It is no protection from vehicles: `slower` came only 1 to 2 seconds before a car, and Field acts only at the next point.
 
@@ -69,14 +95,15 @@ Field refuses an answer that is more than 1 second old, so `age_ms` should stay 
 
 - It doesn't know safety vests, cones, tools, fire, smoke or site equipment.
 - "Close" is judged from the size in the picture. It is not a measured distance, and somebody who sits looks further away.
-- Helmets are only checked on close people, and it takes a moment. Until then the page says "not clear yet".
+- Helmets are only checked on close people, and it takes a moment. Until then the box has no word about it.
+- The rear picture shows the robot's left on its right side, so warnings there say "left in the picture".
 - Small, far or half-hidden people are sometimes missed.
 - The delay inside the camera itself isn't known. The program only notices when pictures get later than they were.
-- When it checks fewer than about 2 pictures a second, fast people and vehicles can pass between two checks. The page shows the number.
+- When it checks fewer than about 2 pictures a second, fast people and vehicles can pass between two checks. `rate` in the stream is that number.
 
 ## On the robot
 
-`compose.robot.yml` and `config.robot.json` are written for the robot's computer for our own programs. Their settings follow the speed test below, but the program itself is **not tried there yet**. The detector runs there on the AI chip as an INT8 `.rknn` file. Build the images on a PC and copy them over:
+`compose.robot.yml` and `config.robot.json` are written for the robot's computer for our own programs. Their settings follow the speed test below, but the program itself is **not tried there yet**. The detectors run there on the AI chip as an INT8 `.rknn` file, one on each AI core. Build the images on a PC and copy them over:
 
 ```
 docker buildx build --platform linux/arm64 -t robot-watch-guard:arm64 --load guard
@@ -84,19 +111,19 @@ docker buildx build --platform linux/arm64 -t robot-watch-decide:arm64 --load de
 docker buildx build --platform linux/arm64 --build-arg CHIP=1 -t robot-watch-watch:arm64 --load watch
 ```
 
-- The robot's own addresses, the access code and one group number go in a file called `.env`, which Git ignores. The top of `compose.robot.yml` lists them. The team's `docker-chain/robot.env` has the two addresses. The other three values must be filled in.
-- `guard` holds the network. The program can reach the camera's video and the decision model, and nothing else on the robot or outside it. Phones can reach the page, and only Field can reach the answer.
-- When the checks stop for 30 seconds, the program starts again by itself.
-- After each restart of the robot's computer, run `docker compose -f compose.robot.yml up -d` again and look at the page. Docker doesn't try again when the Wi-Fi address comes late, and older versions sometimes leave `watch` off.
-- Before the first start, check four things there: `docker version` says 20.10.10 or newer, `docker info` names the cgroup driver (see `cpu_shares` in the compose file), `cat /proc/device-tree/compatible` names the RK3588, and the robot's network filter lets phones reach port 8080.
+- The robot's own addresses and one group number go in a file called `.env`, which Git ignores. The top of `compose.robot.yml` lists them.
+- `guard` holds the network. The program can reach the cameras' video and the decision model, and nothing else on the robot or outside it. Only Field's computer can reach the program. Phones see it through Field, after signing in there.
+- Each camera has its own program. When one ends or hangs for 30 seconds, only that one starts again.
+- After each restart of the robot's computer, run `docker compose -f compose.robot.yml up -d` again. Older versions of Docker sometimes leave `watch` off.
+- Before the first start, check three things there: `docker version` says 20.10.10 or newer, `docker info` names the cgroup driver (see `cpu_shares` in the compose file), and `cat /proc/device-tree/compatible` names the RK3588.
 
 | Setting | Why |
 | --- | --- |
-| Video is decoded on processor cores 0 to 3, the detector uses core 5, the helmet check core 4, the decision model cores 6 and 7 | On the detector's core, decoding made the detector slower. The robot's own programs share cores 0 to 3, so `cpu_shares` is there to let them go first (see the compose file) |
+| Video is decoded on processor cores 0 to 3, the detectors use core 5, the helmet checks core 4, the decision model cores 6 and 7 | On the detectors' core, decoding made them slower. The robot's own programs share cores 0 to 3, so `cpu_shares` is there to let them go first (see the compose file) |
 | The detector always takes the newest picture | A fixed picture rate held pictures back |
-| PP-YOLOE+ L on one AI core | The most accurate one that stays under 0.2 seconds. With X, 95 of 100 checks took up to 0.24 seconds on the front camera |
-| The models load one after another (`load_gap_s`, and a wait of 20 seconds for the decision model) | Three large detectors that loaded in the same moment held up the robot's LiDAR program for almost a second. So also start the program only while the robot stands |
-| 3 GB of memory for the decision model | It used 2.0 GB there |
+| PP-YOLOE+ L, one AI core and one program for each camera | The most accurate one that stays under 0.2 seconds. With X, 95 of 100 checks took up to 0.24 seconds on the front camera. Detectors that shared one loaded model crashed |
+| The models load one after another (`load_gap_s`, and a wait of 60 seconds for the decision model) | Three large detectors that loaded in the same moment held up the robot's LiDAR program for almost a second. So also start the program only while the robot stands |
+| 3 GB of memory for the decision model | d1-Omni-2B used 2.1 GB there, Kev 2.0 GB |
 
 ### Speeds measured on the robot
 
@@ -112,14 +139,11 @@ docker buildx build --platform linux/arm64 --build-arg CHIP=1 -t robot-watch-wat
 
 The detector rows and the temperature are from a run of 5 minutes with d1-Omni-2B. Kev ran beside the same detector at a fixed 8 pictures a second, in shorter runs. The longest run was 15 minutes, with the bigger detector X.
 
-- Kev stays the decision model. It is faster and its licence has no limit on company size. d1-Omni-2B was right more often in made-up scenes (91% against 85%) and fits too, but it is free for companies only below 10 million US dollars of yearly revenue.
-- With 3 seconds for an answer, 5 seconds of rest and two sure answers in a row, an AI note comes up to about 25 seconds after it became true. The fixed rules don't wait for it.
-- This program watches the front camera only. The test shows that the rear one fits too, as a second program on its own AI core. Three detectors that shared one loaded model crashed.
-
 ### Still not measured
 
-- This program on the robot: resizing, Python, the rules, the page and the real helmet check come on top of the times above. Open `http://address:8080/health` and look at `checks_a_second` and `age_ms`, the age of the newest checked picture.
+- This program on the robot: resizing, Python, the rules, the pictures for Field and the real helmet checks of two cameras come on top of the times above. `rate` and `age_ms` in the stream show it.
 - The whole delay from the scene to the alert, with the camera and the network in it.
+- Two readers on a camera while the robot walks or Field records. Field closes the connection then.
 - Walking, a route, recording or mapping while it runs, and whether navigation stays comfortable then. Also what happens when the program starts again by itself during a walk and loads its models.
 - An hour in the sun or in a hot room, and the battery.
 - People at known distances, in poor light or partly hidden, and a real car.
@@ -132,4 +156,5 @@ The detector rows and the temperature are from a run of 5 minutes with d1-Omni-2
 ## Checks
 
 - `python3 test_rules.py` checks the fixed rules, how people and vehicles are followed, and how late pictures are noticed. It needs OpenCV and NumPy, but no camera and no models.
-- `python3 quiz_decision_model.py <port> <name> <scenes> w` asks a running decision model questions about made-up scenes and counts the right answers.
+- `python3 quiz_decision_model.py <port> <name> <scenes for each right answer>` asks a running decision model the question of `config.json` and three about helmets, in made-up scenes, and counts the right answers.
+- `python3 look.py http://localhost:8091 front sheet.jpg 20` saves what Field gets for 20 seconds as one sheet of pictures.

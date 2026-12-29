@@ -1,5 +1,5 @@
 #!/bin/sh
-# What may go in and out: pictures from the camera, questions to the decision model, phones to the page, Field to its answer. Nothing else.
+# What may go in and out: pictures from the cameras, questions to the decision model, and Field that asks what they see. Nothing else.
 set -eu
 rm -f /tmp/ready
 t=iptables; $t -S >/dev/null 2>&1 || t=iptables-legacy
@@ -8,7 +8,6 @@ for c in OUTPUT INPUT; do $t -A $c -m conntrack --ctstate ESTABLISHED,RELATED -j
 $t -A OUTPUT -o lo -j ACCEPT; $t -A INPUT -i lo -j ACCEPT
 $t -A OUTPUT -p tcp -d "$CAMERA" --dport 8554 -j ACCEPT
 $t -A OUTPUT -p tcp -d "$MODEL" --dport 9931 -j ACCEPT
-$t -A INPUT -p tcp --dport 8080 -j ACCEPT
 $t -A INPUT -p tcp -s "$FIELD" --dport 8091 -j ACCEPT
 if ip6tables -S >/dev/null 2>&1; then ip6tables -P OUTPUT DROP; ip6tables -P INPUT DROP; fi
 $t -S; touch /tmp/ready

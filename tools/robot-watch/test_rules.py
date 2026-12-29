@@ -1,13 +1,15 @@
 """Checks of the fixed rules, without a camera or a model: python3 test_rules.py"""
 import os
 import sys
+import time
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'watch'))
 import numpy as np
 
 import rules
-from main import Lateness
+from decide import Decider
+from eye import Lateness
 from track import Tracker
 from words import scene_text
 
@@ -20,7 +22,7 @@ def scene(people=(), vehicles=(), animals=()):
 
 
 GROUPS = {'people': ['person'], 'vehicles': ['car']}
-titles = lambda s, why=None: [(r[1], r[2]) for r in rules.holds(s, why)]
+titles = lambda s, why=None, camera='front': [(r[1], r[2]) for r in rules.holds(s, why, camera)]
 
 
 def cv2_noise(rng):
@@ -65,7 +67,7 @@ class Rules(unittest.TestCase):
         self.assertEqual(len(titles(scene([('close', 'left', 'not clear')]))), 1)
 
     def test_blind_camera_does_not_hide_a_person(self):
-        self.assertEqual(titles(scene([('close', 'in front', 'yes')]), 'The picture is dark'), [('now', "Camera can't see"), ('now', 'Person close in front')])
+        self.assertEqual(titles(scene([('close', 'in front', 'yes')]), 'The picture is dark'), [('now', "Front camera can't see"), ('now', 'Person close in front')])
 
     def test_ground_and_own_edge_are_no_car(self):
         group = Tracker(GROUPS).group
@@ -164,7 +166,7 @@ class Rules(unittest.TestCase):
         said = [s.why(np.clip(still + rng.normal(0, .5, still.shape), 0, 255).astype(np.uint8), 20 + i * .2) for i in range(60)]
         self.assertIsNone(said[20])
         self.assertEqual(said[-1], rules.HANGS)
-        self.assertEqual(titles(scene(), rules.HANGS), [('look', 'Check the camera')])
+        self.assertEqual(titles(scene(), rules.HANGS), [('look', 'Check the front camera')])
         covered = lambda: np.where(np.arange(200) < 110, 90, real()).astype(np.uint8)
         self.assertEqual([s.why(covered(), 40 + i * .2) for i in range(30)][-1], rules.PART)
         self.assertIn('dark', s.why(np.full((150, 200), 5, np.uint8), 60))
@@ -182,7 +184,30 @@ class Rules(unittest.TestCase):
         self.assertEqual(got, ['look', 'now'])
 
     def test_words(self):
-        self.assertIn('Person 1 is close, left, not wearing a helmet.', scene_text(scene([('close', 'left', 'no')])))
+        text = scene_text({'front': scene([('close', 'left', 'no')]), 'rear': scene([('close', 'in front', 'yes')])})
+        self.assertIn('front camera. One person is in view. Person 1 is close, left, not wearing a helmet.', text)
+        self.assertIn('rear camera. One person is in view. Person 1 is close, behind the robot, wearing a helmet.', text)
+        self.assertIn("The robot looks back with its rear camera. This camera can't see anything now.", scene_text({'front': scene(), 'rear': None}))
+
+    def test_rear_words(self):
+        self.assertEqual(titles(scene([('close', 'in front', 'no')]), camera='rear'), [('now', 'Person close behind'), ('look', '1 person without a helmet behind')])
+        self.assertEqual(titles(scene([('close', 'left', 'yes')]), camera='rear'), [('look', 'Person close behind, left in the picture')])
+        self.assertEqual(titles(scene(vehicles=[('far away', 'in front', 'coming')]), camera='rear'), [('now', 'Vehicle coming closer behind')])
+        self.assertEqual(titles(scene(), rules.STOPPED, 'rear'), [('now', "Rear camera isn't watched")])
+
+    def test_decision_never_plays_down_a_red_warning(self):
+        now = [{'front': scene()}]
+        d = Decider({'answers': {'Go on': '', 'Slow down': '', 'Wait': ''}}, lambda: (now[0], 0))
+        self.assertIsNone(d.answer(False))
+        for word, red, shown in (('Go on', False, True), ('Go on', True, False), ('Slow down', True, False), ('Wait', True, True)):
+            d.said = word, .6, time.monotonic() - 3
+            self.assertEqual(bool(d.answer(red)), shown, (word, red))
+        d.said, now[0] = ('Go on', .6, time.monotonic() - 3), {'front': None, 'rear': scene([('close', 'left', 'yes')])}
+        self.assertIsNone(d.answer(False))  # somebody has come close since
+        d.about = 2
+        self.assertEqual(d.answer(False)['text'], 'Go on')  # it knew that, so its mistake may be seen
+        d.said = 'Wait', .6, time.monotonic() - 21
+        self.assertIsNone(d.answer(False))
 
 
 unittest.main()

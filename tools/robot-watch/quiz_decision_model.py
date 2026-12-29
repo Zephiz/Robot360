@@ -1,33 +1,54 @@
-"""How often each decision model answers a yes or no question about a scene correctly. The scenes and the right answers are made by this program."""
-import json, random, sys, time, urllib.request
+"""How often a decision model answers correctly: the question from config.json, and three about helmets. The scenes and the right answers are made by this program.
+python3 quiz_decision_model.py <port> <name> <scenes for each right answer> [first number of the scenes]"""
+import json
+import os
+import random
+import sys
+import time
+import urllib.request
+
+os.chdir(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, 'watch')
+from decide import Decider, care
 from words import scene_text
-random.seed(7)
-QS = {'close': ('Is a person close to the robot?', lambda s: any(p['how_near'] == 'close' for p in s['people'])),
-      'bare': ('Is there a person without a helmet?', lambda s: any(p['helmet'] == 'no' for p in s['people'])),
-      'alone': ('Is exactly one person in view?', lambda s: len(s['people']) == 1),
-      'crowd': ('Are four or more people in view?', lambda s: len(s['people']) >= 4),
-      'car_near': ('Is a vehicle close to the robot?', lambda s: any(v['how_near'] == 'close' for v in s['vehicles'])),
-      'both': ('Are people and vehicles in view at the same time?', lambda s: bool(s['people']) and bool(s['vehicles'])),
-      'close_bare': ('Is a person close to the robot and not wearing a helmet?', lambda s: any(p['how_near'] == 'close' and p['helmet'] == 'no' for p in s['people'])),
-      'nobody': ('Is the area free of people?', lambda s: not s['people'])}
-near = lambda: random.choice(['close', 'at middle distance', 'far away'])
-def scene():
-    P = [dict(how_near=near(), where=random.choice(['left', 'in front', 'right']), helmet=random.choice(['yes', 'no', 'not clear'])) for _ in range(random.choice([0, 1, 1, 2, 3, 5]))]
-    for p in P:
-        if p['how_near'] == 'far away': p['helmet'] = 'not clear'
-    return dict(people=P, vehicles=[dict(kind=random.choice(['car', 'truck']), how_near=near(), where=random.choice(['left', 'in front', 'right'])) for _ in range(random.choice([0, 0, 1, 2]))])
-def ask(port, text):
-    b = {'state': text, 'questions': {k: {'type': 'noul', 'instructions': q} for k, (q, _) in QS.items()}}
-    r = urllib.request.Request('http://127.0.0.1:%d/v1/systemone' % port, json.dumps(b).encode(), {'Content-Type': 'application/json'})
-    return {k: v['noul'] for k, v in json.load(urllib.request.urlopen(r, timeout=60))['answers'].items()}
+
 port, name, n = int(sys.argv[1]), sys.argv[2], int(sys.argv[3])
-t, right, by, wrong = time.time(), 0, {k: [0, 0, 0] for k in QS}, []
-for i in range(n):
-    s = scene(); text = scene_text(s); a = ask(port, text)
-    for k, (q, f) in QS.items():
-        ok = (a[k] >= .5) == bool(f(s)); by[k][0] += ok; by[k][1] += 1; by[k][2] += bool(f(s))
-        if not ok and len(wrong) < 400: wrong.append((round(a[k], 2), q, text))
-tot = sum(v[0] for v in by.values())
-print(name, '%d of %d right (%.0f%%)' % (tot, n * len(QS), 100 * tot / n / len(QS)), '%.2f s a scene on this PC' % ((time.time() - t) / n), {k: '%d/%d' % (v[0], v[1]) for k, v in by.items()})
-if len(sys.argv) > 4: [print('  wrong', w) for w in random.sample(wrong, min(6, len(wrong)))]
+with open('config.json') as f:
+    cfg = dict(json.load(f)['decision'], url='http://127.0.0.1:%d/v1/systemone' % port)
+rnd = random.Random(int(sys.argv[4]) if len(sys.argv) > 4 else 11)
+near = lambda: rnd.choice(['close', 'at middle distance', 'far away'])
+
+
+def view():
+    people = [dict(how_near=near(), where=rnd.choice(['left', 'in front', 'right']), helmet=rnd.choice(['yes', 'no', 'not clear'])) for _ in range(rnd.choice([0, 1, 1, 2, 3]))]
+    for p in people:
+        p['helmet'] = p['helmet'] if p['how_near'] != 'far away' else 'not clear'  # as in the real program
+    return dict(people=people, vehicles=[dict(kind=rnd.choice(['car', 'truck']), how_near=near(), where=rnd.choice(['left', 'in front', 'right'])) for _ in range(rnd.choice([0, 0, 1]))])
+
+
+everybody = lambda s: [p for v in s.values() for p in v['people']]
+
+
+def yes_or_no(ask, text):
+    body = json.dumps({'state': text, 'questions': {'it': {'type': 'noul', 'instructions': ask}}}).encode()
+    a = json.load(urllib.request.urlopen(urllib.request.Request(cfg['url'], body, {'Content-Type': 'application/json'}), timeout=60))['answers']['it']['noul']
+    return 'Yes' if a >= .5 else 'No', a
+
+
+QUIZ = {'decision': (cfg['ask'], cfg['answers'], lambda s: list(cfg['answers'])[care(s)]),
+        'somebody bare': ('Is there a person without a helmet?', None, lambda s: any(p['helmet'] == 'no' for p in everybody(s))),
+        'close and bare': ('Is a person close to the robot and not wearing a helmet?', None, lambda s: any(p['helmet'] == 'no' and p['how_near'] == 'close' for p in everybody(s))),
+        'all with helmet': ('Is every person in view wearing a helmet?', None, lambda s: bool(everybody(s)) and all(p['helmet'] == 'yes' for p in everybody(s)))}
+for title, (ask, answers, truth) in QUIZ.items():
+    model, table, t = Decider(dict(cfg, ask=ask, answers=answers), None), {}, time.time()
+    for i in range(20000):
+        if len(table) == (3 if answers else 2) and min(map(len, table.values())) == n:
+            break
+        s = {c: view() for c in rnd.choice([['front'], ['front', 'rear']])}
+        right = truth(s) if answers else 'Yes' if truth(s) else 'No'
+        if len(table.setdefault(right, [])) < n:
+            table[right].append(model.ask(scene_text(s)) if answers else yes_or_no(ask, scene_text(s)))
+    asked = sum(map(len, table.values()))
+    count = lambda right: dict(sorted((a, sum(x[0] == a for x in table[right])) for a in {x[0] for x in table[right]}))
+    print('%-10s %-16s %3d of %d right, %.1f s each |' % (name, title, sum(x[0] == k for k, v in table.items() for x in v), asked, (time.time() - t) / asked),
+          '; '.join('%s was right: %s' % (k, count(k)) for k in sorted(table)), flush=True)

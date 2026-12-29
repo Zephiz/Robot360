@@ -1,4 +1,4 @@
-"""Asks the decision model the plain-word questions from config.json. It may only add notes. It can't stop, change or hide a fixed rule."""
+"""Asks the decision model one question about what the cameras see now. Its answer is a line of text for people. It can't stop, change or hide a fixed rule."""
 import json
 import threading
 import time
@@ -7,51 +7,55 @@ import urllib.request
 from words import scene_text
 
 
-class Decider(threading.Thread):
-    def __init__(self, cfg, tell):
-        super().__init__(daemon=True)
-        self.cfg, self.tell, self.now, self.fresh = cfg, tell, None, threading.Event()
-        self.state, self.twice = {'ok': False, 'took_s': None, 'text': '', 'answers': []}, {}
+def care(scenes):
+    """How much there is to be careful about: 2 with a person or vehicle close, 1 with one at middle distance ahead, else 0."""
+    things = [(camera, x) for camera, s in (scenes or {}).items() if s for x in s['people'] + s['vehicles']]
+    if any(x['how_near'] == 'close' for _, x in things):
+        return 2
+    return int(any(camera == 'front' and x['where'] == 'in front' and x['how_near'] == 'at middle distance' for camera, x in things))
 
-    def show(self, scene, t):
-        """The scene of the newest checked picture, or None when the camera can't see."""
-        now = (scene_text(scene), t) if scene else None
-        if (now and now[0]) != (self.now and self.now[0]):
-            self.fresh.set()
-        self.now = now
+
+class Decider(threading.Thread):
+    def __init__(self, cfg, look):
+        """look: gives (what each watched camera sees, time of the oldest of those pictures), or (None, 0) when there is nothing to ask."""
+        super().__init__(daemon=True)
+        self.cfg, self.look, self.said, self.about, self.state = cfg, look, None, 0, {'ok': None, 'took_s': None}
 
     def ask(self, text):
-        q = {str(i): {'type': 'noul', 'instructions': w['ask']} for i, w in enumerate(self.cfg['watch_for'])}
+        q = {'do': {'type': 'choice', 'instructions': self.cfg['ask'], 'criteria': self.cfg['answers']}}
         r = urllib.request.Request(self.cfg['url'], json.dumps({'state': text, 'questions': q}).encode(), {'Content-Type': 'application/json'})
-        a = json.loads(urllib.request.urlopen(r, timeout=20).read(20000).decode())['answers']
-        return [float(a[k]['noul']) for k in q]
+        a = json.loads(urllib.request.urlopen(r, timeout=20).read(20000).decode())['answers']['do']
+        return a['choice'], float(a['probabilities'][a['choice']])
 
     def run(self):
-        asked = None
+        before, rest = None, 0  # the last question with its answer, and until when the model rests
         while True:
-            self.fresh.wait(5)
-            self.fresh.clear()
-            now = self.now
-            if now is None:  # nothing to ask, and the old answers no longer count
-                self.twice, asked = {}, None
-                self.tell([], None)
+            scenes, t = self.look()
+            if scenes and self.said and time.monotonic() < rest and care(scenes) <= self.about:  # somebody who comes close is worth a question at once
+                time.sleep(.1)
                 continue
-            if now[1] == asked or not self.cfg['watch_for']:  # no new picture since the last question
+            if not scenes:
+                self.said = None
+                time.sleep(.2)
                 continue
-            t0, asked = time.monotonic(), now[1]
+            text, t0 = scene_text(scenes), time.monotonic()
+            if before and before[0] == text:  # the same question gets the same answer, so it only gets a new time
+                self.said, self.about = before[1] + (t,), care(scenes)
+                time.sleep(.2)
+                continue
             try:
-                p = self.ask(now[0])
+                before = text, self.ask(text)
+                self.said, self.about, self.state = before[1] + (t,), care(scenes), {'ok': True, 'took_s': round(time.monotonic() - t0, 1)}
             except Exception as e:  # the rules go on without it
-                self.state = dict(self.state, ok=False, why=str(e)[:80])
+                self.state = {'ok': False, 'took_s': None, 'why': str(e)[:80]}
                 time.sleep(2)
                 continue
-            if self.now is None:  # the camera went away while the model was thinking
-                continue
-            self.state = {'ok': True, 'took_s': round(time.monotonic() - t0, 2), 'text': now[0], 'answers': [{'say': w['say'], 'sure': round(v, 2)} for w, v in zip(self.cfg['watch_for'], p)]}
-            sure = []
-            for w, v in zip(self.cfg['watch_for'], p):
-                self.twice[w['say']] = self.twice.get(w['say'], 0) + 1 if v >= self.cfg['sure'] else 0
-                if self.twice[w['say']] >= 2:  # sure two times in a row, about two different pictures
-                    sure.append((w['say'], v))
-            self.tell(sure, now[1])
-            time.sleep(self.cfg.get('rest_s', 1))
+            print('DECISION %s, %d%% sure, %.1f s |' % (*before[1][:1], round(before[1][1] * 100), time.monotonic() - t0), text, flush=True)
+            rest = time.monotonic() + self.cfg['rest_s']
+
+    def answer(self, red):
+        """The newest answer, or None when it is too old, when somebody has come close since, or when it is less careful than a red warning. red: a fixed rule warns now."""
+        said, answers = self.said, list(self.cfg['answers'])
+        if not said or time.monotonic() - said[2] > 20 or said[0] != answers[-1] and (red or care(self.look()[0]) > self.about):
+            return None
+        return {'text': said[0], 'sure': round(said[1], 2), 'age_ms': int((time.monotonic() - said[2]) * 1000)}
