@@ -638,6 +638,57 @@ test('an open camera preview only looks whether the robot walks', async (t) => {
   assert.match(runner.walks(), /makes a map/)
 })
 
+test('a recording ends the late point of the run before it, also when only a preview has seen the walk', async (t) => {
+  const e = env(t, { points: line })
+  // Slower than the start of a recording, as on the robot
+  const runner = e.open({ stopAgainMs: 400, keepAskingMs: 50 })
+  const { robot, end } = stubborn(e)
+  t.after(end)
+  robot.stands = true
+  let point
+  e.nav.issuePoint = async (to, value) => {
+    point = value
+    throw Object.assign(Error('no answer from the robot for 15 seconds'), { dropped: true })
+  }
+  e.nav.queryNavState = async () => ({ status: robot.stands ? 0 : 3, point })
+  await runner.startRoute(e.route.id, { ...yes, acceptOffRoute: true })
+  await runner.settled()
+  await delay(100)
+  robot.stands = false
+  await until(() => /while the robot walks/.test(runner.walks()), 'the preview to pause')
+  robot.cancels = 0
+  await runner.startManual({ record: {} })
+  await until(() => robot.cancels, 'the cancel')
+  await runner.stopRoute()
+})
+
+test('a stop without a run stays open until the robot has no task', async (t) => {
+  const e = env(t, { points: line })
+  const runner = e.open({ stopAgainMs: 10, keepAskingMs: 60 })
+  const { robot, end } = stubborn(e)
+  t.after(end)
+  let answers = false
+  e.nav.queryNavState = async () => {
+    if (!answers) throw Error('No response')
+    return { status: 0 }
+  }
+  robot.soft = { ok: false }
+  for (const [stop, text] of [
+    [runner.stopRoute, /did not confirm the stop/],
+    [runner.emergencyStop, /did not confirm the Soft/],
+  ]) {
+    answers = false
+    await assert.rejects(stop(), (error) => error.open && text.test(error.message))
+    const { cancels } = robot
+    await delay(200)
+    assert.equal(runner.statusSnapshot().stray, true)
+    // Field only asks. It sends nothing more to a robot that somebody may be driving by now.
+    assert.equal(robot.cancels, cancels)
+    answers = true
+    await until(() => !runner.statusSnapshot().stray, 'the robot to say that it has no task')
+  }
+})
+
 test('a walk that Field noticed itself keeps its Stop, however long the robot pauses', async (t) => {
   const e = env(t, { points: line })
   const runner = e.open({ stopAgainMs: 10, keepAskingMs: 60 })

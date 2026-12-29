@@ -8,7 +8,9 @@ import { cpus } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { FieldError, location } from './storage.mjs'
 
-const IDLE_MS = 5000 // a source ends this long after the last screen asked
+// A source ends this long after the last screen asked. On a slow connection a screen takes up to 12 s to get a picture
+// and then waits 2 s, and its source must not end meanwhile.
+const IDLE_MS = 15000
 const WAIT_MS = 4000 // how long a screen waits for the next picture before it asks again
 const RETRY_MS = 2000
 const SILENT_MS = 10000 // a camera without a picture for this long is started again
@@ -449,7 +451,9 @@ export function savedMap({
     if (gone?.aborted) return null
     const kept = job?.key === key
     if (job?.state === 'left' || (!kept && (job?.state === 'works' || performance.now() < rest)))
-      return { waiting: 'The robot is still preparing another map. Trying again.' }
+      return {
+        waiting: `The robot is still preparing ${job?.state === 'works' ? 'another' : 'the'} map. Trying again.`,
+      }
     if (!kept || performance.now() > job.until) job = thin(key, path)
     const mine = job
     mine.screens++

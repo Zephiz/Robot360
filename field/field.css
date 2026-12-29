@@ -76,7 +76,8 @@ main {
   display: grid;
   grid-template-columns: 42% 58%;
   border-radius: 22px;
-  overflow: hidden;
+  overflow: hidden; /* for browsers that don't know the next line */
+  overflow: clip; /* the messages beside Stop stay in sight while the page scrolls */
   background: white;
   box-shadow:
     0 12px 40px #142d4310,
@@ -603,7 +604,7 @@ dialog::backdrop {
   font-size: 15px;
 }
 /* The home screen says in its own way that the robot may still be walking */
-.content:has(#pair[hidden]) > .not-stopped:not(.refused) {
+.content:has(#pair[hidden]):has(#offline[hidden]) > .not-stopped:not(.refused) {
   display: none;
 }
 .content > .stop-waiting:not([hidden]),

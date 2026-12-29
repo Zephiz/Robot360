@@ -1081,6 +1081,8 @@ export function createRouteRunner({
         nav?.queryPose(2000).catch(() => null),
       ])
       lastPose = pose || null
+      // A late point belongs to the run that this one replaces
+      if (stray && onlySeen) await robotTask()
       for (const old of new Set([run, record || run])) await closeRecordings(old)
       if (stopRequested) throw new FieldError('Stopped before recording.')
       const label = typeof name === 'string' ? name.trim().slice(0, 60) : ''
@@ -1430,10 +1432,18 @@ export function createRouteRunner({
     }
   }
 
+  // Every device goes on offering Stop until the robot says that it has no task. Field only asks, it repeats nothing.
+  function stillOpen(text) {
+    stray = true
+    onlySeen = false
+    void lookOut()
+    throw Object.assign(new FieldError(text), { open: true })
+  }
+
   // For a stop while no run is active: a run that could not be stopped before, or a task from somewhere else
   function settle(ok, text) {
     if (launching) return
-    if (!ok) throw new FieldError(text)
+    if (!ok) stillOpen(text)
     confirmed()
   }
 
@@ -1511,7 +1521,7 @@ export function createRouteRunner({
     }
     if (launching || !active()) {
       const answer = await sent
-      if (!launching && !answer?.ok) throw new FieldError(NO_SOFT_STOP)
+      if (!launching && !answer?.ok) stillOpen(NO_SOFT_STOP)
       if ((await dropped()) && !launching && !active()) confirmed()
       return statusSnapshot()
     }

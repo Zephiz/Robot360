@@ -181,7 +181,9 @@ function lastKnown() {
     ? `${run.manual ? 'recording' : 'running route'} “${run.routeName}”, ${elapsed(run.elapsedSec)}`
     : ['starting', 'building', 'stopping', 'checking'].includes(phase)
       ? `${screens[phase][0].replace('…', '').toLowerCase()}, ${elapsed(seconds)}`
-      : 'nothing running'
+      : current.stop
+        ? 'the robot may still have been walking'
+        : 'nothing running'
   return `${lastAnswer()}: ${doing}.`
 }
 function failed() {

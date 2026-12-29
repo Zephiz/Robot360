@@ -515,7 +515,7 @@ setTimeout(() => {
       }
     // Opening and leaving again and again does not start a program each time
     await delay(100)
-    assert.match((await read('b')).waiting, /still preparing/)
+    assert.match((await read('b')).waiting, /still preparing the map/)
     while ((await read('b')).waiting) await delay(20)
     assert.equal(started().length, 3)
 

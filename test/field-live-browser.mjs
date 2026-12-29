@@ -124,7 +124,7 @@ try {
     await view('front').getByRole('button', { name: 'Smaller' }).click()
     await view('rear').getByText('Waiting for a new picture.').waitFor()
     assert.match(await view('rear').getAttribute('class'), /late/)
-    assert.equal(await page.evaluate(() => document.fullscreenElement), null)
+    await page.waitForFunction(() => !document.fullscreenElement)
     cameras = true
     await view('rear').getByText('Waiting for a new picture.').waitFor({ state: 'hidden' })
     assert.doesNotMatch(await view('rear').getAttribute('class'), /late/)

@@ -3,7 +3,7 @@
 ## 29 Dec 2026
 
 - **Field → Live** shows what the robot's LiDAR sees now, with the look of the 360 viewer: from the robot, freely or from above, with or without the ceiling. Drag to look around while the robot walks. The saved map can lie faintly behind it. The front and rear camera open beside it. Open one, two or all three, and enlarge any of them. The camera previews pause while the robot walks or Field makes a map, unless Field records that camera. **Stop route** stays on the screen. Nothing is saved, and it only runs while somebody looks. Everybody who is signed in can open it, also with a watch code. Tried on the pretend robot, with one minute of LiDAR recorded on the real one. It needs a Field update on the robot.
-- **Field: Stop** also works while another finger rests on the screen, for example on a map or a LiDAR picture. It stays on the screen when a route on the controller goes on after a pause of more than three minutes. If the robot does not confirm a stop, the reason stays beside **Stop** on every screen until the next tap or until the robot has confirmed it. In **Live**, a lost connection now says what still stops the robot.
+- **Field: Stop** also works while another finger rests on the screen, for example on a map or a LiDAR picture. It stays on the screen when a route on the controller goes on after a pause of more than three minutes. If the robot does not confirm a stop, every device goes on offering **Stop robot**, and the reason stays beside it on every screen until the next tap or until the robot says that it has no task. On an enlarged page, moving the page with a finger on Stop stops nothing. In **Live**, a lost connection now says what still stops the robot.
 
 ## 24 Dec 2026
 

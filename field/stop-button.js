@@ -15,6 +15,12 @@ const walks = (kind) => kind === 'robot' || kind === 'all'
 // Why the last tap did not stop the robot. It stays beside Stop, on every screen, until the next tap, until the robot
 // has confirmed after all or until there is something else to stop.
 let refused = null
+let refusedAt = 0
+const READ_MS = 8000
+function refuse(e) {
+  refused = e
+  refusedAt = performance.now()
+}
 let current = null
 
 function draw() {
@@ -33,10 +39,12 @@ function draw() {
 }
 
 export function showStop(kind) {
-  if (kind === what) return
-  // A run that only ends, or a robot that is seen walking, does not answer whether the last stop worked
-  const open = kind === 'robot' || (!kind && !walks(what))
-  if (!open || refused?.late || refused?.status !== 409) refused = null
+  const before = refused
+  // An open stop is over once the robot has confirmed. Every other answer belongs to what there was to stop then. With
+  // nothing to stop, no next tap clears it, so it goes once it has been read.
+  const over = kind !== what && (!refused?.open || (walks(what) && !walks(kind)))
+  if (over || (!kind && performance.now() - refusedAt > READ_MS)) refused = null
+  if (kind === what && refused === before) return
   what = kind
   draw()
 }
@@ -58,7 +66,7 @@ async function stop() {
       what = open ? 'robot' : ''
     }
   } catch (e) {
-    refused = e
+    refuse(e)
   } finally {
     free()
     draw()
@@ -67,28 +75,32 @@ async function stop() {
 
 // True for a stop that came too late and was meant for an earlier run
 export function showRefused(e) {
-  if (!e.late) return false
-  refused = e
+  if (!e.late && !e.open) return false
+  refuse(e)
   draw()
   return true
 }
 
 const TAP_PX = 15 // a finger that moves further scrolls
+// On the glass: an enlarged page moves along with the finger
+const glass = ({ clientX, clientY }) => {
+  const { offsetLeft, offsetTop, scale } = visualViewport
+  return { x: (clientX - offsetLeft) * scale, y: (clientY - offsetTop) * scale }
+}
 export function connectStop() {
   for (const b of document.querySelectorAll('.stop-now')) {
     b.onclick = stop
     // While another finger rests on the screen, a browser makes no click from a tap. So the taps are counted here.
     const fingers = new Map()
     const follow = ({ changedTouches }) => {
-      for (const { identifier, clientX, clientY } of changedTouches) {
-        const from = fingers.get(identifier)
-        if (from && Math.hypot(clientX - from.x, clientY - from.y) > TAP_PX)
-          fingers.delete(identifier)
+      for (const t of changedTouches) {
+        const from = fingers.get(t.identifier)
+        const { x, y } = glass(t)
+        if (from && Math.hypot(x - from.x, y - from.y) > TAP_PX) fingers.delete(t.identifier)
       }
     }
     b.ontouchstart = ({ changedTouches }) => {
-      for (const { target, identifier, clientX: x, clientY: y } of changedTouches)
-        if (target === b) fingers.set(identifier, { x, y })
+      for (const t of changedTouches) if (t.target === b) fingers.set(t.identifier, glass(t))
     }
     b.ontouchmove = follow
     b.ontouchcancel = () => fingers.clear()

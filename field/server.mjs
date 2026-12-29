@@ -381,7 +381,7 @@ export function serveField({
           return send(200, paired() ? info : { stopped: !info.run.unconfirmed && !info.stray })
         } catch (e) {
           const error = e instanceof FieldError ? e.message : 'Check robot status and refresh.'
-          return send(409, { error, late: e.late })
+          return send(409, { error, late: e.late, open: e.open })
         }
       }
       if (!paired()) return signIn()
@@ -474,7 +474,7 @@ export function serveField({
           return fail(400, 'Unknown route action.')
         } catch (e) {
           // 409 is a no. After 503 the same request can still work later, so a waiting mark is kept.
-          if (e instanceof FieldError) return fail(409, e.message)
+          if (e instanceof FieldError) return send(409, { error: e.message, open: e.open })
           return fail(503, 'Check robot status and refresh.')
         }
       }
