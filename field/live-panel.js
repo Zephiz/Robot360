@@ -58,6 +58,11 @@ async function follow(tile, stop) {
   let after = 0
   while (!stop.aborted) {
     await awake()
+    // Behind a preview that fills the screen
+    if (tile.covered) {
+      await wait(200, stop)
+      continue
+    }
     try {
       const {
         about,
@@ -143,6 +148,7 @@ function makeTile(name) {
   tile.full(false)
   // An old picture must not look like a live one
   const timer = setInterval(() => {
+    if (tile.covered) lastAt &&= performance.now()
     const late = lastAt && performance.now() - lastAt > LATE_MS
     box.classList.toggle('late', !!late)
     if (late && message.hidden)
@@ -281,7 +287,10 @@ function remember() {
   }
 }
 function setFull(name) {
-  for (const [id, tile] of tiles) tile.full(id === name)
+  for (const [id, tile] of tiles) {
+    tile.full(id === name)
+    tile.covered = !!name && id !== name
+  }
   views.classList.toggle('one-full', !!name)
   dialog.classList.toggle('full', !!name)
   // The whole screen is enlarged, not the picture alone, so Stop stays on it. An iPhone has no such mode for pages:

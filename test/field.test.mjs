@@ -16,6 +16,7 @@ import {
 import { request } from 'node:https'
 import { createField, journal } from '../field/session.mjs'
 import { mappingSessions } from '../field/sessions.mjs'
+import { liveViews } from '../field/live.mjs'
 import { serveField } from '../field/server.mjs'
 import { inventory, proof } from '../workshop/capture/mapping.mjs'
 import { parseGrid, readPlan } from '../field/plan.mjs'
@@ -331,7 +332,8 @@ test('HTTPS requires pairing, one current operator and same-origin actions', asy
   const fixtureState = fixture(t)
   const field = fixtureState.open()
   const code = 'test-only'
-  const server = serveField({ host, port: 0, field, tls, code, mapRoot: dir })
+  const live = liveViews({ sources: {} })
+  const server = serveField({ host, port: 0, field, tls, code, mapRoot: dir, live })
   t.after(() => server.close())
   await once(server, 'listening')
   const port = server.address().port
@@ -373,6 +375,7 @@ test('HTTPS requires pairing, one current operator and same-origin actions', asy
   }
   assert.equal((await send('/status')).status, 401)
   assert.equal((await send('/action', { op: 'start' })).status, 401)
+  assert.equal((await send('/live?view=lidar')).status, 401)
   assert.equal((await send('/pair', { code: 'wrong' })).status, 401)
   const first = await send('/pair', { code })
   assert.equal((await send('/status', null, first.cookie)).status, 200)
@@ -380,6 +383,8 @@ test('HTTPS requires pairing, one current operator and same-origin actions', asy
   assert.equal((await send('/unpair', {}, first.cookie)).status, 200)
   const second = await send('/pair', { code })
   assert.equal((await send('/status', null, first.cookie)).status, 401)
+  assert.equal((await send('/live?view=lidar', null, first.cookie)).status, 401)
+  assert.equal((await send('/live?view=lidar', null, second.cookie)).status, 422)
   assert.equal((await send('/action', body, second.cookie, 'https://other.invalid')).status, 403)
   assert.equal((await send('/action', body, second.cookie)).status, 200)
   await field.settled()

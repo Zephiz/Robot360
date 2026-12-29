@@ -20,7 +20,7 @@ export function source(open, { idleMs = IDLE_MS, waitMs = WAIT_MS, retryMs = RET
   let problem = ''
   let end = null
   let ending = null
-  let asked = 0
+  let asked = -Infinity // nobody yet
   let retry = 0
   const waiting = new Set()
   const wake = () => {

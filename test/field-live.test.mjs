@@ -6,7 +6,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { inflateSync } from 'node:zlib'
+import { deflateSync, inflateSync } from 'node:zlib'
 import {
   cameraSource,
   lidarSource,
@@ -43,10 +43,12 @@ function handmade(options) {
 }
 
 test('a live source starts for the first screen, serves all of them and ends after the last one', async (t) => {
+  const { s: idle, seen: nobody } = handmade({ idleMs: 1e9 })
+  t.after(() => idle.close())
   const { s, seen } = handmade()
   t.after(() => s.close())
   await delay(300)
-  assert.equal(seen.opened, 0)
+  assert.deepEqual([nobody.opened, seen.opened], [0, 0])
   assert.equal((await s.next(0)).waiting, 'Waiting for the first picture.')
   const both = [s.next(0), s.next(0)]
   seen.put('one')
@@ -189,7 +191,7 @@ test('the operator is asked before a live view joins a camera that the Wizard re
   await assert.rejects(() => live.next('constructor', 0), /not set up/)
 })
 
-test('live pictures need a sign-in, and watching is enough', async (t) => {
+test('the page asks for one picture after the other, and only for what is there', async (t) => {
   const { s, seen } = handmade({ waitMs: 200 })
   const field = createField({
     connect: practiceDriver,
@@ -198,7 +200,7 @@ test('live pictures need a sign-in, and watching is enough', async (t) => {
   })
   const live = liveViews({
     sources: { lidar: s },
-    map: async (name) => ({ about: { points: 1, name }, data: Buffer.from('map') }),
+    map: async (name) => ({ about: { points: 1, name }, data: deflateSync(Buffer.from('map')) }),
   })
   const server = serveField({ host: '127.0.0.1', port: 0, field, live })
   t.after(() => {
@@ -212,22 +214,20 @@ test('live pictures need a sign-in, and watching is enough', async (t) => {
   assert.deepEqual((await (await get('/status')).json()).live, { views: ['lidar'], map: true })
   const first = get('/live?view=lidar&after=0')
   await delay(50)
-  const picture = practicePicture(3)
-  seen.put('')
-  await first
-  const next = get('/live?view=lidar&after=1')
-  await delay(50)
-  // As the LiDAR gives it: packed, and unpacked by the browser itself
-  const { s: real, seen: fed } = handmade()
-  t.after(() => real.close())
-  assert.equal(fed.opened, 0)
-  seen.put('')
-  assert.equal(JSON.parse((await next).headers.get('x-live')).n, 2)
-  assert.equal(inflateSync(picture.data).length, picture.about.points * 6)
+  // The points travel packed, and the browser unpacks them by itself
+  const { about, data } = practicePicture(3)
+  seen.put(data)
+  const answer = await first
+  assert.equal(JSON.parse(answer.headers.get('x-live')).n, 1)
+  assert.equal((await answer.arrayBuffer()).byteLength, about.points * 6)
+  assert.ok((await (await get('/live?view=lidar&after=1')).json()).waiting)
   assert.equal((await get('/live?view=nothing')).status, 422)
   assert.equal((await get('/live?view=lidar', { method: 'POST' })).status !== 200, true)
-  const map = await get('/live?view=map&map=office').catch((e) => e)
-  assert.equal(JSON.parse(map.headers.get('x-live')).name, 'office')
+  const map = await get('/live?view=map&map=office')
+  assert.deepEqual(
+    [JSON.parse(map.headers.get('x-live')).name, await map.text()],
+    ['office', 'map'],
+  )
 })
 
 test('the points of a saved map are thinned and stay in place', { skip: !python }, async (t) => {
