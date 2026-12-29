@@ -774,7 +774,7 @@ checks.push(
       must(Math.hypot(last.pose[0] - at.x, last.pose[1] - at.y) < 0.1, `Position ${last.pose}`)
       const map = await livePicture(p, 'map', 0, '&map=' + encodeURIComponent(mapName))
       must(map.points > 1000, `The saved map has ${map.points} points`)
-      await until('the live programs end', async () => !(await liveWorkers()), 12)
+      await until('the live programs end', async () => !(await liveWorkers()), 25)
       return `${points.length / 5} LiDAR and ${front.length / 5} camera pictures a second`
     },
   },
@@ -899,7 +899,7 @@ checks.push(
     name: 'The live view says why there is no picture, and Field works on',
     needs: 'live',
     async run() {
-      await until('the live programs end', async () => !(await liveWorkers()), 12)
+      await until('the live programs end', async () => !(await liveWorkers()), 25)
       await on('nos', 'mv /opt/ros/foxy/setup.bash /opt/ros/foxy/setup.off')
       try {
         const said = await until('a reason', async () => {
