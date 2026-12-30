@@ -153,7 +153,7 @@ class Eye:
             if raw is None or now() - self.last_raw > 2.5:
                 if now() - told > .5:
                     told, starts = now(), raw is None and now() - self.awake < 15  # give the camera time to start
-                    self.tell(None, EMPTY, STARTS if starts else 'No picture from the camera', {}, starts)
+                    self.tell(None, EMPTY, STARTS if starts else 'No camera picture', {}, starts)
                 time.sleep(.02)
                 continue
             if raw[0] == done:
@@ -166,7 +166,7 @@ class Eye:
             tracks = self.tracker.update([f for f in found if rules.real(f[1], f[0], h, self.tracker.group, self.near)], done)
             scene, age = rules.scene_of(tracks, w, h, self.near), now() - done
             if age > 2.5:  # what it shows may be long gone
-                scene, why = EMPTY, why or 'The picture comes %d seconds late' % round(age)
+                scene, why = EMPTY, why or 'Picture is %d s late' % round(age)
             known = {x['no']: x for g in scene.values() for x in g}
             with self.lock:
                 close = lambda k: known.get(k.no, {}).get('how_near') == 'close'

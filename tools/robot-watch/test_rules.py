@@ -10,8 +10,8 @@ import numpy as np
 
 import rules
 from decide import Decider, care
-from eye import EMPTY, PICTURES, Lateness
-from main import Hub
+from eye import EMPTY, PICTURES, STARTS, Lateness
+from main import LOADS, Hub
 from track import Tracker
 from words import scene_text
 
@@ -239,6 +239,10 @@ class Rules(unittest.TestCase):
         long = max((t for camera in rules.SIDES for why in (None, rules.STOPPED, rules.PART) for side in ('in front', 'left', 'right') for coming in ((), (1,))
                     for _, t in titles(dict(scene([('close', side, 'no')] * 12, [('close', side, *coming)]), vehicles=[dict(kind='motorcycle', how_near='close', where=side, coming=bool(coming))]), why, camera)), key=len)
         self.assertLessEqual(len(long), 31, long)
+        slope = np.tile(np.linspace(60, 190, 200).astype(np.uint8), (150, 1))
+        blind = [rules.Sight().why(im, 0) for im in (np.full((150, 200), 5, np.uint8), np.full((150, 200), 250, np.uint8), np.full((150, 200), 90, np.uint8), slope)]
+        for why in (LOADS, STARTS, rules.STOPPED, rules.HANGS, rules.PART, *blind):  # after "Not checking."
+            self.assertLessEqual(len(why), 22, why)
 
     def test_decision_never_plays_down_a_red_warning(self):
         now = [{'front': scene()}]

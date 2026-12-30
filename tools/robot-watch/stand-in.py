@@ -49,7 +49,7 @@ PLAY = {c: x for c in ('front', 'rear') for x in [load(c)] if x}
 
 def misbehave(w, jpg, bad_s):
     if a.bad in ('loading', 'blind'):
-        why = 'The AI is starting' if a.bad == 'loading' else 'No picture from the camera'
+        why = 'The AI is starting' if a.bad == 'loading' else 'No camera picture'
         red = [] if a.bad == 'loading' else [{'level': 'now', 'title': "%s camera can't see" % w['camera'].capitalize(), 'more': why}]
         return dict(w, why=why, age_ms=None, size=None, boxes=[], warnings=red, decision=None, rate=0), b''
     if a.bad == 'both':

@@ -44,7 +44,7 @@ To work on Field without the models, cameras or Docker, use `stand-in.py`. It pl
 ```
 
 - **The connection is the switch.** A camera is only read, and the models only work, while a connection for it is open. The camera is let go within half a second after the last one closes.
-- `why` says why a camera isn't watched, in a sentence. An empty list of warnings never means that the way is free.
+- `why` says why a camera isn't watched, in at most 22 letters. An empty list of warnings never means that the way is free.
 - `age_ms` is the age of the checked picture, counted from its arrival. What the camera itself needs is not in it, nor the time that FFmpeg holds it back, one or two pictures long (about 0.1 seconds).
 - `clock_ms` is the program's own running clock when the frame was sent. A frame that waited on its way shows by it: more time has passed at the reader than on this clock.
 - At most five frames a second, and at least one, also when there is nothing new. The first comes within a second. No frame for 3 seconds means that the program is gone. A frame is only sent when the last one has arrived. After 5 seconds without that, the connection ends.
@@ -57,7 +57,7 @@ To work on Field without the models, cameras or Docker, use `stand-in.py`. It pl
 | --- | --- | --- |
 | Person or vehicle close in front, or close behind | Now | Fixed rule |
 | Vehicle coming: it grows so fast in the picture that it is here within 3 seconds, also when the robot walks up to a parked one | Now | Fixed rule |
-| A camera can't see: dark, too bright, covered, blurred, late or no picture, or the checks have stopped | Now | Fixed rule |
+| A camera can't see: dark, too bright, covered, blurred, late or no picture, or the AI has stopped | Now | Fixed rule |
 | Check the camera: the picture doesn't change, or part of it is covered | Look | Fixed rule |
 | Person or vehicle close at the side, animal in view | Look | Fixed rule |
 | Close person without a helmet | Look | Fixed rule on the helmet model |

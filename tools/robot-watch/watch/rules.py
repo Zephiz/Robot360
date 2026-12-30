@@ -38,8 +38,9 @@ def level(group, x):
     return 'now' if x['coming'] or x['how_near'] == 'close' and x['where'] == 'in front' else 'look' if x['how_near'] == 'close' else None
 
 
-STOPPED = 'The checks have stopped'
-HANGS, PART = "The picture doesn't change", 'Part of the view is covered or blank'
+# Reasons have at most 22 letters, because Field shows them on a phone after "Not checking."
+STOPPED = 'The AI has stopped'
+HANGS, PART = "Picture doesn't change", 'View is partly covered'
 
 
 class Sight:
@@ -59,11 +60,11 @@ class Sight:
         if m < 14:
             return 'The picture is dark'
         if m > 244:
-            return 'The picture is too bright'
+            return 'Picture is too bright'
         if d < 9:
-            return 'The camera looks covered'
+            return 'Camera looks covered'
         if float(sharp.var()) < 12:
-            return 'The picture is blurred'
+            return 'Picture is blurred'
         if t - self.since > self.still_s:
             return HANGS
         if self.flat_since is not None and t - self.flat_since > 3:
