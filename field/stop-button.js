@@ -22,6 +22,8 @@ function refuse(e) {
   refusedAt = performance.now()
 }
 let current = null
+// The newest stop that the robot has not answered. The button can be tapped again before that.
+let sent = null
 
 function draw() {
   for (const b of document.querySelectorAll('.stop-now')) {
@@ -40,7 +42,7 @@ function draw() {
 
 export function showStop(kind) {
   // As long as a stop has no answer, somebody may want to tap it again
-  if (!kind && current) return
+  if (!kind && sent) return
   const before = refused
   // An open stop is over once the robot has confirmed. Every other answer belongs to what there was to stop then. With
   // nothing to stop, no next tap clears it, so it goes once it has been read. A stop that came too late for its run was
@@ -55,7 +57,7 @@ export function showStop(kind) {
 }
 
 async function stop() {
-  const own = (current = {})
+  const own = (current = sent = {})
   refused = null
   const free = () => {
     if (current !== own) return
@@ -77,6 +79,7 @@ async function stop() {
     if (e.open) what = 'robot'
     refuse(e)
   } finally {
+    if (sent === own) sent = null
     free()
     draw()
   }

@@ -578,6 +578,16 @@ test('somebody close in front is said also when the view is partly covered', () 
     ['look', 'Not checking. View is partly covered.', false],
     ['look', 'Dog in view, close', true],
   ])
+  const left = { level: 'look', title: 'Person close on the left', more: '1 in view' }
+  assert.deepEqual(titles({ why, warnings: [part, left] }), [
+    ['look', 'Not checking. View is partly covered.', false],
+    ['look', 'Person close on the left', true],
+  ])
+  const dark = { level: 'now', title: "Front camera can't see", more: 'Picture is too dark' }
+  assert.deepEqual(titles({ why: dark.more, warnings: [dark, person] }), [
+    ['now', 'Not checking. Picture is too dark.', true],
+    ['now', 'Person close in front', true],
+  ])
   // The number of seconds in a reason can be a different one in the warning
   const late = { level: 'now', title: "Front camera can't see", more: 'Picture is 3 s late' }
   assert.deepEqual(titles({ why: 'Picture is 4 s late', warnings: [late] }), [

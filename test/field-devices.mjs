@@ -294,7 +294,8 @@ try {
   await phone.text(/“Long walk” may have started/)
   await phone.snap('start-lost')
   assert.equal(routes.active(), true)
-  await phone.tap('Stop robot')
+  // The one at the top is there too, because nobody knows what the robot does
+  await phone.page.locator('#body').getByRole('button', { name: 'Stop robot' }).tap()
   await phone.text(/Field keeps sending it\. To stop the robot now, use the controller/)
   await phone.snap('start-stopping')
   assert.equal(routes.active(), true)

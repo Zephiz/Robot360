@@ -484,7 +484,9 @@ async function leave(...names) {
     try {
       await get(path, new AbortController().signal, LEAVE_MS, () => {}, { keepalive: true })
     } catch (e) {
-      if (e.dropped) for (const n of left) over.add(n)
+      // It got lost, or made room for a stop. It goes out again once the robot answers.
+      for (const n of left) over.add(n)
+      if (!e.dropped) await wait(1000, new AbortController().signal)
     }
   }
   leaving = false

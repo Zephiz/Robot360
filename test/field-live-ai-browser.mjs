@@ -504,6 +504,12 @@ try {
       await quietProgram()
       await context.setOffline(false)
       await isOn()
+      // The word that it is off gets lost once, and goes out again
+      await page.route(/\/live\?left=/, (route) => route.abort(), { times: 1 })
+      await turned(false)
+      await quietProgram()
+      await turned(true)
+      await isOn()
     }
     // With all three previews, nothing lies on a button
     await page.getByRole('button', { name: 'Rear camera' }).click()

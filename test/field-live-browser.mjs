@@ -184,9 +184,14 @@ try {
       await delay(300)
       assert.equal(asked, 0)
       page.off('request', count)
+      // Somebody can have started the robot from elsewhere since then, so Stop is there until it answers
+      const known = page.locator('#live .stop-now')
+      assert.equal(await known.isVisible(), false)
+      await known.filter({ hasText: 'Stop robot' }).waitFor({ timeout: 20000 })
       await page.unroute(all)
       await page.locator('.live-view[data-view=rear][data-n]').waitFor({ timeout: 15000 })
       await page.locator('.live-view.late').first().waitFor({ state: 'hidden', timeout: 15000 })
+      await known.waitFor({ state: 'hidden' })
     }
 
     // Closed means closed, and the next time the same previews open
@@ -349,9 +354,28 @@ try {
       p.on('request', (r) => r.url().includes('/live?') && seen.failed && seen.asked++)
       return seen
     })
+    // The robot takes the stop, and its answer hangs for longer than the button waits. Another tap stays possible.
+    if (width === 390)
+      await page.route(
+        (address) => address.pathname === '/routes',
+        async (r) => {
+          const response = await r.fetch()
+          await delay(3700)
+          await r.fulfill({ response })
+        },
+        { times: 1 },
+      )
     await stop.click()
     await delay(1000)
     assert.deepEqual(dropped, Array(2).fill({ asked: 0, failed: true }))
+    if (width === 390) {
+      await stop.and(page.locator(':enabled')).waitFor()
+      const status = page.waitForResponse('**/status')
+      await page.evaluate(() => window.dispatchEvent(new Event('field-run-changed')))
+      assert.equal((await (await status).json()).stop, '')
+      await delay(100)
+      assert.equal(await stop.isVisible(), true)
+    }
     cameras = true
     await page.waitForFunction(() => document.querySelector('#live .stop-now').hidden)
     assert.equal(await refused('#live').isHidden(), true)
