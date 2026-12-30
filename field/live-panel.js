@@ -230,8 +230,10 @@ function makeTile(name) {
       label.textContent = NAMES[name] + (recording ? ' · recording, 1 picture a second' : '')
     },
     cover(on) {
+      // What it showed before that is not a picture of now either
+      if (tile.covered && !on) slept = true
       tile.covered = on
-      if (on) isLate()
+      isLate()
     },
     full(on) {
       box.classList.toggle('full', on)

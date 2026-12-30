@@ -119,7 +119,11 @@ try {
     assert.equal(await goesOn('rear'), false)
     assert.equal(await page.evaluate(() => document.fullscreenElement?.id), 'liveScreen')
     await snap('full')
-    // A picture from before does not come back as a live one
+    // A picture from before does not come back as a live one, also after a moment only
+    await view('front').getByRole('button', { name: 'Smaller' }).click()
+    await view('rear').getByText('Waiting for a new picture.').waitFor({ state: 'hidden' })
+    await view('front').getByRole('button', { name: 'Full screen' }).click()
+    await delay(400)
     cameras = false
     await view('front').getByRole('button', { name: 'Smaller' }).click()
     await view('rear').getByText('Waiting for a new picture.').waitFor()
