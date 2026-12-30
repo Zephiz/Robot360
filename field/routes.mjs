@@ -672,6 +672,8 @@ export function createRouteRunner({
       if (asking !== own) return
       if (!launching && (await halt()) && asking === own) return confirmed()
     }
+    // It has given up. The next stop or a late point begins again.
+    own.over = true
   }
 
   // Asks the robot whether it walks although no route is going on: for a while after a crash or a run, during a
@@ -1000,12 +1002,14 @@ export function createRouteRunner({
     }
     if (task !== 'unknown') unseen = false
     if (task === 'moving') {
+      // The controller counts its points too, and may come to the same number later
+      if (late && late.point !== state.point) late = null
       onlySeen = onlyLook && (!stray || onlySeen)
       stray = true
       if (onlyLook) return task
       // The run ended and the robot stood, but it has taken the point after all
       const own = late && late.point === state.point && (late.record === run || late.stopped)
-      if (own && !asking) warn(STILL_WALKING, 0)
+      if (own && (!asking || asking.over)) warn(STILL_WALKING, 0)
       void lookOut()
     }
     return task
