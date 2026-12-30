@@ -435,6 +435,7 @@ test('the page asks for one picture after the other, and only for what is there'
     views: ['lidar'],
     map: true,
     ai: [],
+    aiOn: false,
   })
   const first = get('/live?view=lidar&after=0')
   await delay(50)

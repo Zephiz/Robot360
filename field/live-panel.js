@@ -3,7 +3,8 @@
 // leaves room for Stop.
 import { byId, button, el } from './panel-view.js'
 import { LEVEL, createCloud, unpack } from './live-cloud.js'
-import { aiWatches, closeAi, createBoxes, hearAi, openAi, paintAi } from './live-ai.js'
+import { aiElsewhere, aiWatches, closeAi, createBoxes } from './live-ai.js'
+import { hearAi, openAi, paintAi } from './live-ai.js'
 
 const dialog = byId('live')
 const choice = byId('liveChoice')
@@ -19,19 +20,12 @@ const tiles = new Map()
 // window drops its requests and asks for no picture for a moment.
 const QUIET_MS = 2000
 const windows = new BroadcastChannel('robot360-stop')
-let previews = new AbortController()
-let others = new AbortController()
+let room = new AbortController()
 let quietUntil = 0
-// Every preview asks anew
-function dropRequests() {
-  previews.abort()
-  previews = new AbortController()
-}
 function makeRoom() {
   quietUntil = performance.now() + QUIET_MS
-  dropRequests()
-  others.abort()
-  others = new AbortController()
+  room.abort()
+  room = new AbortController()
 }
 addEventListener('robot360-stop', () => {
   makeRoom()
@@ -53,6 +47,17 @@ const awake = () =>
         document.addEventListener('visibilitychange', done, { once: true }),
       ).then(awake)
     : null
+async function quiet(stop) {
+  for (let left; !stop.aborted && (left = quietUntil - performance.now()) > 0;)
+    await wait(left, stop)
+}
+
+// Every question carries the name of this page and a number. One that hung on its way can arrive after the page has said
+// that it needs a preview no longer, and the robot then knows that it is old.
+const page = Math.random().toString(36).slice(2)
+let no = 0
+// The AI: the last question from before it was switched on, and whether the robot still has to hear of that tap
+const tap = { after: 0, isNew: false }
 
 // The usual way there and back makes no answer older. It rises slowly, for a phone that goes further away.
 const MOST_USUAL_MS = 500
@@ -64,20 +69,19 @@ function delayed(way) {
   return way - usual.ms
 }
 
-// Asks, and reads the answer to its end. It gives up after `limit`, when `stop` aborts and when all requests are dropped.
-async function get(path, stop, limit, read, { signal: dropped } = others) {
+// Asks, and reads the answer to its end. It gives up after `limit`, when `stop` aborts and when a stop drops all requests.
+async function get(path, stop, limit, read, options) {
+  const { signal: dropped } = room
   const abort = new AbortController()
   const end = () => abort.abort()
   const signals = [stop, dropped]
   for (const s of signals) s.addEventListener('abort', end)
   if (signals.some((s) => s.aborted)) end()
-  // One that still waits is dropped too. It could ask for something that nobody wants any more.
-  for (let left; !abort.signal.aborted && (left = quietUntil - performance.now()) > 0;)
-    await wait(left, abort.signal)
+  await quiet(abort.signal)
   const timer = setTimeout(end, limit)
   try {
     const began = performance.now()
-    const answer = await fetch(path, { cache: 'no-store', signal: abort.signal })
+    const answer = await fetch(path, { cache: 'no-store', signal: abort.signal, ...options })
     return await read(answer, performance.now() - began)
   } catch (e) {
     throw dropped.aborted ? Object.assign(Error(), { dropped: true }) : e
@@ -86,7 +90,14 @@ async function get(path, stop, limit, read, { signal: dropped } = others) {
     for (const s of signals) s.removeEventListener('abort', end)
   }
 }
-const ask = (params, stop, { limit = 12000, rest = 0, of = previews } = {}) => {
+const ask = (params, stop, { limit = 12000, rest = 0 } = {}) => {
+  const mine = ++no
+  const hear = (says, late) => {
+    // What was asked before the tap is about the time before it
+    if (!says || mine <= tap.after) return
+    tap.isNew = false
+    hearAi(says, late, rest)
+  }
   const read = async (r, waited) => {
     if (r.status === 401) throw Object.assign(Error('Sign in again to go on.'), { signedOut: true })
     const about = JSON.parse(r.headers.get('X-Live'))
@@ -95,17 +106,17 @@ const ask = (params, stop, { limit = 12000, rest = 0, of = previews } = {}) => {
     if (about) {
       const late = way(about.held)
       // It comes ahead of the picture, which can take a while
-      if (about.ai) hearAi(about.ai, late, rest)
+      hear(about.ai, late)
       const began = performance.now()
       const data = await r.arrayBuffer()
       return { about, data, late, took: performance.now() - began }
     }
     const answer = await r.json()
-    if (answer.ai) hearAi(answer.ai, way(answer.held), rest)
+    if (answer.ai) hear(answer.ai, way(answer.held))
     if (!r.ok) throw Object.assign(Error(answer.error), { answered: true })
     return answer
   }
-  return get('/live?' + new URLSearchParams(params), stop, limit, read, of)
+  return get('/live?' + new URLSearchParams({ ...params, by: page, no: mine }), stop, limit, read)
 }
 
 // The robot can be wrong about its place without a word in its live positions. Its navigation tells, and both have to
@@ -120,6 +131,11 @@ async function follow(tile, stop) {
   let after = 0
   while (!stop.aborted) {
     await awake()
+    // What to ask for is decided after that
+    if (performance.now() < quietUntil) {
+      await quiet(stop)
+      continue
+    }
     // Behind a preview that fills the screen
     if (tile.covered) {
       await wait(200, stop)
@@ -136,11 +152,12 @@ async function follow(tile, stop) {
         waiting,
         ask: question,
       } = await ask(
-        { view: tile.name, after, ...(anyway && { anyway: 1 }), ai: aiWatches() },
-        stop,
         {
-          rest: tile.rest,
+          ...{ view: tile.name, after, ai: aiWatches() },
+          ...(anyway && { anyway: 1 }),
+          ...(tap.isNew && { tapped: 1 }),
         },
+        ...[stop, { rest: tile.rest }],
       )
       if (anyway) tile.anyway = false
       if (!about) {
@@ -366,8 +383,8 @@ function lidar(tile, stop) {
           tell('Loading the saved map…')
           const { about, data, waiting } = await ask(
             { view: 'map', map: activeMap },
-            // Preparing it can take a while, so only a stop drops it
-            ...[stop, { limit: 130000, of: others }],
+            // Preparing it can take a while
+            ...[stop, { limit: 130000 }],
           )
           if (wanted !== own) return
           if (!about) tell(waiting)
@@ -430,32 +447,54 @@ document.addEventListener('fullscreenchange', () => {
 })
 
 // ---- The AI. It is off whenever this screen opens, and while it is off on every screen, nothing of it runs on the robot.
+// The robot switches it off too, on every screen.
+const ENDED = {
+  walk: 'AI off, the robot may be walking. Tap AI again when it stands.',
+  record: 'AI off during a recording. Tap AI again after it.',
+  away: 'AI off after a break. Tap AI to start it again.',
+}
 const aiButton = button('AI', () => (aiWatches() ? endAi() : setAi(true)))
 aiButton.setAttribute('aria-label', 'AI detection and decision')
 function endAi(why) {
-  const watched = aiWatches()
-  setAi(false, why)
-  leave([], watched)
+  setAi(false, ENDED[why])
+  void leave('ai')
 }
 function setAi(on, why) {
-  if (on)
-    openAi(
-      state.live.ai,
-      () => tiles.size > 0,
-      () => endAi('AI off: the robot walked. Tap AI to start it again.'),
-    )
+  if (on) openAi(state.live.ai, () => tiles.size > 0, endAi)
   else closeAi(why)
+  Object.assign(tap, { after: no, isNew: on })
   aiButton.setAttribute('aria-pressed', String(on))
   dialog.classList.toggle('ai-on', on)
-  // So that it begins at once
-  if (on) dropRequests()
 }
-// What this screen no longer needs ends on the robot within three seconds, unless another screen wants it. Without
-// this, the robot only notices later that nobody asks any more.
-function leave(names, watched = '') {
-  dropRequests()
-  const params = new URLSearchParams({ left: names, ai: watched })
-  if (names.length || watched) fetch('/live?' + params, { keepalive: true }).catch(() => {})
+// What this page no longer needs ends on the robot within three seconds, unless another page wants it. Without this,
+// the robot only notices later that nobody asks any more. On a dead line every request keeps one of the browser's few
+// connections busy, and Stop needs one. So only one of these is under way at a time, and a stop ends it.
+const LEAVE_MS = 3000
+const over = new Set()
+let leaving = false
+async function leave(...names) {
+  for (const n of names) over.add(n)
+  if (leaving) return
+  leaving = true
+  while (over.size) {
+    const isOpen = (n) =>
+      !document.hidden && tiles.size && (n === 'ai' ? aiWatches() : tiles.has(n))
+    // Somebody can have opened it again meanwhile
+    const left = [...over].filter((n) => !isOpen(n))
+    over.clear()
+    if (!left.length) break
+    const params = {
+      left: left.filter((n) => n !== 'ai'),
+      ai: left.includes('ai') ? state.live.ai : '',
+    }
+    const path = '/live?' + new URLSearchParams({ ...params, by: page, no: ++no })
+    try {
+      await get(path, new AbortController().signal, LEAVE_MS, () => {}, { keepalive: true })
+    } catch (e) {
+      if (e.dropped) for (const n of left) over.add(n)
+    }
+  }
+  leaving = false
 }
 // Beside the previews, and beside Smaller when one fills the screen
 function placeAi(full) {
@@ -467,15 +506,15 @@ function placeAi(full) {
 }
 // A closed or sleeping screen keeps nothing running, and what it showed before is not about now
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) leave(opened(), aiWatches())
-  else for (const tile of tiles.values()) tile.wake()
+  if (document.hidden) return tiles.size && void leave(...tiles.keys(), 'ai')
+  for (const tile of tiles.values()) tile.wake()
 })
 function toggle(name) {
   if (tiles.has(name)) {
     if (tiles.get(name).box.classList.contains('full')) setFull(null)
     tiles.get(name).close()
     tiles.delete(name)
-    leave([name])
+    void leave(name, ...(tiles.size ? [] : ['ai']))
   } else {
     tiles.set(name, makeTile(name))
     // Always in the same order, whichever was opened first
@@ -528,11 +567,12 @@ export function closeLive() {
   if (dialog.open) dialog.close()
 }
 function clear() {
-  leave(opened(), aiWatches())
+  const names = opened()
   setFull(null)
   for (const tile of tiles.values()) tile.close()
   tiles.clear()
   closeAi()
+  if (names.length) void leave(...names, 'ai')
   views.replaceChildren()
 }
 // A busy phone says so late. By then the screen can be open again.
@@ -551,6 +591,7 @@ dialog.oncancel = (e) => {
 export function updateLive(s) {
   state = s
   byId('liveButton').hidden = !s.live
+  if (dialog.open) aiElsewhere(!!s.live?.aiOn)
   byId('liveOffline').hidden = true
 }
 export function liveOffline(text) {

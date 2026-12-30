@@ -11,7 +11,7 @@ const NAMES = { front: 'Front', rear: 'Rear' }
 const OLD_MS = 3000 // like a picture that is late
 const WAITED_MS = 2000 // a shorter gap in the answers is not read out
 const LINGER_MS = 2000 // a warning that comes and goes with every picture stays readable
-const SETTLE_MS = 3000 // Field needs this long to find out whether the robot walks
+const ENDS_MS = 4000 // the robot takes this long to notice that this screen has switched it off
 const AGAIN_MS = 10000 // the same warning is read out again only when it was gone for this long
 const SIGNS = {
   now: ['M10 1.5 19.3 18H.7z', 'M10 7v5.4M10 14.2v2'],
@@ -94,18 +94,17 @@ function placeNames(view, frame) {
 let cameras = []
 let timer = 0
 let watching = () => true
-let onWalk = () => {}
-let began = 0 // when the AI first got its turn after it was switched on
+let onEnd = () => {}
+let closedAt = -Infinity
 const rows = new Map()
 
-// `walked` is called once a walk of the robot has ended the AI. It would load again in every pause of a walk, so it
-// stays off until somebody wants it again.
-export function openAi(names, isWatching, walked) {
+// `whenOff` is called when the robot has switched the AI off, for a walk or a recording. It stays off until somebody
+// wants it again, because it would load again in every pause of a walk.
+export function openAi(names, isWatching, whenOff) {
   closeAi()
   cameras = names
   watching = isWatching
-  onWalk = walked
-  began = 0
+  onEnd = whenOff
   strip.hidden = !cameras.length
   if (!cameras.length) return
   for (const name of cameras) {
@@ -133,10 +132,21 @@ export function closeAi(why = '') {
   for (const { row } of rows.values()) row.remove()
   rows.clear()
   cameras = []
-  strip.hidden = !why
-  ended.hidden = !why
-  decision.hidden = !!why
-  ended.textContent = spoken.textContent = why
+  closedAt = performance.now()
+  tell(why)
+  spoken.textContent = why
+}
+function tell(text) {
+  strip.hidden = ended.hidden = !text
+  decision.hidden = !!text
+  ended.textContent = text
+}
+// Another device can have the AI on, and then it runs on the robot too
+const ELSEWHERE = 'AI is on for another device.'
+export function aiElsewhere(on) {
+  const isTold = ended.textContent === ELSEWHERE
+  if (rows.size || (on ? ended.textContent : !isTold)) return
+  if (performance.now() - closedAt > ENDS_MS) tell(on ? ELSEWHERE : '')
 }
 // A phone's clock can stand still while it sleeps. What was said before that is not about now.
 document.addEventListener('visibilitychange', () => {
@@ -151,10 +161,7 @@ export const aiWatches = () => cameras.join()
 // are, and `late` how much longer than usual the answer was on its way. The page leaves the line free for `rest`.
 export function hearAi(says, late, rest) {
   const now = performance.now()
-  const why = Object.values(says).map((about) => about.why)
-  if (rows.size && why.some((text) => /\bwalking\b/.test(text))) {
-    if (began && now - began > SETTLE_MS) return onWalk()
-  } else if (why.some((text) => !/\brecorded\b/.test(text))) began ||= now
+  if (rows.size && says.off) return onEnd(says.off)
   for (const [name, r] of rows) {
     const about = says[name]
     const said = now - late - (about?.ago || 0)

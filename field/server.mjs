@@ -111,7 +111,10 @@ export function serveField({
       hasLibrary: !!api,
       hasSessions: !!(api && sessions),
       hasRoutes: !!routeService,
-      live: live ? { views: live.list(), map: live.hasMap, ai: live.watched } : null,
+      live: live && {
+        ...{ views: live.list(), map: live.hasMap },
+        ...{ ai: live.watched, aiOn: live.aiOn() },
+      },
       routing: !!r?.active,
       stop: stopFor(device),
       // The robot walks, and not for a route of Field
@@ -267,8 +270,11 @@ export function serveField({
         if (!paired()) return signIn()
         const query = new URL(req.url, 'https://field.invalid').searchParams
         const watch = (query.get('ai') || '').split(',')
+        // The page that asks, and the number of its question
+        const page = (query.get('by') || '').slice(0, 40)
+        const who = { device, page, no: Number(query.get('no')) || 0 }
         if (query.has('left')) {
-          live.leave(query.get('left').split(','), watch)
+          live.leave(query.get('left').split(','), watch, who)
           return send(200, {})
         }
         const gone = new AbortController()
@@ -285,8 +291,9 @@ export function serveField({
                   anyway: query.get('anyway') === '1',
                   controls: controls(),
                   watch,
+                  tapped: query.get('tapped') === '1',
                   gone: gone.signal,
-                  device,
+                  ...who,
                   guest: !practice && !!device.viewer,
                 })
           if (gone.signal.aborted) return

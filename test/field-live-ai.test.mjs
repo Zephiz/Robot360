@@ -118,6 +118,9 @@ async function views(
     ...more,
   })
   t.after(() => live.close())
+  // Somebody has just tapped AI, unless a test says otherwise
+  const { next } = live
+  live.next = (name, after, who) => next(name, after, { tapped: true, ...who })
   const front = (watch = ['front'], after = 0) => live.next('front', after, { watch })
   return { ai, live, front }
 }
@@ -227,21 +230,40 @@ test('the AI lets go of a camera soon after the last screen was closed', async (
 })
 
 test('the AI ends within three seconds of the last screen that switched it off', async (t) => {
-  const { ai, live, front } = await views(t, { idleMs: 15000 })
-  // Its last request with the AI came to its end, so nothing else tells that it was the last one
-  const other = async () => {
-    for (let i = 0; i < 40; i++, await delay(100)) await front(['front'])
-  }
-  await until(async () => (await front()) && ai.open.size)
+  const { ai, live } = await views(t, { idleMs: 15000 })
+  const [one, other] = [{}, {}]
+  const ask = (device, no, watch = ['front']) =>
+    live.next('front', 0, { watch, device, page: 'p', no })
+  await until(async () => (await ask(one, 1)) && ai.open.size)
   ai.say({}, 'ai')
-  live.leave([], ['front', 'nothing'])
-  await other()
+  await ask(other, 1)
+  // Nobody can speak for a page of another device, and one screen that asks seldom keeps it
+  for (let i = 2; i < 12; i++, await delay(300)) {
+    live.leave(['front'], ['front', 'nothing'], { device: other, page: 'p', no: i })
+    live.leave(['front'], ['front'], { device: one, page: 'q', no: i })
+  }
   assert.equal(ai.open.size, 1)
+  await ask(one, 7)
+  // Its last question came to its end, so nothing else tells that it was the last one. One that hung on its way arrives
+  // after that, and doesn't switch the AI on again. Neither does one that is still open.
   const began = performance.now()
-  live.leave([], ['front'])
-  await until(async () => (await live.next('front', 0)) && !ai.open.size, 3200)
+  live.leave([], ['front'], { device: one, page: 'p', no: 9 })
+  const late = await ask(one, 8)
+  assert.equal(late.ai, undefined)
+  await until(async () => (await ask(one, 10, [])) && !ai.open.size, 3200)
   assert.ok(performance.now() - began > 1000)
   assert.equal(ai.asked.length, 1)
+  await until(async () => (await ask(one, 11)) && ai.open.size)
+})
+
+test('a question that is still open when its page leaves keeps nothing', async (t) => {
+  // The end of a connection can take long to arrive
+  const never = source((put, ended) => ended, { idleMs: 15000, waitMs: 9000 })
+  const { ai, live } = await views(t, { sources: { front: never }, idleMs: 15000, waitMs: 9000 })
+  void live.next('front', 0, { watch: ['front'], page: 'p', no: 1 })
+  await until(() => ai.open.size)
+  live.leave(['front'], ['front'], { page: 'p', no: 2 })
+  await until(() => !ai.open.size && !never.running(), 3200)
 })
 
 test('what the AI says ends with its picture, and a program that is gone is tried again', async (t) => {
@@ -254,8 +276,12 @@ test('what the AI says ends with its picture, and a program that is gone is trie
   await until(async () => (await now()).why === 'The AI is starting')
   // A camera that can't see gives no new picture, and that is worth a warning
   const blind = { level: 'now', title: "Camera can't see" }
-  ai.say({ age_ms: 9000, why: 'The picture is dark', boxes: [], warnings: [blind] })
-  await until(async () => (await now()).warnings[0]?.title === blind.title)
+  ai.say({ age_ms: 9000, why: 'The picture is dark', boxes: [], warnings: [blind, blind] })
+  await until(async () => (await now()).warnings.length)
+  assert.deepEqual(
+    (await now()).warnings.map((w) => w.title),
+    ['Not checking. The picture is dark.'],
+  )
   assert.equal((await now()).why, 'The picture is dark')
   ai.say({}, 'ai')
   await until(async () => (await now()).warnings.length === 1)
@@ -294,13 +320,13 @@ test('a camera that goes blind is a warning on the screen within a second or so'
   ai.say({}, 'ai')
   await until(async () => shows(await front(), 'ai'))
   const at = performance.now()
-  const why = 'No picture from the camera'
+  const why = 'No camera picture'
   ai.say({ age_ms: null, why, boxes: [], warnings: [{ level: 'now', title: 'Blind' }] })
   let { n } = await front()
   for (let said = []; !said.length;) {
     const answer = await live.next('front', n, { watch: ['front'] })
     n = answer.n || n
-    said = answer.ai.front.warnings.filter((w) => w.title === 'Blind')
+    said = answer.ai.front.warnings.filter((w) => w.title === `Not checking. ${why}.`)
   }
   assert.ok(performance.now() - at < 1500, String(performance.now() - at))
 })
@@ -543,38 +569,79 @@ test('only what the screen knows is passed on', () => {
   assert.deepEqual([about.secret, readAbout({}).why], [undefined, 'No answer from the AI.'])
 })
 
-test('the AI lets go of a camera for a recording and while the robot walks', async (t) => {
-  let busy = false
+test('a walk, a recording and a break switch the AI off until somebody taps it again', async (t) => {
+  let walks = ''
+  let records = false
   let recorded = 0
-  const own = ownCamera({ walks: () => (busy ? 'Paused.' : '') })
-  const { ai, live, front } = await views(t, { sources: { front: own }, wizard: () => recorded })
-  await front()
-  await until(() => ai.open.size)
-  busy = true
-  await until(() => !ai.open.size, 1000)
-  assert.match((await front()).ai.front.why, /^Robot may be walking/)
-  await delay(200)
-  assert.equal(ai.asked.length, 1)
-  // The walk comes first, because the screen switches the AI off for it
-  recorded = 1
-  assert.match((await front()).ai.front.why, /^Robot may be walking/)
-  recorded = 0
-  busy = false
-  await until(async () => (await front()) && ai.open.size)
-  // The Wizard records, and nobody has said yes to a live picture
-  recorded = 1
-  await until(() => !ai.open.size, 1000)
-  const asks = await live.next('front', 0, { watch: ['front'], controls: true })
-  assert.deepEqual([asks.ask, asks.ai.front.warnings], [true, []])
-  recorded = 0
-  await until(async () => (await front()) && ai.open.size)
-  const why = async () => (await front()).ai.front.why
+  let stands = true
+  const { ai, live } = await views(t, {
+    robot: { walks: () => walks, records: () => records, stands: () => stands },
+    // The Wizard records the rear camera
+    wizard: (name) => (name === 'rear' ? recorded : 0),
+    ...{ idleMs: 15000, awayMs: 600 },
+  })
+  const ask = async (tapped = false) =>
+    (await live.next('lidar', 0, { watch: ['front', 'rear'], tapped })).ai
+  const off = async () => (await ask()).off
+  const isOff = async (why, words) => {
+    await until(() => !ai.open.size, 1000)
+    const says = await ask()
+    assert.deepEqual([says.off, says.front.why, says.rear.why], [why, words, words])
+    assert.equal(live.aiOn(), false)
+  }
+  const isOn = async () => {
+    assert.equal((await ask(true)).off, undefined)
+    await until(() => ai.open.size === 2, 2000)
+    assert.equal(live.aiOn(), true)
+  }
+  const pauses = {
+    walk: ['Robot may be walking.', (on) => (walks = on ? 'It walks.' : '')],
+    record: ['A recording runs.', (on) => (records = on)],
+    wizard: ['A recording runs.', (on) => (recorded = on ? 1 : 0)],
+  }
+  // Nobody has tapped it since Field started
+  await isOff('away', 'Nobody looked.')
+  for (const [name, [words, set]] of Object.entries(pauses)) {
+    const why = name === 'wizard' ? 'record' : name
+    await isOn()
+    set(true)
+    await isOff(why, words)
+    // A tap meanwhile changes nothing
+    assert.equal((await ask(true)).off, why)
+    set(false)
+    const { length } = ai.asked
+    for (let i = 0; i < 5; i++, await delay(100)) assert.equal(await off(), why)
+    assert.equal(ai.asked.length, length)
+  }
+  // Nobody asked for a while, for example because the phone was locked. The robot could have walked meanwhile.
+  await isOn()
+  await delay(300)
+  assert.equal(await off(), undefined)
+  await delay(800)
+  assert.equal(await off(), 'away')
+  await isOff('away', 'Nobody looked.')
+  // It waits until the robot has said that it stands, and goes on when that is a moment ago
+  stands = false
+  const { length } = ai.asked
+  assert.equal((await ask(true)).front.why, 'Waiting for the robot.')
+  await delay(300)
+  assert.deepEqual([await off(), ai.asked.length], [undefined, length])
+  stands = true
+  await until(async () => (await ask()) && ai.open.size === 2)
+  stands = false
+  for (let i = 0; i < 5; i++, await delay(100)) assert.equal(await off(), undefined)
+  assert.equal(ai.open.size, 2)
+})
+
+test('a recording gets both cameras from the AI at once', async (t) => {
+  const own = ownCamera()
+  const { ai, live } = await views(t, { sources: { front: own, rear: ownCamera() } })
+  const ask = (tapped = true) => live.next('front', 0, { watch: ['front', 'rear'], tapped })
+  await until(async () => (await ask()) && ai.open.size === 2)
   const released = live.release(['front'])
-  // The right reason from the first moment on
-  assert.equal(await why(), 'Camera is recorded.')
+  assert.equal((await ask(false)).ai.off, 'record')
   await released
   assert.deepEqual([ai.open.size, own.running()], [0, false])
-  assert.equal(await why(), 'Camera is recorded.')
   await delay(200)
   assert.equal(ai.open.size, 0)
 })
@@ -599,8 +666,10 @@ test('what the AI says travels with every live answer, in any language', async (
     return JSON.parse(answer.headers.get('x-live'))
   }
   assert.equal((await ask('view=front')).ai, undefined)
-  await ask('view=lidar&ai=front')
+  const tapped = await ask('view=lidar&ai=front&tapped=1&by=me&no=1')
+  assert.equal(tapped.ai.front.why, 'The AI is starting.')
   await until(() => ai.open.size)
+  assert.equal((await (await fetch(url + '/status')).json()).live.aiOn, true)
   const title = 'Orang dekat · 有人 "靠近"\r\nX: 1'
   ai.say({ warnings: [{ level: 'now', title, more: null }] }, 'ai')
   let said

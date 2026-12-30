@@ -16,10 +16,11 @@ const AGAIN_MS = 30000 // after nonsense, Field leaves the program alone for thi
 const MOST_PICTURE = 1 << 20
 const MOST_PIXELS = 4e6
 // In a second. The agreement is 5 pictures of about 40 KB, and all of Field shares one thread with this.
-const MOST = { frames: 30, bytes: 8 << 20, pieces: 6000 }
+const MOST = { frames: 30, bytes: 3 << 20, pieces: 6000 }
 
 const GONE = 'No answer from the AI.'
 const NONSENSE = 'Unreadable AI answer.'
+const CLOSE = /\bclos/i
 const words = (value, most) =>
   typeof value === 'string' ? value.slice(0, most).replace(/\p{C}/gu, '').trim() : ''
 const list = (value, most) => (Array.isArray(value) ? value.slice(0, most) : [])
@@ -31,9 +32,16 @@ const isAge = (value) => Number.isFinite(value) && value >= 0
 export function readAbout({ age_ms: age, why, boxes, warnings, decision }) {
   const { sure, age_ms: decided } = decision || {}
   const answer = words(decision?.text, 120)
+  const blind = why === null ? '' : words(why, 120) || GONE
+  // What it says of a dog, and what it sees when it can't see, is not in its title
+  const titled = ({ title, more, ...w }) => {
+    if (blind) return { ...w, title: `Not checking. ${blind.replace(/[^.]$/, '$&.')}`, more: '' }
+    const isClose = /^close$/i.test(more) && !CLOSE.test(title)
+    return { ...w, title: isClose ? title + ', close' : title, more: isClose ? '' : more }
+  }
   return {
     age: isAge(age) ? age : Infinity, // it has no picture yet
-    why: why === null ? '' : words(why, 120) || GONE,
+    why: blind,
     boxes: list(boxes, 40)
       .map((b) => ({
         box: list(b?.box, 4),
@@ -45,15 +53,17 @@ export function readAbout({ age_ms: age, why, boxes, warnings, decision }) {
         ({ box: [x0, y0, x1, y1], name }) =>
           name && [x0, y0, x1, y1].every(isPart) && x1 > x0 && y1 > y0,
       ),
-    warnings: list(warnings, 8)
+    // Why it can't see is said once
+    warnings: list(warnings, blind ? 1 : 8)
       .map((w) => ({
         level: level(w?.level),
         title: words(w?.title, 120),
         more: words(w?.more, 120),
       }))
       .filter((w) => w.level && w.title)
+      .map(titled)
       // A yellow one can also say that somebody is close
-      .map((w) => ({ ...w, near: w.level === 'now' || /\bclos/i.test(w.title) })),
+      .map((w) => ({ ...w, near: w.level === 'now' || CLOSE.test(w.title) })),
     decision:
       answer && isPart(sure) && isAge(decided) ? { text: answer, sure, age: decided } : null,
   }
@@ -169,6 +179,8 @@ export function aiCamera(
       answer.once('end', () => end(GONE))
     })
     request.on('error', () => {})
+    // Answers that only ask to wait bring no data, so nothing above counts them
+    request.once('information', () => end(NONSENSE, againMs))
     request.once('close', () => {
       end(GONE)
       clearTimeout(silent)
@@ -177,7 +189,7 @@ export function aiCamera(
     return () => end()
   }
   // Its pictures are not counted like the camera's own ones, so that a screen can go from one to the other
-  const camera = source(open, { first: 1e9, ...options })
+  const camera = source(open, { first: 1e9, freshMs: OLD_MS, ...options })
   return {
     ...camera,
     fresh: () => !!said && camera.fresh(),
