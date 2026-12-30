@@ -318,7 +318,12 @@ test('a camera that goes blind is a warning on the screen within a second or so'
   await until(async () => shows(await front(), 'ai'))
   const at = performance.now()
   const why = 'No camera picture'
-  ai.say({ age_ms: null, why, boxes: [], warnings: [{ level: 'now', title: 'Blind' }] })
+  ai.say({
+    age_ms: null,
+    why,
+    boxes: [],
+    warnings: [{ level: 'now', title: "Front camera can't see" }],
+  })
   let { n } = await front()
   for (let said = []; !said.length;) {
     const answer = await live.next('front', n, { watch: ['front'] })
@@ -594,6 +599,11 @@ test('somebody close in front is said also when the view is partly covered', () 
     ['now', 'Not checking. Picture is 4 s late.', true],
   ])
   assert.deepEqual(titles({ why, warnings: [] }), [])
+  // The reason comes a second before its warning
+  assert.deepEqual(titles({ why, warnings: [person, dog] }), [
+    ['now', 'Person close in front', true],
+    ['look', 'Dog in view, close', true],
+  ])
 })
 
 test('the AI goes on in a walk and beside every recording until its button is pressed', async (t) => {

@@ -42,8 +42,11 @@ export function readAbout({ age_ms: age, why, boxes, warnings, decision }) {
     .filter((w) => w.level && w.title)
   // A camera that can't see has a warning with the reason behind it. The others stay: somebody close in front can cover a
   // part of the view.
+  // Its words can be a second behind the reason, so one with the camera in its title counts too. Until it comes, every
+  // warning keeps its name.
   const named = said.findIndex((w) => w.more === blind)
-  const reason = blind ? Math.max(0, named) : -1
+  const camera = said.findIndex((w) => /\bcamera\b/i.test(w.title))
+  const reason = !blind ? -1 : named < 0 ? camera : named
   // "Dog in view" says only behind that that it is close
   const titled = ({ title, more, ...w }, i) => {
     if (i === reason)

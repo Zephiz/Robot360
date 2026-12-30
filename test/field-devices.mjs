@@ -659,7 +659,7 @@ try {
   // That message lies over the red one, and no button moves under a finger
   offers = 'robot'
   await phone.stop().filter({ hasText: 'Stop robot' }).waitFor()
-  await refused('#panel').getByText('may still be walking').waitFor()
+  await refused('#panel').getByText('may be walking').waitFor()
   answers = false
   await phone.stop().tap()
   const below = () =>
@@ -700,7 +700,7 @@ try {
   await delay(2500)
   assert.ok(await tooLate.isVisible())
   offers = 'robot'
-  await refused('#panel').getByText('may still be walking').waitFor()
+  await refused('#panel').getByText('may be walking').waitFor()
   await phone.page.unroute('**/status')
   await leave()
   await phone.tap('Unpair')

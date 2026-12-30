@@ -8,7 +8,7 @@ const NAMES = {
   robot: 'Stop robot',
   all: 'Stop robot and recording',
 }
-const MAY_WALK = 'The robot may still be walking. Use the controller or the physical E-stop.'
+const MAY_WALK = 'The robot may be walking. Use the controller or the physical E-stop.'
 // What there is to stop now, as the robot last said it. An empty text hides the button.
 let what = ''
 const walks = (kind) => kind === 'robot' || kind === 'all'
