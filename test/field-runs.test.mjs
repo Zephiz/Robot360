@@ -762,6 +762,75 @@ test('a late point that the robot takes after an unanswered stop is ended, also 
   assert.equal(robot.cancels, 0)
 })
 
+test('a late point is ended after a new stop, also when Field had given up asking', async (t) => {
+  const e = env(t, { points: line })
+  const runner = e.open({ stopAgainMs: 10, keepAskingMs: 60 })
+  const { robot, end } = stubborn(e)
+  t.after(end)
+  robot.stands = true
+  let silent = false
+  let point
+  e.nav.issuePoint = async (to, value) => {
+    point = value
+    silent = true
+    robot.stands = false
+    throw Object.assign(Error('no answer from the robot for 15 seconds'), { dropped: true })
+  }
+  const { queryNavState, cancelTask } = e.nav
+  e.nav.queryNavState = async () => {
+    if (silent) throw Error('No response')
+    return { ...(await queryNavState()), point }
+  }
+  e.nav.cancelTask = async () => {
+    if (!silent) return cancelTask()
+    robot.cancels++
+    throw Error('No response')
+  }
+  await runner.startRoute(e.route.id, { ...yes, acceptOffRoute: true })
+  await runner.settled()
+  assert.ok(runner.statusSnapshot().run.unconfirmed)
+  await delay(200)
+  const { cancels } = robot
+  await delay(100)
+  assert.equal(robot.cancels, cancels)
+  // The new stop is not answered either, and then the robot takes the point
+  await assert.rejects(runner.stopRoute(), (error) => error.open)
+  robot.cancels = 0
+  silent = false
+  await until(() => robot.cancels, 'the cancel')
+  robot.stands = true
+  await until(() => !runner.statusSnapshot().stray, 'the robot to stand')
+})
+
+test('a point of the controller with the same number is not ended', async (t) => {
+  const e = env(t, { points: line })
+  const runner = e.open({ stopAgainMs: 20 })
+  const { robot, end } = stubborn(e)
+  t.after(end)
+  robot.stands = true
+  let point
+  e.nav.issuePoint = async (to, value) => {
+    point = value
+    throw Object.assign(Error('no answer from the robot for 15 seconds'), { dropped: true })
+  }
+  const { queryNavState } = e.nav
+  let goes = 0
+  e.nav.queryNavState = async () => ({ ...(await queryNavState()), point: goes })
+  await runner.startRoute(e.route.id, { ...yes, acceptOffRoute: true })
+  await runner.settled()
+  await until(() => !runner.statusSnapshot().run.unconfirmed, 'the stop to be confirmed')
+  robot.cancels = 0
+  // The robot walks for somebody else, first to another point
+  goes = point + 1
+  robot.stands = false
+  runner.walks()
+  await until(() => runner.statusSnapshot().stray, 'the walk to be noticed')
+  goes = point
+  await runner.previewStart(e.route.id)
+  await delay(100)
+  assert.equal(robot.cancels, 0)
+})
+
 test('an open stop from before is over when a new route has sent its points', async (t) => {
   const e = env(t, { points: line })
   const runner = e.open({ stopAgainMs: 60000 })

@@ -612,8 +612,14 @@ try {
 
   // An old refusal never takes the place of the warning that the robot may be walking
   let answers = true
-  await phone.page.route('**/routes', (request) => {
+  await phone.page.route('**/routes', async (request) => {
     if (request.request().postDataJSON()?.op !== 'stop') return request.fallback()
+    if (answers === 'late') {
+      await delay(2200)
+      offers = 'robot'
+      const json = { error: 'The robot did not confirm the stop.', open: true }
+      return request.fulfill({ status: 409, json })
+    }
     if (answers)
       return request.fulfill({ status: 409, json: { error: 'Only the device in control can.' } })
   })
@@ -647,6 +653,38 @@ try {
   await unanswered.getByText('use the controller or the physical E-stop').waitFor()
   answers = true
   await unanswered.waitFor({ state: 'hidden' })
+  // That message lies over the red one, and no button moves under a finger
+  offers = 'robot'
+  await phone.stop().filter({ hasText: 'Stop robot' }).waitFor()
+  await refused('#panel').getByText('may still be walking').waitFor()
+  answers = false
+  await phone.stop().tap()
+  const below = () =>
+    refused('#panel').evaluate((note) => {
+      let next = note.nextElementSibling
+      while (!next.getClientRects().length) next = next.nextElementSibling
+      return next.getBoundingClientRect().top
+    })
+  const topBefore = await below()
+  await unanswered.waitFor()
+  assert.deepEqual([await below(), await refused('#panel').isVisible()], [topBefore, false])
+  answers = true
+  await unanswered.waitFor({ state: 'hidden' })
+  // The route ends in the moment of the tap. The button stays until that stop has its answer, and after an open one.
+  offers = 'route'
+  await phone.stop().filter({ hasText: 'Stop route' }).waitFor()
+  answers = 'late'
+  await phone.stop().tap()
+  offers = ''
+  const showed = await phone.stop().evaluate(async (button) => {
+    const all = new Set()
+    for (const end = performance.now() + 3500; performance.now() < end;) {
+      all.add(button.hidden ? 'hidden' : button.textContent)
+      await new Promise((done) => setTimeout(done, 50))
+    }
+    return [...all]
+  })
+  assert.deepEqual(showed, ['Stopping…', 'Stop robot'])
   await phone.page.unroute('**/status')
   await leave()
   await phone.tap('Unpair')

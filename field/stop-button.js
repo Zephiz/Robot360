@@ -39,6 +39,8 @@ function draw() {
 }
 
 export function showStop(kind) {
+  // As long as a stop has no answer, somebody may want to tap it again
+  if (!kind && current) return
   const before = refused
   // An open stop is over once the robot has confirmed. Every other answer belongs to what there was to stop then. With
   // nothing to stop, no next tap clears it, so it goes once it has been read.
@@ -69,6 +71,7 @@ async function stop() {
       what = open ? 'robot' : ''
     }
   } catch (e) {
+    if (e.open) what = 'robot'
     refuse(e)
   } finally {
     free()
