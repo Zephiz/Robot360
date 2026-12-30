@@ -1,10 +1,10 @@
 import { createPanel } from './panel.js'
 import { STALE_S } from './route-api.js'
-import { error } from './panel-view.js'
 import { connectStop, showStop } from './stop-button.js'
 import { sendMarks, waitingMarks, watchMarks } from './marks.js'
 import { marksText } from './run-panel.js'
 import { watchCode } from './watch-code.js'
+import { closeLive, liveOffline, updateLive } from './live-panel.js'
 
 const fieldPanel = createPanel(beginSection)
 const $ = (id) => document.getElementById(id)
@@ -181,12 +181,20 @@ function lastKnown() {
     ? `${run.manual ? 'recording' : 'running route'} “${run.routeName}”, ${elapsed(run.elapsedSec)}`
     : ['starting', 'building', 'stopping', 'checking'].includes(phase)
       ? `${screens[phase][0].replace('…', '').toLowerCase()}, ${elapsed(seconds)}`
-      : 'nothing running'
+      : current.stop
+        ? 'the robot may still have been walking'
+        : 'nothing running'
   return `${lastAnswer()}: ${doing}.`
 }
 function failed() {
   // An open screen stays, with a warning on top, so nothing typed is lost and Stop can still be tried.
-  fieldPanel.offline(current ? lastAnswer() + '.' : '')
+  const text =
+    (current?.routing && !current.routeStatus?.manual
+      ? 'No connection. The robot carries on with the route, and Stop on this screen may not reach it. To stop it now, use the controller. '
+      : 'No connection to the robot. What you see may be out of date, and the robot carries on by itself. ') +
+    (current ? lastAnswer() + '.' : '')
+  fieldPanel.offline(text)
+  liveOffline(text)
   $('lastKnown').textContent = current ? lastKnown() : ''
   $('current').hidden = $('watching').hidden = $('stray').hidden = true
   clearPlan()
@@ -224,6 +232,7 @@ function pairing({ stop }) {
   offerStop(stop)
   selectGroup('')
   fieldPanel.reset()
+  closeLive()
   clearPlan()
   current = null
   last = ''
@@ -392,6 +401,7 @@ function render(s) {
     switched || s.recovered || !['building', 'stopping', 'checking', 'finished'].includes(s.phase)
   $('time').textContent = elapsed(s.seconds)
   fieldPanel.update(s)
+  updateLive(s)
   if (last === s.version && !mapChanged) return
   $('ask').close()
   last = s.version
@@ -573,15 +583,7 @@ watchMarks(({ lost, reason } = {}) => {
   const what = lost.note ? `“${lost.note}”` : new Date(lost.t).toLocaleTimeString()
   showError(`The robot did not take the mark ${what}: ${reason}`)
 })
-connectStop((e) => {
-  const { open } = $('panel')
-  // The screen already says that the robot may still be walking
-  const says = '.not-stopped, .route-card.unconfirmed, .caution.unconfirmed'
-  const notes = (open ? $('panel') : document.querySelector('.content')).querySelectorAll(says)
-  if ([...notes].some((note) => note.offsetHeight)) return
-  if (open) error(e)
-  else showError(e.message)
-})
+connectStop()
 $('unpair').onclick = () => choose('unpair')
 $('retry').onclick = () => request()
 window.addEventListener('field-map-changed', () => request())

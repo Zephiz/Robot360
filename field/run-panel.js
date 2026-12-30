@@ -16,6 +16,7 @@ import { drawMarks, drawRouteOverlay } from './route-map.js'
 import { changeWaiting, waitingMarks } from './marks.js'
 import { viewRun } from './run-view.js'
 import { showRefused } from './stop-button.js'
+import { openLive } from './live-panel.js'
 import {
   fmtElapsed,
   getRouteApi,
@@ -318,6 +319,7 @@ export function runBanner(info, { parent, onOpenRoute, onRefresh, onLive }) {
     else if (info.stray)
       actions.append(act('Stop recording only', 'endRecording', undefined, 'Stopping…'))
     if (onLive) actions.append(button('Live view', onLive))
+    if (panel.state?.live) actions.append(button('LiDAR and cameras', openLive))
     if (onOpenRoute && run.routeId)
       actions.append(button('Live map', () => onOpenRoute(run.routeId)))
   } else {

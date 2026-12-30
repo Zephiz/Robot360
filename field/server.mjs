@@ -31,6 +31,9 @@ const assets = new Map(
     ['/locate.js', ['text/javascript', 'locate.js']],
     ['/route-map.js', ['text/javascript', 'route-map.js']],
     ['/panel.js', ['text/javascript', 'panel.js']],
+    ['/live.css', ['text/css', 'live.css']],
+    ['/live-panel.js', ['text/javascript', 'live-panel.js']],
+    ['/live-cloud.js', ['text/javascript', 'live-cloud.js']],
     ['/field.js', ['text/javascript', 'field.js']],
   ].map(([path, [type, name]]) => [path, [type, readFileSync(new URL(name, import.meta.url))]]),
 )
@@ -46,6 +49,7 @@ export function serveField({
   mapRoot,
   recording,
   routes,
+  live,
   login,
   signIns,
   dirs,
@@ -105,6 +109,7 @@ export function serveField({
       hasLibrary: !!api,
       hasSessions: !!(api && sessions),
       hasRoutes: !!routeService,
+      live: live ? { views: live.list(), map: live.hasMap } : null,
       routing: !!r?.active,
       stop: stopFor(device),
       // The robot walks, and not for a route of Field
@@ -255,6 +260,36 @@ export function serveField({
           return fail(422, e instanceof FieldError ? e.message : 'Could not read route data.')
         }
       }
+      // The live previews only look. They have no way to send the robot anything, so a device that watches gets them too.
+      if (live && req.method === 'GET' && req.url.startsWith('/live?')) {
+        if (!paired()) return signIn()
+        const query = new URL(req.url, 'https://field.invalid').searchParams
+        const gone = new AbortController()
+        res.once('close', () => gone.abort())
+        try {
+          const name = query.get('view')
+          const picture =
+            name === 'map' && live.map
+              ? await live.map(query.get('map') || '', gone.signal)
+              : await live.next(name, Number(query.get('after')) || 0, {
+                  anyway: query.get('anyway') === '1',
+                  controls: controls(),
+                  gone: gone.signal,
+                  device,
+                  guest: !practice && !!device.viewer,
+                })
+          if (gone.signal.aborted) return
+          if (!paired()) return signIn()
+          const { about, data, type, n, age } = picture
+          if (!about) return send(200, picture)
+          res.setHeader('X-Live', JSON.stringify({ ...about, n, age: Math.round(age) || 0 }))
+          if (type?.startsWith('image/')) return send(200, data, type)
+          res.setHeader('Content-Encoding', 'deflate')
+          return send(200, data, 'application/octet-stream')
+        } catch (e) {
+          return fail(422, e instanceof FieldError ? e.message : 'The live view does not answer.')
+        }
+      }
       if (req.url === '/status' && req.method === 'GET') {
         if (!paired()) return signIn()
         const snapshot = await status(device)
@@ -346,7 +381,7 @@ export function serveField({
           return send(200, paired() ? info : { stopped: !info.run.unconfirmed && !info.stray })
         } catch (e) {
           const error = e instanceof FieldError ? e.message : 'Check robot status and refresh.'
-          return send(409, { error, late: e.late })
+          return send(409, { error, late: e.late, open: e.open })
         }
       }
       if (!paired()) return signIn()
@@ -439,7 +474,7 @@ export function serveField({
           return fail(400, 'Unknown route action.')
         } catch (e) {
           // 409 is a no. After 503 the same request can still work later, so a waiting mark is kept.
-          if (e instanceof FieldError) return fail(409, e.message)
+          if (e instanceof FieldError) return send(409, { error: e.message, open: e.open })
           return fail(503, 'Check robot status and refresh.')
         }
       }

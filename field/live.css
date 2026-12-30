@@ -1,0 +1,205 @@
+#live {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border-radius: 0;
+  color: #e6edf3;
+  background: #0b0d12;
+}
+#liveScreen {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: #0b0d12;
+}
+#live button {
+  width: auto;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 14px;
+  background: #1d2a37;
+  color: #e6edf3;
+}
+#live button[aria-pressed='true'] {
+  background: #75e6d3;
+  color: #102437;
+}
+#live .stop-now {
+  min-height: 48px;
+  background: #b5382a;
+  color: white;
+}
+.live-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left));
+  padding-top: max(8px, env(safe-area-inset-top));
+}
+.live-bar h2 {
+  flex: 1;
+  font-size: 20px;
+}
+#live #liveChoice {
+  display: flex;
+  gap: 8px;
+  padding: 0 12px 8px;
+}
+#live #liveChoice button {
+  flex: 1 1 0;
+  padding: 0 6px;
+  font-size: 15px;
+}
+#liveScreen > p,
+#live .not-stopped {
+  margin: 0;
+  padding: 8px 14px;
+  border-radius: 0;
+}
+#liveOffline {
+  color: #8b2e1f;
+  background: #fff0eb;
+}
+/* Lies over the bottom edge, so the previews keep their place */
+#live .stop-waiting:not([hidden]) {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 3;
+}
+#liveViews {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  gap: 6px;
+  padding: 0 6px max(6px, env(safe-area-inset-bottom));
+  grid-auto-rows: minmax(0, 1fr);
+}
+.live-view {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 10px;
+  background: #05070a;
+}
+.live-view canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  touch-action: none;
+}
+.live-view.late canvas {
+  opacity: 0.35;
+}
+.live-top {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  left: 8px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
+}
+.live-top button {
+  pointer-events: auto;
+}
+.live-label,
+.live-hint {
+  padding: 4px 10px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: white;
+  background: rgb(11 20 28 / 75%);
+}
+.live-hint {
+  position: absolute;
+  top: 60px;
+  left: 8px;
+  max-width: calc(100% - 16px);
+  margin: 0;
+  font-weight: 400;
+  pointer-events: none;
+}
+.live-message {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 56px 16px;
+  text-align: center;
+  pointer-events: none;
+}
+.live-message button {
+  pointer-events: auto;
+}
+.live-note {
+  max-width: 420px;
+  margin: 0;
+  padding: 6px 12px;
+  border-radius: 8px;
+  color: #e6edf3;
+  background: rgb(11 20 28 / 75%);
+}
+.live-tools {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  left: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  pointer-events: none;
+}
+.live-tools button {
+  pointer-events: auto;
+}
+.live-tools i {
+  width: 6px;
+}
+.live-empty {
+  align-self: center;
+  justify-self: center;
+  color: #9aa7b3;
+}
+#liveViews.one-full {
+  padding-inline: 0;
+}
+#liveViews.one-full .live-view:not(.full) {
+  display: none;
+}
+#live.full #liveChoice {
+  display: none;
+}
+@media (orientation: landscape) {
+  /* The LiDAR gets the larger half, and two cameras lie above each other beside it */
+  #liveViews[data-count='2']:not(.one-full),
+  #liveViews[data-count='3']:not(.one-full) {
+    grid-template-columns: 1fr 1fr;
+  }
+  #liveViews[data-count='3']:not(.one-full) {
+    grid-template-columns: 3fr 2fr;
+  }
+  #liveViews[data-count='3']:not(.one-full) .live-view:first-child {
+    grid-row: span 2;
+  }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  .live-bar {
+    padding-block: 4px;
+  }
+  .live-bar h2 {
+    font-size: 16px;
+  }
+}

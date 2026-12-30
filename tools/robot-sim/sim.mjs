@@ -48,6 +48,15 @@ const commands = {
     await lab.start(version, say)
     await test([])
   },
+  // A minute recorded on the real robot takes the place of the made-up LiDAR. Such files are private: never in Git.
+  async lidar(file) {
+    await lab.playLidar(file)
+    say(
+      file
+        ? 'The pretend LiDAR plays this recording now. Close the live view for a moment.'
+        : 'The pretend LiDAR shows the made-up rooms again.',
+    )
+  },
   async stop() {
     await lab.down()
     say('The pretend robot is off and empty.')
@@ -96,7 +105,7 @@ const explain = (e) =>
 const [word, ...rest] = process.argv.slice(2)
 if (!word) await menu()
 else if (!Object.hasOwn(commands, word)) {
-  say('Use start, install, test, all or stop. tools/robot-sim/README.md explains them.')
+  say('Use start, install, test, all, lidar or stop. tools/robot-sim/README.md explains them.')
   process.exitCode = 1
 } else {
   try {

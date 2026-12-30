@@ -14,7 +14,9 @@ nos)
   install -D -m 755 $SIM/drmap /opt/robot/share/slam/scripts/drmap_scripts/drmap
   ln -sf /opt/robot/share/slam/scripts/drmap_scripts/drmap /usr/local/bin/drmap
   install -D -m 755 $SIM/ros2 /opt/ros/foxy/bin/ros2
-  echo 'export PATH=/opt/ros/foxy/bin:$PATH ROS_DISTRO=foxy' > /opt/ros/foxy/setup.bash
+  install -D -m 644 $SIM/rclpy.py -t /opt/ros/foxy/lib/python3.8/site-packages
+  echo 'export PATH=/opt/ros/foxy/bin:$PATH ROS_DISTRO=foxy PYTHONPATH=/opt/ros/foxy/lib/python3.8/site-packages' \
+    > /opt/ros/foxy/setup.bash
   echo '<!-- pretend DDS settings -->' > /opt/robot/fastdds.xml
   mkdir -p /var/opt/robot/data/maps /var/opt/robot/data/localization_data /var/opt/robot/record
   # The vendor services seen on the real NOS. Here they only exist, so `systemctl status` finds them.
