@@ -117,7 +117,8 @@ docker buildx build --platform linux/arm64 --build-arg CHIP=1 -t robot-watch-wat
 
 - The robot's own addresses and one group number go in a file called `.env`, which Git ignores. The top of `compose.robot.yml` lists them.
 - `guard` holds the network. The program can reach the cameras' video and the decision model, and nothing else on the robot or outside it. It answers Field, which runs on the navigation computer, so the pictures go there. Only Field's computer can reach the program. Phones see it through Field, after signing in there.
-- Each camera has its own program. When one ends, hangs for 30 seconds or takes more than a minute to load, only that one starts again, and only while somebody looks. The pause before that doubles with each failure, up to 5 minutes, because loading a model is work for the robot's computer.
+- Each camera has its own program. When one ends, hangs for 30 seconds or takes more than 3 minutes to load, only that one starts again, and only while somebody looks. Loading for more than a minute gives a red warning. The pause before that doubles with each failure, up to 5 minutes, because loading a model is work for the robot's computer.
+- When the decision stays away for minutes and `/health` says `"ok": false` under `decision_model`, its server hangs: `docker restart robot-watch-decide-1`.
 - Each time the detector is loaded, it must find the person in `watch/person.jpg` (NASA, public domain). If it doesn't, the camera counts as not watched, because a detector that finds nothing looks like an empty yard.
 - With `"log": true` in the config the log also names each alert and decision in words, never with pictures. It is off on the robot.
 - After each restart of the robot's computer, run `docker compose -f compose.robot.yml up -d` again. Older versions of Docker sometimes leave `watch` off.

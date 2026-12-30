@@ -24,7 +24,7 @@ class Camera:
     def __init__(self, cfg, name, always):
         self.cfg, self.name, self.always, self.viewers, self.new = cfg, name, always, {}, threading.Condition()
         self.n, self.starts, self.fails, self.again, self.program, self.newest, self.shown = 0, 0, 0, 0, None, None, None
-        self.checked, self.ready, self.hung, self.started, self.since, self.heard, self.gone, self.left, self.want = [], False, False, 0, 0, 0, 0, None, None
+        self.checked, self.ready, self.hung, self.started, self.since, self.heard, self.gone, self.left, self.want = [], False, False, 0, now(), 0, 0, None, None
 
     def start(self):
         ctx = multiprocessing.get_context('spawn')
@@ -39,7 +39,7 @@ class Camera:
     def bad(self):
         """Its program has ended, hangs, or takes too long to load."""
         silent = now() - max(self.since, self.heard)
-        return self.hung or not self.program.is_alive() or self.ready and self.left and now() - self.left > 3 or (self.wanted() and silent > 30 if self.ready else now() - self.started > 60)
+        return self.hung or not self.program.is_alive() or self.ready and self.left and now() - self.left > 3 or (self.wanted() and silent > 30 if self.ready else now() - self.started > 180)
 
     def end(self, well=False):
         """Ends its program. After a failure it says when to try again: later after each one, because loading a model is work for the robot's computer."""
@@ -102,7 +102,7 @@ class Camera:
     def trouble(self):
         """Why there is nothing to tell, and if that deserves a warning. None when all is well."""
         if not self.ready:
-            return rules.STOPPED if self.fails and not self.program else LOADS, self.fails > 0
+            return rules.STOPPED if self.fails and not self.program else LOADS, self.fails > 0 or now() - self.since > 60
         silent = now() - max(self.since, self.heard)
         return (rules.STOPPED, True) if silent > 3 else (eye.STARTS, False) if not self.newest else None
 

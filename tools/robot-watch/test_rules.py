@@ -269,6 +269,8 @@ class Rules(unittest.TestCase):
         time.sleep(1.7)
         self.assertIsNone(front.program)  # forgotten
         self.assertEqual((front.fails, front.trouble()), (0, (LOADS, False)))
+        front.since -= 61
+        self.assertEqual(front.trouble(), (LOADS, True))  # that takes too long
         front.watch('Field', PICTURES)
         time.sleep(.7)
         front.program.is_alive = lambda: False

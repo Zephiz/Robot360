@@ -37,7 +37,7 @@ class Eye:
     def __init__(self, cfg, name, out, want):
         """out: gets (result, picture or None) after each check. want: a shared number, one of REST, WORDS and PICTURES."""
         self.cfg, self.name, self.out, self.want, self.near = cfg, name, out, want, cfg['close']
-        self.lock, self.ffmpeg, self.heads = threading.Lock(), None, (None, [])
+        self.lock, self.ffmpeg, self.asked, self.heads = threading.Lock(), None, None, (None, [])
         self.wake()
 
     def wake(self):
@@ -110,13 +110,10 @@ class Eye:
                     if self.want.value:
                         self.late, self.last_raw, self.raw = late, read, (t, np.frombuffer(b, np.uint8).reshape(h, w, 3))
         finally:
-            p.terminate()  # so that it says goodbye to the camera. It can only do that while somebody takes its last pictures
-            last = threading.Timer(.2, p.kill)
-            last.start()
-            while p.stdout.read(1 << 20):
+            threading.Thread(target=self.let_go, daemon=True).start()
+            while p.stdout.read(1 << 20):  # it only says goodbye to the camera while somebody takes its last pictures
                 pass
             p.wait()
-            last.cancel()
 
     def read_times(self, lines, coming):
         """ffmpeg says the camera's own time and the size of each picture just before it sends the picture."""
@@ -132,7 +129,9 @@ class Eye:
         """Asks ffmpeg to end, and ends it when it doesn't within 0.2 seconds."""
         p = self.ffmpeg
         if p and p.poll() is None:
-            p.terminate()
+            if p is not self.asked:  # a second time would cut the goodbye short
+                self.asked = p
+                p.terminate()
             try:
                 p.wait(.2)
             except subprocess.TimeoutExpired:
