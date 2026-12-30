@@ -65,6 +65,7 @@ let current,
   sending = false,
   last = '',
   flight = 0,
+  unanswered = 0, // questions since the robot last answered
   poll
 function showError(message) {
   $('error').textContent = message
@@ -449,6 +450,7 @@ function render(s) {
 async function request(path = 'status', body) {
   if (sending) return
   const id = ++flight
+  unanswered++
   clearTimeout(poll)
   const abort = new AbortController()
   const timeout = setTimeout(() => abort.abort(), 7000)
@@ -469,6 +471,7 @@ async function request(path = 'status', body) {
           }
         : {}),
     })
+    unanswered = 0
     const data = await response.json()
     if (id !== flight) return
     if (response.status === 401 || (path === 'unpair' && response.ok)) {
@@ -591,7 +594,8 @@ window.addEventListener('field-run-changed', () => request())
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) {
     $('ask').close()
-    request()
+    // On a dead line, each question keeps one of the browser's few connections busy, and Stop needs one
+    if (unanswered < 3) request()
   }
 })
 request()

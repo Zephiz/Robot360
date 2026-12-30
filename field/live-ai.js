@@ -136,8 +136,9 @@ export function closeAi(why = '') {
   tell(why)
   spoken.textContent = why
 }
-function tell(text) {
+function tell(text, isBrief = false) {
   strip.hidden = ended.hidden = !text
+  strip.classList.toggle('brief', isBrief)
   decision.hidden = !!text
   ended.textContent = text
 }
@@ -146,7 +147,7 @@ const ELSEWHERE = 'AI is on for another device.'
 export function aiElsewhere(on) {
   const isTold = ended.textContent === ELSEWHERE
   if (rows.size || (on ? ended.textContent : !isTold)) return
-  if (performance.now() - closedAt > ENDS_MS) tell(on ? ELSEWHERE : '')
+  if (performance.now() - closedAt > ENDS_MS) tell(on ? ELSEWHERE : '', on)
 }
 // A phone's clock can stand still while it sleeps. What was said before that is not about now.
 document.addEventListener('visibilitychange', () => {

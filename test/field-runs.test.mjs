@@ -600,6 +600,34 @@ test('a point that the robot takes after its connection was given up is stopped'
   await until(() => !now().unconfirmed, 'the robot to confirm')
 })
 
+test('the AI hears from the robot itself that it stands, and of every recording', async (t) => {
+  const e = env(t, { points: line })
+  const runner = e.open({ stopAgainMs: 10 })
+  let answer = { status: 0 }
+  e.nav.queryNavState = async () => {
+    if (!answer) throw Error('No response')
+    return answer
+  }
+  // Nobody has asked the robot yet
+  assert.equal(runner.stands(), false)
+  runner.walks()
+  await until(() => runner.stands(), 'the robot to say that it stands')
+  for (const other of [{ status: 3 }, null]) {
+    answer = other
+    await delay(60, runner.walks())
+    assert.equal(runner.stands(), false)
+    answer = { status: 0 }
+    await until(() => !runner.walks() && runner.stands(), 'the robot to stand again')
+  }
+  // Somebody drives during a recording without a route
+  assert.equal(runner.isRecording(), false)
+  await runner.startManual({ record: {} })
+  assert.equal(runner.isRecording(), true)
+  await runner.stopRoute()
+  await runner.settled()
+  assert.equal(runner.isRecording(), false)
+})
+
 test('an open camera preview only looks whether the robot walks', async (t) => {
   let phase = 'idle'
   const e = env(t, { points: line })

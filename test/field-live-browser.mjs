@@ -162,6 +162,33 @@ try {
       .getByText(/No new picture for/)
       .waitFor({ state: 'hidden' })
 
+    // On a dead line nothing is asked for, whatever somebody taps, so that the browser has a connection left for Stop
+    if (width === 390) {
+      const all = /\/(live\?|status)/
+      await page.route(all, () => {})
+      await delay(4500)
+      let asked = 0
+      const count = (r) => r.url().includes('/live?') && asked++
+      page.on('request', count)
+      for (let i = 0; i < 6; i++) {
+        await choose('Rear camera')
+        await delay(200)
+      }
+      await view('rear').getByText('No connection to the robot. Trying again.').waitFor()
+      await page.evaluate(() => {
+        for (const hidden of [true, false]) {
+          Object.defineProperty(document, 'hidden', { value: hidden, configurable: true })
+          document.dispatchEvent(new Event('visibilitychange'))
+        }
+      })
+      await delay(300)
+      assert.equal(asked, 0)
+      page.off('request', count)
+      await page.unroute(all)
+      await page.locator('.live-view[data-view=rear][data-n]').waitFor({ timeout: 15000 })
+      await page.locator('.live-view.late').first().waitFor({ state: 'hidden', timeout: 15000 })
+    }
+
     // Closed means closed, and the next time the same previews open
     await choose('LiDAR')
     await page.getByRole('button', { name: 'Done', exact: true }).click()

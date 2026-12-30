@@ -33,7 +33,7 @@ export function readAbout({ age_ms: age, why, boxes, warnings, decision }) {
   const { sure, age_ms: decided } = decision || {}
   const answer = words(decision?.text, 120)
   const blind = why === null ? '' : words(why, 120) || GONE
-  // What it says of a dog, and what it sees when it can't see, is not in its title
+  // "Dog in view" says only behind that that it is close. And a camera that can't see has one warning: the reason.
   const titled = ({ title, more, ...w }) => {
     if (blind) return { ...w, title: `Not checking. ${blind.replace(/[^.]$/, '$&.')}`, more: '' }
     const isClose = /^close$/i.test(more) && !CLOSE.test(title)
@@ -53,7 +53,6 @@ export function readAbout({ age_ms: age, why, boxes, warnings, decision }) {
         ({ box: [x0, y0, x1, y1], name }) =>
           name && [x0, y0, x1, y1].every(isPart) && x1 > x0 && y1 > y0,
       ),
-    // Why it can't see is said once
     warnings: list(warnings, blind ? 1 : 8)
       .map((w) => ({
         level: level(w?.level),

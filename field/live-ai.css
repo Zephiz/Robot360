@@ -129,6 +129,10 @@
     display: block;
   }
 }
+#liveAi.brief {
+  grid-template-rows: 24px;
+  height: 24px;
+}
 /* Beside the title, with room kept for "Stop recording" and Done */
 @media (min-width: 780px) {
   #liveScreen {

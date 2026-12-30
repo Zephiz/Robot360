@@ -72,8 +72,8 @@ const QUIET = { age_ms: 200, why: null, boxes: [], warnings: [] }
 const WORDS = [
   'Not checking. View is partly covered.',
   'The camera is starting.',
-  'Not checking. Robot may be walking.',
-  'Not checking. Camera is recorded.',
+  'Not checking. Waiting for the robot.',
+  'Not checking. The AI is starting.',
   'Not checking. No answer from the AI.',
   'Not checking. Unreadable AI answer.',
   'Not checking. Waiting for an answer.',
@@ -115,18 +115,18 @@ program.listen(0, '127.0.0.1')
 await once(program, 'listening')
 const address = '127.0.0.1:' + program.address().port
 
-let walks = false // the robot, as far as Field knows
-const camera = (name) => ({
-  ...source(
+// The robot, as far as Field knows
+let walks = false
+let stands = true
+const camera = (name) =>
+  source(
     (put, ended) => {
       const picture = { about: {}, data: PICTURES[name], type: 'image/jpeg' }
       const timer = setInterval(put, 200, picture)
       return () => (clearInterval(timer), ended())
     },
     { idleMs: 1000 },
-  ),
-  walks: () => walks,
-})
+  )
 const store = { read: () => null, write: () => {} }
 const field = createField({ connect: practiceDriver, practice: true, store })
 const nav = practiceNavClient({ speedMps: 0.2, tickMs: 60 })
@@ -138,6 +138,7 @@ const start = async (ai) => {
   const live = liveViews({
     sources: { lidar: practiceLidar(), front: camera('front'), rear: camera('rear') },
     wizard: (name) => (name === 'front' ? wizard : 0),
+    robot: { walks: () => walks, stands: () => stands },
     ...(ai && { ai: (name, options) => aiCamera(name, address, { ...options, retryMs: 300 }) }),
   })
   const server = serveField({ host: '127.0.0.1', port: 0, field, routes, live })
@@ -336,12 +337,13 @@ try {
     }
     await says_('front', '<b>One</b>')
     await row('front').getByText('+1 red', { exact: true }).waitFor()
-    await says_('rear', "Camera can't see")
+    await says_('rear', 'Not checking. No picture.')
+    assert.match(await row('rear').getAttribute('class'), /now/)
     assert.deepEqual(await place(page, SCREEN), before)
     // New red warnings are read out once, and none pushes out another one
     const spoken = page.locator('#liveAiSay')
     for (const text of [
-      "Rear camera: Camera can't see.",
+      'Rear camera: Not checking. No picture..',
       'Front camera: <b>One</b>. Front camera: Two.',
     ])
       await spoken.getByText(text).waitFor()
@@ -445,48 +447,68 @@ try {
       await says_('front', 'Person close in front')
       await other.locator('.live-view[data-view=front][data-n]').waitFor()
       await delay(1000)
-      assert.equal(await other.locator('#liveAi').isVisible(), false)
+      const elsewhere = (p) => p.getByText('AI is on for another device.').first()
+      await elsewhere(other).waitFor()
+      assert.equal(await otherAi.getAttribute('aria-pressed'), 'false')
       assert.equal(await other.locator('.live-boxes i:visible').count(), 0)
+      if (process.env.R360_SHOTS)
+        await other.screenshot({ path: join(tmpdir(), 'ai-elsewhere.png') })
       await otherAi.click()
       await other.locator('.live-boxes i').first().waitFor()
       await turned(false)
-      await delay(4000)
+      await delay(3000)
+      assert.equal(await page.locator('#liveAi').isVisible(), false)
+      await elsewhere(page).waitFor()
       assert.equal(asked, 2)
       await other.context().close()
       await quietProgram()
+      await elsewhere(page).waitFor({ state: 'hidden' })
     }
     await turned(true)
     await view('front').locator('.live-boxes i').first().waitFor()
 
-    // Tapped while the robot walks, it waits. The next walk switches it off, and it stays off when the robot stands.
+    // A walk switches it off, and it stays off when the robot stands. A tap meanwhile changes nothing.
     const button = () => ai.getAttribute('aria-pressed')
-    const ended = page.getByText('AI off: the robot walked. Tap AI to start it again.')
-    const stripAt = await place(page, SCREEN)
-    walks = true
-    await ended.first().waitFor()
-    assert.equal(await button(), 'false')
-    assert.deepEqual(await place(page, SCREEN), stripAt)
-    assert.ok(
-      await page
-        .locator('.ai-ended')
-        .evaluate(
+    const isOff = async (text) => {
+      const line = page.locator('.ai-ended').getByText(text, { exact: true })
+      await line.waitFor()
+      assert.equal(await button(), 'false')
+      assert.ok(
+        await line.evaluate(
           (e) => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.parentElement.clientHeight,
         ),
-    )
+      )
+    }
+    const WALKS = 'AI off, the robot may be walking. Tap AI again when it stands.'
+    const stripAt = await place(page, SCREEN)
+    walks = true
+    await isOff(WALKS)
+    assert.deepEqual(await place(page, SCREEN), stripAt)
     await snap('walked')
     await quietProgram()
-    await turned(true)
-    await says_('front', 'Not checking. Robot may be walking.')
-    await delay(600)
-    assert.deepEqual([await button(), asked], ['true', 0])
-    walks = false
-    await says_('front', 'Person close in front')
-    await delay(3200)
-    walks = true
-    await ended.first().waitFor()
+    await ai.click()
+    await page.waitForFunction(() => document.querySelector('.ai-ended').hidden === false)
+    await isOff(WALKS)
     walks = false
     await delay(1500)
     assert.deepEqual([await button(), asked], ['false', 0])
+    // It begins as soon as the robot has said that it stands
+    stands = false
+    await turned(true)
+    await says_('front', 'Not checking. Waiting for the robot.')
+    await delay(600)
+    assert.deepEqual([await button(), asked], ['true', 0])
+    stands = true
+    await says_('front', 'Person close in front')
+    // After a break that the page doesn't notice, such as a locked phone, it needs a tap too
+    if (width === 390) {
+      await context.setOffline(true)
+      await delay(16000)
+      await context.setOffline(false)
+      await isOff('AI off after a break. Tap AI to start it again.')
+      await delay(500)
+      assert.equal(asked, 0)
+    }
     // With all three previews, nothing lies on a button
     await turned(true)
     await page.getByRole('button', { name: 'Rear camera' }).click()
@@ -564,15 +586,13 @@ try {
     for (const name of ['LiDAR', 'Front camera'])
       await page.locator('#liveChoice').getByRole('button', { name, exact: true }).click()
     await says_('front', 'Not checking. No preview is open.')
-    // While a question waits for an answer, the AI goes on with the other camera and says the right reason
+    // A recording switches it off for both cameras
     wizard = 1
     await page.locator('#liveChoice').getByRole('button', { name: 'Front camera' }).click()
     const anyway = view('front').getByRole('button', { name: 'Show anyway' })
     await anyway.waitFor()
-    says = { ...ALL, rear: { ...QUIET, warnings: [red('Person close behind')] } }
-    await delay(4000)
-    await says_('front', 'Not checking. Camera is recorded.')
-    await says_('rear', 'Person close behind')
+    await isOff('AI off during a recording. Tap AI again after it.')
+    await quietProgram()
     if (width === 390) await snap('asks')
     // In full screen, the AI and the way back can still be tapped, also on the lowest phone
     if (width === 667) await page.setViewportSize({ width, height: 331 })
@@ -588,6 +608,8 @@ try {
     wizard = 0
     says = ALL
     await anyway.waitFor({ state: 'hidden' })
+    assert.equal(await button(), 'false')
+    await turned(true)
     await view('front').locator('.live-boxes i').first().waitFor()
     await page.locator('#liveChoice').getByRole('button', { name: 'LiDAR' }).click()
     await page.locator('#liveOffline').waitFor({ state: 'hidden' })

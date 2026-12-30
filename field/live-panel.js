@@ -47,9 +47,15 @@ const awake = () =>
         document.addEventListener('visibilitychange', done, { once: true }),
       ).then(awake)
     : null
-async function quiet(stop) {
-  for (let left; !stop.aborted && (left = quietUntil - performance.now()) > 0;)
-    await wait(left, stop)
+// On a dead line, every new request keeps one of the browser's few connections busy, and Stop needs one. So nothing is
+// asked here until something has been answered again. The page asks for the robot's status all the time.
+const DEAD_MS = 4000
+let heardAt = 0
+let awokeAt = 0
+const isFree = () => performance.now() > quietUntil && performance.now() - heardAt < DEAD_MS
+const isDead = () => performance.now() - Math.max(heardAt, awokeAt) > DEAD_MS + 1000
+async function free(stop) {
+  while (!stop.aborted && !isFree()) await wait(100, stop)
 }
 
 // Every question carries the name of this page and a number. One that hung on its way can arrive after the page has said
@@ -77,11 +83,12 @@ async function get(path, stop, limit, read, options) {
   const signals = [stop, dropped]
   for (const s of signals) s.addEventListener('abort', end)
   if (signals.some((s) => s.aborted)) end()
-  await quiet(abort.signal)
+  await free(abort.signal)
   const timer = setTimeout(end, limit)
   try {
     const began = performance.now()
     const answer = await fetch(path, { cache: 'no-store', signal: abort.signal, ...options })
+    heardAt = performance.now()
     return await read(answer, performance.now() - began)
   } catch (e) {
     throw dropped.aborted ? Object.assign(Error(), { dropped: true }) : e
@@ -132,8 +139,9 @@ async function follow(tile, stop) {
   while (!stop.aborted) {
     await awake()
     // What to ask for is decided after that
-    if (performance.now() < quietUntil) {
-      await quiet(stop)
+    if (!isFree()) {
+      if (isDead()) tile.say('No connection to the robot. Trying again.')
+      await wait(100, stop)
       continue
     }
     // Behind a preview that fills the screen
@@ -507,6 +515,7 @@ function placeAi(full) {
 // A closed or sleeping screen keeps nothing running, and what it showed before is not about now
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return tiles.size && void leave(...tiles.keys(), 'ai')
+  awokeAt = performance.now()
   for (const tile of tiles.values()) tile.wake()
 })
 function toggle(name) {
@@ -590,6 +599,7 @@ dialog.oncancel = (e) => {
 // What Field says every second or two
 export function updateLive(s) {
   state = s
+  heardAt = performance.now()
   byId('liveButton').hidden = !s.live
   if (dialog.open) aiElsewhere(!!s.live?.aiOn)
   byId('liveOffline').hidden = true

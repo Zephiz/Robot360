@@ -196,9 +196,10 @@ export function source(
     leave,
     // A question from before its page left
     isOld: ({ page = '', no = 0 } = {}) => no < (pages.get(page)?.left || 0),
-    // `device` is who asks, and `page` and `no` its page and the number of the question. `guest` is one that came in with the watch code. Guests share the places, and never take one
-    // from the operator. One that only `looks` takes what there is and does not keep the source running. `within` is the
-    // longest wait of a screen that wants to hear something also without a new picture.
+    // `device` is who asks, `page` its page and `no` the number of the question. `guest` is one that came in with the
+    // watch code. Guests share the places, and never take one from the operator. One that only `looks` takes what there
+    // is and does not keep the source running. `within` is the longest wait of a screen that wants to hear something also
+    // without a new picture.
     async next(after, who = {}) {
       const { gone, device, page = '', no = 0, guest = true, within = waitMs } = who
       const own = [...waiting.values()].filter((w) => device && w.device === device).length
