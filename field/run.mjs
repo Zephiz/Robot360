@@ -150,10 +150,13 @@ const recording = practice
   ? null
   : recorder(config, { before: (names) => live?.release(names).catch(() => {}) })
 const LIDAR_HELPER = '/usr/local/sbin/robot360-lidar'
-// Where the detection program answers, such as 10.21.31.104:8091. Without it, the live view has no AI.
-const ai = process.env.FIELD_AI || ''
-if (ai && !/^[\w.-]+:\d{1,5}$/.test(ai))
-  throw new Error('Check FIELD_AI. It needs an address and a port.')
+// Where the detection program answers, such as 10.21.31.104:8091. Without it, the live view has no AI. A typing mistake
+// here must not keep the rest of Field, with Stop, from starting.
+let ai = process.env.FIELD_AI || ''
+if (ai && !/^[\w.-]+:\d{1,5}$/.test(ai)) {
+  console.error('FIELD_AI needs an address and a port. The live view starts without the AI.')
+  ai = ''
+}
 live = liveViews(
   practice
     ? { sources: { lidar: practiceLidar() } }

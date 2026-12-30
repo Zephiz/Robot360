@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import http from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
-import { liveViews, source } from '../field/live.mjs'
+import { liveViews, readFrames, source } from '../field/live.mjs'
 import { aiCamera, readAbout } from '../field/live-ai.mjs'
 import { serveField } from '../field/server.mjs'
 import { createField } from '../field/session.mjs'
@@ -15,7 +15,15 @@ const SEEN = {
   warnings: [{ level: 'now', title: 'Person close in front', more: '1 close, 2 in view' }],
   decision: { text: 'Wait', sure: 0.57, age_ms: 4200 },
 }
-const jpeg = (text) => Buffer.concat([Buffer.from([0xff, 0xd8]), Buffer.from(text)])
+// Enough of a JPEG for what Field looks at. The browser check uses real ones.
+function jpeg(text, [width, height] = [800, 600]) {
+  const size = Buffer.from('ffc0000b08000000000101110000', 'hex').subarray(0, 13)
+  size.writeUInt16BE(height, 5)
+  size.writeUInt16BE(width, 7)
+  const [start, end] = ['ffd8ffe0000478ff', 'ffd9'].map((h) => Buffer.from(h, 'hex'))
+  return Buffer.concat([start, size, Buffer.from(text), end])
+}
+const shows = (answer, text) => String(answer.data).includes(text)
 function frame(about, data = Buffer.alloc(0)) {
   const head = Buffer.from(JSON.stringify(about))
   const sizes = Buffer.alloc(8)
@@ -43,10 +51,12 @@ async function program(t, answer = (req, res) => res.flushHeaders()) {
   seen.address = '127.0.0.1:' + server.address().port
   // Goes on until it is told something else, as the real one does
   let talk
+  seen.clock = () => ({ name: 'one', clock_ms: Math.round(performance.now()) })
   seen.say = (about, text) => {
     clearInterval(talk)
     talk = setInterval(() => {
-      for (const res of open) res.write(frame({ ...SEEN, ...about }, text && jpeg(text)))
+      const data = text && jpeg(text)
+      for (const res of open) res.write(frame({ ...SEEN, ...seen.clock(), ...about }, data))
     }, 40)
   }
   seen.hush = () => clearInterval(talk)
@@ -59,10 +69,10 @@ async function until(check, ms = 3000) {
     await delay(10)
   }
 }
-const quick = { retryMs: 50, letGoMs: 20 }
+const quick = { retryMs: 50, letGoMs: 20, againMs: 50 }
 
 // A camera whose own preview gives a new picture every 30 ms while somebody wants it
-function ownCamera(more) {
+function ownCamera({ idleMs = 200, ...more } = {}) {
   const seen = { opened: 0 }
   const s = source(
     (put, ended) => {
@@ -77,15 +87,19 @@ function ownCamera(more) {
         ended()
       }
     },
-    { idleMs: 200, waitMs: 60, retryMs: 0 },
+    { idleMs, waitMs: 60, retryMs: 0 },
   )
   return { ...s, ...more, seen }
 }
-async function views(t, { sources, answer, idleMs = 400, waitMs = 60, ...more } = {}) {
+async function views(
+  t,
+  { sources, answer, idleMs = 400, waitMs = 60, startsMs = 300, ...more } = {},
+) {
   const ai = await program(t, answer)
   const live = liveViews({
     sources: sources || { front: ownCamera(), rear: ownCamera(), lidar: ownCamera() },
-    ai: (name, options) => aiCamera(name, ai.address, { ...quick, idleMs, waitMs, ...options }),
+    ai: (name, options) =>
+      aiCamera(name, ai.address, { ...quick, idleMs, waitMs, ...options, startsMs }),
     wizard: () => 0,
     ...more,
   })
@@ -115,7 +129,7 @@ test('the picture and the boxes belong together, and every screen gets them from
   void front()
   await until(() => ai.open.size)
   ai.say({}, 'ai')
-  await until(async () => String((await front()).data).endsWith('ai'))
+  await until(async () => shows(await front(), 'ai'))
   const { about, ai: says, age, n } = await front()
   assert.deepEqual(about, {
     boxes: [{ box: PERSON.box, name: 'person', more: 'no helmet', level: 'now' }],
@@ -126,7 +140,7 @@ test('the picture and the boxes belong together, and every screen gets them from
   assert.ok((await front(['front'], n)).n > n)
   // Another screen without the AI gets the same picture, and hears nothing of what the AI says
   const other = await live.next('front', 0)
-  assert.deepEqual([String(other.data).endsWith('ai'), other.ai], [true, undefined])
+  assert.deepEqual([shows(other, 'ai'), other.ai], [true, undefined])
 })
 
 test('the switch goes from one picture to the other without a gap', async (t) => {
@@ -134,10 +148,10 @@ test('the switch goes from one picture to the other without a gap', async (t) =>
   const { ai, live, front } = await views(t, { sources: { front: own }, idleMs: 15000 })
   void front()
   await until(() => ai.open.size)
+  // The AI has the camera for itself, and nobody else reads it
   ai.say({}, 'ai')
-  // After a while, only the AI reads the camera
-  await until(async () => (await front()) && !own.running())
-  assert.equal(own.seen.opened, 1)
+  await until(async () => shows(await front(), 'ai'))
+  assert.equal(own.seen.opened, 0)
   // Nobody wants the AI any more. Its picture stays until the camera's own one is there.
   let after = 0
   let answer
@@ -147,7 +161,44 @@ test('the switch goes from one picture to the other without a gap', async (t) =>
     after = answer.n
     return String(answer.data) === 'own'
   }, 8000)
-  assert.equal(own.seen.opened, 2)
+  assert.equal(own.seen.opened, 1)
+})
+
+test("the camera's own preview shows the picture while the AI has none, and ends soon after", async (t) => {
+  const own = ownCamera({ idleMs: 60000 })
+  const { ai, front } = await views(t, { sources: { front: own } })
+  const began = performance.now()
+  ai.say({ age_ms: null, why: 'The AI is starting', boxes: [], warnings: [], decision: null })
+  await until(async () => String((await front()).data) === 'own')
+  assert.ok(performance.now() - began > 250)
+  ai.say({}, 'ai')
+  await until(async () => shows(await front(), 'ai'))
+  const first = performance.now()
+  await until(async () => (await front()) && !own.running())
+  const took = performance.now() - first
+  assert.ok(took > 1500 && took < 2600, String(took))
+  // When the AI is gone, there is no waiting for it
+  ai.hush()
+  for (const res of ai.open) res.destroy()
+  await until(async () => String((await front()).data) === 'own', 500)
+})
+
+test('the AI lets go of a camera soon after the last screen was closed', async (t) => {
+  const { ai, live } = await views(t, { idleMs: 15000, waitMs: 4000 })
+  const [first, last] = [new AbortController(), new AbortController()]
+  // Both screens show only the LiDAR, and one of them still asks
+  const ask = async ({ signal }) => {
+    for (let after = 0; !signal.aborted;)
+      after = (await live.next('lidar', after, { watch: ['rear'], gone: signal }))?.n || after
+  }
+  const screens = [ask(first), ask(last)]
+  await until(() => ai.open.size)
+  first.abort()
+  await delay(3200)
+  assert.equal(ai.open.size, 1)
+  last.abort()
+  await Promise.all(screens)
+  await until(() => !ai.open.size, 3200)
 })
 
 test('what the AI says ends with its picture, and a program that is gone is tried again', async (t) => {
@@ -184,7 +235,7 @@ test('what the AI says ends with its picture, and a program that is gone is trie
   // Refused
   ai.answer = (req, res) => res.writeHead(503).end('busy')
   for (const res of ai.open) res.destroy()
-  await until(async () => (await now()).why === 'The AI does not answer.')
+  await until(async () => (await now()).why === 'No answer from the AI.')
   const before = ai.asked.length
   await until(async () => (await now()) && ai.asked.length > before + 1)
 })
@@ -198,7 +249,7 @@ test('a camera that goes blind is a warning on the screen within a second or so'
   void front()
   await until(() => ai.open.size)
   ai.say({}, 'ai')
-  await until(async () => String((await front()).data).endsWith('ai'))
+  await until(async () => shows(await front(), 'ai'))
   const at = performance.now()
   const why = 'No picture from the camera'
   ai.say({ age_ms: null, why, boxes: [], warnings: [{ level: 'now', title: 'Blind' }] })
@@ -222,42 +273,80 @@ test('nonsense from the program ends the connection and never reaches the screen
       return sizes
     },
     'no JPEG': () => frame(SEEN, Buffer.from('<svg onload=alert(1)>')),
+    // Small, but it would take gigabytes of memory on every screen
+    'a small file with a huge picture': () => frame(SEEN, jpeg('', [16000, 16000])),
+    'a picture without a size': () => frame(SEEN, Buffer.from('ffd8ffe0000478ffffd9', 'hex')),
+    'half a picture': () => frame(SEEN, jpeg('x').subarray(0, -2)),
+    'too many frames': () => Buffer.concat(Array(40).fill(good)),
     null: () => frame(null),
   }
   const good = frame(SEEN)
   for (const [name, make] of Object.entries(cases)) {
     await until(async () => (await front()) && ai.open.size === 1)
     const [res] = ai.open
-    // The first word on a connection doesn't count
-    for (let i = 0; i < 2; i++) {
-      res.write(good)
-      await delay(40)
-    }
+    res.write(good)
+    await delay(40)
     res.write(make())
     await until(() => !ai.open.has(res), 1000).catch(() => assert.fail(name))
   }
-  assert.equal(String((await front()).data), 'own')
+  assert.equal((await front()).ai.front.why, 'Unreadable AI answer.')
+  await until(async () => String((await front()).data) === 'own')
 })
 
-test('pictures that were held up on the way are not shown as live ones', async (t) => {
+test('a frame in very small pieces takes no more memory than it is long', () => {
+  const got = []
+  const read = readFrames((about, data) => got.push([about.n, String(data)]))
+  const text = 'x'.repeat(200000)
+  const all = Buffer.concat([1, 2].map((n) => frame({ n }, Buffer.from(text))))
+  globalThis.gc?.()
+  const before = process.memoryUsage()
+  for (let i = 0; i < all.length; i++) read(Buffer.from(all.subarray(i, i + 1)))
+  const after = process.memoryUsage()
+  assert.deepEqual(got, [
+    [1, text],
+    [2, text],
+  ])
+  assert.ok(after.external - before.external < 30e6, String(after.external - before.external))
+  // And all at once, together with the beginning of the next one
+  got.length = 0
+  read(Buffer.concat([all, all.subarray(0, 5)]))
+  read(all.subarray(5))
+  assert.deepEqual(
+    got.map(([n]) => n),
+    [1, 2, 1, 2],
+  )
+})
+
+test('what was held up on the way counts as old as it is', async (t) => {
   const { ai, front } = await views(t)
   void front()
   await until(() => ai.open.size)
   ai.say({}, 'ai')
-  await until(async () => String((await front()).data).endsWith('ai'))
+  await until(async () => shows(await front(), 'ai'))
   ai.hush()
-  const end = performance.now() + 1700
+  // What it said in the last two seconds arrives all at once, and then more slowly than it was said
+  const late = Array.from({ length: 10 }, (_, i) =>
+    frame({ ...SEEN, ...ai.clock(), clock_ms: ai.clock().clock_ms + 200 * i }, jpeg('old')),
+  )
+  const end = performance.now() + 2000
   while (performance.now() < end) await front()
   const [res] = ai.open
-  const got = []
-  res.write(Buffer.concat(Array.from({ length: 13 }, () => frame(SEEN, jpeg('old')))))
-  for (let i = 0; i < 10; i++) {
-    const { data, ai: says } = await front()
-    got.push(String(data).slice(-3), says.front.warnings.length)
+  const said = []
+  for (const [i, part] of late.entries()) {
+    res.write(part)
+    if (i > 1) await delay(60)
+    said.push((await front()).ai.front)
   }
-  assert.ok(!got.includes('old') && !got.includes(1), got.join())
+  // Two seconds late in the beginning, and still a second in the end
+  assert.deepEqual([...new Set(said.slice(0, 3).map((s) => s.why))], ['No new picture.'])
+  const { age, decision } = said.at(-1)
+  assert.ok(age > 650 && age < 1500, String(age))
+  assert.ok(decision.age > 4200 + 450, String(decision.age))
   ai.say({}, 'new')
-  await until(async () => String((await front()).data).endsWith('new'))
+  await until(async () => {
+    const answer = await front()
+    return shows(answer, 'new') && answer.age < 300
+  })
   assert.equal(ai.asked.length, 1)
 })
 
@@ -289,7 +378,7 @@ test('only what the screen knows is passed on', () => {
     level: '',
   })
   assert.deepEqual([about.boxes.length, about.warnings.length, about.decision], [34, 6, null])
-  assert.deepEqual([about.secret, readAbout({}).why], [undefined, 'The AI does not answer.'])
+  assert.deepEqual([about.secret, readAbout({}).why], [undefined, 'No answer from the AI.'])
 })
 
 test('the AI lets go of a camera for a recording and while the robot walks', async (t) => {
@@ -301,7 +390,7 @@ test('the AI lets go of a camera for a recording and while the robot walks', asy
   await until(() => ai.open.size)
   busy = true
   await until(() => !ai.open.size, 1000)
-  assert.match((await front()).ai.front.why, /^The robot may be walking/)
+  assert.match((await front()).ai.front.why, /^Robot may be walking/)
   await delay(200)
   assert.equal(ai.asked.length, 1)
   busy = false
@@ -313,9 +402,13 @@ test('the AI lets go of a camera for a recording and while the robot walks', asy
   assert.deepEqual([asks.ask, asks.ai.front.warnings], [true, []])
   recorded = 0
   await until(async () => (await front()) && ai.open.size)
-  await live.release(['front'])
+  const why = async () => (await front()).ai.front.why
+  const released = live.release(['front'])
+  // The right reason from the first moment on
+  assert.equal(await why(), 'Camera is recorded.')
+  await released
   assert.deepEqual([ai.open.size, own.running()], [0, false])
-  await front()
+  assert.equal(await why(), 'Camera is recorded.')
   await delay(200)
   assert.equal(ai.open.size, 0)
 })

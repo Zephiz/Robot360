@@ -301,6 +301,8 @@ export function createRouteRunner({
   let stray = false
   // Only an open camera preview noticed that walk. Field then goes on looking and leaves the robot alone.
   let onlySeen = false
+  // Nobody saw it walk: a stop got no answer, and until the robot answers it may be walking. Field then only asks.
+  let unseen = false
   let looking = false
   // Until then, Field also stops a late point of its own
   let lookUntil = 0
@@ -641,7 +643,7 @@ export function createRouteRunner({
     // The operator may have cleared the run from the screen by now, or be recording another one
     const records = new Set([...(asking?.records || []), run])
     asking = null
-    stray = false
+    stray = unseen = false
     for (const record of records) {
       if (!record.unconfirmed) continue
       const lies = record.unconfirmed === MAY_LIE_DOWN ? LIES_DOWN : ''
@@ -711,6 +713,7 @@ export function createRouteRunner({
     walking = true
     // From here on, a repeated cancel for the last run would stop this point
     asking = late = null
+    stray = unseen = false
     if (run.unconfirmed) {
       run.lastError = run.lastError.replace(run.unconfirmed, '').trim()
       run.unconfirmed = ''
@@ -983,6 +986,7 @@ export function createRouteRunner({
           : 'unknown'
     if (onRoute() || practice) return task
     if (task === 'still') stray = false
+    if (task !== 'unknown') unseen = false
     if (task === 'moving') {
       onlySeen = onlyLook && (!stray || onlySeen)
       stray = true
@@ -1082,7 +1086,7 @@ export function createRouteRunner({
       ])
       lastPose = pose || null
       // A late point belongs to the run that this one replaces
-      if (stray && onlySeen) await robotTask()
+      if (late?.record === run || (stray && onlySeen)) await robotTask()
       for (const old of new Set([run, record || run])) await closeRecordings(old)
       if (stopRequested) throw new FieldError('Stopped before recording.')
       const label = typeof name === 'string' ? name.trim().slice(0, 60) : ''
@@ -1434,6 +1438,7 @@ export function createRouteRunner({
 
   // Every device goes on offering Stop until the robot says that it has no task. Field only asks, it repeats nothing.
   function stillOpen(text) {
+    unseen ||= !stray
     stray = true
     onlySeen = false
     void lookOut()
@@ -1489,7 +1494,7 @@ export function createRouteRunner({
     activeAbort?.abort()
     await motion
     if (!halted) {
-      if (walking || (walks && !run.unconfirmed)) warn(STILL_WALKING)
+      if (walking || (walks && !unseen && !run.unconfirmed)) warn(STILL_WALKING)
     } else if (tell) confirmed()
     return statusSnapshot()
   }

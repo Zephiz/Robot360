@@ -27,7 +27,8 @@
   grid-template-columns: 24px 42px minmax(0, max-content) 1fr;
   align-items: center;
   padding: 0 var(--side);
-  font-size: clamp(13px, 3.85cqi, 17px);
+  font-size: 13px;
+  font-size: clamp(12px, 3.85cqi, 17px);
   line-height: 24px;
 }
 .ai-row svg {
@@ -77,7 +78,8 @@
 }
 #liveAi .ai-decision {
   padding: 0 var(--side);
-  font-size: clamp(12px, 3.6cqi, 14px);
+  font-size: 13px;
+  font-size: clamp(11px, 3.4cqi, 14px);
   line-height: 22px;
 }
 #liveAi #liveAiSay {
@@ -88,7 +90,7 @@
 }
 @media (min-width: 540px) {
   #liveAi {
-    grid-template: 24px 24px / minmax(0, 1fr) 160px;
+    grid-template: 24px 24px / minmax(0, 1fr) 152px;
     height: 48px;
     margin: 0 var(--side) 6px;
   }
@@ -96,19 +98,21 @@
     grid-column: 1;
     padding: 0 6px;
     border-radius: 6px;
-    font-size: clamp(13px, 2.9cqi, 17px);
+    font-size: 13px;
+    font-size: clamp(13px, 2.6cqi, 17px);
   }
+  /* Three short lines, or two where there is room */
   #liveAi .ai-decision {
     grid-area: 1 / 2 / 3 / 3;
     align-self: center;
+    max-height: 48px;
     padding: 0 0 0 10px;
-    font-size: 13px;
-    line-height: 20px;
+    font-size: 12px;
+    line-height: 16px;
+    white-space: normal;
   }
   .ai-decision span {
     display: block;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
 }
 /* Beside the title, with room kept for "Stop recording" and Done */
@@ -119,9 +123,10 @@
   #liveAi {
     position: absolute;
     top: max(8px, env(safe-area-inset-top));
-    right: calc(max(12px, env(safe-area-inset-right)) + 232px);
-    left: calc(max(12px, env(safe-area-inset-left)) + 44px);
-    max-width: 660px;
+    /* In rem, so that it gives way when somebody enlarges the text */
+    right: calc(max(12px, env(safe-area-inset-right)) + 14.5rem);
+    left: calc(max(12px, env(safe-area-inset-left)) + 2.75rem);
+    max-width: 700px;
     margin: 0;
   }
 }
@@ -130,10 +135,22 @@
     top: max(4px, env(safe-area-inset-top));
   }
 }
+@media (min-width: 1000px) {
+  #liveAi {
+    grid-template-columns: minmax(0, 1fr) 230px;
+  }
+  #liveAi .ai-decision {
+    font-size: 13px;
+    line-height: 20px;
+  }
+}
 
 /* The switch: beside the previews, and beside Smaller while a camera fills the screen */
 #live #liveChoice:has(.ai-switch) button {
   flex: 1 1 auto;
+  min-width: min-content;
+  overflow-wrap: normal;
+  padding: 0 4px;
   font-size: clamp(13px, 3.85vw, 15px);
 }
 #live .live-top .ai-switch,
@@ -171,7 +188,6 @@
 .live-boxes {
   position: absolute;
   inset: 0;
-  container-type: size;
   display: grid;
   place-content: center;
   pointer-events: none;
@@ -181,8 +197,6 @@
 }
 .live-boxes > div {
   position: relative;
-  width: min(100cqw, 100cqh * var(--shape));
-  aspect-ratio: var(--shape);
 }
 .live-boxes i {
   --colour: #75e6d3;
@@ -207,8 +221,11 @@
   position: absolute;
   bottom: 100%;
   left: calc(-1 * var(--line));
+  box-sizing: border-box;
+  overflow: hidden;
   padding: 0 6px;
   border-radius: 4px 4px 0 0;
+  text-overflow: ellipsis;
   color: white;
   background: rgb(11 20 28 / 85%);
   font-size: 13px;
@@ -228,8 +245,4 @@
   bottom: 0;
   left: 0;
   border-radius: 0 4px 0 0;
-}
-.live-boxes .leftwards span {
-  right: calc(-1 * var(--line));
-  left: auto;
 }

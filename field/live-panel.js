@@ -3,7 +3,7 @@
 // leaves room for Stop.
 import { byId, button, el } from './panel-view.js'
 import { LEVEL, createCloud, unpack } from './live-cloud.js'
-import { aiWatches, boxSwitch, closeAi, createBoxes, hearAi, openAi } from './live-ai.js'
+import { aiWatches, boxSwitch, closeAi, createBoxes, hearAi, openAi, paintAi } from './live-ai.js'
 
 const dialog = byId('live')
 const choice = byId('liveChoice')
@@ -57,25 +57,30 @@ async function get(path, stop, limit, read) {
   for (const s of signals) s.addEventListener('abort', end)
   if (signals.some((s) => s.aborted)) end()
   try {
-    return await read(await fetch(path, { cache: 'no-store', signal: abort.signal }))
+    const began = performance.now()
+    const answer = await fetch(path, { cache: 'no-store', signal: abort.signal })
+    return await read(answer, performance.now() - began)
   } finally {
     clearTimeout(timer)
     for (const s of signals) s.removeEventListener('abort', end)
   }
 }
 const ask = (params, stop, limit = 12000) =>
-  get('/live?' + new URLSearchParams(params), stop, limit, async (r) => {
+  get('/live?' + new URLSearchParams(params), stop, limit, async (r, waited) => {
     if (r.status === 401) throw Object.assign(Error('Sign in again to go on.'), { signedOut: true })
     const about = JSON.parse(r.headers.get('X-Live'))
+    // What the robot's computer didn't need itself was the way, and an answer gets older on it
+    const way = (held) => Math.max(0, waited - (held ?? waited))
     if (about) {
+      const late = way(about.held)
       // It comes ahead of the picture, which can take a while
-      if (about.ai) hearAi(about.ai)
+      if (about.ai) hearAi(about.ai, late)
       const began = performance.now()
       const data = await r.arrayBuffer()
-      return { about, data, took: performance.now() - began }
+      return { about, data, late, took: performance.now() - began }
     }
     const answer = await r.json()
-    if (answer.ai) hearAi(answer.ai)
+    if (answer.ai) hearAi(answer.ai, way(answer.held))
     if (!r.ok) throw Object.assign(Error(answer.error), { answered: true })
     return answer
   })
@@ -103,22 +108,31 @@ async function follow(tile, stop) {
       const {
         about,
         data,
+        late,
         took,
         waiting,
         ask: question,
       } = await ask({ view: tile.name, after, ...(anyway && { anyway: 1 }), ai: aiWatches() }, stop)
       if (anyway) tile.anyway = false
       if (!about) {
-        if (waiting === 'No new picture.') tile.isLate()
+        if (waiting === 'No new picture.') tile.isStill()
         else tile.say(waiting, question)
-        if (question) await tile.allowed(stop)
+        // It asks on meanwhile, for the AI and because the recording can end
+        if (question && !tile.anyway) await Promise.race([tile.allowed(stop), wait(1000, stop)])
         else await wait(300, stop)
         continue
       }
-      await tile.show(about, data)
+      try {
+        await tile.show(about, data)
+      } catch {
+        // The connection is fine
+        throw Object.assign(Error('This picture cannot be shown. Trying again.'), {
+          answered: true,
+        })
+      }
       if (stop.aborted) return
       after = about.n
-      tile.seen({ ...about, age: about.age + took })
+      tile.seen({ ...about, age: about.age + late + took })
       // On a weak connection the line is left free for as long as a picture filled it, so that Stop gets through
       if (took > 20) await wait(Math.min(took, 2000), stop)
     } catch (e) {
@@ -166,6 +180,11 @@ function makeTile(name) {
       if (text) tile.mark?.()
     },
     isLate,
+    // The robot answers, but has no new picture. So any other message is over.
+    isStill() {
+      if (!saysLate()) tile.say('')
+      isLate()
+    },
     allowed: (stop) =>
       new Promise((done) => {
         tile.go = done
@@ -195,18 +214,18 @@ function makeTile(name) {
     },
   }
   tile.full(false)
+  const saysLate = () => /^(No new|Waiting for a new) picture/.test(note.textContent)
   // An old picture must not look like a live one
   function isLate() {
     const age = performance.now() - lastAt
     const late = !!lastAt && (tile.covered || age > LATE_MS)
     box.classList.toggle('late', late)
-    if (!late || !(message.hidden || /^(No new|Waiting for a new) picture/.test(note.textContent)))
-      return
+    if (!late || !(message.hidden || saysLate())) return
     // Behind a preview that fills the screen, nothing is asked for
     if (tile.covered) tile.say('Waiting for a new picture.')
     else if (age > LATE_MS) tile.say(`No new picture for ${Math.round(age / 1000)} s.`)
   }
-  const timer = setInterval(isLate, 1000)
+  const timer = setInterval(isLate, 250)
   if (name === 'lidar') lidar(tile, close.signal)
   else camera(tile)
   void follow(tile, close.signal)
@@ -347,9 +366,9 @@ function setFull(name) {
     tile.full(id === name)
     tile.cover(!!name && id !== name)
   }
-  placeSwitch(name)
   views.classList.toggle('one-full', !!name)
   dialog.classList.toggle('full', !!name)
+  placeSwitch(name)
   // The whole screen is enlarged, not the picture alone, so Stop stays on it. A browser refuses this for the dialog
   // itself. An iPhone has no such mode for pages: there the preview fills the page.
   if (name && !document.fullscreenElement)
@@ -368,9 +387,11 @@ document.addEventListener('fullscreenchange', () => {
 // The switch for the boxes is where the camera pictures are
 function placeSwitch(full) {
   const cameras = state?.live?.ai?.filter((name) => tiles.has(name)) || []
+  const focused = document.activeElement === boxSwitch
   if (cameras.includes(full)) tiles.get(full).box.querySelector('.live-full').before(boxSwitch)
   else if (cameras.length) choice.append(boxSwitch)
   else boxSwitch.remove()
+  if (focused) boxSwitch.focus({ preventScroll: true })
 }
 function toggle(name) {
   if (tiles.has(name)) {
@@ -395,6 +416,7 @@ function paint() {
     empty = el('p', 'Choose what you want to see.', 'live-empty')
     views.append(empty)
   } else if (tiles.size) empty?.remove()
+  paintAi()
 }
 
 export function openLive() {
@@ -411,7 +433,6 @@ export function openLive() {
   )
   const { ai } = state.live
   choice.hidden = available.length < 2 && !ai.length
-  openAi(ai, () => tiles.size > 0)
   let last = null
   try {
     last = localStorage.getItem(OPEN)
@@ -423,6 +444,7 @@ export function openLive() {
     .split(',')
     .filter((n) => available.includes(n))
   for (const name of first.length ? first : available.slice(0, 1)) toggle(name)
+  openAi(ai, () => tiles.size > 0)
   paint()
 }
 export function closeLive() {

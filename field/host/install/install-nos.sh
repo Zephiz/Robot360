@@ -10,7 +10,7 @@ AS="runuser -u robot360-field --"
 DROP=/etc/systemd/system/robot360-field.service.d/restart.conf
 LIDAR=/usr/local/sbin/robot360-lidar; LIDAR_RULE=/etc/sudoers.d/robot360-lidar
 echo '1. Checking that the robot computer is idle'
-if pgrep -af 'ros2 bag|rosbag2|ffmpeg|drmap (start|mapping)|[s]lam_mapping'; then echo 'STOP: something is recording or mapping, or a live camera preview is open in Field. Close Live, wait 10 seconds and start again. Nothing was changed.'; exit 1; fi
+if pgrep -af 'ros2 bag|rosbag2|ffmpeg|drmap (start|mapping)|[s]lam_mapping'; then echo 'STOP: something is recording or mapping, or a live camera preview is open in Field. Close Live, wait 20 seconds and start again. Nothing was changed.'; exit 1; fi
 for u in mapping.service robot360-path.service; do if systemctl is-active --quiet $u; then echo "STOP: $u is running. Nothing was changed."; exit 1; fi; done
 if find /var/opt/robot/data/robot360-field/cameras -name '*.part' -mmin -2 | grep -q .; then echo 'STOP: a camera is recording. Nothing was changed.'; exit 1; fi
 $AS $APP/bin/node -e '

@@ -268,6 +268,9 @@ export function serveField({
         const query = new URL(req.url, 'https://field.invalid').searchParams
         const gone = new AbortController()
         res.once('close', () => gone.abort())
+        const began = performance.now()
+        // How long the question waited here. What the screen measures beyond that was the way.
+        const held = () => Math.round(performance.now() - began)
         try {
           const name = query.get('view')
           const picture =
@@ -284,9 +287,9 @@ export function serveField({
           if (gone.signal.aborted) return
           if (!paired()) return signIn()
           const { about, data, type, n, age, ai } = picture
-          if (!about) return send(200, picture)
+          if (!about) return send(200, { ...picture, held: held() })
           // A header holds plain letters only
-          const said = JSON.stringify({ ...about, n, age: Math.round(age) || 0, ai })
+          const said = JSON.stringify({ ...about, n, age: Math.round(age) || 0, ai, held: held() })
           res.setHeader(
             'X-Live',
             said.replace(/[^ -~]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0')),

@@ -662,6 +662,81 @@ test('a recording ends the late point of the run before it, also when only a pre
   await runner.stopRoute()
 })
 
+test('a recording ends a late point that nobody has noticed yet', async (t) => {
+  const e = env(t, { points: line })
+  // Field looks once and then not again before the recording starts
+  const runner = e.open({ stopAgainMs: 60000 })
+  const { robot, end } = stubborn(e)
+  t.after(end)
+  robot.stands = true
+  let point
+  e.nav.issuePoint = async (to, value) => {
+    point = value
+    throw Object.assign(Error('no answer from the robot for 15 seconds'), { dropped: true })
+  }
+  e.nav.queryNavState = async () => ({ status: robot.stands ? 0 : 3, point })
+  await runner.startRoute(e.route.id, { ...yes, acceptOffRoute: true })
+  await runner.settled()
+  await delay(50)
+  robot.stands = false
+  robot.cancels = 0
+  assert.equal(runner.statusSnapshot().stray, false)
+  await runner.startManual({ record: {} })
+  await until(() => robot.cancels, 'the cancel')
+  await runner.stopRoute()
+})
+
+test('a recording that ends after an open stop does not make Field cancel again and again', async (t) => {
+  const e = env(t, { points: line })
+  const runner = e.open({ stopAgainMs: 10 })
+  const now = () => runner.statusSnapshot()
+  const { robot, end } = stubborn(e)
+  t.after(end)
+  let task = null
+  e.nav.queryNavState = async () => {
+    if (task === null) throw Error('No response')
+    return { status: task, point: 77 }
+  }
+  await assert.rejects(runner.stopRoute(), (error) => error.open)
+  await runner.startManual({ record: {} })
+  // The robot is still silent. Its Stop tries once more, and then Field only asks.
+  await runner.stopRoute()
+  assert.equal(now().stray, true)
+  const { cancels } = robot
+  await delay(100)
+  assert.equal(robot.cancels, cancels)
+  // Now it walks for the controller. That is somebody's own route, so only a tap ends it.
+  task = 3
+  await delay(100)
+  assert.deepEqual([robot.cancels, now().stray], [cancels, true])
+  // Seen walking, the same Stop goes on until the robot confirms
+  await runner.startManual({ record: {} })
+  await runner.stopRoute()
+  await until(() => robot.cancels > cancels + 3, 'Field to ask again')
+  robot.stands = true
+  task = 0
+  await until(() => !now().stray, 'the robot to confirm')
+})
+
+test('an open stop from before is over when a new route has sent its points', async (t) => {
+  const e = env(t, { points: line })
+  const runner = e.open({ stopAgainMs: 60000 })
+  const now = () => runner.statusSnapshot()
+  const { robot, end } = stubborn(e)
+  t.after(end)
+  // The robot's navigation doesn't say what it does, so nothing else ends the open stop
+  e.nav.queryNavState = async () => {
+    throw Error('No response')
+  }
+  await assert.rejects(runner.stopRoute(), (error) => error.open)
+  assert.equal(now().stray, true)
+  robot.stands = true
+  robot.answer = { ok: true }
+  await runner.startRoute(e.route.id, { ...yes, acceptOffRoute: true, acceptUnconfirmed: true })
+  await runner.settled()
+  assert.deepEqual([now().run.status, now().stray], ['completed', false])
+})
+
 test('a stop without a run stays open until the robot has no task', async (t) => {
   const e = env(t, { points: line })
   const runner = e.open({ stopAgainMs: 10, keepAskingMs: 60 })

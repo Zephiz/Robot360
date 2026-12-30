@@ -65,8 +65,17 @@ export function createBoxes(view) {
   const frame = el('div')
   lay.append(frame)
   view.querySelector('canvas').after(lay)
-  return (boxes = [], shape = 1) => {
-    frame.style.setProperty('--shape', shape)
+  let shape = 1
+  // The boxes take the place that the picture has in its preview
+  const fit = () => {
+    const width = Math.min(lay.clientWidth, lay.clientHeight * shape)
+    frame.style.cssText = `width:${width}px;height:${width / shape}px`
+    placeNames(view, frame)
+  }
+  // Also after they were hidden
+  new ResizeObserver(fit).observe(lay)
+  return (boxes = [], pictureShape = shape) => {
+    shape = pictureShape
     frame.replaceChildren(
       ...boxes.map(({ box: [x0, y0, x1, y1], name, more, level }) => {
         const mark = el('i', '', level)
@@ -75,25 +84,35 @@ export function createBoxes(view) {
         return mark
       }),
     )
-    if (boxes.length && boxesOn) placeNames(view, frame)
+    fit()
   }
 }
-// A name lies above its box, unless something else is there
+// A name lies above its box, unless something else is there, and never reaches out of the preview
 function placeNames(view, frame) {
+  const marks = [...frame.children]
+  if (!marks.length || !frame.clientWidth) return
   const tile = view.getBoundingClientRect()
   const taken = [...view.querySelector('.live-top').children].map((e) => e.getBoundingClientRect())
-  const places = [...frame.children].map((mark) => {
+  for (const mark of marks) {
+    mark.classList.remove('below', 'inside')
+    mark.firstChild.style.cssText = `max-width:${tile.width}px`
+  }
+  const places = marks.map((mark) => {
     const name = mark.firstChild.getBoundingClientRect()
+    const move = Math.max(tile.left - name.left, Math.min(0, tile.right - name.right))
+    const [left, right] = [name.left + move, name.right + move]
     const free =
       name.top >= tile.top &&
       !taken.some(
-        (t) =>
-          name.right > t.left && name.left < t.right && name.bottom > t.top && name.top < t.bottom,
+        (t) => right > t.left && left < t.right && name.bottom > t.top && name.top < t.bottom,
       )
     const below = mark.getBoundingClientRect().bottom + name.height < tile.bottom
-    return [!free && (below ? 'below' : 'inside'), name.right > tile.right && 'leftwards']
+    return { move, where: free ? '' : below ? 'below' : 'inside' }
   })
-  places.forEach((names, i) => frame.children[i].classList.add(...names.filter(Boolean)))
+  places.forEach(({ move, where }, i) => {
+    if (where) marks[i].classList.add(where)
+    marks[i].firstChild.style.marginLeft = move + 'px'
+  })
 }
 
 // ---- The rows
@@ -120,8 +139,8 @@ export function openAi(names, isWatching) {
     rows.set(name, { row, says: null, at: -Infinity, kept: new Map(), told: new Map(), was: '' })
   }
   strip.prepend(...[...rows.values()].map((r) => r.row))
-  timer = setInterval(paint, 250)
-  paint()
+  timer = setInterval(paintAi, 250)
+  paintAi()
 }
 export function closeAi() {
   clearInterval(timer)
@@ -132,43 +151,52 @@ export function closeAi() {
 // The cameras that the AI watches while this screen is open
 export const aiWatches = () => cameras.join()
 
-// Comes with every answer for a preview. `age` says how old the picture is that it is about.
-export function hearAi(says) {
+// Comes with every answer for a preview. `age` says how old the picture is that it is about, and `late` how long the
+// answer was on its way.
+export function hearAi(says, late) {
   const now = performance.now()
   for (const [name, r] of rows) {
     if (!says[name]) continue
     r.says = says[name]
-    r.at = now - (r.says.age || 0)
+    r.at = now - late - (r.says.age || 0)
     for (const { title, level } of r.says.warnings) r.kept.set(title, { title, level, last: now })
   }
-  if (rows.size) paint()
+  if (rows.size) paintAi()
 }
 
-function paint() {
+export function paintAi() {
   const now = performance.now()
   const news = []
-  let says = null
+  let newest = null
   for (const [name, r] of rows) {
     const old = now - r.at > OLD_MS
-    const why = !watching()
-      ? 'No preview is open.'
-      : old
-        ? 'Waiting for an answer.'
-        : r.says.why.replace(/([^.])$/, '$1.')
-    if (old || !watching()) r.kept.clear()
-    for (const [title, w] of r.kept) if (now - w.last > LINGER_MS) r.kept.delete(title)
-    const reds = [...r.kept.values()].filter((w) => w.level === 'now')
-    const rest = [...r.kept.values()].filter((w) => w.level !== 'now')
-    const [first] = [...reds, ...rest]
-    const more = reds.length > 1 ? `+${reds.length - 1} red` : `+${r.kept.size - 1}`
+    const quiet = old || !watching()
+    const why = !watching() ? 'No preview is open.' : old ? 'Waiting for an answer.' : r.says.why
+    // First what is true now, most urgent first, and behind it what was true a moment ago
+    const current = quiet ? [] : r.says.warnings
+    const isTrue = ({ title }) => current.some((w) => w.title === title)
+    for (const [title, w] of r.kept)
+      if (quiet || (!isTrue(w) && now - w.last > LINGER_MS)) r.kept.delete(title)
+    const all = [...current, ...[...r.kept.values()].filter((w) => !isTrue(w))]
+    const reds = all.filter((w) => w.level === 'now')
+    const first = reds[0] || all[0]
+    const others = current.filter((w) => w !== first)
+    const red = others.filter((w) => w.level === 'now').length
     const kind = first ? first.level : why ? 'off' : 'checking'
     const [mark, , text, count] = r.row.children
     if (r.row.className !== 'ai-row ' + kind) {
       r.row.className = 'ai-row ' + kind
       SIGNS[kind].forEach((d, i) => mark.children[i].setAttribute('d', d))
     }
-    write(text, first ? first.title : why ? 'Not checking. ' + why : 'Checking. Look yourself too.')
-    write(count, r.kept.size > 1 ? more : '')
+    write(
+      text,
+      first
+        ? first.title
+        : why
+          ? 'Not checking. ' + why.replace(/([^.])$/, '$1.')
+          : 'Checking. Look yourself too.',
+    )
+    write(count, red ? `+${red} red` : others.length ? `+${others.length}` : '')
 
     // Read out: a new red warning, and that the AI stopped checking
     const camera = NAMES[name] + ' camera: '
@@ -178,14 +206,16 @@ function paint() {
     }
     if (r.says && kind === 'off' && r.was !== 'off') news.push(camera + text.textContent)
     if (r.says) r.was = kind
-    if (!why && r.says.decision && !(says?.at > r.at)) says = { at: r.at, ...r.says }
+    // The program sends the same decision with both cameras. The newest word counts, also when it takes it back.
+    if (!quiet && r.says.age !== undefined && !(newest?.at > r.at)) newest = r
   }
   // A new element, so that the same words are read out again
   if (news.length) spoken.replaceChildren(el('span', news.join(' ')))
+  const { at, says } = newest || {}
   const { text, sure, age } = says?.decision || {}
-  const seconds = says && Math.round((age + now - says.at - (says.age || 0)) / 1000)
+  const seconds = text && Math.round((age - says.age + now - at) / 1000)
   write(
     decision.lastElementChild,
-    says ? `${text}, ${Math.round(sure * 100)}% sure, ${seconds} s old` : 'none now',
+    text ? `${text}, ${Math.round(sure * 100)}% sure, ${seconds} s old` : 'none now',
   )
 }
