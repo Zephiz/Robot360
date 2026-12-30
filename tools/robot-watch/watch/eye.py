@@ -52,6 +52,8 @@ class Eye:
         d, h = self.cfg['detector'], self.cfg.get('helmet')
         of = lambda c: {x: c[x] for x in ('threads', 'cores') if x in c}
         find = make(d['kind'], d['file'], **dict(of(d), **of(self.cfg['cameras'][self.name])))
+        if not any(NAMES[k] == 'person' and s >= d['sure'] for _, k, s in find(cv2.imread('person.jpg'), d['least'])):  # a detector that finds nothing would look like an empty yard
+            raise RuntimeError('the detector does not find the person in person.jpg')
         if h:
             time.sleep(self.cfg.get('load_gap_s', 0))  # large models that load in the same moment held up the robot's LiDAR program
             threading.Thread(target=self.forever, args=(self.helmets, make('helmet', h['file'], **of(h))), daemon=True).start()
@@ -62,14 +64,20 @@ class Eye:
         self.forever(self.detect, find)
 
     def forever(self, f, *a):
+        fails = 0
         while True:
+            t = now()
             try:
                 f(*a)
+                fails = 0
             except BrokenPipeError:  # the main program is gone
                 self.gone()
             except Exception as e:
+                fails, t = 1 if now() - t > 30 or not self.want.value else fails + 1, now()
                 print(self.name, f.__name__, 'failed and starts again:', repr(e), flush=True)
-                time.sleep(1)
+                time.sleep(.2)
+                while now() - t < min(2 ** (fails - 1), 15) and self.want.value:  # somebody who switches off and on again doesn't wait
+                    time.sleep(.05)
 
     # camera
     def camera(self):
@@ -102,23 +110,29 @@ class Eye:
                     if self.want.value:
                         self.late, self.last_raw, self.raw = late, read, (t, np.frombuffer(b, np.uint8).reshape(h, w, 3))
         finally:
-            p.kill()
+            self.let_go()
+            p.stdout.close()  # it may hang on a picture that nobody takes any more
             p.wait()
 
-    @staticmethod
-    def read_times(lines, coming):
+    def read_times(self, lines, coming):
         """ffmpeg says the camera's own time and the size of each picture just before it sends the picture."""
         for line in lines:
             m = re.search(rb'pts_time:(\S+).* s:(\d+)x(\d+)', line)
             if m:
                 coming.put((None if m[1] == b'NOPTS' else float(m[1]), int(m[2]), int(m[3])))  # one for each picture, also when the camera gave no time
-            elif b'[error]' in line or b'[fatal]' in line:
+            elif self.want.value and (b'[error]' in line or b'[fatal]' in line):
                 print('camera:', line.decode(errors='replace').strip()[:200], flush=True)
         coming.put(None)
 
     def let_go(self):
-        if self.ffmpeg and self.ffmpeg.poll() is None:
-            self.ffmpeg.kill()
+        """Asks ffmpeg to say goodbye to the camera, and ends it when it doesn't within 0.3 seconds."""
+        p = self.ffmpeg
+        if p and p.poll() is None:
+            p.terminate()
+            try:
+                p.wait(.3)
+            except subprocess.TimeoutExpired:
+                p.kill()
 
     def gone(self):
         self.let_go()
@@ -138,11 +152,14 @@ class Eye:
 
     # detection and rules
     def detect(self, find):
-        done = resting = told = 0
+        done = resting = told = rested = 0
         while True:
             want = self.want.value
             if not want:
                 resting = 1
+                if now() - rested > 1:  # says again and again that it has noticed, because a short look can come and go in between
+                    rested = now()
+                    self.out.send(('rests', None))
                 time.sleep(.03)
                 continue
             if resting:
@@ -179,7 +196,7 @@ class Eye:
         for a in self.episodes.step([] if starts else rules.holds(scene, why, self.name), now()):
             if self.cfg.get('log'):
                 print('ALERT', self.name, a['level'], a['title'], '|', a['more'], flush=True)
-        on = sorted(self.episodes.on.values(), key=lambda a: (a['level'] != 'now', a['key'] not in ('blind', 'hangs', 'part'), a['t']))
+        on = sorted(self.episodes.on.values(), key=lambda a: (a['level'] != 'now', {'blind': 0, 'hangs': 0, 'part': 0, 'coming': 1}.get(a['key'], 2), a['t']))
         r = {'t': None, 'size': None, 'why': why, 'warnings': [{k: a[k] for k in ('level', 'title', 'more')} for a in on], 'scene': scene, 'said': self.said if raw else 'none', 'boxes': []}
         jpg = None
         if raw:

@@ -2,15 +2,17 @@
 import json
 import os
 import sys
+import threading
 import time
 import unittest
+from types import SimpleNamespace
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'watch'))
 import numpy as np
 
 import rules
 from decide import Decider, care
-from eye import EMPTY, PICTURES, STARTS, Lateness
+from eye import EMPTY, PICTURES, REST, STARTS, Lateness
 from main import LOADS, Hub
 from track import Tracker
 from words import scene_text
@@ -76,6 +78,10 @@ class Rules(unittest.TestCase):
         self.assertFalse(rules.real('car', (310, 374, 634, 552), 600, group, NEAR))  # from the real recording
         self.assertTrue(rules.real('car', (200, 150, 600, 520), 600, group, NEAR))
         self.assertTrue(rules.real('person', (310, 400, 634, 552), 600, group, NEAR))  # somebody may lie there
+        self.assertTrue(rules.real('bicycle', (310, 400, 634, 552), 600, {'bicycle': 'vehicles'}, NEAR))  # and so may a bicycle
+
+    def test_a_parked_vehicle_does_not_hide_one_that_comes(self):
+        self.assertEqual(titles(scene(vehicles=[('close', 'in front'), ('far away', 'left', 'coming')])), [('now', 'Vehicle coming on the left'), ('now', 'Car close in front')])
 
     def test_up_close_counts_as_in_front(self):
         self.assertEqual(rules.place((60, 20, 420, 600), 800, 600, 'people', NEAR), ('close', 'in front'))
@@ -220,12 +226,12 @@ class Rules(unittest.TestCase):
         return h
 
     def test_go_on_is_only_shown_when_all_is_well(self):
-        red, yellow = [{'level': 'now', 'title': '', 'more': ''}], [{'level': 'look', 'title': '', 'more': ''}]
+        red, yellow, beside = ([{'level': level, 'title': title, 'more': ''}] for level, title in (('now', ''), ('look', ''), ('look', 'Person close on the left')))
         dog = lambda near: {'scene': scene(animals=[dict(kind='dog', how_near=near, where='left', helmet='not clear')])}
-        for front, rear, shown in (({}, {}, 1), ({}, None, 1), ({'warnings': yellow}, {}, 1), (None, {}, 0), ({'why': rules.PART}, {}, 0), ({}, {'why': rules.HANGS}, 0), ({}, {'warnings': red}, 0), (dog('far away'), {}, 1), ({}, {'why': 'The camera is starting', 't': None}, 0)):
+        for front, rear, shown in (({}, {}, 1), ({}, None, 1), ({'warnings': yellow}, {}, 1), (None, {}, 0), ({'why': rules.PART}, {}, 0), ({}, {'why': rules.HANGS}, 0), ({}, {'warnings': red}, 0), ({'warnings': beside}, {}, 0), ({}, {'warnings': beside}, 0), ({'t': time.monotonic() - 1.7}, {}, 0), (dog('far away'), {}, 1), ({}, {'why': 'The camera is starting', 't': None}, 0)):
             h = self.hub(front, rear)
             for text in ('Go on', 'Wait'):
-                h.decider.said, h.decider.of = (text, .6, time.monotonic() - 1), {'front', 'rear'}
+                h.decider.said, h.decider.of, h.decider.wary_at = (text, .6, time.monotonic() - 1), {'front', 'rear'}, 0
                 got = [h.frame(c, c.result(), None)['decision'] for c in h.cameras.values() if c.wanted()]
                 starting = rear and 't' in rear  # no answer at all, because it was about one camera only
                 self.assertEqual([bool(d) for d in got], [bool(shown or text == 'Wait' and not starting)] * len(got), (front, rear, text))
@@ -234,6 +240,34 @@ class Rules(unittest.TestCase):
         for text, shown in (('Go on', False), ('Wait', True)):
             h.decider.said = text, .6, time.monotonic() - 1
             self.assertEqual(bool(h.frame(h.cameras['rear'], h.cameras['rear'].result(), None)['decision']), shown)
+
+    def test_nothing_loads_while_nobody_looks(self):
+        h, started = self.hub(None, None), []
+        h.cfg['forget_s'] = 1
+        for c in h.cameras.values():
+            c.start = lambda c=c: (started.append(c.name), setattr(c, 'program', SimpleNamespace(pid=2 ** 30, is_alive=lambda: True, kill=lambda: None, join=lambda s: None)), setattr(c, 'started', time.monotonic()), setattr(c, 'ready', True))
+        h.decider.start = lambda: None
+        threading.Thread(target=h.run, daemon=True).start()
+        time.sleep(.7)
+        self.assertEqual(started, [])
+        front = h.cameras['front']
+        front.watch('Field', PICTURES)
+        time.sleep(.7)
+        self.assertEqual(started, ['front'])  # and not the rear one
+        front.watch('Field', REST)
+        front.hung = False
+        time.sleep(1.7)
+        self.assertIsNone(front.program)  # forgotten
+        self.assertEqual((front.fails, front.trouble()), (0, (LOADS, False)))
+        front.watch('Field', PICTURES)
+        time.sleep(.7)
+        front.program.is_alive = lambda: False
+        front.watch('Field', REST)
+        time.sleep(.7)
+        self.assertEqual((front.program, front.fails), (None, 1))
+        front.again = 0
+        time.sleep(.7)
+        self.assertEqual(started, ['front', 'front'])  # not started again, because nobody looks
 
     def test_titles_fit_on_a_small_phone(self):  # Field shows about 31 letters there
         long = max((t for camera in rules.SIDES for why in (None, rules.STOPPED, rules.PART) for side in ('in front', 'left', 'right') for coming in ((), (1,))
@@ -250,16 +284,22 @@ class Rules(unittest.TestCase):
         self.assertIsNone(d.answer(False))
         d.of = {'front'}
         for word, red, shown in (('Go on', False, True), ('Go on', True, False), ('Slow down', True, False), ('Wait', True, True)):
-            d.said = word, .6, time.monotonic() - 3
+            d.said, d.wary_at = (word, .6, time.monotonic() - 3), 0
             self.assertEqual(bool(d.answer(red)), shown, (word, red))
-        d.said, now[0] = ('Go on', .6, time.monotonic() - 3), {'front': None, 'rear': scene([('close', 'left', 'yes')])}
+        d.said, d.wary_at, now[0] = ('Go on', .6, time.monotonic() - 3), 0, {'front': None, 'rear': scene([('close', 'left', 'yes')])}
         self.assertIsNone(d.answer(False))
         d.about = 2
         self.assertIsNone(d.answer(False))  # the rear camera was opened since
         d.about, d.of = 0, {'front', 'rear'}
         self.assertIsNone(d.answer(False))  # somebody has come close since
         d.about = 2
-        self.assertEqual(d.answer(False)['text'], 'Go on')  # it knew that, so its mistake may be seen
+        self.assertIsNone(d.answer(False))  # also when it knew that
+        now[0] = {'front': scene(), 'rear': scene()}
+        self.assertIsNone(d.answer(False))  # nobody is close any more, but this answer is from before that
+        d.said = 'Go on', .6, time.monotonic()
+        self.assertEqual(d.answer(False)['text'], 'Go on')
+        d.cfg['show'] = {'Go on': 'Nobody close'}
+        self.assertEqual(d.answer(False)['text'], 'Nobody close')
         d.said = 'Wait', .6, time.monotonic() - 21
         self.assertIsNone(d.answer(False))
 

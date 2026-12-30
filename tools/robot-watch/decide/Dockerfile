@@ -4,6 +4,7 @@ FROM ${BASE}
 ARG TARGETARCH
 RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 libstdc++6 && rm -rf /var/lib/apt/lists/* && useradd -u 10001 decide
 COPY bin/llama-server-${TARGETARCH} /usr/local/bin/llama-server
+COPY serve.sh /serve.sh
 USER decide
 EXPOSE 9931
-CMD ["llama-server", "--host", "0.0.0.0", "--port", "9931", "--offline", "--no-ui", "-c", "2048", "-b", "2048", "-ub", "2048", "-t", "2", "-m", "/models/decision.gguf"]
+ENTRYPOINT ["sh", "/serve.sh"]

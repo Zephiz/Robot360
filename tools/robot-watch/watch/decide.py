@@ -19,7 +19,7 @@ class Decider(threading.Thread):
     def __init__(self, cfg, look):
         """look: gives (what each watched camera sees, time of the oldest of those pictures), or (None, 0) when there is nothing to ask."""
         super().__init__(daemon=True)
-        self.cfg, self.look, self.said, self.about, self.of, self.state = cfg, look, None, 0, set(), {'ok': None, 'took_s': None}
+        self.cfg, self.look, self.said, self.about, self.of, self.wary_at, self.state = cfg, look, None, 0, set(), 0, {'ok': None, 'took_s': None}
 
     def ask(self, text):
         q = {'do': {'type': 'choice', 'instructions': self.cfg['ask'], 'criteria': self.cfg['answers']}}
@@ -55,9 +55,11 @@ class Decider(threading.Thread):
             rest = time.monotonic() + self.cfg['rest_s']
 
     def answer(self, wary):
-        """The newest answer, or None when it is too old, not about every camera that is watched now, or somebody has come close since.
-        wary: something is wrong or a red warning is on, so only the most careful answer may be shown."""
-        said, scenes = self.said, self.look()[0]
-        if not said or not scenes or not set(scenes) <= self.of or time.monotonic() - said[2] > 20 or said[0] != list(self.cfg['answers'])[-1] and (wary or care(scenes) > self.about):
+        """The newest answer in the words for people, or None when it is too old, not about every camera that is watched now, or somebody has come nearer since.
+        wary: something is wrong or close, so only the most careful answer may be shown, and later only an answer about newer pictures."""
+        said, scenes, t = self.said, self.look()[0], time.monotonic()
+        if wary or scenes and care(scenes) == 2:
+            self.wary_at = t
+        if not said or not scenes or not set(scenes) <= self.of or t - said[2] > 20 or said[0] != list(self.cfg['answers'])[-1] and (said[2] <= self.wary_at or care(scenes) > self.about):
             return None
-        return {'text': said[0], 'sure': round(said[1], 2), 'age_ms': int((time.monotonic() - said[2]) * 1000)}
+        return {'text': self.cfg.get('show', {}).get(said[0], said[0]), 'sure': round(said[1], 2), 'age_ms': int((time.monotonic() - said[2]) * 1000)}

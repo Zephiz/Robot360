@@ -16,8 +16,9 @@ def place(box, w, h, group, near):
 
 
 def real(name, box, h, group, near):
-    """The detector sometimes takes the ground and the robot's own edge for a car. A vehicle that near would reach far above the middle of the picture."""
-    return group.get(name) != 'vehicles' or box[3] < h * near['vehicle_bottom'] or box[1] < h * .5
+    """The detector sometimes takes the ground and the robot's own edge for a car. A vehicle that near would reach far above the middle of the picture.
+    A bicycle or motorcycle that lies there doesn't, so those always count."""
+    return group.get(name) != 'vehicles' or name in ('bicycle', 'motorcycle') or box[3] < h * near['vehicle_bottom'] or box[1] < h * .5
 
 
 def scene_of(tracks, w, h, near):
@@ -91,13 +92,14 @@ def holds(scene, why_blind, camera='front'):
     if bare:
         out.append(('helmet', 'look', ('%s behind, no helmet' if camera == 'rear' else '%s without a helmet') % ('1 person' if len(bare) == 1 else '%d people' % len(bare)), 'Checked only for people who are close', .3))
     cars = scene['vehicles']
-    first = next((x for x in cars if x['how_near'] == 'close' and x['where'] == 'in front'), None) or next((x for x in cars if x['coming']), None) or next((x for x in cars if x['how_near'] == 'close'), None)
-    if first:
-        where, more = side[first['where']], '%d vehicle%s in view' % (len(cars), '' if len(cars) == 1 else 's')
-        if first['coming']:
-            out.append(('vehicle', 'now', 'Vehicle coming ' + where, more, .3))  # far away, a car is easily taken for a bus
-        else:
-            out.append(('vehicle', 'now' if first['where'] == 'in front' else 'look', '%s close %s' % (first['kind'].capitalize(), where), more, .3 if first['where'] == 'in front' else .8))
+    more = '%d vehicle%s in view' % (len(cars), '' if len(cars) == 1 else 's')
+    coming = next((x for x in cars if x['coming']), None)
+    if coming:  # its own warning, so that a parked vehicle nearby doesn't hide it
+        out.append(('coming', 'now', 'Vehicle coming ' + side[coming['where']], more, .3))  # far away, a car is easily taken for a bus
+    near = [x for x in cars if x['how_near'] == 'close' and not x['coming']]
+    if near:
+        first = next((x for x in near if x['where'] == 'in front'), near[0])
+        out.append(('vehicle', 'now' if first['where'] == 'in front' else 'look', '%s close %s' % (first['kind'].capitalize(), side[first['where']]), more, .3 if first['where'] == 'in front' else .8))
     if scene['animals']:
         out.append(('animal', 'look', scene['animals'][0]['kind'].capitalize() + (' behind' if camera == 'rear' else ' in view'), scene['animals'][0]['how_near'].capitalize(), .8))
     return out

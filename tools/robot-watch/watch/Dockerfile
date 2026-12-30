@@ -8,6 +8,8 @@ RUN useradd -u 10001 watch && mkdir -p /app/models
 WORKDIR /app
 COPY . /app
 USER watch
+# NumPy would start helper threads on every processor core before the program can choose its own
+ENV OPENBLAS_NUM_THREADS=1
 EXPOSE 8091
 HEALTHCHECK --interval=15s --timeout=4s --start-period=120s CMD python -c "import urllib.request as u;u.urlopen('http://127.0.0.1:8091/health',timeout=3)"
 CMD ["python", "main.py", "config.json"]

@@ -106,6 +106,8 @@ class Answer(BaseHTTPRequestHandler):
                 time.sleep(wait)
             w = dict(w, name=NAME, clock_ms=int((time.monotonic() - BEGIN) * 1000), n=int(w['n'] - numbers + 1 + loop * count))
             w.pop('at')
+            if w['decision'] and w['decision']['text'] == 'Go on':  # what older recordings say
+                w['decision'] = dict(w['decision'], text='Nobody close')
             bad_s = time.monotonic() - opened - a.after
             if a.bad and bad_s >= 0:
                 if a.bad == 'silent':
