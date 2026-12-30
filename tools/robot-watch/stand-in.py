@@ -104,7 +104,7 @@ class Answer(BaseHTTPRequestHandler):
             wait = BEGIN + loop * long + w['at'] - first - time.monotonic()
             if wait > 0:
                 time.sleep(wait)
-            w = dict(w, name=NAME, n=int(w['n'] - numbers + 1 + loop * count))
+            w = dict(w, name=NAME, clock_ms=int((time.monotonic() - BEGIN) * 1000), n=int(w['n'] - numbers + 1 + loop * count))
             w.pop('at')
             bad_s = time.monotonic() - opened - a.after
             if a.bad and bad_s >= 0:

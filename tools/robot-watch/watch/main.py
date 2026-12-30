@@ -159,7 +159,7 @@ class Hub:
         seen = [c.result() for c in self.cameras.values() if c.wanted()]
         wary = not (self.cameras.get('front') or camera).wanted() or any(x['why'] or any(w['level'] == 'now' for w in x['warnings']) or any(a['how_near'] == 'close' for a in x['scene']['animals']) for x in seen)
         checked = [t for t in camera.checked if now() - t < 3]
-        return {'name': self.name, 'n': r['n'], 'camera': camera.name, 'age_ms': int((now() - r['t']) * 1000) if r['t'] else None, 'size': r['size'], 'why': r['why'],
+        return {'name': self.name, 'clock_ms': int((now() - self.up) * 1000), 'n': r['n'], 'camera': camera.name, 'age_ms': int((now() - r['t']) * 1000) if r['t'] else None, 'size': r['size'], 'why': r['why'],
                 'boxes': r['boxes'][:MOST['boxes']], 'warnings': r['warnings'][:MOST['warnings']], 'decision': self.decider.answer(wary),
                 'rate': round((len(checked) - 1) / (checked[-1] - checked[0]), 1) if len(checked) > 2 else 0}
 

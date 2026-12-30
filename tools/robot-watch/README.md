@@ -37,7 +37,7 @@ To work on Field without the models, cameras or Docker, use `stand-in.py`. It pl
 `GET /live?camera=front` (or `rear`) on port 8091 answers with a stream that goes on until Field closes it. Each frame is two unsigned 32-bit numbers, little endian (length of the JSON, length of the picture), then the JSON, then the JPEG that the detector looked at, so the boxes always fit it. With `&pictures=0` there are no pictures.
 
 ```json
-{"name":"3f9c0a1be2d4","n":1234,"camera":"front","age_ms":190,"size":[800,600],"why":null,
+{"name":"3f9c0a1be2d4","clock_ms":81230,"n":1234,"camera":"front","age_ms":190,"size":[800,600],"why":null,
  "boxes":[{"box":[0.41,0.22,0.55,0.93],"name":"person","score":0.91,"id":12,"level":"now","more":"no helmet"}],
  "warnings":[{"level":"now","title":"Person close in front","more":"1 close, 2 in view"}],
  "decision":{"text":"Wait","sure":0.57,"age_ms":4200},"rate":9.6}
@@ -46,6 +46,7 @@ To work on Field without the models, cameras or Docker, use `stand-in.py`. It pl
 - **The connection is the switch.** A camera is only read, and the models only work, while a connection for it is open. The camera is let go within half a second after the last one closes.
 - `why` says why a camera isn't watched, in a sentence. An empty list of warnings never means that the way is free.
 - `age_ms` is the age of the checked picture, counted from its arrival. What the camera itself needs is not in it, nor the time that FFmpeg holds it back, one or two pictures long (about 0.1 seconds).
+- `clock_ms` is the program's own running clock when the frame was sent. A frame that waited on its way shows by it: more time has passed at the reader than on this clock.
 - At most five frames a second, and at least one, also when there is nothing new. The first comes within a second. No frame for 3 seconds means that the program is gone. A frame is only sent when the last one has arrived. After 5 seconds without that, the connection ends.
 - At most 8 connections, 40 boxes and 8 warnings.
 - Only the addresses in `only_from` get an answer. No request changes a setting.
