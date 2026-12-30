@@ -107,7 +107,7 @@ Field refuses an answer that is more than 1 second old, so `age_ms` should stay 
 
 ## On the robot
 
-`compose.robot.yml` and `config.robot.json` are written for the robot's computer for our own programs. Their settings follow the speed test below, but the program itself is **not tried there yet**. The detectors run there on the AI chip as an INT8 `.rknn` file, one on each AI core. Build the images on a PC and copy them over:
+`compose.robot.yml` and `config.robot.json` are written for the robot's computer for our own programs. Their settings follow the speed test below. The program itself runs there since 30 December 2026, but in the way under "Without Docker". Docker is **not tried there yet**. The detectors run there on the AI chip as an INT8 `.rknn` file, one on each AI core. Build the images on a PC and copy them over:
 
 ```
 docker buildx build --platform linux/arm64 -t robot-watch-guard:arm64 --load guard
@@ -135,7 +135,7 @@ docker buildx build --platform linux/arm64 --build-arg CHIP=1 -t robot-watch-wat
 
 ### Without Docker
 
-`without-docker` holds a second way, for a first try on the parked robot: the same program as two services of the robot's normal login, without the robot password. They start with that login, which the robot does by itself. The folder `~/robot-watch` there needs the files of `watch` in `code`, `decide/serve.sh`, everything from `without-docker`, a `config.json` with `bind`, the addresses in `robot.env`, and what Docker would bring along: the Python packages in `lib38`, FFmpeg in `bin`, `librknnrt.so`, `llama-server` and the models. Then:
+`without-docker` holds a second way, which the robot uses since 30 December 2026, only while it is parked: the same program as two services of the robot's normal login, without the robot password. They start with that login, which the robot does by itself. The folder `~/robot-watch` there needs the files of `watch` in `code`, `decide/serve.sh`, everything from `without-docker`, a `config.json` with `bind`, the addresses in `robot.env`, and what Docker would bring along: the Python packages in `lib38`, FFmpeg in `bin`, `librknnrt.so`, `llama-server` and the models. Then:
 
 ```
 sh install.sh           # starts both parts, now and after each restart
@@ -159,20 +159,28 @@ The program then runs with the rights of that login. There is no `guard` around 
 
 The detector rows and the temperature are from a run of 5 minutes with d1-Omni-2B. Kev ran beside the same detector at a fixed 8 pictures a second, in shorter runs. The longest run was 15 minutes, with the bigger detector X.
 
+30 December 2026, robot parked in the office, this program itself without Docker, with Field's Live view open and both cameras and the decision on:
+
+| | Front | Rear |
+| --- | --- | --- |
+| First picture after the first press of AI, with the models still to load | 7.5 s | 20 s |
+| First picture after switching off and on again | 0.5 s | 0.5 s |
+| Checks a second | 6.6 | 6.6 |
+| Age of the newest result: middle, 95 of 100, longest | 0.26, 0.35, 0.47 s | 0.35, 0.49, 0.70 s |
+
+The first decision came after 31 seconds, later ones take about 3. The LiDAR program waited 4.7 ms a second for the processor (0.5 without the AI, 10 is our limit), at most 11 in one second, also while models loaded. When all programs end in the same moment it is about 55 once. 57 °C, 2.1 GB for the decision model and about 0.9 GB for the cameras.
+
 ### Still not measured
 
-- This program on the robot: resizing, Python, the rules, the pictures for Field and the real helmet checks of two cameras come on top of the times above. `rate` and `age_ms` in the stream show it.
 - The whole delay from the scene to the alert, with the camera and the network in it.
 - Two readers on a camera while the robot walks or Field records. The connection stays open then, until somebody presses AI off.
 - The load on the navigation computer while Field passes on both streams.
 - Walking, a route, recording or mapping while it runs, and whether navigation stays comfortable then. Also what loading the models does during a walk.
 - An hour in the sun or in a hot room, and the battery.
 - People at known distances, in poor light or partly hidden, and a real car.
-- The decision model with real detections.
-- How long the LiDAR program waits beside this program. It must not be much longer than 4 ms a second.
-- Whether the newer FFmpeg in the image reads the robot's camera as well as the robot's own FFmpeg did in the test.
+- How often the helmet words, the warnings and the decision are right there. The helmet words were not steady on the first day.
 - Whether everything comes back after the robot's computer starts again.
-- Whether the AI chip works from inside Docker. The test ran outside it. Nothing is loaded before the first look, so "healthy" says nothing about the chip. Look once while the robot stands: if the chip fails, Field shows "The AI has stopped" and the log of `watch` says why.
+- Whether the AI chip works from inside Docker. It runs outside of it. Nothing is loaded before the first look, so "healthy" says nothing about the chip. Look once while the robot stands: if the chip fails, Field shows "The AI has stopped" and the log of `watch` says why.
 
 ## Checks
 

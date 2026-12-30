@@ -1,4 +1,4 @@
-# The same chain on GOS, the robot's computer for our own programs. NOT TRIED ON THE ROBOT YET.
+# The same chain on GOS, the robot's computer for our own programs. NOT TRIED ON THE ROBOT YET. It runs there without Docker so far, see the README.
 # The cores, the detector and the memory follow the speed test of 29 December 2026 on the parked robot. It used small test programs, not this one.
 # It only reads the two cameras, each only while Field asks for it. It sends no command to anybody, and the guard below lets nothing but Field's stream out.
 # Field runs on NOS, next to the navigation, so the pictures go there.
