@@ -39,7 +39,7 @@ class Camera:
     def bad(self):
         """Its program has ended, hangs, or takes too long to load."""
         silent = now() - max(self.since, self.heard)
-        return self.hung or not self.program.is_alive() or self.ready and self.left and now() - self.left > 3 or (self.wanted() and silent > 30 if self.ready else now() - self.started > 180)
+        return self.hung or not self.program.is_alive() or self.ready and self.left and now() - self.left > 3 or (self.wanted() and silent > 30 if self.ready else now() - self.started > 60)
 
     def end(self, well=False):
         """Ends its program. After a failure it says when to try again: later after each one, because loading a model is work for the robot's computer."""
@@ -127,26 +127,26 @@ class Hub:
     def __init__(self, cfg):
         self.cfg, self.name, self.up = cfg, secrets.token_hex(6), now()  # the name is new at each start, so nobody takes an old number for a new one
         self.cameras = {n: Camera(cfg, n, bool(cfg['field'].get('ask')) and n == 'front') for n in cfg['cameras']}
-        self.decider = Decider(cfg['decision'], self.scenes)
+        self.decider, self.free = Decider(cfg['decision'], self.scenes), 0  # free: when the next model may load
 
     def run(self):
         """Loads the models one after another once somebody looks, forgets them some minutes after the last one has gone, and starts a camera's program again when it has ended, hangs or keeps failing."""
         links = lambda: any(name.startswith('eth') for _, name in socket.if_nameindex())  # the ones that Docker makes
-        wired, free = links(), 0
+        wired = links()
         self.decider.start()
         while True:
             for c in self.cameras.values():
                 if c.program and c.bad():
                     print(c.name, 'camera: its program hangs or has ended', flush=True)
                     c.end()
-                elif c.program and not c.wanted() and now() - c.gone > self.cfg['forget_s']:
-                    print(c.name, 'camera: nobody looks, so the models leave the memory', flush=True)
+                elif c.program and not c.wanted() and now() - c.gone > (self.cfg.get('forget_s', 300) if c.ready else 1):
+                    print(c.name, 'camera: nobody looks, so its models leave the memory', flush=True)
                     c.end(well=True)
             loading = [c for c in self.cameras.values() if c.program and not c.ready]
             if loading:
-                free = now() + self.cfg.get('load_gap_s', 0)
+                self.free = now() + self.cfg.get('load_gap_s', 0)
             waiting = [c for c in self.cameras.values() if not c.program and now() >= c.again and c.wanted()]  # nothing loads while nobody looks
-            if waiting and not loading and now() >= free:
+            if waiting and not loading and now() >= self.free and not self.decider.loads():
                 waiting[0].start()
             if wired and not links():  # the network container was started again without this one
                 print('the network is gone, and the program starts again', flush=True)
@@ -159,15 +159,15 @@ class Hub:
     def scenes(self):
         """What the watched cameras see, for the decision model. A camera that can't see says so. Without one that sees there is nothing to ask."""
         seen = {c.name: c.result() for c in self.cameras.values() if c.wanted()}
-        if any(r['why'] in (LOADS, eye.STARTS) and not r['warnings'] for r in seen.values()):
-            return None, 0  # soon the answer can be about all of them
+        if now() < self.free or any(r['why'] in (LOADS, eye.STARTS) and not r['warnings'] for r in seen.values()):
+            return None, 0  # soon the answer can be about all of them, and the decision model never loads together with the others
         good = [r['t'] for r in seen.values() if r['t'] and now() - r['t'] < 3 and r['why'] in (None, rules.PART)]
         return ({n: r['scene'] if r['t'] and r['why'] in (None, rules.PART) else None for n, r in seen.items()}, min(good)) if good else (None, 0)
 
     def frame(self, camera, r, jpg):
         """The words of one frame for Field, as the contract says."""
         seen = [c.result() for c in self.cameras.values() if c.wanted()] + [r]
-        wary = not (self.cameras.get('front') or camera).wanted() or any(x['why'] or not x['t'] or now() - x['t'] > 1.5 or any(w['level'] == 'now' or w['more'] == 'Close' or ' close ' in w['title'] for w in x['warnings']) or any(b['level'] == 'now' for b in x['boxes']) or any(a['how_near'] == 'close' for a in x['scene']['animals']) for x in seen)
+        wary = any(not c.wanted() or now() - max(c.since, c.heard) > 1.5 for c in self.cameras.values()) or any(x['why'] or any(w['level'] == 'now' or w['more'] == 'Close' or ' close ' in w['title'] for w in x['warnings']) or any(b['level'] == 'now' for b in x['boxes']) or any(a['how_near'] == 'close' for a in x['scene']['animals']) for x in seen)
         checked = [t for t in camera.checked if now() - t < 3]
         return {'name': self.name, 'clock_ms': int((now() - self.up) * 1000), 'n': r['n'], 'camera': camera.name, 'age_ms': int((now() - r['t']) * 1000) if r['t'] else None, 'size': r['size'], 'why': r['why'],
                 'boxes': r['boxes'][:MOST['boxes']], 'warnings': r['warnings'][:MOST['warnings']], 'decision': self.decider.answer(wary),
@@ -181,7 +181,7 @@ class Hub:
         return {'answer': r['said'] if age < 2 else 'none', 'name': self.name, 'picture': r['n'], 'age_ms': int(age * 1000)}
 
     def health(self):
-        each = {c.name: {'loaded': c.ready, 'starts': c.starts, 'watched': bool(c.wanted()), **({k: v for k, v in self.frame(c, c.result(), None).items() if k in ('why', 'rate', 'age_ms')} if c.wanted() else {})} for c in self.cameras.values()}
+        each = {c.name: {'loaded': c.ready, 'starts': c.starts, 'fails': c.fails, 'watched': bool(c.wanted()), **({k: v for k, v in self.frame(c, c.result(), None).items() if k in ('why', 'rate', 'age_ms')} if c.wanted() else {})} for c in self.cameras.values()}
         return {'ok': not any(c.wanted() and c.trouble() and c.trouble()[1] for c in self.cameras.values()), 'up_s': int(now() - self.up), 'decision_model': self.decider.state, 'cameras': each}
 
 

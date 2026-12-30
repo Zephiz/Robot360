@@ -1,5 +1,6 @@
 """How often a decision model answers correctly: the question from config.json, and three about helmets. The scenes and the right answers are made by this program.
 python3 quiz_decision_model.py <port> <name> <scenes for each right answer> [first number of the scenes]"""
+import http.client
 import json
 import os
 import random
@@ -36,6 +37,14 @@ def yes_or_no(ask, text):
     return 'Yes' if a >= .5 else 'No', a
 
 
+for left in range(30, -1, -1):  # the model is only loaded when somebody asks, so the first questions get no answer
+    try:
+        yes_or_no('Is this a test?', 'This is a test.')
+        break
+    except (OSError, http.client.HTTPException):
+        if not left:
+            raise
+        time.sleep(2)
 QUIZ = {'decision': (cfg['ask'], cfg['answers'], lambda s: list(cfg['answers'])[care(s)]),
         'somebody bare': ('Is there a person without a helmet?', None, lambda s: any(p['helmet'] == 'no' for p in everybody(s))),
         'close and bare': ('Is a person close to the robot and not wearing a helmet?', None, lambda s: any(p['helmet'] == 'no' and p['how_near'] == 'close' for p in everybody(s))),

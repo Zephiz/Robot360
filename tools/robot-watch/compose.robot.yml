@@ -3,6 +3,7 @@
 # It only reads the two cameras, each only while Field asks for it. It sends no command to anybody, and the guard below lets nothing but Field's stream out.
 # Field runs on NOS, next to the navigation, so the pictures go there.
 #   docker compose -f compose.robot.yml up -d      This loads no model yet. That happens when somebody presses the AI button in Field, and it has not been tried while the robot walks
+#   docker stop robot-watch-watch-1 robot-watch-decide-1 robot-watch-guard-1      ends all of it, and needs no .env
 # First write a file called .env next to this one:
 #   CAMERA=         the address of the computer that sends the cameras' video
 #   FIELD=          the address of the computer that Field runs on
@@ -38,6 +39,7 @@ services:
     logging: *log
   watch:
     image: robot-watch-watch:arm64
+    init: true
     environment: ["CAMERA=${CAMERA}", "FIELD=${FIELD}", "TZ=Asia/Kuala_Lumpur"]
     volumes:
       - ./config.robot.json:/app/config.json:ro

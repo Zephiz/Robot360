@@ -17,6 +17,7 @@ services:
     restart: unless-stopped
   watch:
     build: ./watch
+    init: true
     environment: ["TZ=Asia/Kuala_Lumpur"]
     volumes: ["./config.json:/app/config.json:ro", "./models:/app/models:ro"]
     networks: [inside, field]

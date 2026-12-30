@@ -43,11 +43,11 @@ To work on Field without the models, cameras or Docker, use `stand-in.py`. It pl
  "decision":{"text":"Wait","sure":0.57,"age_ms":4200},"rate":9.6}
 ```
 
-- **The connection is the switch.** Until the first one opens, no model is loaded, no camera is read and nothing is computed. The first frames then say "The AI is starting" while the models load. A camera is let go within half a second after its last connection closes. The models stay in memory for 5 more minutes (`forget_s`), so switching on again is quick.
+- **The connection is the switch.** Until the first one opens, no model is loaded, no camera is read and nothing is computed. The first frames then say "The AI is starting" while the models load. A camera is let go within half a second after its last connection closes. The models stay in memory for 5 more minutes (`forget_s`), so switching on again is quick. When everybody leaves while they load, they don't stay.
 - `why` says why a camera isn't watched, in at most 22 letters. An empty list of warnings never means that the way is free. A picture that doesn't change counts as good for the first 8 seconds, because a parked robot in a quiet place sees that too.
 - `age_ms` is the age of the checked picture, counted from its arrival. What the camera itself needs is not in it, nor the time that FFmpeg holds it back, one or two pictures long (about 0.1 seconds).
 - `clock_ms` is the program's own running clock when the frame was sent. A frame that waited on its way shows by it: more time has passed at the reader than on this clock.
-- At most five frames a second, and at least one, also when there is nothing new. The first comes within a second. No frame for 3 seconds means that the program is gone. A frame is only sent when the last one has arrived. After 5 seconds without that, the connection ends.
+- At most five frames a second, and at least one, also when there is nothing new. The first comes within a second. No frame for 3 seconds means that the program is gone. A frame is only sent when the last one has reached the reader's computer. After 5 seconds without that, the connection ends. A reader that hangs without closing is dropped after about 10 seconds with pictures, but with `&pictures=0` it can keep the camera on for many minutes.
 - At most 8 connections, 40 boxes and 8 warnings.
 - Only the addresses in `only_from` get an answer. No request changes a setting.
 
@@ -68,7 +68,7 @@ Limits and the question for the decision model are in `config.json`.
 
 The decision model reads what both cameras see as plain sentences and picks "Go on", "Slow down" or "Wait". People see "Nobody close" instead of "Go on" (`show` in the config), because that is all it means: in the question to the model, "Go on" stands for "No person or vehicle is close". The percentage is how sure the model is of its answer. It only hears about people, vehicles, cats, dogs and cows that the detector found. **It knows nothing of walls, holes, steps, glass or anybody the detector missed.**
 
-It answers about every 8 seconds, and is asked at once when somebody comes near. It is only an opinion: it can't change or hide a warning. It isn't shown when it is older than 20 seconds or when somebody has come nearer since it was asked. Only "Wait" is shown while there is a red warning, anybody or anything close, a camera that can't see or gives late results, or nobody watching the front camera. After that, "Nobody close" and "Slow down" only come back with an answer about newer pictures.
+It answers about every 8 seconds, and is asked at once when somebody comes near. It is only an opinion: it can't change or hide a warning. It isn't shown when it is older than 20 seconds or when somebody has come nearer since it was asked. Only "Wait" is shown while there is a red warning, anybody or anything close, a camera that can't see or gives late results, or a camera that nobody watches. So with one camera open, only "Wait" is ever shown. After that, "Nobody close" and "Slow down" only come back with an answer about newer pictures.
 
 The same 39 made-up scenes for both (`quiz_decision_model.py`, 29 December 2026):
 
@@ -117,7 +117,7 @@ docker buildx build --platform linux/arm64 --build-arg CHIP=1 -t robot-watch-wat
 
 - The robot's own addresses and one group number go in a file called `.env`, which Git ignores. The top of `compose.robot.yml` lists them.
 - `guard` holds the network. The program can reach the cameras' video and the decision model, and nothing else on the robot or outside it. It answers Field, which runs on the navigation computer, so the pictures go there. Only Field's computer can reach the program. Phones see it through Field, after signing in there.
-- Each camera has its own program. When one ends or hangs for 30 seconds, only that one starts again, and only while somebody looks. The pause before that doubles with each failure, up to 5 minutes, because loading a model is work for the robot's computer.
+- Each camera has its own program. When one ends, hangs for 30 seconds or takes more than a minute to load, only that one starts again, and only while somebody looks. The pause before that doubles with each failure, up to 5 minutes, because loading a model is work for the robot's computer.
 - Each time the detector is loaded, it must find the person in `watch/person.jpg` (NASA, public domain). If it doesn't, the camera counts as not watched, because a detector that finds nothing looks like an empty yard.
 - With `"log": true` in the config the log also names each alert and decision in words, never with pictures. It is off on the robot.
 - After each restart of the robot's computer, run `docker compose -f compose.robot.yml up -d` again. Older versions of Docker sometimes leave `watch` off.
@@ -129,7 +129,7 @@ docker buildx build --platform linux/arm64 --build-arg CHIP=1 -t robot-watch-wat
 | Video is decoded on processor cores 0 to 3, the detectors use core 5, the helmet checks core 4, the decision model cores 6 and 7 | On the detectors' core, decoding made them slower. The robot's own programs share cores 0 to 3, so `cpu_shares` and `cgroup_parent` let them go first (on a PC with one shared core: 90% for the other program, 9% for this one) |
 | The detector always takes the newest picture | A fixed picture rate held pictures back |
 | PP-YOLOE+ L, one AI core and one program for each camera | The most accurate one that stays under 0.2 seconds. With X, 95 of 100 checks took up to 0.24 seconds on the front camera. Detectors that shared one loaded model crashed |
-| The models load one after another (`load_gap_s`), the decision model last, and none before somebody looks | Three large detectors that loaded in the same moment held up the robot's LiDAR program for almost a second. So press the AI button only while the robot stands, until loading has been tried while it walks |
+| The models load one after another (`load_gap_s`), usually the decision model last, and none before somebody looks | Three large detectors that loaded in the same moment held up the robot's LiDAR program for almost a second. A camera that failed loads its models again while somebody looks. So have the AI on only while the robot stands, until loading has been tried while it walks |
 | 3 GB of memory for the decision model | d1-Omni-2B used 2.1 GB there, Kev 2.0 GB |
 
 ### Speeds measured on the robot
@@ -159,7 +159,7 @@ The detector rows and the temperature are from a run of 5 minutes with d1-Omni-2
 - How long the LiDAR program waits beside this program. It must not be much longer than 4 ms a second.
 - Whether the newer FFmpeg in the image reads the robot's camera as well as the robot's own FFmpeg did in the test.
 - Whether everything comes back after the robot's computer starts again.
-- Whether the AI chip works from inside Docker. The test ran outside it. If it fails, `watch` says so in its log and starts again and again.
+- Whether the AI chip works from inside Docker. The test ran outside it. Nothing is loaded before the first look, so "healthy" says nothing about the chip. Look once while the robot stands: if the chip fails, Field shows "The AI has stopped" and the log of `watch` says why.
 
 ## Checks
 

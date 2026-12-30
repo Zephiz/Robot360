@@ -45,7 +45,7 @@ class Eye:
         with self.lock:
             self.raw, self.late, self.last_raw, self.heads = None, 0, -1e9, (None, [])
         self.tracker, self.episodes = Tracker(self.cfg['watch'], self.cfg['detector']['sure']), rules.Episodes(self.cfg['quiet_s'])
-        self.sight, self.answer, self.said = rules.Sight(), rules.Answer(), 'none'
+        self.sight, self.answer, self.said, self.comes = rules.Sight(), rules.Answer(), 'none', None
         self.awake, self.next_picture = now(), 0
 
     def run(self):
@@ -110,9 +110,13 @@ class Eye:
                     if self.want.value:
                         self.late, self.last_raw, self.raw = late, read, (t, np.frombuffer(b, np.uint8).reshape(h, w, 3))
         finally:
-            self.let_go()
-            p.stdout.close()  # it may hang on a picture that nobody takes any more
+            p.terminate()  # so that it says goodbye to the camera. It can only do that while somebody takes its last pictures
+            last = threading.Timer(.2, p.kill)
+            last.start()
+            while p.stdout.read(1 << 20):
+                pass
             p.wait()
+            last.cancel()
 
     def read_times(self, lines, coming):
         """ffmpeg says the camera's own time and the size of each picture just before it sends the picture."""
@@ -125,12 +129,12 @@ class Eye:
         coming.put(None)
 
     def let_go(self):
-        """Asks ffmpeg to say goodbye to the camera, and ends it when it doesn't within 0.3 seconds."""
+        """Asks ffmpeg to end, and ends it when it doesn't within 0.2 seconds."""
         p = self.ffmpeg
         if p and p.poll() is None:
             p.terminate()
             try:
-                p.wait(.3)
+                p.wait(.2)
             except subprocess.TimeoutExpired:
                 p.kill()
 
@@ -196,6 +200,11 @@ class Eye:
         for a in self.episodes.step([] if starts else rules.holds(scene, why, self.name), now()):
             if self.cfg.get('log'):
                 print('ALERT', self.name, a['level'], a['title'], '|', a['more'], flush=True)
+        cars = {x['no']: x for x in scene['vehicles']}
+        comes = next((n for n, x in cars.items() if x['coming']), None)
+        if comes is None and 'vehicle' in self.episodes.on and cars.get(self.comes, {}).get('how_near') == 'close':
+            self.episodes.on.pop('coming', None)  # it has arrived, and "close" says so
+        self.comes = comes or self.comes
         on = sorted(self.episodes.on.values(), key=lambda a: (a['level'] != 'now', {'blind': 0, 'hangs': 0, 'part': 0, 'coming': 1}.get(a['key'], 2), a['t']))
         r = {'t': None, 'size': None, 'why': why, 'warnings': [{k: a[k] for k in ('level', 'title', 'more')} for a in on], 'scene': scene, 'said': self.said if raw else 'none', 'boxes': []}
         jpg = None

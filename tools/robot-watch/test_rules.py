@@ -10,9 +10,10 @@ from types import SimpleNamespace
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'watch'))
 import numpy as np
 
+import eye
 import rules
 from decide import Decider, care
-from eye import EMPTY, PICTURES, REST, STARTS, Lateness
+from eye import EMPTY, PICTURES, REST, STARTS, Eye, Lateness
 from main import LOADS, Hub
 from track import Tracker
 from words import scene_text
@@ -222,24 +223,33 @@ class Rules(unittest.TestCase):
         for c, r in zip(h.cameras.values(), (front, rear)):
             if r is not None:
                 c.watch('Field', PICTURES)
-                c.ready, c.heard, c.newest = True, time.monotonic(), dict(dict(n=1, t=time.monotonic(), size=[800, 600], why=None, warnings=[], scene=EMPTY, said='none', boxes=[]), **r)
+                r = dict(r)
+                c.ready, c.since, c.heard = True, 0, time.monotonic() - r.pop('silent', 0)
+                c.newest = dict(dict(n=1, t=time.monotonic(), size=[800, 600], why=None, warnings=[], scene=EMPTY, said='none', boxes=[]), **r)
         return h
 
     def test_go_on_is_only_shown_when_all_is_well(self):
         red, yellow, beside = ([{'level': level, 'title': title, 'more': ''}] for level, title in (('now', ''), ('look', ''), ('look', 'Person close on the left')))
         dog = lambda near: {'scene': scene(animals=[dict(kind='dog', how_near=near, where='left', helmet='not clear')])}
-        for front, rear, shown in (({}, {}, 1), ({}, None, 1), ({'warnings': yellow}, {}, 1), (None, {}, 0), ({'why': rules.PART}, {}, 0), ({}, {'why': rules.HANGS}, 0), ({}, {'warnings': red}, 0), ({'warnings': beside}, {}, 0), ({}, {'warnings': beside}, 0), ({'t': time.monotonic() - 1.7}, {}, 0), (dog('far away'), {}, 1), ({}, {'why': 'The camera is starting', 't': None}, 0)):
+        box, close = [{'level': 'now'}], [{'level': 'look', 'title': 'Dog in view', 'more': 'Close'}]
+        for front, rear, shown in (({}, {}, 1), ({}, None, 0), ({'warnings': yellow}, {}, 1), (None, {}, 0), ({'boxes': box}, {}, 0), ({}, {'boxes': box}, 0), ({'warnings': close}, {}, 0), ({'why': rules.PART}, {}, 0), ({}, {'why': rules.HANGS}, 0), ({}, {'warnings': red}, 0), ({'warnings': beside}, {}, 0), ({}, {'warnings': beside}, 0), ({'silent': 1.7}, {}, 0), ({}, {'silent': 1.7}, 0), ({'silent': 1.2, 't': time.monotonic() - 1.8}, {}, 1), (dog('far away'), {}, 1), ({}, {'why': 'The camera is starting', 't': None}, 0)):
             h = self.hub(front, rear)
             for text in ('Go on', 'Wait'):
                 h.decider.said, h.decider.of, h.decider.wary_at = (text, .6, time.monotonic() - 1), {'front', 'rear'}, 0
                 got = [h.frame(c, c.result(), None)['decision'] for c in h.cameras.values() if c.wanted()]
-                starting = rear and 't' in rear  # no answer at all, because it was about one camera only
+                starting = rear and rear.get('why') == 'The camera is starting'  # no answer at all, because it was about one camera only
                 self.assertEqual([bool(d) for d in got], [bool(shown or text == 'Wait' and not starting)] * len(got), (front, rear, text))
         h = self.hub(dog('close'), {})
         h.decider.of, h.decider.about = {'front', 'rear'}, 2
         for text, shown in (('Go on', False), ('Wait', True)):
             h.decider.said = text, .6, time.monotonic() - 1
             self.assertEqual(bool(h.frame(h.cameras['rear'], h.cameras['rear'].result(), None)['decision']), shown)
+        h = self.hub({}, {})
+        h.decider.said, h.decider.of, front = ('Go on', .6, time.monotonic()), {'front', 'rear'}, h.cameras['front']
+        self.assertIsNone(h.frame(front, dict(front.result(), boxes=box), None)['decision'])  # the picture that is sent shows somebody close, and the newest result doesn't
+        h = self.hub({'scene': scene([('at middle distance', 'in front', 'yes')])}, {})
+        h.decider.said, h.decider.of = ('Go on', .6, time.monotonic()), {'front', 'rear'}
+        self.assertIsNone(h.frame(h.cameras['front'], h.cameras['front'].result(), None)['decision'])  # somebody has come nearer since the question
 
     def test_nothing_loads_while_nobody_looks(self):
         h, started = self.hub(None, None), []
@@ -268,6 +278,93 @@ class Rules(unittest.TestCase):
         front.again = 0
         time.sleep(.7)
         self.assertEqual(started, ['front', 'front'])  # not started again, because nobody looks
+
+    def test_one_load_at_a_time(self):
+        h, started = self.hub(None, None), []
+        h.cfg['load_gap_s'] = 1
+        for c in h.cameras.values():
+            c.start = lambda c=c: (started.append(c.name), setattr(c, 'program', SimpleNamespace(pid=2 ** 30, is_alive=lambda: True, kill=lambda: None, join=lambda s: None)), setattr(c, 'started', time.monotonic()))
+        h.decider.start = lambda: None
+        threading.Thread(target=h.run, daemon=True).start()
+        front, rear = h.cameras.values()
+        front.watch('Field', PICTURES), rear.watch('Field', PICTURES)
+        time.sleep(.7)
+        self.assertEqual(started, ['front'])
+        front.ready, front.heard, front.newest = True, time.monotonic(), dict(n=1, t=time.monotonic(), size=[8, 6], why=None, warnings=[], scene=EMPTY, said='none', boxes=[])
+        rear.fails = 1  # its red warning doesn't let the decision model load in the pause
+        time.sleep(.5)
+        self.assertEqual((started, h.scenes()), (['front'], (None, 0)))
+        h.decider.trying = time.monotonic()  # the decision model loads
+        time.sleep(1)
+        self.assertEqual(started, ['front'])
+        h.decider.trying = 0
+        time.sleep(.5)
+        self.assertEqual(started, ['front', 'rear'])
+        rear.watch('Field', REST)
+        time.sleep(1.7)
+        self.assertEqual((rear.program, rear.fails), (None, 0))  # everybody left while it was loading
+
+    def test_the_pause_grows_with_each_failure(self):
+        c, pauses = self.hub(None, None).cameras['front'], []
+        for i in range(8):
+            c.program, c.started = SimpleNamespace(pid=2 ** 30, kill=lambda: None, join=lambda s: None), time.monotonic() - (1000 if i == 7 else 0)
+            c.end()
+            pauses.append(round(c.again - time.monotonic()))
+        self.assertEqual(pauses, [5, 10, 20, 40, 80, 160, 300, 5])
+
+    def test_the_decision_model(self):
+        seen, asked = [{'front': EMPTY, 'rear': EMPTY}], []
+        d = Decider({'answers': {'Go on': '', 'Slow down': '', 'Wait': ''}, 'rest_s': 5}, lambda: (seen[0], time.monotonic()) if seen[0] else (None, 0))
+        d.ask = lambda text: (asked.append(text), time.sleep(.3), ('Go on', .6))[2]
+        d.start()
+        time.sleep(.15)
+        self.assertTrue(d.loads())
+        time.sleep(.6)
+        self.assertEqual((len(asked), d.loads()), (1, False))
+        self.assertLess(time.monotonic() - d.said[2], .3)  # the same words get a new time at once, also while the model rests
+        seen[0] = {'front': scene([('close', 'left', 'yes')]), 'rear': EMPTY}
+        time.sleep(.7)
+        self.assertEqual(len(asked), 2)  # somebody close is worth a question at once
+        seen[0] = {'front': scene([('far away', 'left', 'yes')]), 'rear': EMPTY}
+        time.sleep(.5)
+        self.assertEqual(len(asked), 2)  # it rests
+        d.wary_at = time.monotonic() - 1.6
+        d.said = d.said[:2] + (d.wary_at - 1,)
+        time.sleep(.5)
+        self.assertEqual(len(asked), 3)  # its answer can't be shown any more
+
+    def test_a_vehicle_that_comes_has_its_own_warning(self):
+        car = lambda no, near, where, coming: dict(no=no, kind='car', how_near=near, where=where, coming=coming)
+        s = lambda *cars: dict(scene(), vehicles=list(cars))
+        self.assertEqual(titles(s(car(1, 'close', 'left', True), car(2, 'far away', 'right', True))), [('now', 'Vehicle coming on the right'), ('now', 'Car close on the left')])
+        self.assertEqual(titles(s(car(1, 'close', 'left', False), car(2, 'far away', 'right', True))), [('now', 'Vehicle coming on the right'), ('look', 'Car close on the left')])
+        self.assertEqual(titles(s(car(1, 'close', 'in front', True))), [('now', 'Vehicle coming in front')])
+        got = []
+        one = Eye({'close': NEAR, 'watch': GROUPS, 'detector': {'sure': .5}, 'quiet_s': 15}, 'front', SimpleNamespace(send=lambda x: got.append([w['title'] for w in x[0]['warnings']])), None)
+        for i in range(30):  # one car that drives up and stops
+            one.tell(None, s(car(1, 'far away' if i < 10 else 'close', 'in front', i < 15)), None, {})
+            time.sleep(.05)
+        self.assertEqual({tuple(x) for x in got}, {(), ('Vehicle coming in front',), ('Car close in front',)})  # never both for one car
+        self.assertEqual(got[-1], ['Car close in front'])
+        for i in range(12):  # another one comes while the first one stands there
+            one.tell(None, s(car(1, 'close', 'left', False), car(2, 'far away', 'right', True)), None, {})
+            time.sleep(.05)
+        self.assertEqual(got[-1][0], 'Vehicle coming on the right')
+
+    def test_a_detector_that_finds_nobody_is_not_trusted(self):
+        eye.make, before = lambda *a, **k: lambda im, least: [], eye.make
+        try:
+            with self.assertRaises(RuntimeError):
+                Eye({'close': NEAR, 'watch': GROUPS, 'detector': {'sure': .5, 'least': .3, 'kind': '', 'file': ''}, 'quiet_s': 15, 'cameras': {'front': {}}}, 'front', None, None).run()
+        finally:
+            eye.make = before
+
+    def test_a_motorcycle_low_in_the_picture_counts(self):
+        group, low = {'car': 'vehicles', 'motorcycle': 'vehicles'}, (100, 350, 300, 590)
+        self.assertEqual([rules.real(name, low, 600, group, NEAR) for name in group], [False, True])
+
+    def test_the_animal_that_is_close_is_named(self):
+        self.assertEqual(rules.holds(scene(animals=[dict(kind='cow', how_near='at middle distance', where='left'), dict(kind='dog', how_near='close', where='left')]), None, 'front')[0][2:4], ('Dog in view', 'Close'))
 
     def test_titles_fit_on_a_small_phone(self):  # Field shows about 31 letters there
         long = max((t for camera in rules.SIDES for why in (None, rules.STOPPED, rules.PART) for side in ('in front', 'left', 'right') for coming in ((), (1,))

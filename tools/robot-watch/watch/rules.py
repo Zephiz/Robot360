@@ -93,15 +93,17 @@ def holds(scene, why_blind, camera='front'):
         out.append(('helmet', 'look', ('%s behind, no helmet' if camera == 'rear' else '%s without a helmet') % ('1 person' if len(bare) == 1 else '%d people' % len(bare)), 'Checked only for people who are close', .3))
     cars = scene['vehicles']
     more = '%d vehicle%s in view' % (len(cars), '' if len(cars) == 1 else 's')
-    coming = next((x for x in cars if x['coming']), None)
+    coming = next((x for x in cars if x['coming'] and x['how_near'] != 'close'), None) or next((x for x in cars if x['coming']), None)
     if coming:  # its own warning, so that a parked vehicle nearby doesn't hide it
         out.append(('coming', 'now', 'Vehicle coming ' + side[coming['where']], more, .3))  # far away, a car is easily taken for a bus
-    near = [x for x in cars if x['how_near'] == 'close' and not x['coming']]
+    near = [x for x in cars if x['how_near'] == 'close' and x is not coming]
     if near:
         first = next((x for x in near if x['where'] == 'in front'), near[0])
-        out.append(('vehicle', 'now' if first['where'] == 'in front' else 'look', '%s close %s' % (first['kind'].capitalize(), side[first['where']]), more, .3 if first['where'] == 'in front' else .8))
+        red = first['where'] == 'in front' or first['coming']
+        out.append(('vehicle', 'now' if red else 'look', '%s close %s' % (first['kind'].capitalize(), side[first['where']]), more, .3 if red else .8))
     if scene['animals']:
-        out.append(('animal', 'look', scene['animals'][0]['kind'].capitalize() + (' behind' if camera == 'rear' else ' in view'), scene['animals'][0]['how_near'].capitalize(), .8))
+        first = next((x for x in scene['animals'] if x['how_near'] == 'close'), scene['animals'][0])
+        out.append(('animal', 'look', first['kind'].capitalize() + (' behind' if camera == 'rear' else ' in view'), first['how_near'].capitalize(), .8))
     return out
 
 
