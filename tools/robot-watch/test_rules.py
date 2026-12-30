@@ -281,6 +281,19 @@ class Rules(unittest.TestCase):
         time.sleep(.7)
         self.assertEqual(started, ['front', 'front'])  # not started again, because nobody looks
 
+    def test_a_picture_that_waits_keeps_nobody_busy(self):
+        c = self.hub({}, {}).cameras['front']
+        c.shown = c.newest, b'jpg'
+        self.assertEqual(c.next(0, True, .2)[1], b'jpg')
+        for wrong in ({'ready': False}, {'ready': True, 'heard': time.monotonic() - 4, 'since': 0}):  # its program has ended, or hangs
+            vars(c).update(wrong)
+            t = time.monotonic()
+            self.assertIsNone(c.next(0, True, .2)[1])
+            self.assertGreater(time.monotonic() - t, .15)
+        c.program = SimpleNamespace(pid=2 ** 30, kill=lambda: None, join=lambda s: None)
+        c.end()
+        self.assertIsNone(c.shown)
+
     def test_one_load_at_a_time(self):
         h, started = self.hub(None, None), []
         h.cfg['load_gap_s'] = 1

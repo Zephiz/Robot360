@@ -52,7 +52,7 @@ class Camera:
             pass
         self.program.kill()
         self.program.join(5)
-        self.program = None
+        self.program = self.shown = None  # a picture that waited is old by now
 
     def listen(self, pipe, program):
         try:
@@ -118,9 +118,9 @@ class Camera:
     def next(self, after, pictures, wait):
         """The newest result, once it is newer than number `after` or `wait` seconds have passed, with its picture or None."""
         with self.new:
-            fresh = lambda: self.shown and self.shown[0]['n'] > after if pictures else self.newest and self.newest['n'] > after
+            fresh = lambda: (self.shown and self.shown[0]['n'] > after and not self.trouble()) if pictures else self.newest and self.newest['n'] > after
             self.new.wait_for(lambda: fresh() or not self.viewers, wait)
-            return self.shown if pictures and fresh() and not self.trouble() else (self.result(), None)
+            return self.shown if pictures and fresh() else (self.result(), None)
 
 
 class Hub:
