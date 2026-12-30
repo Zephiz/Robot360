@@ -335,12 +335,16 @@ try {
     await row('front').getByText('+1 red', { exact: true }).waitFor()
     await says_('rear', "Camera can't see")
     assert.deepEqual(await place(page, SCREEN), before)
-    // New red warnings are read out once
+    // New red warnings are read out once, and none pushes out another one
     const spoken = page.locator('#liveAiSay')
-    await spoken.getByText("Rear camera: Camera can't see.").waitFor()
-    const mark = await spoken.evaluate((e) => (e.firstChild.dataset.seen = 'yes'))
+    for (const text of [
+      "Rear camera: Camera can't see.",
+      'Front camera: <b>One</b>. Front camera: Two.',
+    ])
+      await spoken.getByText(text).waitFor()
+    const read = await spoken.textContent()
     await delay(600)
-    assert.equal(await spoken.evaluate((e) => e.firstChild.dataset.seen), mark)
+    assert.equal(await spoken.textContent(), read)
 
     // What is true now stands first, and only that is counted
     says = { ...ALL, front: { ...QUIET, warnings: [red('Vehicle coming in front')] } }

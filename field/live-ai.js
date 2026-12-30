@@ -216,8 +216,9 @@ export function paintAi() {
     // The program sends the same decision with both cameras. The newest word counts, also when it takes it back.
     if (!quiet && r.says.age !== undefined && !(newest?.said > r.said)) newest = r
   }
-  // A new element, so that the same words are read out again
-  if (news.length) spoken.replaceChildren(el('span', news.join(' ')))
+  // Each in an element of its own, so that the same words are read out again and one doesn't push out the other
+  if (news.length) spoken.append(el('span', news.join(' ') + ' '))
+  while (spoken.childElementCount > 5) spoken.firstChild.remove()
   const { text, sure } = newest?.says.decision || {}
   // Any other decision needs all cameras, nobody close, and a question from after somebody was
   const isShown = text === 'Wait' || (text && !near && !blind && newest.asked > nearAt)
