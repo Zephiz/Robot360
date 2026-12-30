@@ -24,6 +24,7 @@ import { roots } from './storage.mjs'
 import { fieldCapture, practiceCapture } from './capture.mjs'
 import { helperLink, practiceX5, x5Camera } from './x5.mjs'
 import { cameraSource, lidarSource, liveViews, savedMap } from './live.mjs'
+import { aiCamera } from './live-ai.mjs'
 import { practiceLidar } from './live-practice.mjs'
 import { serveField } from './server.mjs'
 
@@ -149,6 +150,13 @@ const recording = practice
   ? null
   : recorder(config, { before: (names) => live?.release(names).catch(() => {}) })
 const LIDAR_HELPER = '/usr/local/sbin/robot360-lidar'
+// Where the detection program answers, such as 10.21.31.104:8091. Without it, the live view has no AI. A typing mistake
+// here must not keep the rest of Field, with Stop, from starting.
+let ai = process.env.FIELD_AI || ''
+if (ai && !/^[\w.-]+:\d{1,5}$/.test(ai)) {
+  console.error('FIELD_AI needs an address and a port. The live view starts without the AI.')
+  ai = ''
+}
 live = liveViews(
   practice
     ? { sources: { lidar: practiceLidar() } }
@@ -165,6 +173,8 @@ live = liveViews(
           ),
         },
         map: savedMap({ dirs: roots }),
+        ...(ai && { ai: (name, options) => aiCamera(name, ai, options) }),
+        walks: () => routes.walks(),
       },
 )
 // Like the real camera, which gives its battery and card space only on request

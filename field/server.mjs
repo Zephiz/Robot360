@@ -32,7 +32,9 @@ const assets = new Map(
     ['/route-map.js', ['text/javascript', 'route-map.js']],
     ['/panel.js', ['text/javascript', 'panel.js']],
     ['/live.css', ['text/css', 'live.css']],
+    ['/live-ai.css', ['text/css', 'live-ai.css']],
     ['/live-panel.js', ['text/javascript', 'live-panel.js']],
+    ['/live-ai.js', ['text/javascript', 'live-ai.js']],
     ['/live-cloud.js', ['text/javascript', 'live-cloud.js']],
     ['/field.js', ['text/javascript', 'field.js']],
   ].map(([path, [type, name]]) => [path, [type, readFileSync(new URL(name, import.meta.url))]]),
@@ -109,7 +111,10 @@ export function serveField({
       hasLibrary: !!api,
       hasSessions: !!(api && sessions),
       hasRoutes: !!routeService,
-      live: live ? { views: live.list(), map: live.hasMap } : null,
+      live: live && {
+        ...{ views: live.list(), map: live.hasMap },
+        ...{ ai: live.watched, aiOn: live.aiOn() },
+      },
       routing: !!r?.active,
       stop: stopFor(device),
       // The robot walks, and not for a route of Field
@@ -264,8 +269,19 @@ export function serveField({
       if (live && req.method === 'GET' && req.url.startsWith('/live?')) {
         if (!paired()) return signIn()
         const query = new URL(req.url, 'https://field.invalid').searchParams
+        const watch = (query.get('ai') || '').split(',')
+        // The page that asks, and the number of its question
+        const page = (query.get('by') || '').slice(0, 40)
+        const who = { device, page, no: Number(query.get('no')) || 0 }
+        if (query.has('left')) {
+          live.leave(query.get('left').split(','), watch, who)
+          return send(200, {})
+        }
         const gone = new AbortController()
         res.once('close', () => gone.abort())
+        const began = performance.now()
+        // How long the question waited here. What the screen measures beyond that was the way.
+        const held = () => Math.round(performance.now() - began)
         try {
           const name = query.get('view')
           const picture =
@@ -274,15 +290,21 @@ export function serveField({
               : await live.next(name, Number(query.get('after')) || 0, {
                   anyway: query.get('anyway') === '1',
                   controls: controls(),
+                  watch,
                   gone: gone.signal,
-                  device,
+                  ...who,
                   guest: !practice && !!device.viewer,
                 })
           if (gone.signal.aborted) return
           if (!paired()) return signIn()
-          const { about, data, type, n, age } = picture
-          if (!about) return send(200, picture)
-          res.setHeader('X-Live', JSON.stringify({ ...about, n, age: Math.round(age) || 0 }))
+          const { about, data, type, n, age, ai } = picture
+          if (!about) return send(200, { ...picture, held: held() })
+          // A header holds plain letters only
+          const said = JSON.stringify({ ...about, n, age: Math.round(age) || 0, ai, held: held() })
+          res.setHeader(
+            'X-Live',
+            said.replace(/[^ -~]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0')),
+          )
           if (type?.startsWith('image/')) return send(200, data, type)
           res.setHeader('Content-Encoding', 'deflate')
           return send(200, data, 'application/octet-stream')

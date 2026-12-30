@@ -119,7 +119,11 @@ try {
     assert.equal(await goesOn('rear'), false)
     assert.equal(await page.evaluate(() => document.fullscreenElement?.id), 'liveScreen')
     await snap('full')
-    // A picture from before does not come back as a live one
+    // A picture from before does not come back as a live one, also after a moment only
+    await view('front').getByRole('button', { name: 'Smaller' }).click()
+    await view('rear').getByText('Waiting for a new picture.').waitFor({ state: 'hidden' })
+    await view('front').getByRole('button', { name: 'Full screen' }).click()
+    await delay(400)
     cameras = false
     await view('front').getByRole('button', { name: 'Smaller' }).click()
     await view('rear').getByText('Waiting for a new picture.').waitFor()
@@ -157,6 +161,38 @@ try {
     await view('front')
       .getByText(/No new picture for/)
       .waitFor({ state: 'hidden' })
+
+    // On a dead line nothing is asked for, whatever somebody taps, so that the browser has a connection left for Stop
+    if (width === 390) {
+      const all = /\/(live\?|status)/
+      await page.route(all, () => {})
+      await delay(4500)
+      let asked = 0
+      const count = (r) => r.url().includes('/live?') && asked++
+      page.on('request', count)
+      for (let i = 0; i < 6; i++) {
+        await choose('Rear camera')
+        await delay(200)
+      }
+      await view('rear').getByText('No connection to the robot. Trying again.').waitFor()
+      await page.evaluate(() => {
+        for (const hidden of [true, false]) {
+          Object.defineProperty(document, 'hidden', { value: hidden, configurable: true })
+          document.dispatchEvent(new Event('visibilitychange'))
+        }
+      })
+      await delay(300)
+      assert.equal(asked, 0)
+      page.off('request', count)
+      // Somebody can have started the robot from elsewhere since then, so Stop is there until it answers
+      const known = page.locator('#live .stop-now')
+      assert.equal(await known.isVisible(), false)
+      await known.filter({ hasText: 'Stop robot' }).waitFor({ timeout: 20000 })
+      await page.unroute(all)
+      await page.locator('.live-view[data-view=rear][data-n]').waitFor({ timeout: 15000 })
+      await page.locator('.live-view.late').first().waitFor({ state: 'hidden', timeout: 15000 })
+      await known.waitFor({ state: 'hidden' })
+    }
 
     // Closed means closed, and the next time the same previews open
     await choose('LiDAR')
@@ -318,9 +354,28 @@ try {
       p.on('request', (r) => r.url().includes('/live?') && seen.failed && seen.asked++)
       return seen
     })
+    // The robot takes the stop, and its answer hangs for longer than the button waits. Another tap stays possible.
+    if (width === 390)
+      await page.route(
+        (address) => address.pathname === '/routes',
+        async (r) => {
+          const response = await r.fetch()
+          await delay(3700)
+          await r.fulfill({ response })
+        },
+        { times: 1 },
+      )
     await stop.click()
     await delay(1000)
     assert.deepEqual(dropped, Array(2).fill({ asked: 0, failed: true }))
+    if (width === 390) {
+      await stop.and(page.locator(':enabled')).waitFor()
+      const status = page.waitForResponse('**/status')
+      await page.evaluate(() => window.dispatchEvent(new Event('field-run-changed')))
+      assert.equal((await (await status).json()).stop, '')
+      await delay(100)
+      assert.equal(await stop.isVisible(), true)
+    }
     cameras = true
     await page.waitForFunction(() => document.querySelector('#live .stop-now').hidden)
     assert.equal(await refused('#live').isHidden(), true)
@@ -351,10 +406,15 @@ try {
   })
   const COUNTS = { siteA: 1234, siteB: 2345 }
   let readable = true
+  let reading = false
+  let dropped = 0
   const maps = liveViews({
-    sources: { lidar: own },
-    map: async (name) => {
+    sources: { lidar: own, front: camera('front') },
+    map: async (name, gone) => {
+      reading = true
       if (name === 'siteB') await delay(800)
+      reading = false
+      if (gone.aborted) dropped++
       if (!readable) return { waiting: 'The robot is still preparing another map. Trying again.' }
       const data = deflateSync(Buffer.alloc(COUNTS[name] * 6))
       return { about: { points: COUNTS[name], unit: 0.01, grid: 0.1, middle: [x, y, 0] }, data }
@@ -398,8 +458,14 @@ try {
     await page.getByText('still preparing another map').waitFor()
     await delay(400)
     assert.equal(await isDrawn(COUNTS.siteA), false)
+    // A preview that opens or closes meanwhile doesn't make the robot begin again
+    await page.getByRole('button', { name: 'Front camera' }).click()
+    await page.locator('.live-view[data-view=front][data-n]').waitFor()
     readable = true
+    await until(() => reading, 'The second map was not asked for')
+    await page.getByRole('button', { name: 'Front camera' }).click()
     await until(() => isDrawn(COUNTS.siteB), 'The second map was not drawn')
+    assert.equal(dropped, 0)
     // The robot is somewhere else according to its navigation
     place = [x + 50, y, 8.5]
     await page.getByText('does not know where it is on this map').waitFor()

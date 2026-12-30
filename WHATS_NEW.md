@@ -1,9 +1,14 @@
 # What's new in Robot360
 
+## 30 Dec 2026
+
+- **Field → Live** has an **AI** button on a robot with the detection AI. It is off every time Live opens. While nobody has it on, the AI looks at no camera and decides nothing. Turned on, Live shows what the AI sees: boxes with names on the camera pictures, warnings such as **Person close in front**, and the AI's decision with how sure it is. The LiDAR and the front camera open together. View only: the AI never moves, slows or stops the robot, and nothing is saved. Only the button turns it off, so it also goes on while the robot walks or records. The first walk with the AI on has to be a measured one. **Nobody close** is only about people and vehicles that the AI found, not about walls, holes, steps or somebody it missed. Tried with the real AI program on the pretend robot, not on the robot itself.
+- **Field: Stop robot** is at the top as soon as a phone has had no answer twice in a row, also when nothing was running before. Somebody can have started the robot from elsewhere meanwhile. The button also stays there while a stop waits for its answer.
+
 ## 29 Dec 2026
 
 - **Field → Live** shows what the robot's LiDAR sees now, with the look of the 360 viewer: from the robot, freely or from above, with or without the ceiling. Drag to look around while the robot walks. The saved map can lie faintly behind it. The front and rear camera open beside it. Open one, two or all three, and enlarge any of them. The camera previews pause while the robot walks or Field makes a map, unless Field records that camera. **Stop route** stays on the screen. Nothing is saved, and it only runs while somebody looks. Everybody who is signed in can open it, also with a watch code. Tried on the pretend robot, with one minute of LiDAR recorded on the real one. It needs a Field update on the robot.
-- **Field: Stop** also works while another finger rests on the screen, for example on a map or a LiDAR picture. It stays on the screen when a route on the controller goes on after a pause of more than three minutes. If the robot does not confirm a stop, every device goes on offering **Stop robot**, and the reason stays beside it on every screen until the next tap or until the robot says that it has no task. On an enlarged page, moving the page with a finger on Stop stops nothing. In **Live**, a lost connection now says what still stops the robot.
+- **Field: Stop** also works while another finger rests on the screen, for example on a map or a LiDAR picture. It stays on the screen when a route on the controller goes on after a pause of more than three minutes. If the robot does not confirm a stop, every device goes on offering **Stop robot**, and the reason stays beside it on every screen until the next tap or until the robot says that it has no task. On an enlarged page, moving the page with a finger on Stop stops nothing. In **Live**, a lost connection now says what still stops the robot, and Stop gets through sooner after a gap in the Wi-Fi.
 
 ## 24 Dec 2026
 

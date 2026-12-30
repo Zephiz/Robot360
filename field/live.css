@@ -97,6 +97,7 @@
   opacity: 0.35;
 }
 .live-top {
+  z-index: 1;
   position: absolute;
   top: 8px;
   right: 8px;
@@ -151,6 +152,28 @@
   color: #e6edf3;
   background: rgb(11 20 28 / 75%);
 }
+/* In a low preview, the question and its button need all the room */
+.live-view {
+  container-type: size;
+}
+@container (max-height: 230px) {
+  .live-message {
+    gap: 4px;
+    padding: 4px 8px;
+  }
+  .live-view:not(.full) > .live-message:has(button:not([hidden])) ~ .live-top {
+    visibility: hidden;
+  }
+  /* In full screen, the way back and the AI button stay above them */
+  .full > .live-message {
+    padding-top: 56px;
+  }
+  .live-message:has(button:not([hidden])) .live-note {
+    padding: 2px 8px;
+    font-size: 13px;
+    line-height: 17px;
+  }
+}
 .live-tools {
   position: absolute;
   right: 8px;
@@ -167,6 +190,20 @@
 }
 .live-tools i {
   width: 6px;
+}
+/* All in one line on the smallest phone, and nothing but the picture and Full screen where there is no room for them */
+@container (max-width: 330px) {
+  #live .live-tools button {
+    padding: 0 9px;
+  }
+  .live-tools i {
+    width: 0;
+  }
+}
+@container (max-height: 110px) {
+  .live-tools {
+    display: none;
+  }
 }
 .live-empty {
   align-self: center;

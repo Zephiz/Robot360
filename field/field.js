@@ -65,6 +65,7 @@ let current,
   sending = false,
   last = '',
   flight = 0,
+  unanswered = 0, // questions since the robot last answered
   poll
 function showError(message) {
   $('error').textContent = message
@@ -186,6 +187,11 @@ function lastKnown() {
         : 'nothing running'
   return `${lastAnswer()}: ${doing}.`
 }
+// Somebody can have started the robot from elsewhere since its last answer, so Stop is there while nobody knows
+function offerUnknown() {
+  const known = document.body.classList.contains('can-stop')
+  if (unanswered > 1 && current && !known) showStop('robot')
+}
 function failed() {
   // An open screen stays, with a warning on top, so nothing typed is lost and Stop can still be tried.
   const text =
@@ -207,6 +213,7 @@ function failed() {
   $('timer').hidden = true
   connection('Offline', true)
   $('foot').textContent = 'Reconnecting to Field…'
+  offerUnknown()
 }
 let groupId = ''
 function selectGroup(id) {
@@ -449,6 +456,7 @@ function render(s) {
 async function request(path = 'status', body) {
   if (sending) return
   const id = ++flight
+  unanswered++
   clearTimeout(poll)
   const abort = new AbortController()
   const timeout = setTimeout(() => abort.abort(), 7000)
@@ -469,6 +477,7 @@ async function request(path = 'status', body) {
           }
         : {}),
     })
+    unanswered = 0
     const data = await response.json()
     if (id !== flight) return
     if (response.status === 401 || (path === 'unpair' && response.ok)) {
@@ -591,7 +600,9 @@ window.addEventListener('field-run-changed', () => request())
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) {
     $('ask').close()
-    request()
+    // On a dead line, each question keeps one of the browser's few connections busy, and Stop needs one
+    if (unanswered < 3) request()
+    else offerUnknown()
   }
 })
 request()

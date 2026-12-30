@@ -294,7 +294,8 @@ try {
   await phone.text(/“Long walk” may have started/)
   await phone.snap('start-lost')
   assert.equal(routes.active(), true)
-  await phone.tap('Stop robot')
+  // The one at the top is there too, because nobody knows what the robot does
+  await phone.page.locator('#body').getByRole('button', { name: 'Stop robot' }).tap()
   await phone.text(/Field keeps sending it\. To stop the robot now, use the controller/)
   await phone.snap('start-stopping')
   assert.equal(routes.active(), true)
@@ -658,7 +659,7 @@ try {
   // That message lies over the red one, and no button moves under a finger
   offers = 'robot'
   await phone.stop().filter({ hasText: 'Stop robot' }).waitFor()
-  await refused('#panel').getByText('may still be walking').waitFor()
+  await refused('#panel').getByText('may be walking').waitFor()
   answers = false
   await phone.stop().tap()
   const below = () =>
@@ -699,7 +700,7 @@ try {
   await delay(2500)
   assert.ok(await tooLate.isVisible())
   offers = 'robot'
-  await refused('#panel').getByText('may still be walking').waitFor()
+  await refused('#panel').getByText('may be walking').waitFor()
   await phone.page.unroute('**/status')
   await leave()
   await phone.tap('Unpair')

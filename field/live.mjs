@@ -17,9 +17,17 @@ const RETRY_MS = 2000
 const SILENT_MS = 10000 // a camera without a picture for this long is started again
 const MOST_WAITING = 24
 const MOST_OF_ONE = 4 // one device cannot take all the places
+const MOST_PAGES = 200 // Field remembers no more pages than these
 const FAILED_MS = 60000 // a saved map that could not be read is not tried again for this long
 const LEFT_MS = 5000 // the same after everybody left while a map was being prepared
 const HOLD_MS = 4000 // a recording gets this long to take a camera
+const FRESH_MS = 3000 // the screen calls an older picture late
+const AI_MS = 1000 // a screen hears this often from the AI, also when the camera gives nothing
+const WANTED_MS = 5000 // a screen that is still open has asked within this time
+const STARTS_MS = 3000 // the AI gets this long for its first picture, before the camera's own preview starts
+const STEADY_MS = 2000 // after this long with pictures from the AI, the camera's own preview ends
+const GAP_MS = 1000 // pictures that come further apart are not steady
+const BROKE_MS = 60000 // and for this long after a source ended by itself, it takes five times as long
 // Runs a program after everything else on the robot. Linux may share the processor between groups of programs first, and
 // Field and what it starts are one group. So the program gets a group of its own, which also comes last. Linux takes one
 // such change in a tenth of a second and refuses the others, so each program tries again.
@@ -54,24 +62,42 @@ function gap() {
 }
 
 // One source and its newest picture. `open(put, ended)` starts it and returns the function that ends it. `blocked()`
-// says why it must not run now, if it must not.
+// says why it must not run now, if it must not. The pictures count up from `first`.
 export function source(
   open,
-  { idleMs = IDLE_MS, waitMs = WAIT_MS, retryMs = RETRY_MS, blocked = () => '' } = {},
+  {
+    idleMs = IDLE_MS,
+    waitMs = WAIT_MS,
+    retryMs = RETRY_MS,
+    startsMs = STARTS_MS,
+    blocked = () => '',
+    first = 0,
+    freshMs = FRESH_MS,
+  } = {},
 ) {
-  let n = 0
+  let n = first
   let latest = null
   let problem = ''
   let end = null
   let ending = null
-  let asked = -Infinity // nobody yet
+  // Every page that wants it: when it last asked, and with which number. A page counts its questions, because one that was
+  // held up on its way can arrive after the page has said that it left. `left` is the number of that word.
+  const pages = new Map()
   let retry = 0
-  const waiting = new Map() // what wakes each screen, and its device
+  let began = 0 // when it was started
+  let since = 0 // since when its pictures come without a gap
+  let came = 0
+  let broke = -Infinity // when it last ended by itself
+  const waiting = new Map() // what wakes each screen, and who it is
+  const asked = () => Math.max(-Infinity, ...[...pages.values()].map((p) => p.asked))
   const wake = () => {
     for (const go of [...waiting.keys()]) go()
   }
   const put = (picture) => {
-    latest = { at: performance.now(), ...picture, n: ++n }
+    const now = performance.now()
+    if (!latest || now - came > GAP_MS) since = now
+    came = now
+    latest = { at: now, ...picture, n: ++n }
     problem = ''
     wake()
   }
@@ -80,16 +106,19 @@ export function source(
     let over
     let on = true
     ending = null
+    began = performance.now()
     const gone = new Promise((done) => (over = done))
     // A picture that arrives after the end would look like a new one to the next screen
     const take = (picture) => on && put(picture)
-    const ended = (why = '') => {
+    // `waitMs` is the time until the next try
+    const ended = (why = '', waitMs = retryMs) => {
       on = false
       if (end !== stop) return over()
+      broke = performance.now()
       end = null
       latest = null
       problem = why || 'No picture. Trying again.'
-      retry = performance.now() + retryMs
+      retry = performance.now() + waitMs
       over()
       wake()
     }
@@ -100,6 +129,8 @@ export function source(
       latest = null
       ending = gone.finally(() => (ending = null))
       close()
+      // They ask again, and may get their picture from elsewhere
+      wake()
       return gone
     }
     end = stop
@@ -123,19 +154,57 @@ export function source(
   }
   // Ends the source when nobody looks any more, and starts it again when it ended by itself
   const timer = setInterval(() => {
-    if (!waiting.size && performance.now() - asked > idleMs) end?.()
-    else if (!stopped()) start()
+    const since = performance.now() - idleMs
+    const kept = [...waiting.values()].some((w) => !w.looks)
+    if (!kept && asked() < since) end?.()
+    else if (!stopped() && (kept || [...pages.values()].some((p) => !p.gone && p.asked >= since)))
+      start()
   }, 250)
   timer.unref()
+  // The page that has been silent for longest is forgotten first
+  const remember = (page, about) => {
+    pages.delete(page)
+    pages.set(page, about)
+    if (pages.size > MOST_PAGES) pages.delete(pages.keys().next().value)
+  }
+  // Returns false for a question from before its page left
+  const keep = ({ page = '', no = 0 } = {}) => {
+    const { no: last = 0, left = 0 } = pages.get(page) || {}
+    if (no < left) return false
+    remember(page, { asked: performance.now(), no: Math.max(no, last), left, gone: false })
+    if (!stopped()) start()
+    return true
+  }
+  // A page that goes away while it waits was closed, or leaves the line to Stop for two seconds, and then asks again in
+  // time. Only its own wish ends, not that of other pages.
+  const lose = ({ page = '', no = 0 } = {}) => {
+    const mine = pages.get(page) || { asked: -Infinity, no }
+    if (mine.no > no || [...waiting.values()].some((w) => !w.looks && w.page === page)) return
+    const until = performance.now() - idleMs + CLOSED_MS
+    remember(page, { asked: Math.min(mine.asked, until), no, left: no, gone: true })
+  }
+  // The same when a page says so itself. Then its open questions count no longer, however late their end arrives.
+  const leave = (who = {}) => {
+    for (const w of waiting.values())
+      if (w.page === (who.page || '') && w.no <= (who.no || 0)) w.looks = true
+    lose(who)
+  }
   return {
-    // `device` is who asks. `guest` is one that came in with the watch code. Guests share the places, and never take one
-    // from the operator.
-    async next(after, { gone, device, guest = true } = {}) {
-      const own = [...waiting.values()].filter((d) => device && d === device).length
+    // Runs on for a while, as if a screen had asked
+    keep,
+    leave,
+    // A question from before its page left
+    isOld: ({ page = '', no = 0 } = {}) => no < (pages.get(page)?.left || 0),
+    // `device` is who asks, `page` its page and `no` the number of the question. `guest` is one that came in with the
+    // watch code. Guests share the places, and never take one from the operator. One that only `looks` takes what there
+    // is and does not keep the source running. `within` is the longest wait of a screen that wants to hear something also
+    // without a new picture.
+    async next(after, who = {}) {
+      const { gone, device, page = '', no = 0, guest = true, within = waitMs } = who
+      const own = [...waiting.values()].filter((w) => device && w.device === device).length
       if (own >= MOST_OF_ONE || (guest && waiting.size >= MOST_WAITING))
         throw new FieldError('Too many screens are open.')
-      asked = performance.now()
-      if (!stopped()) start()
+      const me = { device, page, no, looks: !!who.looks || !keep(who) }
       // Between two tries there is nothing to wait for, so the screen hears the reason at once
       if (!latest && problem && !end) return { waiting: problem }
       if (!latest || latest.n === after) {
@@ -146,24 +215,23 @@ export function source(
             gone?.removeEventListener('abort', go)
             done()
           }
-          const timeout = setTimeout(go, waitMs)
-          waiting.set(go, device)
+          const timeout = setTimeout(go, Math.min(within, waitMs))
+          waiting.set(go, me)
           gone?.addEventListener('abort', go)
         })
       }
       if (gone?.aborted) {
-        // A screen that goes away while it waits was closed, or it leaves the line to Stop for two seconds
-        if (!waiting.size) asked = Math.min(asked, performance.now() - idleMs + CLOSED_MS)
+        if (!me.looks) lose(who)
         return null
       }
-      if (end) asked = performance.now()
+      if (end && !me.looks && pages.has(page)) pages.get(page).asked = performance.now()
       return latest && latest.n !== after
         ? { ...latest, age: performance.now() - latest.at }
         : { waiting: problem || (latest ? 'No new picture.' : 'Waiting for the first picture.') }
     },
     // Ends the source until a screen asks again. Resolves when it has ended.
     stop() {
-      asked = -Infinity
+      for (const p of pages.values()) p.asked = -Infinity
       return (end ? end() : ending) || Promise.resolve()
     },
     // The same for a recording that wants the camera. It stays free for a moment.
@@ -172,6 +240,15 @@ export function source(
       return this.stop()
     },
     running: () => !!end,
+    // Whether somebody still wants it, and not only looks
+    wanted: () => performance.now() - asked() < WANTED_MS,
+    // It has a picture that still passes for a live one
+    fresh: () => !!latest && performance.now() - latest.at < freshMs,
+    // Its pictures have come without a gap for `ms`
+    steady: (ms) => came - since >= (performance.now() - broke < BROKE_MS ? 5 * ms : ms),
+    // Its first picture can come any moment. After a try that failed nobody waits for it.
+    starting: () => !!end && !latest && !problem && performance.now() - began < startsMs,
+    problem: () => problem,
     close() {
       clearInterval(timer)
       return this.release()
@@ -179,25 +256,32 @@ export function source(
   }
 }
 
-// The LiDAR helper writes two lengths, a line of JSON about the picture and the packed points
-export function readFrames(onFrame) {
-  let chunks = []
-  let size = 0
+// Two lengths, a line of JSON about the picture, and the picture. The LiDAR helper and the detection program send this.
+export function readFrames(onFrame, most = 1 << 24) {
+  const lengths = Buffer.alloc(8)
+  let head = 0
+  // Made once in the right size. Kept as they come, very small pieces would take many times the memory.
+  let frame = null
+  let filled = 0
   return (chunk) => {
-    chunks.push(chunk)
-    size += chunk.length
-    for (;;) {
-      if (size < 8) return
-      if (chunks[0].length < 8) chunks = [Buffer.concat(chunks)]
-      const head = chunks[0].readUInt32LE(0)
-      const data = chunks[0].readUInt32LE(4)
-      if (head > 65536 || data > 1 << 24) throw new Error('Unexpected data from the LiDAR helper.')
-      const all = 8 + head + data
-      if (size < all) return
-      const whole = chunks.length > 1 ? Buffer.concat(chunks) : chunks[0]
-      onFrame(JSON.parse(whole.toString('utf8', 8, 8 + head)), whole.subarray(8 + head, all))
-      size -= all
-      chunks = size ? [whole.subarray(all)] : []
+    while (chunk.length) {
+      const into = frame || lengths
+      const taken = chunk.copy(into, filled)
+      filled += taken
+      chunk = chunk.subarray(taken)
+      if (filled < into.length) return
+      filled = 0
+      if (!frame) {
+        head = lengths.readUInt32LE(0)
+        const data = lengths.readUInt32LE(4)
+        if (!head || head > 65536 || data > most)
+          throw new Error('Unexpected data for a live picture.')
+        frame = Buffer.allocUnsafe(head + data)
+        continue
+      }
+      const whole = frame
+      frame = null
+      onFrame(JSON.parse(whole.toString('utf8', 0, head)), whole.subarray(head))
     }
   }
 }
@@ -488,39 +572,111 @@ function wizardRecords(name) {
 }
 
 // `sources` holds what this robot has: lidar, front, rear. `map(name)` gives the thinned points of a saved map.
-export function liveViews({ sources, map, wizard = wizardRecords }) {
+// `ai(name, options)` is what the detection program sees in a camera, on a robot that has one.
+// `walks()` asks the robot whether it walks, for the Stop button on every screen.
+export function liveViews({
+  sources,
+  map,
+  ai,
+  walks = () => {},
+  wizard = wizardRecords,
+  steadyMs = STEADY_MS,
+}) {
   const allowed = {} // the recording of the Wizard that somebody said yes to, for each camera
+  const eyes = {}
+  const near = { at: -Infinity } // what one camera of the AI sees counts for the decision in both
+  const open = new Set() // the questions of screens that want the AI
+  // The AI runs from the tap on its button to the next one, also while the robot walks and beside every recording.
+  for (const name of ai ? ['front', 'rear'].filter((n) => sources[n]) : [])
+    eyes[name] = ai(name, { near })
+  // The next picture of a camera. While the AI watches it, its picture is the one that everybody gets, because its boxes
+  // fit no other one and the camera then has one reader only. `mine` says whether this screen wants the AI.
+  async function look(name, after, mine, who) {
+    const own = sources[name]
+    const seen = eyes[name]
+    const how = { ...who, looks: !mine }
+    const wanted = mine || seen?.wanted()
+    if (wanted && seen.starting() && !own.running()) {
+      const first = await seen.next(after, how)
+      if (!first || first.data || seen.starting()) return first
+    }
+    if (!seen?.fresh() || (!wanted && own.fresh())) return own.next(after, who)
+    // The camera's own preview takes over when nobody wants the AI any more
+    if (!wanted) own.keep(who)
+    else if (seen.steady(steadyMs) && own.running()) void own.stop()
+    return seen.next(after, how)
+  }
+  // One device cannot speak for a page of another one
+  const devices = new WeakMap()
+  let count = 0
+  const pageOf = ({ device, page = '' }) => {
+    if (device && !devices.has(device)) devices.set(device, ++count)
+    return (devices.get(device) || 0) + ' ' + page
+  }
   return {
     list: () => Object.keys(NAMES).filter((name) => sources[name]),
     hasMap: !!map,
+    watched: Object.keys(eyes), // the cameras that the AI can watch
+    // Whether a screen has the AI on
+    aiOn: () => Object.values(eyes).some((eye) => eye.wanted()),
     map,
-    // `who` is the device that asks. Only the one in control may answer the question about the Wizard.
-    async next(name, after, { anyway, controls, ...who } = {}) {
+    // `who` is the device that asks. Only the one in control may answer the question about the Wizard. `watch` names the
+    // cameras that this screen wants the AI to watch. What the AI says about them comes with every answer.
+    async next(name, after, { anyway, controls, watch = [], ...who } = {}) {
       const from = Object.hasOwn(sources, name) && sources[name]
       if (!from) throw new FieldError(`${NAMES[name] || 'This view'} is not set up on this robot.`)
+      who.page = pageOf(who)
+      const watched = Object.keys(eyes).filter((n) => watch.includes(n) && !eyes[n].isOld(who))
+      for (const n of watched) eyes[n].keep(who)
+      // The AI goes on whatever the answer is. The camera's own preview asks too, but it is off beside the AI.
+      if (watched.length) walks()
+      const says = (answer) =>
+        answer && watched.length
+          ? { ...answer, ai: Object.fromEntries(watched.map((n) => [n, eyes[n].now()])) }
+          : answer
       // The operator decides, because nobody knows whether the camera serves two readers without a fault
       const recording = name !== 'lidar' && !from.recorded?.() && wizard(name)
       // Its yes opens the camera. Others may look on, but not open it again after that device has closed it.
       const allowedNow = allowed[name] === recording && (controls || from.running())
       if (recording && !allowedNow) {
-        if (!anyway || !controls) {
+        // The picture of an AI that is on needs no further reader, and so no yes
+        const isThere = eyes[name]?.fresh() && (watched.includes(name) || eyes[name].wanted())
+        if (anyway && controls) allowed[name] = recording
+        else {
           void from.stop()
-          return {
-            waiting:
-              'The Wizard is recording this camera. A live picture at the same time could disturb the recording.' +
-              (controls ? '' : ' Only the device in control can show it anyway.'),
-            ask: !!controls,
-          }
+          if (!isThere)
+            return says({
+              waiting:
+                `The Wizard is recording the ${NAMES[name].toLowerCase()}. A live picture could disturb that.` +
+                (controls ? '' : ' Only the device in control can show it anyway.'),
+              ask: !!controls,
+            })
         }
-        allowed[name] = recording
       }
-      return from.next(after, who)
+      const quick = watched.length ? { within: AI_MS } : {}
+      const question = { page: who.page, watched }
+      open.add(question)
+      try {
+        return says(await look(name, after, watched.includes(name), { ...who, ...quick }))
+      } finally {
+        open.delete(question)
+        // The AI lets go of a camera soon after the last screen was closed, whatever that screen showed
+        const others = [...open].filter((q) => q.page === who.page).flatMap((q) => q.watched)
+        if (who.gone?.aborted) for (const n of watched) if (!others.includes(n)) eyes[n].leave(who)
+      }
     },
-    // A recording goes first. It waits for the camera for a moment only.
+    // A page has closed these previews, or switched the AI off for these cameras
+    leave(names, watched, who = {}) {
+      who = { ...who, page: pageOf(who) }
+      for (const n of Object.keys(sources)) if (names.includes(n)) sources[n].leave(who)
+      for (const n of Object.keys(eyes)) if (watched.includes(n)) eyes[n].leave(who)
+    },
+    // A recording goes first. It waits for the camera for a moment only. The AI stays beside it.
     async release(names) {
-      const all = Promise.all(names.map((name) => sources[name]?.release()))
+      const all = Promise.all(names.map((n) => sources[n]?.release()))
       await Promise.race([all, new Promise((done) => setTimeout(done, 2000))])
     },
-    close: () => Promise.all(Object.values(sources).map((s) => s.close())),
+    close: () =>
+      Promise.all([sources, eyes].flatMap((s) => Object.values(s)).map((s) => s.close())),
   }
 }
