@@ -1,10 +1,12 @@
 """Checks of the fixed rules, without a camera or a model: python3 test_rules.py"""
 import json
 import os
+import socket
 import sys
 import threading
 import time
 import unittest
+import urllib.request
 from types import SimpleNamespace
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'watch'))
@@ -12,6 +14,7 @@ import numpy as np
 
 import eye
 import rules
+import server
 from decide import Decider, care
 from eye import EMPTY, PICTURES, REST, STARTS, Eye, Lateness
 from main import LOADS, Hub
@@ -329,6 +332,29 @@ class Rules(unittest.TestCase):
             c.end()
             pauses.append(round(c.again - time.monotonic()))
         self.assertEqual(pauses, [5, 10, 20, 40, 80, 160, 300, 5])
+
+    def test_a_reader_on_another_computer_gets_its_first_frame(self):
+        h, got = self.hub({}, {}), []
+        for c in h.cameras.values():
+            c.shown = c.newest, b'jpg'
+        s = socket.socket()
+        s.bind(('127.0.0.1', 0))
+        port = s.getsockname()[1]
+        s.close()
+        before, slow = server.fcntl.ioctl, [40]  # how often the header is still on its way. Between two computers it always takes a moment
+
+        def way(*a):
+            slow[0] -= 1
+            return (1 if slow[0] > 0 else 0).to_bytes(4, 'little')
+        server.fcntl.ioctl = way
+        try:
+            threading.Thread(target=server.serve, args=(h, {'port': port, 'bind': '127.0.0.1', 'only_from': []}), daemon=True).start()
+            time.sleep(.3)
+            with urllib.request.urlopen('http://127.0.0.1:%d/live?camera=front' % port, timeout=5) as r:
+                got = r.read(8)
+        finally:
+            server.fcntl.ioctl = before
+        self.assertEqual(len(got), 8)
 
     def test_the_decision_model(self):
         seen, asked = [{'front': EMPTY, 'rear': EMPTY}], []

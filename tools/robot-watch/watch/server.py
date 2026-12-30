@@ -64,14 +64,14 @@ def serve(hub, cfg):
             camera.watch(self, eye.PICTURES if pictures else eye.WORDS)
             try:
                 self.send(200, 'application/octet-stream')
-                last, sent = 0, -1e9
+                last, sent, begun = 0, -1e9, time.monotonic()
                 while not select.select([self.connection], [], [], 0)[0]:  # it says something or has gone
                     since = time.monotonic() - sent
                     if since < GAP_S:
                         time.sleep(GAP_S - since)
                         continue
                     if self.on_the_way():  # a slow reader gets fewer frames, not old ones
-                        if since > self.timeout:
+                        if time.monotonic() - max(sent, begun) > self.timeout:  # also the header takes a moment to a reader on another computer
                             return
                         time.sleep(.01)
                         continue
