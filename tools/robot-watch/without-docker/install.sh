@@ -17,6 +17,7 @@ if [ "${1:-}" = remove ]; then
   exit 0
 fi
 . ./robot.env
+chmod 755 llama-server bin/ffmpeg bin/ff/ffmpeg.bin bin/ff/ld-linux* # a copy from Windows has lost it
 mkdir -p "$to"
 for u in $units; do cp "$u" "$to/$u"; done
 systemctl --user daemon-reload
