@@ -1,0 +1,33 @@
+# The whole chain on a PC, with two recordings in place of the robot's cameras. Nothing here can reach a robot.
+#   docker compose up --build      then see it in Field, or with: python3 look.py http://localhost:8091 front
+name: robot-watch
+services:
+  camera:
+    image: bluenviron/mediamtx:latest-ffmpeg
+    volumes: ["./camera/mediamtx.yml:/mediamtx.yml:ro", "./camera/front.mp4:/front.mp4:ro", "./camera/rear.mp4:/rear.mp4:ro"]
+    networks: [inside]
+    restart: unless-stopped
+  decide:
+    build: ./decide
+    init: true
+    volumes: [{type: bind, source: "./models/${DECISION_MODEL:-d1-Omni-2B-Q4_0.gguf}", target: /models/decision.gguf, read_only: true, bind: {create_host_path: false}}]
+    networks: [inside]
+    read_only: true
+    cap_drop: [ALL]
+    restart: unless-stopped
+  watch:
+    build: ./watch
+    init: true
+    environment: ["TZ=Asia/Kuala_Lumpur"]
+    volumes: ["./config.json:/app/config.json:ro", "./models:/app/models:ro"]
+    networks: [inside, field]
+    ports: ["127.0.0.1:8091:8091"]
+    read_only: true
+    tmpfs: [/tmp]
+    depends_on: [camera]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+networks:
+  inside: {internal: true}
+  field: {}

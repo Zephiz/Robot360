@@ -1,0 +1,65 @@
+# The same chain on GOS, the robot's computer for our own programs. NOT TRIED ON THE ROBOT YET. It runs there without Docker so far, see the README.
+# The cores, the detector and the memory follow the speed test of 29 December 2026 on the parked robot. It used small test programs, not this one.
+# It only reads the two cameras, each only while Field asks for it. It sends no command to anybody, and the guard below lets nothing but Field's stream out.
+# Field runs on NOS, next to the navigation, so the pictures go there.
+#   docker compose -f compose.robot.yml up -d      This loads no model yet. That happens when somebody presses the AI button in Field, and it has not been tried while the robot walks
+#   docker stop robot-watch-watch-1 robot-watch-decide-1 robot-watch-guard-1      ends all of it, and needs no .env
+# First write a file called .env next to this one:
+#   CAMERA=         the address of the computer that sends the cameras' video
+#   FIELD=          the address of the computer that Field runs on
+#   GOS=            the address of this computer on the robot's inner network, never the one on a Wi-Fi: the stream shows people and is not encrypted
+#   CHIP_GROUP=     the number that this prints: stat -c %g /dev/dri/card1      Without it the program may not use the AI chip
+#   CGROUP_PARENT=  / where "docker info" says "Cgroup Driver: cgroupfs", and system.slice where it says systemd. With another value the program takes as much time on cores 0 to 3 as the robot's own programs
+# Put this folder and Docker's own storage on the data partition. The base partition is nearly full.
+name: robot-watch
+x-log: &log {driver: json-file, options: {max-size: 10m, max-file: "2"}}
+services:
+  guard: # holds the network of watch: the cameras and the decision model may be reached, nothing else on the robot
+    image: robot-watch-guard:arm64
+    environment: ["CAMERA=${CAMERA:?Set CAMERA in .env}", "FIELD=${FIELD:?Set FIELD in .env}", "MODEL=172.30.91.0/28"]
+    networks: [inside, field]
+    ports: ["${GOS:?Set GOS in .env}:8091:8091"]
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN, NET_RAW]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    logging: *log
+  decide:
+    image: robot-watch-decide:arm64
+    init: true
+    command: [--cpu-range, 6-7, --cpu-strict, "1", --cpu-range-batch, 6-7, --cpu-strict-batch, "1"]
+    volumes: [{type: bind, source: "./models/${DECISION_MODEL:-d1-Omni-2B-Q4_0.gguf}", target: /models/decision.gguf, read_only: true, bind: {create_host_path: false}}]
+    cpuset: "6,7"
+    mem_limit: 3g # Kev used 2.0 GB on the robot, d1-Omni-2B 2.1 GB
+    networks: [inside]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    logging: *log
+  watch:
+    image: robot-watch-watch:arm64
+    init: true
+    environment: ["CAMERA=${CAMERA}", "FIELD=${FIELD}", "TZ=Asia/Kuala_Lumpur"]
+    volumes:
+      - ./config.robot.json:/app/config.json:ro
+      - ./models:/app/models:ro
+      - {type: bind, source: ./lib/librknnrt.so, target: /usr/lib/librknnrt.so, read_only: true, bind: {create_host_path: false}}
+      - /proc/device-tree/compatible:/app/compatible:ro # the name of the chip, from a place that Docker hides inside
+    devices: ["/dev/dri:/dev/dri"]
+    group_add: ["${CHIP_GROUP:?Set CHIP_GROUP to the number that stat -c %g /dev/dri/card1 prints}"] # the AI chip's library opens the card files, not the render files
+    cpuset: "0-5" # 0 to 3 only for video. The detectors' own core must not decode video. See "pin" in config.robot.json
+    cpu_shares: 110 # lets the robot's own programs go first on cores 0 to 3, together with the next line
+    cgroup_parent: "${CGROUP_PARENT:?Set CGROUP_PARENT to / or system.slice, see the top of this file}"
+    mem_limit: 3g
+    read_only: true
+    tmpfs: [/tmp]
+    network_mode: service:guard
+    depends_on: {guard: {condition: service_healthy}}
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    logging: *log
+networks:
+  inside: {internal: true, ipam: {config: [{subnet: 172.30.91.0/28}]}}
+  field: {}

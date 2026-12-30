@@ -1,0 +1,17 @@
+# A service of the robot's normal login, not of the whole computer. It needs no robot password and starts with that login, which the robot does by itself.
+[Unit]
+Description=Robot360: the decision model for Field's Live view
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/bin/sh %h/robot-watch/start.sh decide
+Restart=always
+RestartSec=10
+TimeoutStopSec=10
+# The robot's own programs go first, for the processor and when memory runs short
+Nice=10
+OOMScoreAdjust=800
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

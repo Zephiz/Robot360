@@ -1,0 +1,27 @@
+{
+  "cameras": {
+    "front": {"url": "rtsp://${CAMERA}:8554/video1", "cores": "0"},
+    "rear": {"url": "rtsp://${CAMERA}:8554/video2", "cores": "1"}
+  },
+  "detector": {"kind": "ppyoloe", "file": "models/ppyoloe_plus_l_640_int8_rk3588.rknn", "sure": 0.5, "least": 0.3},
+  "load_gap_s": 5,
+  "helmet": {"file": "models/helmet_r18_416.onnx", "threads": 1, "every_s": 0.1},
+  "watch": {
+    "people": ["person"],
+    "vehicles": ["bicycle", "car", "motorcycle", "bus", "truck"],
+    "animals": ["cat", "dog", "cow"]
+  },
+  "close": {"person_height": 0.45, "person_feet": 0.7, "vehicle_height": 0.28, "vehicle_bottom": 0.72, "vehicle_here_in_s": 3},
+  "forget_s": 3600,
+  "quiet_s": 15,
+  "decision": {
+    "url": "http://decide:9931/v1/systemone",
+    "rest_s": 4,
+    "ask": "What should the robot do now?",
+    "answers": {"Go on": "No person or vehicle is close", "Slow down": "A person or vehicle is at middle distance in front", "Wait": "A person or vehicle is close"},
+    "show": {"Go on": "Nobody close"}
+  },
+  "pictures": {"gap_s": 0.18, "quality": 60},
+  "field": {"port": 8091, "only_from": ["${FIELD}"], "ask": false},
+  "pin": {"video": [0, 1, 2, 3], "helmet": [4], "rest": [5]}
+}
