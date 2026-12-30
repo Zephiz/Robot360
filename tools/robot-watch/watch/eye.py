@@ -233,12 +233,12 @@ class Eye:
             if not people:
                 time.sleep(.03)
                 continue
-            k, box, _ = min(people, key=lambda p: (not p[2], p[0].looks - 4 * (len(p[0].votes) < 2), p[1][1] - p[1][3]))
+            k, box, _ = min(people, key=lambda p: (not p[2], p[0].looks - 4 * (len(p[0].votes) < 3), p[1][1] - p[1][3]))
             done.add(k.no)
             k.looks += 1
             r = helmet(im, box)
             if r:
-                k.votes.append(r[1])
+                k.votes.append(r)
             time.sleep(self.cfg['helmet']['every_s'])
 
 

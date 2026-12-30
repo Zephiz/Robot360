@@ -24,7 +24,7 @@ def same(a, b):
 class Track:
     def __init__(self, no, group, name, box, score, t):
         self.no, self.group, self.name, self.box, self.score, self.last, self.seen = no, group, name, box, score, t, 1
-        self.votes, self.looks, self.heights = collections.deque(maxlen=7), 0, collections.deque([(t, box[3] - box[1])], maxlen=20)
+        self.votes, self.looks, self.heights = collections.deque(maxlen=9), 0, collections.deque([(t, box[3] - box[1])], maxlen=20)
 
     def take(self, box, name, score, t):
         if t - self.last > .6 and iou(self.box, box) < .5:  # it was away for a moment, so it may be somebody else
@@ -36,9 +36,9 @@ class Track:
 
     @property
     def helmet(self):
-        """Needs two clear looks that agree, or a two thirds majority of three or more. Otherwise it says it is not clear."""
+        """Needs three clear looks that agree. Of the last nine, one may differ. Otherwise it says it is not clear."""
         yes, n = self.votes.count('helmet'), len(self.votes)
-        return 'not clear' if n < 2 else 'not clear' if n == 2 and yes == 1 else 'yes' if yes * 3 >= n * 2 else 'no' if yes * 3 <= n else 'not clear'
+        return 'not clear' if n < 3 else 'yes' if n - yes <= (n > 5) else 'no' if yes <= (n > 5) else 'not clear'
 
     @property
     def here_in(self):

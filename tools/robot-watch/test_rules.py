@@ -16,6 +16,7 @@ import eye
 import rules
 import server
 from decide import Decider, care
+from detect import judge
 from eye import EMPTY, PICTURES, REST, STARTS, Eye, Lateness
 from main import LOADS, Hub
 from track import Tracker
@@ -160,6 +161,26 @@ class Rules(unittest.TestCase):
     def test_one_pickup_is_one_vehicle(self):
         t = Tracker({'vehicles': ['car', 'truck']})
         self.assertEqual(len(t.update([((100, 200, 300, 330), 'car', .7), ((104, 196, 300, 330), 'truck', .6)], 0)), 1)
+
+    def test_a_head_is_only_judged_when_all_of_it_is_in_the_picture(self):
+        box, w = (100, 100, 300, 600), 800
+        head = lambda yes, no, x=170, y=110: (yes, no, x, y, x + 60, y + 80)
+        self.assertEqual(judge([head(.75, .03)], box, w), 'helmet')
+        self.assertEqual(judge([head(.03, .7)], box, w), 'bare head')
+        self.assertIsNone(judge([], box, w))
+        self.assertIsNone(judge([head(.64, .02, y=4)], (100, 0, 300, 500), w))  # somebody close: the head ends at the top of the picture
+        self.assertIsNone(judge([head(.75, .03, x=0)], (0, 100, 60, 600), w))
+        self.assertIsNone(judge([head(.75, .03, x=740)], (740, 100, 800, 600), w))
+        self.assertIsNone(judge([head(.6, .02)], box, w))  # a cap or dark hair looks like this
+        self.assertIsNone(judge([head(.68, .3)], box, w))
+        self.assertIsNone(judge([head(.05, .7), head(.75, .03, x=230)], box, w))  # two people in one box
+        self.assertIsNone(judge([head(.75, .03, y=400)], box, w))  # in the hand
+
+    def test_a_word_about_the_helmet_needs_looks_that_agree(self):
+        k = next(iter(Tracker(GROUPS).update([((100, 100, 200, 500), 'person', .9)], 0)))
+        for new, says in (('b', 'not clear'), ('b', 'not clear'), ('b', 'no'), ('h', 'not clear'), ('bb', 'no'), ('h', 'not clear'), ('hhhhhh', 'not clear'), ('h', 'yes')):
+            k.votes.extend('helmet' if v == 'h' else 'bare head' for v in new)
+            self.assertEqual(k.helmet, says, list(k.votes))
 
     def test_two_people_keep_their_own_helmets(self):
         t = Tracker(GROUPS)

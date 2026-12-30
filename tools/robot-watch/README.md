@@ -97,7 +97,7 @@ Field refuses an answer that is more than 1 second old, so `age_ms` should stay 
 
 - It doesn't know safety vests, cones, tools, fire, smoke or site equipment.
 - "Close" is judged from the size in the picture. It is not a measured distance, and somebody who sits looks further away.
-- Helmets are only checked on close people, and it takes a moment. Until then the box has no word about it.
+- Helmets are only checked on near people, and it takes three clear looks that agree. Until then the box has no word about it. There is also no word while a part of the head is outside the picture. That is often so when somebody stands close, because the cameras are low. A helmet that is hard to see gets no word either.
 - The rear picture shows the robot's left on its right side. Warnings name the robot's own side, for example "at rear left".
 - Small, far or half-hidden people are sometimes missed.
 - The delay inside the camera itself isn't known. The program only notices when pictures get later than they were. Pictures that are already late when it connects to the camera, also after it connected again because of late ones, count as fresh.
@@ -178,7 +178,7 @@ The first decision came after 31 seconds, later ones take about 3. The LiDAR pro
 - Walking, a route, recording or mapping while it runs, and whether navigation stays comfortable then. Also what loading the models does during a walk.
 - An hour in the sun or in a hot room, and the battery.
 - People at known distances, in poor light or partly hidden, and a real car.
-- How often the helmet words, the warnings and the decision are right there. The helmet words were not steady on the first day.
+- How often the helmet words, the warnings and the decision are right there. On the first day the helmet words were not steady. The stricter rules since then (`judge` in `watch/detect.py`) are only checked away from the robot.
 - Whether everything comes back after the robot's computer starts again.
 - Whether the AI chip works from inside Docker. It runs outside of it. Nothing is loaded before the first look, so "healthy" says nothing about the chip. Look once while the robot stands: if the chip fails, Field shows "The AI has stopped" and the log of `watch` says why.
 
