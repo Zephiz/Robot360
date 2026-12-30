@@ -33,9 +33,21 @@ export function readAbout({ age_ms: age, why, boxes, warnings, decision }) {
   const { sure, age_ms: decided } = decision || {}
   const answer = words(decision?.text, 120)
   const blind = why === null ? '' : words(why, 120) || GONE
-  // "Dog in view" says only behind that that it is close. And a camera that can't see has one warning: the reason.
-  const titled = ({ title, more, ...w }) => {
-    if (blind) return { ...w, title: `Not checking. ${blind.replace(/[^.]$/, '$&.')}`, more: '' }
+  const said = list(warnings, 8)
+    .map((w) => ({
+      level: level(w?.level),
+      title: words(w?.title, 120),
+      more: words(w?.more, 120),
+    }))
+    .filter((w) => w.level && w.title)
+  // A camera that can't see has a warning with the reason behind it. The others stay: somebody close in front can cover a
+  // part of the view.
+  const named = said.findIndex((w) => w.more === blind)
+  const reason = blind ? Math.max(0, named) : -1
+  // "Dog in view" says only behind that that it is close
+  const titled = ({ title, more, ...w }, i) => {
+    if (i === reason)
+      return { ...w, title: `Not checking. ${blind.replace(/[^.]$/, '$&.')}`, more: '' }
     const isClose = /^close$/i.test(more) && !CLOSE.test(title)
     return { ...w, title: isClose ? title + ', close' : title, more: isClose ? '' : more }
   }
@@ -53,13 +65,7 @@ export function readAbout({ age_ms: age, why, boxes, warnings, decision }) {
         ({ box: [x0, y0, x1, y1], name }) =>
           name && [x0, y0, x1, y1].every(isPart) && x1 > x0 && y1 > y0,
       ),
-    warnings: list(warnings, blind ? 1 : 8)
-      .map((w) => ({
-        level: level(w?.level),
-        title: words(w?.title, 120),
-        more: words(w?.more, 120),
-      }))
-      .filter((w) => w.level && w.title)
+    warnings: said
       .map(titled)
       // A yellow one can also say that somebody is close
       .map((w) => ({ ...w, near: w.level === 'now' || CLOSE.test(w.title) })),

@@ -272,8 +272,8 @@ test('what the AI says ends with its picture, and a program that is gone is trie
   ai.say({ age_ms: null, why: 'The AI is starting', boxes: [], warnings: [], decision: null })
   await until(async () => (await now()).why === 'The AI is starting')
   // A camera that can't see gives no new picture, and that is worth a warning
-  const blind = { level: 'now', title: "Camera can't see" }
-  ai.say({ age_ms: 9000, why: 'The picture is dark', boxes: [], warnings: [blind, blind] })
+  const blind = { level: 'now', title: "Camera can't see", more: 'The picture is dark' }
+  ai.say({ age_ms: 9000, why: 'The picture is dark', boxes: [], warnings: [blind] })
   await until(async () => (await now()).warnings.length)
   assert.deepEqual(
     (await now()).warnings.map((w) => w.title),
@@ -564,6 +564,26 @@ test('only what the screen knows is passed on', () => {
   })
   assert.deepEqual([about.boxes.length, about.warnings.length, about.decision], [34, 6, null])
   assert.deepEqual([about.secret, readAbout({}).why], [undefined, 'No answer from the AI.'])
+})
+
+test('somebody close in front is said also when the view is partly covered', () => {
+  const person = { level: 'now', title: 'Person close in front', more: '1 close, 1 in view' }
+  const dog = { level: 'look', title: 'Dog in view', more: 'Close' }
+  const why = 'View is partly covered'
+  const part = { level: 'look', title: 'Check the front camera', more: why }
+  const titles = (about) => readAbout(about).warnings.map((w) => [w.level, w.title, w.near])
+  // The program names the red ones first
+  assert.deepEqual(titles({ why, warnings: [person, part, dog] }), [
+    ['now', 'Person close in front', true],
+    ['look', 'Not checking. View is partly covered.', false],
+    ['look', 'Dog in view, close', true],
+  ])
+  // The number of seconds in a reason can be a different one in the warning
+  const late = { level: 'now', title: "Front camera can't see", more: 'Picture is 3 s late' }
+  assert.deepEqual(titles({ why: 'Picture is 4 s late', warnings: [late] }), [
+    ['now', 'Not checking. Picture is 4 s late.', true],
+  ])
+  assert.deepEqual(titles({ why, warnings: [] }), [])
 })
 
 test('the AI goes on in a walk and beside every recording until its button is pressed', async (t) => {
