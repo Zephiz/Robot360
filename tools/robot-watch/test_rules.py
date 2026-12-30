@@ -316,7 +316,10 @@ class Rules(unittest.TestCase):
         time.sleep(.5)
         self.assertEqual(started, ['front', 'rear'])
         rear.watch('Field', REST)
-        time.sleep(1.7)
+        time.sleep(1.2)
+        self.assertTrue(rear.program)  # a phone that was locked for a moment doesn't start the load again
+        rear.gone -= 15
+        time.sleep(.5)
         self.assertEqual((rear.program, rear.fails), (None, 0))  # everybody left while it was loading
 
     def test_the_pause_grows_with_each_failure(self):

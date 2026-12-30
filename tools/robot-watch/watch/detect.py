@@ -33,6 +33,8 @@ class Runner:
             from rknnlite.api import RKNNLite, rknn_runtime
             if os.path.exists('/app/compatible'):  # Docker hides the usual place of the chip's name, so compose.robot.yml puts it here
                 rknn_runtime.DEVICE_COMPATIBLE_NODE = '/app/compatible'
+            if os.environ.get('RKNN_LIB'):  # without Docker the chip's library lies in the program's own folder. Changing LIBRKNNRT_PATH has no effect
+                rknn_runtime.RKNNRuntime._get_rknn_api_lib_path = lambda self: os.environ['RKNN_LIB']
             self.net = RKNNLite()
             if self.net.load_rknn(path) or self.net.init_runtime(core_mask=getattr(RKNNLite, 'NPU_CORE_' + cores)):
                 raise RuntimeError('the AI chip refused ' + path)

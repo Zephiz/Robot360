@@ -7,6 +7,9 @@ import urllib.request
 from words import scene_text
 
 
+KEEPS = 3000  # seconds that the server surely keeps the model in memory without a question. It puts it away after an hour, see serve.sh
+
+
 def care(scenes):
     """How much there is to be careful about: 2 with a person, vehicle or animal close, 1 with one at middle distance ahead, else 0."""
     things = [(camera, x) for camera, s in scenes.items() if s for g in s.values() for x in g]
@@ -40,7 +43,7 @@ class Decider(threading.Thread):
                 time.sleep(.2)
                 continue
             text, t0 = scene_text(scenes), time.monotonic()
-            if before and before[0] == text and t0 - asked < 240:  # the same question gets the same answer, so it only gets a new time. But its server puts a model away that isn't asked for 5 minutes
+            if before and before[0] == text and t0 - asked < KEEPS:  # the same question gets the same answer, so it only gets a new time
                 self.said, self.about, self.of = before[1] + (t,), care(scenes), set(scenes)
                 time.sleep(.2)
                 continue
@@ -48,7 +51,7 @@ class Decider(threading.Thread):
             if self.said and t0 < rest and care(scenes) <= self.about and not too_old:  # somebody who comes close is worth a question at once
                 time.sleep(.1)
                 continue
-            self.trying = self.trying or (0 if self.state['ok'] and t0 - asked < 240 else t0)
+            self.trying = self.trying or (0 if self.state['ok'] and t0 - asked < KEEPS else t0)
             try:
                 before, asked = (text, self.ask(text)), t0
                 self.trying = 0

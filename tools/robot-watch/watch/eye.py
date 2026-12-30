@@ -52,7 +52,7 @@ class Eye:
         d, h = self.cfg['detector'], self.cfg.get('helmet')
         of = lambda c: {x: c[x] for x in ('threads', 'cores') if x in c}
         find = make(d['kind'], d['file'], **dict(of(d), **of(self.cfg['cameras'][self.name])))
-        if not any(NAMES[k] == 'person' and s >= d['sure'] for _, k, s in find(cv2.imread('person.jpg'), d['least'])):  # a detector that finds nothing would look like an empty yard
+        if not any(NAMES[k] == 'person' and s >= d['sure'] for _, k, s in find(cv2.imread(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'person.jpg')), d['least'])):  # a detector that finds nothing would look like an empty yard
             raise RuntimeError('the detector does not find the person in person.jpg')
         if h:
             time.sleep(self.cfg.get('load_gap_s', 0))  # large models that load in the same moment held up the robot's LiDAR program

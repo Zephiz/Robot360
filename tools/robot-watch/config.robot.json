@@ -12,7 +12,7 @@
     "animals": ["cat", "dog", "cow"]
   },
   "close": {"person_height": 0.45, "person_feet": 0.7, "vehicle_height": 0.28, "vehicle_bottom": 0.72, "vehicle_here_in_s": 3},
-  "forget_s": 300,
+  "forget_s": 3600,
   "quiet_s": 15,
   "decision": {
     "url": "http://decide:9931/v1/systemone",

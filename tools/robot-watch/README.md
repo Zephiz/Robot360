@@ -43,7 +43,7 @@ To work on Field without the models, cameras or Docker, use `stand-in.py`. It pl
  "decision":{"text":"Wait","sure":0.57,"age_ms":4200},"rate":9.6}
 ```
 
-- **The connection is the switch.** Until the first one opens, no model is loaded, no camera is read and nothing is computed. The first frames then say "The AI is starting" while the models load. A camera is let go within half a second after its last connection closes. The models stay in memory for 5 more minutes (`forget_s`), so switching on again is quick. When everybody leaves while they load, they don't stay.
+- **The connection is the switch.** Until the first one opens, no model is loaded, no camera is read and nothing is computed. The first frames then say "The AI is starting" while the models load. A camera is let go within half a second after its last connection closes. The models stay in memory for an hour after that (`forget_s`), so switching on again is quick, also after a walk or a lost connection. A load that has begun goes on for 15 seconds after everybody has left.
 - `why` says why a camera isn't watched, in at most 22 letters. An empty list of warnings never means that the way is free. A picture that doesn't change counts as good for the first 8 seconds, because a parked robot in a quiet place sees that too.
 - `age_ms` is the age of the checked picture, counted from its arrival. What the camera itself needs is not in it, nor the time that FFmpeg holds it back, one or two pictures long (about 0.1 seconds).
 - `clock_ms` is the program's own running clock when the frame was sent. A frame that waited on its way shows by it: more time has passed at the reader than on this clock.
@@ -130,8 +130,20 @@ docker buildx build --platform linux/arm64 --build-arg CHIP=1 -t robot-watch-wat
 | Video is decoded on processor cores 0 to 3, the detectors use core 5, the helmet checks core 4, the decision model cores 6 and 7 | On the detectors' core, decoding made them slower. The robot's own programs share cores 0 to 3, so `cpu_shares` and `cgroup_parent` let them go first (on a PC with one shared core: 90% for the other program, 9% for this one) |
 | The detector always takes the newest picture | A fixed picture rate held pictures back |
 | PP-YOLOE+ L, one AI core and one program for each camera | The most accurate one that stays under 0.2 seconds. With X, 95 of 100 checks took up to 0.24 seconds on the front camera. Detectors that shared one loaded model crashed |
-| The models load one after another (`load_gap_s`), usually the decision model last, and none before somebody looks | Three large detectors that loaded in the same moment held up the robot's LiDAR program for almost a second. A camera that failed loads its models again while somebody looks. So have the AI on only while the robot stands, and switch it off a minute before a walk, until loading has been tried while it walks. A decision model that has begun to load can't be stopped, and that took 26 seconds on a PC right after a restart |
+| The models load one after another (`load_gap_s`), usually the decision model last, and none before somebody looks | Three large detectors that loaded in the same moment held up the robot's LiDAR program for almost a second. A camera that failed loads its models again while somebody looks. So press AI while the robot stands. Once loaded, the models stay for an hour. Loading while it walks has not been tried. A decision model that has begun to load can't be stopped, and that took 26 seconds on a PC right after a restart |
 | 3 GB of memory for the decision model | d1-Omni-2B used 2.1 GB there, Kev 2.0 GB |
+
+### Without Docker
+
+`without-docker` holds a second way, for a first try on the parked robot: the same program as two services of the robot's normal login, without the robot password. They start with that login, which the robot does by itself. The folder `~/robot-watch` there needs the files of `watch` in `code`, `decide/serve.sh`, everything from `without-docker`, a `config.json` with `bind`, the addresses in `robot.env`, and what Docker would bring along: the Python packages in `lib38`, FFmpeg in `bin`, `librknnrt.so`, `llama-server` and the models. Then:
+
+```
+sh install.sh           # starts both parts, now and after each restart
+sh install.sh remove    # ends both and forgets them
+systemctl --user stop robot-watch robot-watch-decide      # ends both until the next restart
+```
+
+The program then runs with the rights of that login. There is no `guard` around it and no limit on its memory, only `bind` and `only_from` in the config. So Docker stays the way for later.
 
 ### Speeds measured on the robot
 

@@ -93,4 +93,4 @@ def serve(hub, cfg):
         def handle_error(self, request, who):  # a reader that goes away is not a fault
             pass
 
-    Only(('0.0.0.0', cfg['port']), Field).serve_forever()
+    Only((cfg.get('bind', '0.0.0.0'), cfg['port']), Field).serve_forever()

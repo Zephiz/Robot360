@@ -130,7 +130,7 @@ class Hub:
         self.decider, self.free = Decider(cfg['decision'], self.scenes), 0  # free: when the next model may load
 
     def run(self):
-        """Loads the models one after another once somebody looks, forgets them some minutes after the last one has gone, and starts a camera's program again when it has ended, hangs or keeps failing."""
+        """Loads the models one after another once somebody looks, forgets them an hour after the last one has gone, and starts a camera's program again when it has ended, hangs or keeps failing."""
         links = lambda: any(name.startswith('eth') for _, name in socket.if_nameindex())  # the ones that Docker makes
         wired = links()
         self.decider.start()
@@ -139,7 +139,7 @@ class Hub:
                 if c.program and c.bad():
                     print(c.name, 'camera: its program hangs or has ended', flush=True)
                     c.end()
-                elif c.program and not c.wanted() and now() - c.gone > (self.cfg.get('forget_s', 300) if c.ready else 1):
+                elif c.program and not c.wanted() and now() - c.gone > (self.cfg.get('forget_s', 3600) if c.ready else 15):  # a load that has begun goes on for some seconds, because a phone that was locked comes back
                     print(c.name, 'camera: nobody looks, so its models leave the memory', flush=True)
                     c.end(well=True)
             loading = [c for c in self.cameras.values() if c.program and not c.ready]
@@ -185,6 +185,15 @@ class Hub:
         return {'ok': not any(c.wanted() and c.trouble() and c.trouble()[1] for c in self.cameras.values()), 'up_s': int(now() - self.up), 'decision_model': self.decider.state, 'cameras': each}
 
 
+def answer(hub, cfg):
+    """Without its server the program is of no use, for example when the robot's network isn't there yet after a start. So it ends, and whatever watches it starts it again."""
+    try:
+        serve(hub, cfg)
+    except OSError as e:
+        print('nobody can connect:', repr(e), flush=True)
+    os._exit(1)
+
+
 if __name__ == '__main__':
     with open(sys.argv[1] if len(sys.argv) > 1 else 'config.json') as f:
         cfg = json.loads(os.path.expandvars(f.read()))  # addresses come from .env, so they stay out of this public repository
@@ -192,5 +201,5 @@ if __name__ == '__main__':
         os.sched_setaffinity(0, cfg['pin']['rest'])
     signal.signal(signal.SIGTERM, lambda *a: os._exit(0))  # the camera programs end by themselves when this one is gone
     hub = Hub(cfg)
-    threading.Thread(target=serve, args=(hub, cfg['field']), daemon=True).start()
+    threading.Thread(target=answer, args=(hub, cfg['field']), daemon=True).start()
     hub.run()
