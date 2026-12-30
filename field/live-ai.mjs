@@ -5,6 +5,8 @@ import http from 'node:http'
 import { readFrames, source } from './live.mjs'
 
 const OLD_MS = 1500 // what it saw longer ago says nothing about now
+const FRESH_MS = 1200 // after an old picture it has to be newer than this for BACK_MS, so that a row doesn't jump
+const BACK_MS = 1000
 const OLD_DECISION_MS = 20000
 const SILENT_MS = 3000 // no word for this long means that the program is gone
 const LET_GO_MS = 500 // it needs this long to let go of a camera
@@ -79,6 +81,8 @@ export function aiCamera(
   let over = '' // why the program's last connection ended, when it wasn't Field that ended it
   // The smallest difference between the program's clock and this one belongs to a frame that didn't wait on its way
   let clock = {}
+  let slow = false // its pictures came too late
+  let slowAt = 0
   function waited(program, sent, now) {
     if (!isAge(sent)) return 0
     const ahead = now - sent
@@ -90,6 +94,7 @@ export function aiCamera(
   }
   function open(put, ended) {
     over = ''
+    slow = false
     let closed = false
     let again
     const request = http.get(url, { agent: false })
@@ -161,7 +166,9 @@ export function aiCamera(
       const { why, warnings, decision, at, sent } = said
       // With a reason, such as a camera that can't see, the picture may be old but the words are not
       const age = Math.round(now - (why ? sent : at))
-      if (age > OLD_MS) return { why: 'No new picture.', ...nothing }
+      if (age > (slow && !why ? FRESH_MS : OLD_MS)) [slow, slowAt] = [true, now]
+      else if (why || now - slowAt > BACK_MS) slow = false
+      if (slow) return { why: 'No new picture.', ...nothing }
       const decided = decision && Math.round(decision.age + now - sent)
       return {
         ...{ why, warnings, age },

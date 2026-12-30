@@ -325,7 +325,7 @@ test('what was held up on the way counts as old as it is', async (t) => {
   await until(async () => shows(await front(), 'ai'))
   ai.hush()
   // What it said in the last two seconds arrives all at once, and then more slowly than it was said
-  const late = Array.from({ length: 10 }, (_, i) =>
+  const late = Array.from({ length: 17 }, (_, i) =>
     frame({ ...SEEN, ...ai.clock(), clock_ms: ai.clock().clock_ms + 200 * i }, jpeg('old')),
   )
   const end = performance.now() + 2000
@@ -334,10 +334,10 @@ test('what was held up on the way counts as old as it is', async (t) => {
   const said = []
   for (const [i, part] of late.entries()) {
     res.write(part)
-    if (i > 1) await delay(60)
+    if (i > 1) await delay(i < 10 ? 60 : 200)
     said.push((await front()).ai.front)
   }
-  // Two seconds late in the beginning, and still a second in the end
+  // Two seconds late in the beginning, and still more than half a second in the end
   assert.deepEqual([...new Set(said.slice(0, 3).map((s) => s.why))], ['No new picture.'])
   const { age, decision } = said.at(-1)
   assert.ok(age > 650 && age < 1500, String(age))
@@ -348,6 +348,37 @@ test('what was held up on the way counts as old as it is', async (t) => {
     return shows(answer, 'new') && answer.age < 300
   })
   assert.equal(ai.asked.length, 1)
+})
+
+test('a row does not jump while the pictures are nearly too old', async (t) => {
+  const { ai, front } = await views(t)
+  void front()
+  await until(() => ai.open.size)
+  const now = async () => (await front()).ai.front
+  // The words that the row showed one after the other in this time
+  async function shown(ms, says) {
+    const all = []
+    for (const end = performance.now() + ms; performance.now() < end; await delay(20)) {
+      says()
+      const { why } = await now()
+      if (why !== all.at(-1)) all.push(why)
+    }
+    return all
+  }
+  ai.say({}, 'ai')
+  await until(async () => (await now()).why === '')
+  let i = 0
+  const swings = () => i++ % 10 || ai.say({ age_ms: i % 20 < 10 ? 1650 : 1250 }, 'ai')
+  assert.deepEqual(await shown(1800, swings), ['', 'No new picture.'])
+  // It comes back once the pictures were new for a second, and a camera that can't see is told at once
+  ai.say({}, 'ai')
+  const at = performance.now()
+  await until(async () => (await now()).why === '')
+  assert.ok(performance.now() - at > 900)
+  ai.say({ age_ms: 1650 }, 'ai')
+  await until(async () => (await now()).why === 'No new picture.')
+  ai.say({ age_ms: null, why: 'The picture is dark', boxes: [] })
+  await until(async () => (await now()).why === 'The picture is dark', 500)
 })
 
 test('only what the screen knows is passed on', () => {
