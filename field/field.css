@@ -613,7 +613,7 @@ dialog::backdrop {
   top: 82px;
   z-index: 2;
 }
-/* That message says the same and more, and both would lie at the same place */
+/* That message says the same and more as long as the robot may be walking, and both would lie at the same place */
 :is(.content, #panel) > .stop-waiting:not([hidden]) ~ .not-stopped:not([hidden]) {
   display: none;
 }
