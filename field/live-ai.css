@@ -145,41 +145,18 @@
   }
 }
 
-/* The switch: beside the previews, and beside Smaller while a camera fills the screen */
-#live #liveChoice:has(.ai-switch) button {
+/* The AI button: beside the previews, and beside Smaller while a preview fills the screen */
+#live #liveChoice:has(> :nth-child(4)) button {
   flex: 1 1 auto;
   min-width: min-content;
   overflow-wrap: normal;
   padding: 0 4px;
   font-size: clamp(13px, 3.85vw, 15px);
 }
-#live .live-top .ai-switch,
-#live #liveChoice:has(.ai-switch) .ai-switch {
-  flex: none;
-  display: grid;
-  justify-items: center;
-  align-content: center;
-  gap: 3px;
-  width: 56px;
-  padding: 0;
-  font-size: 13px;
-  line-height: 15px;
+#live.full .live-top .live-label {
+  margin-right: auto;
 }
-.ai-switch i {
-  width: 32px;
-  height: 16px;
-  border: 2px solid #b4c0cb;
-  border-radius: 9px;
-  background: radial-gradient(circle at 6px 50%, #b4c0cb 4.5px, #0000 5px);
-}
-.ai-switch[aria-checked='true'] i {
-  border-color: #75e6d3;
-  background: radial-gradient(circle at 22px 50%, #102437 4.5px, #0000 5px) #75e6d3;
-}
-.live-top .ai-switch {
-  margin-left: auto !important;
-}
-#live .live-top button {
+#live.full .live-top button {
   flex: none;
   white-space: nowrap;
 }
@@ -192,7 +169,8 @@
   place-content: center;
   pointer-events: none;
 }
-:is(.no-boxes, .late) .live-boxes {
+#live:not(.ai-on) .live-boxes,
+.late .live-boxes {
   display: none;
 }
 .live-boxes > div {

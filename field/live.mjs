@@ -25,6 +25,8 @@ const AI_MS = 1000 // a screen hears this often from the AI, also when the camer
 const WANTED_MS = 5000 // a screen that is still open has asked within this time
 const STARTS_MS = 3000 // the AI gets this long for its first picture, before the camera's own preview starts
 const STEADY_MS = 2000 // after this long with pictures from the AI, the camera's own preview ends
+const GAP_MS = 1000 // pictures that come further apart are not steady
+const BROKE_MS = 60000 // and for this long after a source ended by itself, it takes five times as long
 // Runs a program after everything else on the robot. Linux may share the processor between groups of programs first, and
 // Field and what it starts are one group. So the program gets a group of its own, which also comes last. Linux takes one
 // such change in a tenth of a second and refuses the others, so each program tries again.
@@ -77,16 +79,21 @@ export function source(
   let end = null
   let ending = null
   let asked = -Infinity // nobody yet
+  let bye = false // a screen has left, and no other one has asked since
   let retry = 0
   let began = 0 // when it was started
-  let since = 0 // when its first picture came
+  let since = 0 // since when its pictures come without a gap
+  let came = 0
+  let broke = -Infinity // when it last ended by itself
   const waiting = new Map() // what wakes each screen, and its device
   const wake = () => {
     for (const go of [...waiting.keys()]) go()
   }
   const put = (picture) => {
-    if (!latest) since = performance.now()
-    latest = { at: performance.now(), ...picture, n: ++n }
+    const now = performance.now()
+    if (!latest || now - came > GAP_MS) since = now
+    came = now
+    latest = { at: now, ...picture, n: ++n }
     problem = ''
     wake()
   }
@@ -103,6 +110,7 @@ export function source(
     const ended = (why = '', waitMs = retryMs) => {
       on = false
       if (end !== stop) return over()
+      broke = performance.now()
       end = null
       latest = null
       problem = why || 'No picture. Trying again.'
@@ -117,6 +125,8 @@ export function source(
       latest = null
       ending = gone.finally(() => (ending = null))
       close()
+      // They ask again, and may get their picture from elsewhere
+      wake()
       return gone
     }
     end = stop
@@ -146,11 +156,14 @@ export function source(
   }, 250)
   timer.unref()
   const keep = () => {
+    bye = false
     asked = performance.now()
     if (!stopped()) start()
   }
-  // A screen that goes away while it waits was closed, or it leaves the line to Stop for two seconds
+  // A screen says so when it goes. One that goes away while it waits was closed, or leaves the line to Stop for two
+  // seconds. Another screen that goes on asks again in time.
   const left = () => {
+    bye = true
     if (![...waiting.values()].some((w) => !w.looks))
       asked = Math.min(asked, performance.now() - idleMs + CLOSED_MS)
   }
@@ -185,7 +198,7 @@ export function source(
         if (!looks) left()
         return null
       }
-      if (end && !looks) asked = performance.now()
+      if (end && !looks) asked = performance.now() - (bye ? Math.max(0, idleMs - CLOSED_MS) : 0)
       return latest && latest.n !== after
         ? { ...latest, age: performance.now() - latest.at }
         : { waiting: problem || (latest ? 'No new picture.' : 'Waiting for the first picture.') }
@@ -203,12 +216,12 @@ export function source(
     running: () => !!end,
     // Whether somebody still wants it, and not only looks
     wanted: () => performance.now() - asked < WANTED_MS,
-    // It has a picture that still passes for a live one, and had pictures `forMs` ago already
-    fresh(forMs = 0) {
-      const now = performance.now()
-      return !!latest && now - latest.at < FRESH_MS && now - since >= forMs
-    },
-    starting: () => !!end && !latest && performance.now() - began < startsMs,
+    // It has a picture that still passes for a live one
+    fresh: () => !!latest && performance.now() - latest.at < FRESH_MS,
+    // Its pictures have come without a gap for `ms`
+    steady: (ms) => came - since >= (performance.now() - broke < BROKE_MS ? 5 * ms : ms),
+    // Its first picture can come any moment. After a try that failed nobody waits for it.
+    starting: () => !!end && !latest && !problem && performance.now() - began < startsMs,
     problem: () => problem,
     close() {
       clearInterval(timer)
@@ -534,7 +547,7 @@ function wizardRecords(name) {
 
 // `sources` holds what this robot has: lidar, front, rear. `map(name)` gives the thinned points of a saved map.
 // `ai(name, options)` is what the detection program sees in a camera, on a robot that has one.
-export function liveViews({ sources, map, ai, wizard = wizardRecords }) {
+export function liveViews({ sources, map, ai, wizard = wizardRecords, steadyMs = STEADY_MS }) {
   const allowed = {} // the recording of the Wizard that somebody said yes to, for each camera
   const taken = {} // until when a recording that starts has each camera for itself
   const eyes = {}
@@ -564,7 +577,7 @@ export function liveViews({ sources, map, ai, wizard = wizardRecords }) {
     if (!seen?.fresh() || (!wanted && own.fresh())) return own.next(after, who)
     // The camera's own preview takes over when nobody wants the AI any more
     if (!wanted) own.keep()
-    else if (seen.fresh(STEADY_MS) && own.running()) void own.stop()
+    else if (seen.steady(steadyMs) && own.running()) void own.stop()
     return seen.next(after, how)
   }
   return {
@@ -592,7 +605,7 @@ export function liveViews({ sources, map, ai, wizard = wizardRecords }) {
           void from.stop()
           return says({
             waiting:
-              'The Wizard is recording this camera. A live picture at the same time could disturb the recording.' +
+              `The Wizard is recording the ${NAMES[name].toLowerCase()}. A live picture could disturb that.` +
               (controls ? '' : ' Only the device in control can show it anyway.'),
             ask: !!controls,
           })
@@ -607,6 +620,11 @@ export function liveViews({ sources, map, ai, wizard = wizardRecords }) {
         // The AI lets go of a camera soon after the last screen was closed, whatever that screen showed
         for (const n of watched) if (!--screens[n] && who.gone?.aborted) eyes[n].left()
       }
+    },
+    // A screen has closed these previews, or switched the AI off for these cameras
+    leave(names, watched) {
+      for (const n of Object.keys(sources)) if (names.includes(n)) sources[n].left()
+      for (const n of Object.keys(eyes)) if (watched.includes(n)) eyes[n].left()
     },
     // A recording goes first. It waits for the camera for a moment only.
     async release(names) {

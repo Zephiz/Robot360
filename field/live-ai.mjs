@@ -9,6 +9,7 @@ const FRESH_MS = 1200 // after an old picture it has to be newer than this for B
 const BACK_MS = 1000
 const OLD_DECISION_MS = 20000
 const SILENT_MS = 3000 // no word for this long means that the program is gone
+const LATE_MS = 10000 // frames that all came too late for this long mean that the program's clock can't be right
 const LET_GO_MS = 500 // it needs this long to let go of a camera
 const AGAIN_MS = 30000 // after nonsense, Field leaves the program alone for this long
 const MOST_PICTURE = 1 << 20
@@ -23,7 +24,7 @@ const words = (value, most) =>
 const list = (value, most) => (Array.isArray(value) ? value.slice(0, most) : [])
 const level = (value) => (value === 'now' || value === 'look' ? value : '')
 const isPart = (value) => typeof value === 'number' && value >= 0 && value <= 1
-const isAge = (value) => typeof value === 'number' && value >= 0
+const isAge = (value) => Number.isFinite(value) && value >= 0
 
 // Only what the screen shows, and only in the form that it expects
 export function readAbout({ age_ms: age, why, boxes, warnings, decision }) {
@@ -63,10 +64,17 @@ export function jpegSize(data) {
     data.readUInt16BE(data.length - 2) !== 0xffd9
   )
     return null
-  for (let at = 2; at + 9 <= data.length && data[at] === 0xff; at += 2 + data.readUInt16BE(at + 2))
+  for (
+    let at = 2;
+    at + 9 <= data.length && data[at] === 0xff;
+    at += 2 + data.readUInt16BE(at + 2)
+  ) {
+    const kind = data[at + 1]
     // The kinds that every browser shows
-    if (data[at + 1] >= 0xc0 && data[at + 1] <= 0xc2)
-      return [data.readUInt16BE(at + 7), data.readUInt16BE(at + 5)]
+    if (kind >= 0xc0 && kind <= 0xc2) return [data.readUInt16BE(at + 7), data.readUInt16BE(at + 5)]
+    // What programs write before the size. A browser finds its way past other parts too, and may see another size then.
+    if (!(kind >= 0xe0 && kind <= 0xef) && ![0xc4, 0xdb, 0xdd, 0xfe].includes(kind)) return null
+  }
   return null
 }
 
@@ -74,29 +82,33 @@ export function jpegSize(data) {
 export function aiCamera(
   name,
   address,
-  { silentMs = SILENT_MS, letGoMs = LET_GO_MS, againMs = AGAIN_MS, ...options } = {},
+  {
+    silentMs = SILENT_MS,
+    letGoMs = LET_GO_MS,
+    againMs = AGAIN_MS,
+    lateMs = LATE_MS,
+    ...options
+  } = {},
 ) {
   const url = `http://${address}/live?camera=${name}`
   let said = null
   let over = '' // why the program's last connection ended, when it wasn't Field that ended it
-  // The smallest difference between the program's clock and this one belongs to a frame that didn't wait on its way
-  let clock = {}
   let slow = false // its pictures came too late
   let slowAt = 0
-  function waited(program, sent, now) {
-    if (!isAge(sent)) return 0
-    const ahead = now - sent
-    if (clock.program !== program) clock = { program, least: ahead, at: now }
-    // Two clocks run slightly apart
-    clock.least = Math.min(ahead, clock.least + (now - clock.at) / 1000)
-    clock.at = now
-    return ahead - clock.least
-  }
   function open(put, ended) {
     over = ''
     slow = false
     let closed = false
     let again
+    // The smallest difference between the program's clock and this one belongs to a frame that didn't wait on its way.
+    // Two clocks run slightly apart, so it rises a little.
+    const clock = { least: Infinity, at: 0, good: performance.now() }
+    function waited(sent, now) {
+      if (!isAge(sent)) return 0
+      clock.least = Math.min(now - sent, clock.least + (now - clock.at) / 1000)
+      clock.at = now
+      return now - sent - clock.least
+    }
     const request = http.get(url, { agent: false })
     const end = (why = '', wait) => {
       if (closed) return
@@ -109,11 +121,15 @@ export function aiCamera(
     const silent = setTimeout(end, silentMs, GONE)
     const got = { since: 0, frames: 0, bytes: 0, pieces: 0 }
     const read = readFrames((about, data) => {
+      if (closed) return
       if (++got.frames > MOST.frames) throw new Error('Too much.')
       silent.refresh()
       const { boxes, age, ...rest } = readAbout(about)
       const now = performance.now()
-      const sent = now - waited(about.name, about.clock_ms, now)
+      const late = waited(about.clock_ms, now)
+      if (late < OLD_MS) clock.good = now
+      if (now - clock.good > lateMs) return end('No new picture.')
+      const sent = now - late
       const at = sent - age
       if (data.length) {
         const [width, height] = jpegSize(data) || []
@@ -153,8 +169,8 @@ export function aiCamera(
   const camera = source(open, { first: 1e9, ...options })
   return {
     ...camera,
-    fresh: (forMs) => !!said && camera.fresh(forMs),
-    // What it says about now, or why it says nothing
+    fresh: () => !!said && camera.fresh(),
+    // What it says about now, or why it says nothing. `age` is how old the picture is, and `ago` how old the words are.
     now() {
       const nothing = { warnings: [], decision: null }
       if (!said)
@@ -171,7 +187,7 @@ export function aiCamera(
       if (slow) return { why: 'No new picture.', ...nothing }
       const decided = decision && Math.round(decision.age + now - sent)
       return {
-        ...{ why, warnings, age },
+        ...{ why, warnings, age, ago: Math.round(now - sent) },
         decision: decision && decided < OLD_DECISION_MS ? { ...decision, age: decided } : null,
       }
     },

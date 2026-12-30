@@ -71,7 +71,7 @@ const QUIET = { age_ms: 200, why: null, boxes: [], warnings: [] }
 // The longest that each place has to show in full
 const WORDS = [
   'Not checking. View is partly covered.',
-  'Not checking. The camera is starting.',
+  'The camera is starting.',
   'Not checking. Robot may be walking.',
   'Not checking. Camera is recorded.',
   'Not checking. No answer from the AI.',
@@ -88,12 +88,16 @@ const ALL = {
 // The detection program, as far as Field sees it
 let says = ALL
 let decision = { text: 'Wait', sure: 0.57, age_ms: 4200 }
+const NOBODY = { text: 'Nobody close', sure: 0.9, age_ms: 6000 }
+let asked = 0 // how many cameras the program is asked for now
 const program = http.createServer((req, res) => {
   const name = new URL(req.url, 'http://x').searchParams.get('camera')
   if (!says) return res.destroy()
   res.flushHeaders()
+  asked++
   const timer = setInterval(() => {
     if (!says) return res.destroy()
+    if (!says[name]) return // it says nothing about this camera
     const about = { decision, ...says[name] }
     const head = Buffer.from(JSON.stringify({ ...about, picture: undefined }))
     const data = about.age_ms === null ? Buffer.alloc(0) : about.picture || PICTURES[name]
@@ -102,7 +106,10 @@ const program = http.createServer((req, res) => {
     sizes.writeUInt32LE(data.length, 4)
     res.write(Buffer.concat([sizes, head, data]))
   }, 200)
-  res.on('close', () => clearInterval(timer))
+  res.on('close', () => {
+    asked--
+    clearInterval(timer)
+  })
 })
 program.listen(0, '127.0.0.1')
 await once(program, 'listening')
@@ -174,6 +181,30 @@ try {
       )
     const SCREEN = '#live .stop-now, #liveDone, #live .not-stopped, #liveViews, .live-view'
 
+    // The AI is off at first, on every screen, and nothing asks the program
+    const ai = page.getByRole('button', { name: 'AI detection and decision' })
+    const turned = async (on) => {
+      if ((await ai.getAttribute('aria-pressed')) !== String(on)) await ai.click()
+      assert.equal(await page.locator('#liveAi').isVisible(), on)
+    }
+    const quietProgram = async () => {
+      for (const end = Date.now() + 5000; asked; await delay(50))
+        assert.ok(Date.now() < end, 'The AI goes on')
+    }
+    assert.equal(await ai.getAttribute('aria-pressed'), 'false')
+    assert.equal(await page.locator('#liveAi').isVisible(), false)
+    await view('front').and(page.locator('[data-n]')).waitFor()
+    await quietProgram() // the last screen has let go
+    await delay(500)
+    assert.equal(asked, 0)
+    await snap('off')
+    const buttons = await place(page, '#liveChoice button')
+    await turned(true)
+    // Only the rows come in, and no button changes its size
+    const sizes = (all) =>
+      all.map((b) => b.split(' ').filter((_, i, { length }) => i > length - 3 || i === length - 4))
+    assert.deepEqual(sizes(await place(page, '#liveChoice button')), sizes(buttons))
+
     // Hafiz's view: the LiDAR, the front camera, what the AI sees and its decision, all on one screen
     await view('front').locator('.live-boxes i').nth(1).waitFor()
     assert.equal(await page.locator('.live-view').count(), 2)
@@ -221,7 +252,7 @@ try {
     assert.deepEqual(parts, [])
     // No word of a button breaks
     const heights = await page
-      .locator('#liveChoice button:not(.ai-switch)')
+      .locator('#liveChoice button')
       .evaluateAll((all) =>
         all.map(
           (b) => b.scrollWidth <= b.clientWidth + 1 && !/\s/.test(b.textContent) && b.scrollHeight,
@@ -292,7 +323,7 @@ try {
     const before = await place(page, SCREEN)
     says = { front: QUIET, rear: { ...QUIET, why: 'The AI is starting' } }
     await says_('front', 'Checking. Look yourself too.')
-    await says_('rear', 'Not checking. The AI is starting.')
+    await says_('rear', 'The AI is starting.')
     assert.deepEqual(await place(page, SCREEN), before)
     await snap('quiet')
     // A name from the program is text and nothing else
@@ -324,36 +355,108 @@ try {
     await says_('front', 'Person close in front')
     await row('front').getByText('+1 red', { exact: true }).waitFor()
     // A decision that the program took back in one camera is gone, whatever the other one said before
-    says = { front: { ...ALL.front, decision: null }, rear: { ...ALL.rear, age_ms: 900 } }
-    await page.locator('.ai-decision').getByText('none now').waitFor()
+    says = { front: { ...ALL.front, decision: null } }
+    await page.locator('.ai-decision').getByText('none now').waitFor({ timeout: 1200 })
 
-    // The switch hides the boxes, and stays that way
+    // Beside a warning that somebody is close, and until a new question was answered, only "Wait" is a decision
+    const decided = page.locator('.ai-decision span').last()
+    const calm = { front: QUIET, rear: QUIET }
+    decision = NOBODY
+    says = calm
+    await decided.getByText('Nobody close, 90% sure').waitFor()
+    await page.evaluate(() => {
+      window.pairs = new Set()
+      const look = () => {
+        const rows = [...document.querySelectorAll('.ai-row')].map((r) => r.className.slice(7))
+        const text = document.querySelector('.ai-decision').lastElementChild.textContent
+        window.pairs.add([...rows, text.split(',')[0]].join())
+      }
+      new MutationObserver(look).observe(document.querySelector('#liveAi'), {
+        ...{ childList: true, characterData: true, subtree: true, attributes: true },
+      })
+    })
+    for (const warning of [red('Person close in front'), yellow('Person close on the left')]) {
+      says = { ...calm, front: { ...QUIET, warnings: [warning], decision: null } }
+      await says_('front', warning.title)
+      await delay(500)
+      // The program gives its answer from before the warning again
+      says = calm
+      await says_('front', 'Checking. Look yourself too.')
+      await delay(700)
+      assert.equal(await decided.textContent(), 'none now')
+      decision = { ...NOBODY, age_ms: 300 }
+      await decided.getByText('Nobody close, 90% sure').waitFor()
+      decision = NOBODY
+    }
+    const pairs = await page.evaluate(() => [...window.pairs])
+    assert.ok(pairs.includes('now,checking,none now'), pairs.join(' | '))
+    assert.ok(!pairs.some((pair) => /^(now|look),.*Nobody/.test(pair)), pairs.join(' | '))
+    // The same while one camera isn't checked
+    says = { ...calm, front: { ...QUIET, age_ms: 1700 } }
+    await says_('front', 'Not checking. No new picture.')
+    await decided.getByText('none now').waitFor()
+    decision = { text: 'Wait', sure: 0.57, age_ms: 4200 }
+    await decided.getByText('Wait, 57% sure').waitFor()
+
+    // Switched off, the AI ends on the robot too, and the pictures go on. It is off after every opening.
     says = ALL
-    const boxSwitch = page.getByRole('switch', { name: 'Boxes' })
     await view('front').locator('.live-boxes i').first().waitFor()
-    await boxSwitch.click()
-    assert.equal(await boxSwitch.getAttribute('aria-checked'), 'false')
+    await turned(false)
     await view('front').locator('.live-boxes i').first().waitFor({ state: 'hidden' })
-    await says_('front', 'Person close in front')
-    await page.reload()
-    await page.getByRole('button', { name: 'Live', exact: true }).click()
-    assert.equal(await boxSwitch.getAttribute('aria-checked'), 'false')
-    await boxSwitch.click()
+    const switchedOff = Date.now()
+    await quietProgram()
+    if (width === 390) console.log('The AI ended', Date.now() - switchedOff, 'ms after the tap')
+    const shownAt = await view('front').getAttribute('data-n')
+    await page.waitForFunction(
+      (old) => document.querySelector('.live-view[data-view=front]').dataset.n !== old,
+      shownAt,
+    )
+    for (const again of ['reload', 'Done']) {
+      await turned(true)
+      await says_('front', 'Person close in front')
+      if (again === 'reload') await page.reload()
+      else await page.locator('#liveDone').click()
+      await quietProgram()
+      await page.getByRole('button', { name: 'Live', exact: true }).click()
+      assert.equal(await ai.getAttribute('aria-pressed'), 'false')
+      assert.equal(await page.locator('#liveAi').isVisible(), false)
+    }
+    // Two devices: it stays on for the one that wants it, and only there
+    if (width === 390) {
+      const other = await (await browser.newContext({ viewport: { width, height } })).newPage()
+      await other.goto(servers[0].url)
+      await other.getByRole('button', { name: 'Live', exact: true }).click()
+      const otherAi = other.getByRole('button', { name: 'AI detection and decision' })
+      await turned(true)
+      await says_('front', 'Person close in front')
+      await other.locator('.live-view[data-view=front][data-n]').waitFor()
+      await delay(1000)
+      assert.equal(await other.locator('#liveAi').isVisible(), false)
+      assert.equal(await other.locator('.live-boxes i:visible').count(), 0)
+      await otherAi.click()
+      await other.locator('.live-boxes i').first().waitFor()
+      await turned(false)
+      await delay(4000)
+      assert.equal(asked, 2)
+      await other.context().close()
+      await quietProgram()
+    }
+    await turned(true)
     await view('front').locator('.live-boxes i').first().waitFor()
 
     // The front camera fills the screen, and the rear one can still warn
     await view('front').getByRole('button', { name: 'Full screen' }).click()
-    assert.equal(await boxSwitch.count(), 1)
-    assert.ok(await view('front').getByRole('switch', { name: 'Boxes' }).isVisible())
+    assert.equal(await ai.count(), 1)
+    assert.ok(await view('front').getByRole('button', { name: 'AI detection' }).isVisible())
     says = { ...ALL, rear: { ...QUIET, warnings: [red('Vehicle coming closer')] } }
     await says_('rear', 'Vehicle coming closer')
     await delay(300)
     await snap('full')
-    // Escape leaves the large picture, and the switch keeps the focus
-    await boxSwitch.focus()
+    // Escape leaves the large picture, and the button keeps the focus
+    await ai.focus()
     await page.keyboard.press('Escape')
     await view('front').getByRole('button', { name: 'Full screen' }).waitFor()
-    assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Boxes')
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), 'AI')
 
     // The program ends, and so does what it said
     says = null
@@ -400,7 +503,6 @@ try {
     for (const name of ['LiDAR', 'Front camera'])
       await page.locator('#liveChoice').getByRole('button', { name, exact: true }).click()
     await says_('front', 'Not checking. No preview is open.')
-    assert.equal(await boxSwitch.count(), 0)
     // While a question waits for an answer, the AI goes on with the other camera and says the right reason
     wizard = 1
     await page.locator('#liveChoice').getByRole('button', { name: 'Front camera' }).click()

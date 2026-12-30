@@ -3,7 +3,7 @@
 // leaves room for Stop.
 import { byId, button, el } from './panel-view.js'
 import { LEVEL, createCloud, unpack } from './live-cloud.js'
-import { aiWatches, boxSwitch, closeAi, createBoxes, hearAi, openAi, paintAi } from './live-ai.js'
+import { aiWatches, closeAi, createBoxes, hearAi, openAi, paintAi } from './live-ai.js'
 
 const dialog = byId('live')
 const choice = byId('liveChoice')
@@ -21,10 +21,14 @@ const QUIET_MS = 2000
 const windows = new BroadcastChannel('robot360-stop')
 let room = new AbortController()
 let quietUntil = 0
-function makeRoom() {
-  quietUntil = performance.now() + QUIET_MS
+// Every preview asks anew
+function dropRequests() {
   room.abort()
   room = new AbortController()
+}
+function makeRoom() {
+  quietUntil = performance.now() + QUIET_MS
+  dropRequests()
 }
 addEventListener('robot360-stop', () => {
   makeRoom()
@@ -47,40 +51,53 @@ const awake = () =>
       ).then(awake)
     : null
 
-// Asks, and reads the answer to its end. It gives up after `limit`, when `stop` aborts and when a stop needs the room.
+// The usual way there and back makes no answer older. It rises slowly, for a phone that goes further away.
+const MOST_USUAL_MS = 500
+const usual = { ms: MOST_USUAL_MS, at: 0 }
+function delayed(way) {
+  const now = performance.now()
+  usual.ms = Math.min(way, usual.ms + (now - usual.at) / 200, MOST_USUAL_MS)
+  usual.at = now
+  return way - usual.ms
+}
+
+// Asks, and reads the answer to its end. It gives up after `limit`, when `stop` aborts and when all requests are dropped.
 async function get(path, stop, limit, read) {
   for (let left; (left = quietUntil - performance.now()) > 0;) await wait(left, stop)
   const abort = new AbortController()
   const end = () => abort.abort()
   const timer = setTimeout(end, limit)
-  const signals = [stop, room.signal]
+  const { signal: dropped } = room
+  const signals = [stop, dropped]
   for (const s of signals) s.addEventListener('abort', end)
   if (signals.some((s) => s.aborted)) end()
   try {
     const began = performance.now()
     const answer = await fetch(path, { cache: 'no-store', signal: abort.signal })
     return await read(answer, performance.now() - began)
+  } catch (e) {
+    throw dropped.aborted ? Object.assign(Error(), { dropped: true }) : e
   } finally {
     clearTimeout(timer)
     for (const s of signals) s.removeEventListener('abort', end)
   }
 }
-const ask = (params, stop, limit = 12000) =>
+const ask = (params, stop, { limit = 12000, rest = 0 } = {}) =>
   get('/live?' + new URLSearchParams(params), stop, limit, async (r, waited) => {
     if (r.status === 401) throw Object.assign(Error('Sign in again to go on.'), { signedOut: true })
     const about = JSON.parse(r.headers.get('X-Live'))
-    // What the robot's computer didn't need itself was the way, and an answer gets older on it
-    const way = (held) => Math.max(0, waited - (held ?? waited))
+    // What the robot's computer didn't need itself was the way
+    const way = (held) => delayed(Math.max(0, waited - (held ?? waited)))
     if (about) {
       const late = way(about.held)
       // It comes ahead of the picture, which can take a while
-      if (about.ai) hearAi(about.ai, late)
+      if (about.ai) hearAi(about.ai, late, rest)
       const began = performance.now()
       const data = await r.arrayBuffer()
       return { about, data, late, took: performance.now() - began }
     }
     const answer = await r.json()
-    if (answer.ai) hearAi(answer.ai, way(answer.held))
+    if (answer.ai) hearAi(answer.ai, way(answer.held), rest)
     if (!r.ok) throw Object.assign(Error(answer.error), { answered: true })
     return answer
   })
@@ -112,11 +129,17 @@ async function follow(tile, stop) {
         took,
         waiting,
         ask: question,
-      } = await ask({ view: tile.name, after, ...(anyway && { anyway: 1 }), ai: aiWatches() }, stop)
+      } = await ask(
+        { view: tile.name, after, ...(anyway && { anyway: 1 }), ai: aiWatches() },
+        stop,
+        {
+          rest: tile.rest,
+        },
+      )
       if (anyway) tile.anyway = false
       if (!about) {
         if (waiting === 'No new picture.') tile.isStill()
-        else tile.say(waiting, question)
+        else tile.say(waiting, question && !tile.anyway)
         // It asks on meanwhile, for the AI and because the recording can end
         if (question && !tile.anyway) await Promise.race([tile.allowed(stop), wait(1000, stop)])
         else await wait(300, stop)
@@ -132,12 +155,13 @@ async function follow(tile, stop) {
       }
       if (stop.aborted) return
       after = about.n
-      tile.seen({ ...about, age: about.age + late + took })
       // On a weak connection the line is left free for as long as a picture filled it, so that Stop gets through
-      if (took > 20) await wait(Math.min(took, 2000), stop)
+      tile.rest = took > 20 ? Math.min(took, 2000) : 0
+      tile.seen({ ...about, age: about.age + late + took })
+      if (tile.rest) await wait(tile.rest, stop)
     } catch (e) {
       if (stop.aborted) return
-      if (quietUntil > performance.now()) continue
+      if (e.dropped) continue
       if (e.signedOut) return tile.say(e.message)
       tile.say(e.answered ? e.message : 'No connection to the robot. Trying again.')
       await wait(1500, stop)
@@ -170,11 +194,13 @@ function makeTile(name) {
   top.append(label, enlarge)
   box.append(canvas, message, top)
   let lastAt = 0
+  let slept = false
   const close = new AbortController()
   const tile = {
-    ...{ name, box, canvas, anyway: false },
+    ...{ name, box, canvas, anyway: false, rest: 0 },
     say(text, question = false) {
-      note.textContent = text
+      // The same words again would be read out again
+      if (note.textContent !== text) note.textContent = text
       message.hidden = !text
       anyway.hidden = !question
       if (text) tile.mark?.()
@@ -190,8 +216,14 @@ function makeTile(name) {
         tile.go = done
         stop.addEventListener('abort', done)
       }),
+    // After a sleep, the last picture is not one of now
+    wake() {
+      slept = true
+      isLate()
+    },
     seen({ recording, n, age }) {
       lastAt = performance.now() - age
+      slept = false
       tile.say('')
       isLate()
       box.dataset.n = n
@@ -218,12 +250,12 @@ function makeTile(name) {
   // An old picture must not look like a live one
   function isLate() {
     const age = performance.now() - lastAt
-    const late = !!lastAt && (tile.covered || age > LATE_MS)
+    const late = !!lastAt && (tile.covered || slept || age > LATE_MS + tile.rest)
     box.classList.toggle('late', late)
     if (!late || !(message.hidden || saysLate())) return
     // Behind a preview that fills the screen, nothing is asked for
-    if (tile.covered) tile.say('Waiting for a new picture.')
-    else if (age > LATE_MS) tile.say(`No new picture for ${Math.round(age / 1000)} s.`)
+    if (tile.covered || slept) tile.say('Waiting for a new picture.')
+    else tile.say(`No new picture for ${Math.round(age / 1000)} s.`)
   }
   const timer = setInterval(isLate, 250)
   if (name === 'lidar') lidar(tile, close.signal)
@@ -324,7 +356,10 @@ function lidar(tile, stop) {
           // The map before it belongs to another place
           cloud.placeMap(null)
           tell('Loading the saved map…')
-          const { about, data, waiting } = await ask({ view: 'map', map: activeMap }, stop, 130000)
+          const { about, data, waiting } = await ask(
+            { view: 'map', map: activeMap },
+            ...[stop, { limit: 130000 }],
+          )
           if (wanted !== own) return
           if (!about) tell(waiting)
           else {
@@ -344,7 +379,7 @@ function lidar(tile, stop) {
         } else cloud.placeMap(null)
       } catch (e) {
         if (stop.aborted || wanted !== own) return
-        if (quietUntil > performance.now()) continue
+        if (e.dropped) continue
         tell(e.answered ? e.message : 'The saved map could not be loaded. Trying again.')
       }
       await wait(1000, stop)
@@ -368,7 +403,7 @@ function setFull(name) {
   }
   views.classList.toggle('one-full', !!name)
   dialog.classList.toggle('full', !!name)
-  placeSwitch(name)
+  placeAi(name)
   // The whole screen is enlarged, not the picture alone, so Stop stays on it. A browser refuses this for the dialog
   // itself. An iPhone has no such mode for pages: there the preview fills the page.
   if (name && !document.fullscreenElement)
@@ -384,20 +419,47 @@ document.addEventListener('fullscreenchange', () => {
   if (!full && document.fullscreenElement === byId('liveScreen'))
     document.exitFullscreen().catch(() => {})
 })
-// The switch for the boxes is where the camera pictures are
-function placeSwitch(full) {
-  const cameras = state?.live?.ai?.filter((name) => tiles.has(name)) || []
-  const focused = document.activeElement === boxSwitch
-  if (cameras.includes(full)) tiles.get(full).box.querySelector('.live-full').before(boxSwitch)
-  else if (cameras.length) choice.append(boxSwitch)
-  else boxSwitch.remove()
-  if (focused) boxSwitch.focus({ preventScroll: true })
+
+// ---- The AI. It is off whenever this screen opens, and while it is off on every screen, nothing of it runs on the robot.
+const aiButton = button('AI', () => {
+  const watched = aiWatches()
+  setAi(!watched)
+  if (watched) leave([], watched)
+})
+aiButton.setAttribute('aria-label', 'AI detection and decision')
+function setAi(on) {
+  openAi(on ? state.live.ai : [], () => tiles.size > 0)
+  aiButton.setAttribute('aria-pressed', String(on))
+  dialog.classList.toggle('ai-on', on)
+  // So that it begins at once
+  if (on) dropRequests()
 }
+// What this screen no longer needs ends on the robot within three seconds, unless another screen wants it. Without
+// this, the robot only notices later that nobody asks any more.
+function leave(names, watched = '') {
+  dropRequests()
+  const params = new URLSearchParams({ left: names, ai: watched })
+  if (names.length || watched) fetch('/live?' + params, { keepalive: true }).catch(() => {})
+}
+// Beside the previews, and beside Smaller when one fills the screen
+function placeAi(full) {
+  if (!state?.live?.ai.length) return aiButton.remove()
+  const focused = document.activeElement === aiButton
+  if (full) tiles.get(full).box.querySelector('.live-full').before(aiButton)
+  else choice.append(aiButton)
+  if (focused) aiButton.focus({ preventScroll: true })
+}
+// A closed or sleeping screen keeps nothing running, and what it showed before is not about now
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) leave(opened(), aiWatches())
+  else for (const tile of tiles.values()) tile.wake()
+})
 function toggle(name) {
   if (tiles.has(name)) {
     if (tiles.get(name).box.classList.contains('full')) setFull(null)
     tiles.get(name).close()
     tiles.delete(name)
+    leave([name])
   } else {
     tiles.set(name, makeTile(name))
     // Always in the same order, whichever was opened first
@@ -409,7 +471,6 @@ function toggle(name) {
 function paint() {
   for (const b of choice.querySelectorAll('[data-view]'))
     b.setAttribute('aria-pressed', String(tiles.has(b.dataset.view)))
-  placeSwitch()
   views.dataset.count = tiles.size
   let empty = views.querySelector('.live-empty')
   if (!tiles.size && !empty) {
@@ -433,6 +494,8 @@ export function openLive() {
   )
   const { ai } = state.live
   choice.hidden = available.length < 2 && !ai.length
+  placeAi()
+  setAi(false)
   let last = null
   try {
     last = localStorage.getItem(OPEN)
@@ -444,13 +507,12 @@ export function openLive() {
     .split(',')
     .filter((n) => available.includes(n))
   for (const name of first.length ? first : available.slice(0, 1)) toggle(name)
-  openAi(ai, () => tiles.size > 0)
-  paint()
 }
 export function closeLive() {
   if (dialog.open) dialog.close()
 }
 function clear() {
+  leave(opened(), aiWatches())
   setFull(null)
   for (const tile of tiles.values()) tile.close()
   tiles.clear()

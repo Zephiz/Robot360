@@ -1,19 +1,20 @@
 // What the AI says in the live view: a row for each camera, its decision in one line, and boxes on the camera pictures.
 // It is only shown and never moves or stops the robot. The rows keep their place and height, so nothing jumps, and
-// they never say that the way is free.
-import { byId, button, el } from './panel-view.js'
+// they never say that the way is free. All of it is there only while somebody has switched the AI on.
+import { byId, el } from './panel-view.js'
 
 const strip = byId('liveAi')
 const spoken = byId('liveAiSay')
 const decision = strip.querySelector('.ai-decision')
 const NAMES = { front: 'Front', rear: 'Rear' }
-const KEEP = 'robot360-boxes'
 const OLD_MS = 3000 // like a picture that is late
+const WAITED_MS = 2000 // a shorter gap in the answers is not read out
 const LINGER_MS = 2000 // a warning that comes and goes with every picture stays readable
 const AGAIN_MS = 10000 // the same warning is read out again only when it was gone for this long
 const SIGNS = {
   now: ['M10 1.5 19.3 18H.7z', 'M10 7v5.4M10 14.2v2'],
   look: ['M1.5 10a8.5 8.5 0 1 0 17 0a8.5 8.5 0 1 0-17 0', 'M10 5v6M10 13v2.2'],
+  starts: ['', 'M5 10h.1M10 10h.1M15 10h.1'],
   checking: ['', 'M6 10a4 4 0 1 0 8 0a4 4 0 1 0-8 0'],
   off: ['', 'M2.5 10a7.5 7.5 0 1 0 15 0a7.5 7.5 0 1 0-15 0M4.8 4.8l10.4 10.4'],
 }
@@ -28,34 +29,6 @@ function sign() {
 const write = (node, text) => {
   if (node.textContent !== text) node.textContent = text
 }
-
-// ---- The switch for the boxes
-let boxesOn = true
-try {
-  boxesOn = localStorage.getItem(KEEP) !== 'off'
-} catch {
-  // Private windows can refuse it
-}
-export const boxSwitch = button(
-  '',
-  () => {
-    boxesOn = !boxesOn
-    paintSwitch()
-    try {
-      localStorage.setItem(KEEP, boxesOn ? 'on' : 'off')
-    } catch {
-      // as above
-    }
-  },
-  'ai-switch',
-)
-boxSwitch.append(el('i'), 'Boxes')
-boxSwitch.setAttribute('role', 'switch')
-function paintSwitch() {
-  boxSwitch.setAttribute('aria-checked', String(boxesOn))
-  byId('live').classList.toggle('no-boxes', !boxesOn)
-}
-paintSwitch()
 
 // ---- The boxes. They belong to one picture, and are drawn together with it.
 export function createBoxes(view) {
@@ -118,12 +91,13 @@ function placeNames(view, frame) {
 // ---- The rows
 let cameras = []
 let timer = 0
+let nearAt = -Infinity // when somebody or something was last close
 let watching = () => true
 const rows = new Map()
 
 export function openAi(names, isWatching) {
   closeAi()
-  cameras = names || []
+  cameras = names
   watching = isWatching
   strip.hidden = !cameras.length
   if (!cameras.length) return
@@ -136,8 +110,13 @@ export function openAi(names, isWatching) {
       el('span', '', 'ai-text'),
       el('span', '', 'ai-more'),
     )
-    rows.set(name, { row, says: null, at: -Infinity, kept: new Map(), told: new Map(), was: '' })
+    rows.set(name, {
+      ...{ row, says: null, kept: new Map(), told: new Map() },
+      ...{ opened: performance.now(), at: -Infinity, said: -Infinity, rest: 0 },
+      ...{ on: performance.now(), toldOff: -Infinity }, // when it last checked, and when it was read out that it doesn't
+    })
   }
+  nearAt = -Infinity
   strip.prepend(...[...rows.values()].map((r) => r.row))
   timer = setInterval(paintAi, 250)
   paintAi()
@@ -146,20 +125,36 @@ export function closeAi() {
   clearInterval(timer)
   for (const { row } of rows.values()) row.remove()
   rows.clear()
+  cameras = []
+  strip.hidden = true
   spoken.textContent = ''
 }
-// The cameras that the AI watches while this screen is open
+// A phone's clock can stand still while it sleeps. What was said before that is not about now.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || !rows.size) return
+  for (const r of rows.values()) r.at = r.said = -Infinity
+  paintAi()
+})
+// The cameras that the AI watches for this screen
 export const aiWatches = () => cameras.join()
 
-// Comes with every answer for a preview. `age` says how old the picture is that it is about, and `late` how long the
-// answer was on its way.
-export function hearAi(says, late) {
+// Beside a warning like this, and for a while after it, the only decision that makes sense is to wait. A yellow one can
+// also say that somebody is close.
+const isNear = ({ title, level }) => level === 'now' || /\bclos/i.test(title)
+
+// Comes with every answer for a preview. `age` says how old the picture is that it is about, `ago` how old the words
+// are, and `late` how much longer than usual the answer was on its way. The page leaves the line free for `rest`.
+export function hearAi(says, late, rest) {
   const now = performance.now()
   for (const [name, r] of rows) {
-    if (!says[name]) continue
-    r.says = says[name]
-    r.at = now - late - (r.says.age || 0)
-    for (const { title, level } of r.says.warnings) r.kept.set(title, { title, level, last: now })
+    const about = says[name]
+    const said = now - late - (about?.ago || 0)
+    // One that hung on its way can be older than what is there
+    if (!about || said < r.said) continue
+    Object.assign(r, { says: about, said, rest, at: now - late - (about.age || 0) })
+    r.asked = about.decision ? now - late - about.decision.age : 0
+    for (const { title, level } of about.warnings) r.kept.set(title, { title, level, last: now })
+    if (about.warnings.some(isNear)) nearAt = Math.max(nearAt, said)
   }
   if (rows.size) paintAi()
 }
@@ -168,10 +163,14 @@ export function paintAi() {
   const now = performance.now()
   const news = []
   let newest = null
+  let near = false
+  let blind = false
   for (const [name, r] of rows) {
-    const old = now - r.at > OLD_MS
+    const old = now - r.at > OLD_MS + r.rest
     const quiet = old || !watching()
-    const why = !watching() ? 'No preview is open.' : old ? 'Waiting for an answer.' : r.says.why
+    const waits =
+      r.says || now - r.opened > OLD_MS ? 'Waiting for an answer.' : 'The AI is starting.'
+    const why = !watching() ? 'No preview is open.' : old ? waits : r.says.why
     // First what is true now, most urgent first, and behind it what was true a moment ago
     const current = quiet ? [] : r.says.warnings
     const isTrue = ({ title }) => current.some((w) => w.title === title)
@@ -182,7 +181,11 @@ export function paintAi() {
     const first = reds[0] || all[0]
     const others = current.filter((w) => w !== first)
     const red = others.filter((w) => w.level === 'now').length
-    const kind = first ? first.level : why ? 'off' : 'checking'
+    // Loading the AI can take a minute. That is no fault.
+    const starts = /\bstarting\b/.test(why)
+    const kind = first ? first.level : starts ? 'starts' : why ? 'off' : 'checking'
+    near ||= all.some(isNear)
+    blind ||= !!why
     const [mark, , text, count] = r.row.children
     if (r.row.className !== 'ai-row ' + kind) {
       r.row.className = 'ai-row ' + kind
@@ -193,7 +196,7 @@ export function paintAi() {
       first
         ? first.title
         : why
-          ? 'Not checking. ' + why.replace(/([^.])$/, '$1.')
+          ? (starts ? '' : 'Not checking. ') + why.replace(/([^.])$/, '$1.')
           : 'Checking. Look yourself too.',
     )
     write(count, red ? `+${red} red` : others.length ? `+${others.length}` : '')
@@ -204,18 +207,24 @@ export function paintAi() {
       if (!(now - r.told.get(title) < AGAIN_MS)) news.push(camera + title + '.')
       r.told.set(title, now)
     }
-    if (r.says && kind === 'off' && r.was !== 'off') news.push(camera + text.textContent)
-    if (r.says) r.was = kind
+    if (kind !== 'off') r.on = now
+    const isNews = r.toldOff < r.on && now - r.toldOff > AGAIN_MS
+    if (now - r.on > WAITED_MS && isNews) {
+      news.push(camera + text.textContent)
+      r.toldOff = now
+    }
     // The program sends the same decision with both cameras. The newest word counts, also when it takes it back.
-    if (!quiet && r.says.age !== undefined && !(newest?.at > r.at)) newest = r
+    if (!quiet && r.says.age !== undefined && !(newest?.said > r.said)) newest = r
   }
   // A new element, so that the same words are read out again
   if (news.length) spoken.replaceChildren(el('span', news.join(' ')))
-  const { at, says } = newest || {}
-  const { text, sure, age } = says?.decision || {}
-  const seconds = text && Math.round((age - says.age + now - at) / 1000)
+  const { text, sure } = newest?.says.decision || {}
+  // Any other decision needs all cameras, nobody close, and a question from after somebody was
+  const isShown = text === 'Wait' || (text && !near && !blind && newest.asked > nearAt)
   write(
     decision.lastElementChild,
-    text ? `${text}, ${Math.round(sure * 100)}% sure, ${seconds} s old` : 'none now',
+    isShown
+      ? `${text}, ${Math.round(sure * 100)}% sure, ${Math.round((now - newest.asked) / 1000)} s old`
+      : 'none now',
   )
 }

@@ -266,6 +266,11 @@ export function serveField({
       if (live && req.method === 'GET' && req.url.startsWith('/live?')) {
         if (!paired()) return signIn()
         const query = new URL(req.url, 'https://field.invalid').searchParams
+        const watch = (query.get('ai') || '').split(',')
+        if (query.has('left')) {
+          live.leave(query.get('left').split(','), watch)
+          return send(200, {})
+        }
         const gone = new AbortController()
         res.once('close', () => gone.abort())
         const began = performance.now()
@@ -279,7 +284,7 @@ export function serveField({
               : await live.next(name, Number(query.get('after')) || 0, {
                   anyway: query.get('anyway') === '1',
                   controls: controls(),
-                  watch: (query.get('ai') || '').split(','),
+                  watch,
                   gone: gone.signal,
                   device,
                   guest: !practice && !!device.viewer,

@@ -151,6 +151,24 @@
   color: #e6edf3;
   background: rgb(11 20 28 / 75%);
 }
+/* In a low preview, the question and its button need all the room */
+.live-view {
+  container-type: size;
+}
+@container (max-height: 230px) {
+  .live-message {
+    gap: 4px;
+    padding: 4px 8px;
+  }
+  .live-message:has(button:not([hidden])) ~ .live-top {
+    visibility: hidden;
+  }
+  .live-message:has(button:not([hidden])) .live-note {
+    padding: 2px 8px;
+    font-size: 13px;
+    line-height: 17px;
+  }
+}
 .live-tools {
   position: absolute;
   right: 8px;

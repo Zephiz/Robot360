@@ -20,12 +20,26 @@ function jpeg(text, [width, height] = [800, 600]) {
   const size = Buffer.from('ffc0000b08000000000101110000', 'hex').subarray(0, 13)
   size.writeUInt16BE(height, 5)
   size.writeUInt16BE(width, 7)
-  const [start, end] = ['ffd8ffe0000478ff', 'ffd9'].map((h) => Buffer.from(h, 'hex'))
+  const [start, end] = ['ffd8ffe000047878', 'ffd9'].map((h) => Buffer.from(h, 'hex'))
   return Buffer.concat([start, size, Buffer.from(text), end])
+}
+// A browser reads past `part` and sees 16000 x 16000. Who takes what follows it as a length lands on a small size.
+function trick(part) {
+  const small = jpeg('', [8, 8]).subarray(8)
+  const huge = jpeg('', [16000, 16000])
+  const picture = Buffer.concat([
+    huge.subarray(0, 8),
+    Buffer.from(part, 'hex'),
+    huge.subarray(8),
+    Buffer.alloc(70000, 'x'),
+  ])
+  small.copy(picture, 10 + picture.readUInt16BE(10))
+  Buffer.from('ffd9', 'hex').copy(picture, picture.length - 2)
+  return picture
 }
 const shows = (answer, text) => String(answer.data).includes(text)
 function frame(about, data = Buffer.alloc(0)) {
-  const head = Buffer.from(JSON.stringify(about))
+  const head = Buffer.from(typeof about === 'string' ? about : JSON.stringify(about))
   const sizes = Buffer.alloc(8)
   sizes.writeUInt32LE(head.length, 0)
   sizes.writeUInt32LE(data.length, 4)
@@ -93,13 +107,13 @@ function ownCamera({ idleMs = 200, ...more } = {}) {
 }
 async function views(
   t,
-  { sources, answer, idleMs = 400, waitMs = 60, startsMs = 300, ...more } = {},
+  { sources, answer, idleMs = 400, waitMs = 60, startsMs = 300, lateMs, ...more } = {},
 ) {
   const ai = await program(t, answer)
   const live = liveViews({
     sources: sources || { front: ownCamera(), rear: ownCamera(), lidar: ownCamera() },
     ai: (name, options) =>
-      aiCamera(name, ai.address, { ...quick, idleMs, waitMs, ...options, startsMs }),
+      aiCamera(name, ai.address, { ...quick, idleMs, waitMs, ...options, startsMs, lateMs }),
     wizard: () => 0,
     ...more,
   })
@@ -177,6 +191,17 @@ test("the camera's own preview shows the picture while the AI has none, and ends
   await until(async () => (await front()) && !own.running())
   const took = performance.now() - first
   assert.ok(took > 1500 && took < 2600, String(took))
+  // A picture now and then is not steady, so the camera isn't given up and opened again each time
+  const { opened } = own.seen
+  ai.say({ age_ms: null, why: 'No camera picture', boxes: [] })
+  await until(async () => (await front()) && own.running(), 4000)
+  for (let i = 0; i < 3; i++) {
+    for (const res of ai.open) res.write(frame({ ...SEEN, ...ai.clock() }, jpeg('ai')))
+    await until(async () => shows(await front(), 'ai'))
+    for (const end = performance.now() + 1500; performance.now() < end; await delay(20))
+      await front()
+  }
+  assert.deepEqual([own.running(), own.seen.opened], [true, opened + 1])
   // When the AI is gone, there is no waiting for it
   ai.hush()
   for (const res of ai.open) res.destroy()
@@ -199,6 +224,24 @@ test('the AI lets go of a camera soon after the last screen was closed', async (
   last.abort()
   await Promise.all(screens)
   await until(() => !ai.open.size, 3200)
+})
+
+test('the AI ends within three seconds of the last screen that switched it off', async (t) => {
+  const { ai, live, front } = await views(t, { idleMs: 15000 })
+  // Its last request with the AI came to its end, so nothing else tells that it was the last one
+  const other = async () => {
+    for (let i = 0; i < 40; i++, await delay(100)) await front(['front'])
+  }
+  await until(async () => (await front()) && ai.open.size)
+  ai.say({}, 'ai')
+  live.leave([], ['front', 'nothing'])
+  await other()
+  assert.equal(ai.open.size, 1)
+  const began = performance.now()
+  live.leave([], ['front'])
+  await until(async () => (await live.next('front', 0)) && !ai.open.size, 3200)
+  assert.ok(performance.now() - began > 1000)
+  assert.equal(ai.asked.length, 1)
 })
 
 test('what the AI says ends with its picture, and a program that is gone is tried again', async (t) => {
@@ -275,6 +318,12 @@ test('nonsense from the program ends the connection and never reaches the screen
     'no JPEG': () => frame(SEEN, Buffer.from('<svg onload=alert(1)>')),
     // Small, but it would take gigabytes of memory on every screen
     'a small file with a huge picture': () => frame(SEEN, jpeg('', [16000, 16000])),
+    ...Object.fromEntries(
+      ['ff01', 'ffd0', 'ff', 'ff00'].map((part) => [
+        'a hidden size behind ' + part,
+        () => frame(SEEN, trick(part)),
+      ]),
+    ),
     'a picture without a size': () => frame(SEEN, Buffer.from('ffd8ffe0000478ffffd9', 'hex')),
     'half a picture': () => frame(SEEN, jpeg('x').subarray(0, -2)),
     'too many frames': () => Buffer.concat(Array(40).fill(good)),
@@ -287,7 +336,9 @@ test('nonsense from the program ends the connection and never reaches the screen
     res.write(good)
     await delay(40)
     res.write(make())
-    await until(() => !ai.open.has(res), 1000).catch(() => assert.fail(name))
+    await until(async () => (await front()) && !ai.open.has(res), 1000).catch(() =>
+      assert.fail(name),
+    )
   }
   assert.equal((await front()).ai.front.why, 'Unreadable AI answer.')
   await until(async () => String((await front()).data) === 'own')
@@ -348,6 +399,33 @@ test('what was held up on the way counts as old as it is', async (t) => {
     return shows(answer, 'new') && answer.age < 300
   })
   assert.equal(ai.asked.length, 1)
+})
+
+test("a wrong clock of the program doesn't hide its words for long", async (t) => {
+  const { ai, front } = await views(t, { lateMs: 600 })
+  void front()
+  await until(() => ai.open.size)
+  const now = async () => (await front()).ai.front
+  ai.say({}, 'ai')
+  await until(async () => (await now()).why === '')
+  // A time without an end counts as none
+  const endless = JSON.stringify({ ...SEEN, clock_ms: 0 }).replace(
+    '"clock_ms":0',
+    '"clock_ms":1e999',
+  )
+  for (const res of ai.open) res.write(frame(endless))
+  await delay(100)
+  assert.equal((await now()).why, '')
+  // A minute too high for a moment, so that everything after it looks a minute late
+  const { clock } = ai
+  ai.clock = () => ({ ...clock(), clock_ms: clock().clock_ms + 60000 })
+  ai.say({}, 'ai')
+  await delay(100)
+  ai.clock = clock
+  ai.say({}, 'ai')
+  await until(async () => (await now()).why === 'No new picture.')
+  await until(async () => (await now()).why === '', 3000)
+  assert.equal(ai.asked.length, 2)
 })
 
 test('a row does not jump while the pictures are nearly too old', async (t) => {
