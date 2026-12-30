@@ -496,6 +496,7 @@ try {
         }, on)
       await lock(true)
       await quietProgram()
+      await delay(14000)
       await lock(false)
       await isOn()
       await context.setOffline(true)

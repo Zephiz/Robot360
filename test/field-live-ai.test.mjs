@@ -569,7 +569,8 @@ test('only what the screen knows is passed on', () => {
 test('the AI goes on in a walk and beside every recording until its button is pressed', async (t) => {
   let walks = ''
   let wizard = 0
-  const own = ownCamera({ blocked: () => walks })
+  let recorded = false
+  const own = ownCamera({ blocked: () => walks, recorded: () => recorded })
   const { ai, live } = await views(t, {
     sources: { front: own, rear: ownCamera() },
     ...{ wizard: () => wizard, idleMs: 8000, steadyMs: 100 },
@@ -599,13 +600,42 @@ test('the AI goes on in a walk and beside every recording until its button is pr
   await isOn(4)
   walks = ''
   // Field records the camera, and then the Wizard does. Nobody is asked for a picture that is there anyway.
+  recorded = true
+  const connections = ai.asked.length
   await live.release(['front'])
   await isOn(5)
+  recorded = false
   wizard = 1
   await isOn(6)
+  assert.equal(ai.asked.length, connections)
+  // The AI was no yes to a second reader of Field's own
   live.leave([], ['front', 'rear'], { no: 7 })
-  assert.match((await live.next('front', 0)).waiting, /The Wizard is recording/)
+  const { waiting, ask: asks } = await live.next('front', 0, { controls: true })
+  assert.match(waiting, /The Wizard is recording/)
+  assert.deepEqual([asks, own.running()], [true, false])
   await isOn(8)
+})
+
+test('Field lets go of a camera for every recording, while the AI stays', async (t) => {
+  let wizard = 0
+  // Its own preview still runs beside the AI, as in the first seconds after the tap
+  const own = ownCamera({ idleMs: 5000 })
+  const { ai, live, front } = await views(t, {
+    ...{ sources: { front: own }, wizard: () => wizard, steadyMs: 60000 },
+  })
+  ai.say({}, 'ai')
+  await live.next('front', 0)
+  await until(async () => shows(await front(), 'ai'))
+  assert.equal(own.running(), true)
+  wizard = 1
+  assert.ok(shows(await front(), 'ai'))
+  await until(() => !own.running(), 300)
+  wizard = 0
+  own.keep()
+  await until(() => own.running())
+  // A recording of Field says so before it takes the camera
+  await live.release(['front'])
+  assert.deepEqual([own.running(), ai.open.size, ai.asked.length], [false, 1, 1])
 })
 
 test('the AI goes on by itself when a screen is back after a break', async (t) => {
