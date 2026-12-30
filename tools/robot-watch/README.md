@@ -163,7 +163,7 @@ The detector rows and the temperature are from a run of 5 minutes with d1-Omni-2
 
 - This program on the robot: resizing, Python, the rules, the pictures for Field and the real helmet checks of two cameras come on top of the times above. `rate` and `age_ms` in the stream show it.
 - The whole delay from the scene to the alert, with the camera and the network in it.
-- Two readers on a camera while the robot walks or Field records. Field closes the connection then.
+- Two readers on a camera while the robot walks or Field records. The connection stays open then, until somebody presses AI off.
 - The load on the navigation computer while Field passes on both streams.
 - Walking, a route, recording or mapping while it runs, and whether navigation stays comfortable then. Also what loading the models does during a walk.
 - An hour in the sun or in a hot room, and the battery.
