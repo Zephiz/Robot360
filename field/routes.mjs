@@ -308,8 +308,10 @@ export function createRouteRunner({
   let lookUntil = 0
   // Until then, somebody only wants to know whether the robot walks
   let watchUntil = 0
-  // A point that got no answer before its connection was given up. The robot can still take it later. `stopped` is set
-  // while a stop that somebody tapped after it is still open.
+  // A point that got no answer before its connection was given up. The robot can still take it later, so Field ends every
+  // walk to a point with this number, until it sends another one. That can also hit a point of the controller: better a
+  // robot that stops than one that walks after a stop. `stopped` is set while a stop that somebody tapped after it is
+  // still open.
   let late = null
   // The screen's permission to start one route, see ready()
   let pass = null
@@ -995,8 +997,6 @@ export function createRouteRunner({
     }
     if (task !== 'unknown') unseen = false
     if (task === 'moving') {
-      // The controller counts its points too, and may come to the same number later
-      if (late && late.point !== state.point) late = null
       onlySeen = onlyLook && (!stray || onlySeen)
       stray = true
       if (onlyLook) return task
