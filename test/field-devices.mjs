@@ -620,6 +620,8 @@ try {
       const json = { error: 'The robot did not confirm the stop.', open: true }
       return request.fulfill({ status: 409, json })
     }
+    const json = { error: 'Your tap was for the run before.', late: true }
+    if (answers === 'before') return request.fulfill({ status: 409, json })
     if (answers)
       return request.fulfill({ status: 409, json: { error: 'Only the device in control can.' } })
   })
@@ -685,6 +687,19 @@ try {
     return [...all]
   })
   assert.deepEqual(showed, ['Stopping…', 'Stop robot'])
+  // A tap that came too late for its run is said as long as the next one goes on, and never beside a walking robot
+  answers = 'before'
+  offers = 'route'
+  await phone.stop().filter({ hasText: 'Stop route' }).waitFor()
+  const tooLate = refused('#panel').getByText('for the run before')
+  await phone.stop().tap()
+  await tooLate.waitFor()
+  offers = 'recording'
+  await phone.stop().filter({ hasText: 'Stop recording' }).waitFor()
+  await delay(2500)
+  assert.ok(await tooLate.isVisible())
+  offers = 'robot'
+  await refused('#panel').getByText('may still be walking').waitFor()
   await phone.page.unroute('**/status')
   await leave()
   await phone.tap('Unpair')

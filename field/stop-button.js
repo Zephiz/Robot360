@@ -43,8 +43,11 @@ export function showStop(kind) {
   if (!kind && current) return
   const before = refused
   // An open stop is over once the robot has confirmed. Every other answer belongs to what there was to stop then. With
-  // nothing to stop, no next tap clears it, so it goes once it has been read.
-  const over = kind !== what && (!refused?.open || (walks(what) && !walks(kind)))
+  // nothing to stop, no next tap clears it, so it goes once it has been read. A stop that came too late for its run was
+  // refused because of what goes on now, so that is said as long as it goes on.
+  const over = refused?.late
+    ? !kind || walks(kind)
+    : kind !== what && (!refused?.open || (walks(what) && !walks(kind)))
   if (over || (!kind && performance.now() - refusedAt > READ_MS)) refused = null
   if (kind === what && refused === before) return
   what = kind
