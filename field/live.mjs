@@ -573,7 +573,15 @@ function wizardRecords(name) {
 
 // `sources` holds what this robot has: lidar, front, rear. `map(name)` gives the thinned points of a saved map.
 // `ai(name, options)` is what the detection program sees in a camera, on a robot that has one.
-export function liveViews({ sources, map, ai, wizard = wizardRecords, steadyMs = STEADY_MS }) {
+// `walks()` asks the robot whether it walks, for the Stop button on every screen.
+export function liveViews({
+  sources,
+  map,
+  ai,
+  walks = () => {},
+  wizard = wizardRecords,
+  steadyMs = STEADY_MS,
+}) {
   const allowed = {} // the recording of the Wizard that somebody said yes to, for each camera
   const eyes = {}
   const near = { at: -Infinity } // what one camera of the AI sees counts for the decision in both
@@ -620,6 +628,8 @@ export function liveViews({ sources, map, ai, wizard = wizardRecords, steadyMs =
       who.page = pageOf(who)
       const watched = Object.keys(eyes).filter((n) => watch.includes(n) && !eyes[n].isOld(who))
       for (const n of watched) eyes[n].keep(who)
+      // The AI goes on whatever the answer is. The camera's own preview asks too, but it is off beside the AI.
+      if (watched.length) walks()
       const says = (answer) =>
         answer && watched.length
           ? { ...answer, ai: Object.fromEntries(watched.map((n) => [n, eyes[n].now()])) }

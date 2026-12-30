@@ -22,6 +22,7 @@ import { practiceNavClient } from '../field/nav.mjs'
 import { createRouteRunner } from '../field/routes.mjs'
 import { fieldCapture, practiceCapture } from '../field/capture.mjs'
 import { helperLink, practiceX5, x5Camera } from '../field/x5.mjs'
+import { liveViews } from '../field/live.mjs'
 import { runRecord } from '../field/run-record.mjs'
 import { previewName } from '../workshop/lib/session-inputs.mjs'
 import { poseAt, timeline } from '../field/run-time.js'
@@ -636,6 +637,42 @@ test('an open camera preview only looks whether the robot walks', async (t) => {
   assert.ok(asked - before < 2)
   phase = 'building'
   assert.match(runner.walks(), /makes a map/)
+})
+
+test('Stop appears for a walk that is not of Field also while the AI gives the picture in Live', async (t) => {
+  const e = env(t, { points: line })
+  const runner = e.open({ stopAgainMs: 10, keepAskingMs: 60 })
+  const { robot, end } = stubborn(e)
+  t.after(end)
+  robot.stands = true
+  e.nav.queryNavState = async () => ({ status: robot.stands ? 0 : 3 })
+  // The AI's picture is there, so the camera's own preview, which asks too, is off
+  const own = { running: () => false, stop: async () => {} }
+  const eye = {
+    ...{ keep() {}, isOld: () => false, wanted: () => true, starting: () => false },
+    ...{
+      fresh: () => true,
+      steady: () => true,
+      now: () => ({}),
+      next: async () => ({ data: 'ai' }),
+    },
+  }
+  const live = liveViews({
+    ...{ sources: { front: own }, ai: () => eye, wizard: () => 0, walks: () => runner.walks() },
+  })
+  const look = async () => (await live.next('front', 0, { watch: ['front'] })).data
+  await delay(200)
+  assert.equal(runner.statusSnapshot().stray, false)
+  robot.stands = false
+  robot.cancels = 0
+  await until(async () => {
+    assert.equal(await look(), 'ai')
+    return runner.statusSnapshot().stray
+  }, 'the walk to be noticed')
+  // The AI goes on, and looking stops nothing
+  assert.deepEqual([await look(), robot.cancels], ['ai', 0])
+  robot.stands = true
+  await until(async () => !((await look()) && runner.statusSnapshot().stray), 'the robot to stand')
 })
 
 test('a recording ends the late point of the run before it, also when only a preview has seen the walk', async (t) => {

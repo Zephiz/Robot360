@@ -174,6 +174,7 @@ live = liveViews(
         },
         map: savedMap({ dirs: roots }),
         ...(ai && { ai: (name, options) => aiCamera(name, ai, options) }),
+        walks: () => routes.walks(),
       },
 )
 // Like the real camera, which gives its battery and card space only on request
