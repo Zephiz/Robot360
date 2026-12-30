@@ -72,7 +72,6 @@ const QUIET = { age_ms: 200, why: null, boxes: [], warnings: [] }
 const WORDS = [
   'Not checking. View is partly covered.',
   'The camera is starting.',
-  'Not checking. Waiting for the robot.',
   'Not checking. The AI is starting.',
   'Not checking. No answer from the AI.',
   'Not checking. Unreadable AI answer.',
@@ -117,7 +116,7 @@ const address = '127.0.0.1:' + program.address().port
 
 // The robot, as far as Field knows
 let walks = false
-let stands = true
+const PAUSED = 'Paused while the robot walks.'
 const camera = (name) =>
   source(
     (put, ended) => {
@@ -125,7 +124,7 @@ const camera = (name) =>
       const timer = setInterval(put, 200, picture)
       return () => (clearInterval(timer), ended())
     },
-    { idleMs: 1000 },
+    { idleMs: 1000, blocked: () => (walks ? PAUSED : '') },
   )
 const store = { read: () => null, write: () => {} }
 const field = createField({ connect: practiceDriver, practice: true, store })
@@ -138,7 +137,6 @@ const start = async (ai) => {
   const live = liveViews({
     sources: { lidar: practiceLidar(), front: camera('front'), rear: camera('rear') },
     wizard: (name) => (name === 'front' ? wizard : 0),
-    robot: { walks: () => walks, stands: () => stands },
     ...(ai && { ai: (name, options) => aiCamera(name, address, { ...options, retryMs: 300 }) }),
   })
   const server = serveField({ host: '127.0.0.1', port: 0, field, routes, live })
@@ -467,50 +465,46 @@ try {
     await turned(true)
     await view('front').locator('.live-boxes i').first().waitFor()
 
-    // A walk switches it off, and it stays off when the robot stands. A tap meanwhile changes nothing.
-    const button = () => ai.getAttribute('aria-pressed')
-    const isOff = async (text) => {
-      const line = page.locator('.ai-ended').getByText(text, { exact: true })
-      await line.waitFor()
-      assert.equal(await button(), 'false')
-      assert.ok(
-        await line.evaluate(
-          (e) => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.parentElement.clientHeight,
-        ),
+    // Only its button switches it off. It goes on while the robot walks, and so does the picture of the camera, whose own
+    // preview pauses then.
+    const isOn = async () => {
+      const old = await view('front').getAttribute('data-n')
+      await page.waitForFunction(
+        (n) => document.querySelector('.live-view[data-view=front]').dataset.n !== n,
+        old,
       )
+      await says_('front', 'Person close in front')
+      await view('front').locator('.live-boxes i').first().waitFor()
+      assert.deepEqual([await ai.getAttribute('aria-pressed'), asked], ['true', 2])
     }
-    const WALKS = 'AI off, the robot may be walking. Tap AI again when it stands.'
-    const stripAt = await place(page, SCREEN)
     walks = true
-    await isOff(WALKS)
-    assert.deepEqual(await place(page, SCREEN), stripAt)
+    await delay(1000)
+    await isOn()
     await snap('walked')
+    await turned(false)
+    await view('front').getByText(PAUSED).waitFor()
     await quietProgram()
-    await ai.click()
-    await page.waitForFunction(() => document.querySelector('.ai-ended').hidden === false)
-    await isOff(WALKS)
-    walks = false
-    await delay(1500)
-    assert.deepEqual([await button(), asked], ['false', 0])
-    // It begins as soon as the robot has said that it stands
-    stands = false
     await turned(true)
-    await says_('front', 'Not checking. Waiting for the robot.')
-    await delay(600)
-    assert.deepEqual([await button(), asked], ['true', 0])
-    stands = true
-    await says_('front', 'Person close in front')
-    // After a break that the page doesn't notice, such as a locked phone, it needs a tap too
+    await isOn()
+    walks = false
     if (width === 390) {
+      // A locked phone lets go of it, and so does one without a connection. It goes on afterwards without a tap.
+      const lock = (on) =>
+        page.evaluate((hidden) => {
+          Object.defineProperty(document, 'hidden', { configurable: true, value: hidden })
+          document.dispatchEvent(new Event('visibilitychange'))
+        }, on)
+      await lock(true)
+      await quietProgram()
+      await lock(false)
+      await isOn()
       await context.setOffline(true)
-      await delay(16000)
+      await delay(12000)
+      await quietProgram()
       await context.setOffline(false)
-      await isOff('AI off after a break. Tap AI to start it again.')
-      await delay(500)
-      assert.equal(asked, 0)
+      await isOn()
     }
     // With all three previews, nothing lies on a button
-    await turned(true)
     await page.getByRole('button', { name: 'Rear camera' }).click()
     await view('rear').and(page.locator('[data-n]')).waitFor()
     const covered = await page.evaluate(() =>
@@ -586,13 +580,13 @@ try {
     for (const name of ['LiDAR', 'Front camera'])
       await page.locator('#liveChoice').getByRole('button', { name, exact: true }).click()
     await says_('front', 'Not checking. No preview is open.')
-    // A recording switches it off for both cameras
+    // Beside a recording of the Wizard, Field asks before it opens the camera itself. The picture of the AI needs no yes.
+    says = null
     wizard = 1
     await page.locator('#liveChoice').getByRole('button', { name: 'Front camera' }).click()
     const anyway = view('front').getByRole('button', { name: 'Show anyway' })
     await anyway.waitFor()
-    await isOff('AI off during a recording. Tap AI again after it.')
-    await quietProgram()
+    await says_('front', 'Not checking. No answer from the AI.')
     if (width === 390) await snap('asks')
     // In full screen, the AI and the way back can still be tapped, also on the lowest phone
     if (width === 667) await page.setViewportSize({ width, height: 331 })
@@ -604,13 +598,14 @@ try {
     await snap('asks-full')
     await view('front').getByRole('button', { name: 'Smaller' }).click()
     if (width === 667) await page.setViewportSize({ width, height })
-    // The recording ends, and so does the question
-    wizard = 0
     says = ALL
     await anyway.waitFor({ state: 'hidden' })
-    assert.equal(await button(), 'false')
+    await isOn()
+    await turned(false)
+    await anyway.waitFor()
     await turned(true)
-    await view('front').locator('.live-boxes i').first().waitFor()
+    await isOn()
+    wizard = 0
     await page.locator('#liveChoice').getByRole('button', { name: 'LiDAR' }).click()
     await page.locator('#liveOffline').waitFor({ state: 'hidden' })
 

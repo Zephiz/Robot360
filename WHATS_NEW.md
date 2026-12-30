@@ -2,7 +2,7 @@
 
 ## 30 Dec 2026
 
-- **Field → Live** has an **AI** button on a robot with the detection AI. It is off every time Live opens. While nobody has it on, the AI looks at no camera and decides nothing. Turned on, Live shows what the AI sees: boxes with names on the camera pictures, warnings such as **Person close in front**, and the AI's decision with how sure it is. The LiDAR and the front camera open together. View only: the AI never moves, slows or stops the robot, and nothing is saved. When the robot walks a route, or during a recording, the AI goes off and stays off until you tap **AI** again. Field cannot see that somebody drives the robot with the sticks, so turn the AI off before that. **Nobody close** is only about people and vehicles that the AI found, not about walls, holes, steps or somebody it missed. Tried with the real AI program on the pretend robot, not on the robot itself.
+- **Field → Live** has an **AI** button on a robot with the detection AI. It is off every time Live opens. While nobody has it on, the AI looks at no camera and decides nothing. Turned on, Live shows what the AI sees: boxes with names on the camera pictures, warnings such as **Person close in front**, and the AI's decision with how sure it is. The LiDAR and the front camera open together. View only: the AI never moves, slows or stops the robot, and nothing is saved. Only the button turns it off, so it also goes on while the robot walks or records. The first walk with the AI on has to be a measured one. **Nobody close** is only about people and vehicles that the AI found, not about walls, holes, steps or somebody it missed. Tried with the real AI program on the pretend robot, not on the robot itself.
 
 ## 29 Dec 2026
 

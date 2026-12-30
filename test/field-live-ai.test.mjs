@@ -86,7 +86,7 @@ async function until(check, ms = 3000) {
 const quick = { retryMs: 50, letGoMs: 20, againMs: 50 }
 
 // A camera whose own preview gives a new picture every 30 ms while somebody wants it
-function ownCamera({ idleMs = 200, ...more } = {}) {
+function ownCamera({ idleMs = 200, blocked, ...more } = {}) {
   const seen = { opened: 0 }
   const s = source(
     (put, ended) => {
@@ -101,7 +101,7 @@ function ownCamera({ idleMs = 200, ...more } = {}) {
         ended()
       }
     },
-    { idleMs, waitMs: 60, retryMs: 0 },
+    { idleMs, waitMs: 60, retryMs: 0, blocked },
   )
   return { ...s, ...more, seen }
 }
@@ -118,9 +118,6 @@ async function views(
     ...more,
   })
   t.after(() => live.close())
-  // Somebody has just tapped AI, unless a test says otherwise
-  const { next } = live
-  live.next = (name, after, who) => next(name, after, { tapped: true, ...who })
   const front = (watch = ['front'], after = 0) => live.next('front', after, { watch })
   return { ai, live, front }
 }
@@ -569,81 +566,56 @@ test('only what the screen knows is passed on', () => {
   assert.deepEqual([about.secret, readAbout({}).why], [undefined, 'No answer from the AI.'])
 })
 
-test('a walk, a recording and a break switch the AI off until somebody taps it again', async (t) => {
+test('the AI goes on in a walk and beside every recording until its button is pressed', async (t) => {
   let walks = ''
-  let records = false
-  let recorded = 0
-  let stands = true
+  let wizard = 0
+  const own = ownCamera({ blocked: () => walks })
   const { ai, live } = await views(t, {
-    robot: { walks: () => walks, records: () => records, stands: () => stands },
-    // The Wizard records the rear camera
-    wizard: (name) => (name === 'rear' ? recorded : 0),
-    ...{ idleMs: 15000, awayMs: 600 },
+    sources: { front: own, rear: ownCamera() },
+    ...{ wizard: () => wizard, idleMs: 8000, steadyMs: 100 },
   })
-  const ask = async (tapped = false) =>
-    (await live.next('lidar', 0, { watch: ['front', 'rear'], tapped })).ai
-  const off = async () => (await ask()).off
-  const isOff = async (why, words) => {
-    await until(() => !ai.open.size, 1000)
-    const says = await ask()
-    assert.deepEqual([says.off, says.front.why, says.rear.why], [why, words, words])
-    assert.equal(live.aiOn(), false)
+  ai.say({}, 'ai')
+  const ask = async (no, watch = ['front', 'rear']) => {
+    const answer = await live.next('front', 0, { watch, no })
+    return [
+      answer.data && String(answer.data).replace(/.*?(own|ai).*/s, '$1'),
+      answer.ai?.front.why,
+    ]
   }
-  const isOn = async () => {
-    assert.equal((await ask(true)).off, undefined)
-    await until(() => ai.open.size === 2, 2000)
-    assert.equal(live.aiOn(), true)
-  }
-  const pauses = {
-    walk: ['Robot may be walking.', (on) => (walks = on ? 'It walks.' : '')],
-    record: ['A recording runs.', (on) => (records = on)],
-    wizard: ['A recording runs.', (on) => (recorded = on ? 1 : 0)],
-  }
-  // Nobody has tapped it since Field started
-  await isOff('away', 'Nobody looked.')
-  for (const [name, [words, set]] of Object.entries(pauses)) {
-    const why = name === 'wizard' ? 'record' : name
-    await isOn()
-    set(true)
-    await isOff(why, words)
-    // A tap meanwhile changes nothing
-    assert.equal((await ask(true)).off, why)
-    set(false)
+  const isOn = async (no) => {
+    await until(async () => (await ask(no)).join() === 'ai,' && ai.open.size === 2)
+    await until(() => !own.running())
     const { length } = ai.asked
-    for (let i = 0; i < 5; i++, await delay(100)) assert.equal(await off(), why)
-    assert.equal(ai.asked.length, length)
+    for (let i = 0; i < 5; i++, await delay(100)) assert.deepEqual(await ask(no), ['ai', ''])
+    assert.deepEqual([ai.asked.length, own.running(), live.aiOn()], [length, false, true])
   }
-  // Nobody asked for a while, for example because the phone was locked. The robot could have walked meanwhile.
-  await isOn()
-  await delay(300)
-  assert.equal(await off(), undefined)
-  await delay(800)
-  assert.equal(await off(), 'away')
-  await isOff('away', 'Nobody looked.')
-  // It waits until the robot has said that it stands, and goes on when that is a moment ago
-  stands = false
-  const { length } = ai.asked
-  assert.equal((await ask(true)).front.why, 'Waiting for the robot.')
-  await delay(300)
-  assert.deepEqual([await off(), ai.asked.length], [undefined, length])
-  stands = true
-  await until(async () => (await ask()) && ai.open.size === 2)
-  stands = false
-  for (let i = 0; i < 5; i++, await delay(100)) assert.equal(await off(), undefined)
-  assert.equal(ai.open.size, 2)
+  await isOn(1)
+  walks = 'It walks.'
+  await isOn(2)
+  // Pressed in the middle of the walk, it ends, and pressed again it begins
+  live.leave([], ['front', 'rear'], { no: 3 })
+  await until(() => !ai.open.size)
+  assert.deepEqual([(await live.next('front', 0)).waiting, live.aiOn()], ['It walks.', false])
+  await isOn(4)
+  walks = ''
+  // Field records the camera, and then the Wizard does. Nobody is asked for a picture that is there anyway.
+  await live.release(['front'])
+  await isOn(5)
+  wizard = 1
+  await isOn(6)
+  live.leave([], ['front', 'rear'], { no: 7 })
+  assert.match((await live.next('front', 0)).waiting, /The Wizard is recording/)
+  await isOn(8)
 })
 
-test('a recording gets both cameras from the AI at once', async (t) => {
-  const own = ownCamera()
-  const { ai, live } = await views(t, { sources: { front: own, rear: ownCamera() } })
-  const ask = (tapped = true) => live.next('front', 0, { watch: ['front', 'rear'], tapped })
-  await until(async () => (await ask()) && ai.open.size === 2)
-  const released = live.release(['front'])
-  assert.equal((await ask(false)).ai.off, 'record')
-  await released
-  assert.deepEqual([ai.open.size, own.running()], [0, false])
-  await delay(200)
-  assert.equal(ai.open.size, 0)
+test('the AI goes on by itself when a screen is back after a break', async (t) => {
+  const { ai, front } = await views(t, { idleMs: 300 })
+  ai.say({}, 'ai')
+  for (let i = 0; i < 2; i++) {
+    await until(async () => shows(await front(), 'ai'))
+    // As with a locked phone
+    await until(() => !ai.open.size)
+  }
 })
 
 test('what the AI says travels with every live answer, in any language', async (t) => {
@@ -666,8 +638,8 @@ test('what the AI says travels with every live answer, in any language', async (
     return JSON.parse(answer.headers.get('x-live'))
   }
   assert.equal((await ask('view=front')).ai, undefined)
-  const tapped = await ask('view=lidar&ai=front&tapped=1&by=me&no=1')
-  assert.equal(tapped.ai.front.why, 'The AI is starting.')
+  const first = await ask('view=lidar&ai=front&by=me&no=1')
+  assert.equal(first.ai.front.why, 'The AI is starting.')
   await until(() => ai.open.size)
   assert.equal((await (await fetch(url + '/status')).json()).live.aiOn, true)
   const title = 'Orang dekat · 有人 "靠近"\r\nX: 1'

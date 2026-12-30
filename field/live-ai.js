@@ -6,7 +6,7 @@ import { byId, el } from './panel-view.js'
 const strip = byId('liveAi')
 const spoken = byId('liveAiSay')
 const decision = strip.querySelector('.ai-decision')
-const ended = strip.querySelector('.ai-ended')
+const elsewhere = strip.querySelector('.ai-elsewhere')
 const NAMES = { front: 'Front', rear: 'Rear' }
 const OLD_MS = 3000 // like a picture that is late
 const WAITED_MS = 2000 // a shorter gap in the answers is not read out
@@ -94,17 +94,13 @@ function placeNames(view, frame) {
 let cameras = []
 let timer = 0
 let watching = () => true
-let onEnd = () => {}
 let closedAt = -Infinity
 const rows = new Map()
 
-// `whenOff` is called when the robot has switched the AI off, for a walk or a recording. It stays off until somebody
-// wants it again, because it would load again in every pause of a walk.
-export function openAi(names, isWatching, whenOff) {
+export function openAi(names, isWatching) {
   closeAi()
   cameras = names
   watching = isWatching
-  onEnd = whenOff
   strip.hidden = !cameras.length
   if (!cameras.length) return
   for (const name of cameras) {
@@ -126,28 +122,23 @@ export function openAi(names, isWatching, whenOff) {
   timer = setInterval(paintAi, 250)
   paintAi()
 }
-// `why` stays there when it wasn't somebody at this screen who ended it
-export function closeAi(why = '') {
+export function closeAi() {
   clearInterval(timer)
   for (const { row } of rows.values()) row.remove()
   rows.clear()
   cameras = []
   closedAt = performance.now()
-  tell(why)
-  spoken.textContent = why
+  tellElsewhere(false)
+  spoken.textContent = ''
 }
-function tell(text, isBrief = false) {
-  strip.hidden = ended.hidden = !text
-  strip.classList.toggle('brief', isBrief)
-  decision.hidden = !!text
-  ended.textContent = text
+function tellElsewhere(on) {
+  strip.hidden = elsewhere.hidden = !on
+  strip.classList.toggle('elsewhere', on)
+  decision.hidden = on
 }
 // Another device can have the AI on, and then it runs on the robot too
-const ELSEWHERE = 'AI is on for another device.'
 export function aiElsewhere(on) {
-  const isTold = ended.textContent === ELSEWHERE
-  if (rows.size || (on ? ended.textContent : !isTold)) return
-  if (performance.now() - closedAt > ENDS_MS) tell(on ? ELSEWHERE : '', on)
+  if (!rows.size) tellElsewhere(on && performance.now() - closedAt > ENDS_MS)
 }
 // A phone's clock can stand still while it sleeps. What was said before that is not about now.
 document.addEventListener('visibilitychange', () => {
@@ -162,7 +153,6 @@ export const aiWatches = () => cameras.join()
 // are, and `late` how much longer than usual the answer was on its way. The page leaves the line free for `rest`.
 export function hearAi(says, late, rest) {
   const now = performance.now()
-  if (rows.size && says.off) return onEnd(says.off)
   for (const [name, r] of rows) {
     const about = says[name]
     const said = now - late - (about?.ago || 0)

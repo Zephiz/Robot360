@@ -82,16 +82,12 @@
   font-size: clamp(11px, 3.4cqi, 14px);
   line-height: 22px;
 }
-/* In the place of the rows, so that nothing moves */
-#liveAi .ai-ended {
-  grid-area: 1 / 1 / -1 / -1;
-  align-self: center;
+#liveAi .ai-elsewhere {
   padding: 0 var(--side);
   color: white;
   font-size: 14px;
   font-weight: 600;
-  line-height: 20px;
-  white-space: normal;
+  line-height: 24px;
 }
 #liveAi p[hidden] {
   display: none;
@@ -129,8 +125,8 @@
     display: block;
   }
 }
-#liveAi.brief {
-  grid-template-rows: 24px;
+#liveAi.elsewhere {
+  grid-template: 24px / 1fr;
   height: 24px;
 }
 /* Beside the title, with room kept for "Stop recording" and Done */

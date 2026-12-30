@@ -24,7 +24,6 @@ const HOLD_MS = 4000 // a recording gets this long to take a camera
 const FRESH_MS = 3000 // the screen calls an older picture late
 const AI_MS = 1000 // a screen hears this often from the AI, also when the camera gives nothing
 const WANTED_MS = 5000 // a screen that is still open has asked within this time
-const AWAY_MS = 15000 // when no screen has asked for the AI for this long, it needs a new tap
 const STARTS_MS = 3000 // the AI gets this long for its first picture, before the camera's own preview starts
 const STEADY_MS = 2000 // after this long with pictures from the AI, the camera's own preview ends
 const GAP_MS = 1000 // pictures that come further apart are not steady
@@ -572,46 +571,16 @@ function wizardRecords(name) {
   }
 }
 
-// Why the AI is off, as the screens hear it
-const OFF = {
-  walk: 'Robot may be walking.',
-  record: 'A recording runs.',
-  away: 'Nobody looked.',
-}
-
 // `sources` holds what this robot has: lidar, front, rear. `map(name)` gives the thinned points of a saved map.
-// `ai(name, options)` is what the detection program sees in a camera, on a robot that has one. `robot` says for the AI
-// whether the robot may be walking, whether it has just said itself that it stands, and whether Field records anything.
-export function liveViews({
-  sources,
-  map,
-  ai,
-  robot: { walks = () => '', stands = () => true, records = () => false } = {},
-  wizard = wizardRecords,
-  steadyMs = STEADY_MS,
-  awayMs = AWAY_MS,
-}) {
+// `ai(name, options)` is what the detection program sees in a camera, on a robot that has one.
+export function liveViews({ sources, map, ai, wizard = wizardRecords, steadyMs = STEADY_MS }) {
   const allowed = {} // the recording of the Wizard that somebody said yes to, for each camera
-  const taken = {} // until when a recording that starts has each camera for itself
   const eyes = {}
   const near = { at: -Infinity } // what one camera of the AI sees counts for the decision in both
   const open = new Set() // the questions of screens that want the AI
-  const cameras = ['front', 'rear'].filter((n) => sources[n])
-  const recorded = (n) =>
-    sources[n].recorded?.() || wizard(n) || performance.now() < (taken[n] || 0)
-  // The AI is one switch for both cameras, and only a tap switches it on. Nobody has measured yet what it does to a
-  // recording or to a robot that walks. So both switch it off, and it doesn't start by itself in the next pause of a walk.
-  let off = 'away'
-  let lookedAt = -Infinity // when a screen last wanted it
-  function waits(running) {
-    const why = walks() ? 'walk' : records() || cameras.some(recorded) ? 'record' : ''
-    if (why) off = why
-    if (off) return OFF[off]
-    // Field finds out about a walk only by asking the robot, and that takes a moment
-    return running || stands() ? '' : 'Waiting for the robot.'
-  }
-  for (const name of ai ? cameras : [])
-    eyes[name] = ai(name, { blocked: () => waits(eyes[name]?.running()), near })
+  // The AI runs from the tap on its button to the next one, also while the robot walks and beside every recording.
+  for (const name of ai ? ['front', 'rear'].filter((n) => sources[n]) : [])
+    eyes[name] = ai(name, { near })
   // The next picture of a camera. While the AI watches it, its picture is the one that everybody gets, because its boxes
   // fit no other one and the camera then has one reader only. `mine` says whether this screen wants the AI.
   async function look(name, after, mine, who) {
@@ -641,42 +610,38 @@ export function liveViews({
     hasMap: !!map,
     watched: Object.keys(eyes), // the cameras that the AI can watch
     // Whether a screen has the AI on
-    aiOn: () => !off && Object.values(eyes).some((eye) => eye.wanted()),
+    aiOn: () => Object.values(eyes).some((eye) => eye.wanted()),
     map,
     // `who` is the device that asks. Only the one in control may answer the question about the Wizard. `watch` names the
-    // cameras that this screen wants the AI to watch, and `tapped` says that somebody has just switched it on there. What
-    // the AI says comes with every answer.
-    async next(name, after, { anyway, controls, watch = [], tapped, ...who } = {}) {
+    // cameras that this screen wants the AI to watch. What the AI says about them comes with every answer.
+    async next(name, after, { anyway, controls, watch = [], ...who } = {}) {
       const from = Object.hasOwn(sources, name) && sources[name]
       if (!from) throw new FieldError(`${NAMES[name] || 'This view'} is not set up on this robot.`)
       who.page = pageOf(who)
       const watched = Object.keys(eyes).filter((n) => watch.includes(n) && !eyes[n].isOld(who))
-      if (watched.length) {
-        if (tapped) off = ''
-        else if (performance.now() - lookedAt > awayMs) off ||= 'away'
-        lookedAt = performance.now()
-      }
       for (const n of watched) eyes[n].keep(who)
-      const says = (answer) => {
-        if (!answer || !watched.length) return answer
-        const heard = Object.fromEntries(watched.map((n) => [n, eyes[n].now()]))
-        return { ...answer, ai: { ...heard, ...(off && { off }) } }
-      }
+      const says = (answer) =>
+        answer && watched.length
+          ? { ...answer, ai: Object.fromEntries(watched.map((n) => [n, eyes[n].now()])) }
+          : answer
       // The operator decides, because nobody knows whether the camera serves two readers without a fault
       const recording = name !== 'lidar' && !from.recorded?.() && wizard(name)
       // Its yes opens the camera. Others may look on, but not open it again after that device has closed it.
       const allowedNow = allowed[name] === recording && (controls || from.running())
       if (recording && !allowedNow) {
-        if (!anyway || !controls) {
+        // The picture of an AI that is on needs no further reader, and so no yes
+        const isThere = eyes[name]?.fresh() && (watched.includes(name) || eyes[name].wanted())
+        if (anyway && controls) allowed[name] = recording
+        else {
           void from.stop()
-          return says({
-            waiting:
-              `The Wizard is recording the ${NAMES[name].toLowerCase()}. A live picture could disturb that.` +
-              (controls ? '' : ' Only the device in control can show it anyway.'),
-            ask: !!controls,
-          })
+          if (!isThere)
+            return says({
+              waiting:
+                `The Wizard is recording the ${NAMES[name].toLowerCase()}. A live picture could disturb that.` +
+                (controls ? '' : ' Only the device in control can show it anyway.'),
+              ask: !!controls,
+            })
         }
-        allowed[name] = recording
       }
       const quick = watched.length ? { within: AI_MS } : {}
       const question = { page: who.page, watched }
@@ -696,12 +661,9 @@ export function liveViews({
       for (const n of Object.keys(sources)) if (names.includes(n)) sources[n].leave(who)
       for (const n of Object.keys(eyes)) if (watched.includes(n)) eyes[n].leave(who)
     },
-    // A recording goes first. It waits for the camera for a moment only.
+    // A recording goes first. It waits for the camera for a moment only. The AI stays beside it.
     async release(names) {
-      for (const n of names) taken[n] = performance.now() + HOLD_MS
-      const all = Promise.all(
-        [...names.map((n) => sources[n]), ...Object.values(eyes)].map((s) => s?.release()),
-      )
+      const all = Promise.all(names.map((n) => sources[n]?.release()))
       await Promise.race([all, new Promise((done) => setTimeout(done, 2000))])
     },
     close: () =>

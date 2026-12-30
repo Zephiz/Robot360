@@ -62,8 +62,6 @@ async function free(stop) {
 // that it needs a preview no longer, and the robot then knows that it is old.
 const page = Math.random().toString(36).slice(2)
 let no = 0
-// The AI: the last question from before it was switched on, and whether the robot still has to hear of that tap
-const tap = { after: 0, isNew: false }
 
 // The usual way there and back makes no answer older. It rises slowly, for a phone that goes further away.
 const MOST_USUAL_MS = 500
@@ -99,12 +97,6 @@ async function get(path, stop, limit, read, options) {
 }
 const ask = (params, stop, { limit = 12000, rest = 0 } = {}) => {
   const mine = ++no
-  const hear = (says, late) => {
-    // What was asked before the tap is about the time before it
-    if (!says || mine <= tap.after) return
-    tap.isNew = false
-    hearAi(says, late, rest)
-  }
   const read = async (r, waited) => {
     if (r.status === 401) throw Object.assign(Error('Sign in again to go on.'), { signedOut: true })
     const about = JSON.parse(r.headers.get('X-Live'))
@@ -113,13 +105,13 @@ const ask = (params, stop, { limit = 12000, rest = 0 } = {}) => {
     if (about) {
       const late = way(about.held)
       // It comes ahead of the picture, which can take a while
-      hear(about.ai, late)
+      if (about.ai) hearAi(about.ai, late, rest)
       const began = performance.now()
       const data = await r.arrayBuffer()
       return { about, data, late, took: performance.now() - began }
     }
     const answer = await r.json()
-    if (answer.ai) hear(answer.ai, way(answer.held))
+    if (answer.ai) hearAi(answer.ai, way(answer.held), rest)
     if (!r.ok) throw Object.assign(Error(answer.error), { answered: true })
     return answer
   }
@@ -163,7 +155,6 @@ async function follow(tile, stop) {
         {
           ...{ view: tile.name, after, ai: aiWatches() },
           ...(anyway && { anyway: 1 }),
-          ...(tap.isNew && { tapped: 1 }),
         },
         ...[stop, { rest: tile.rest }],
       )
@@ -454,23 +445,17 @@ document.addEventListener('fullscreenchange', () => {
     document.exitFullscreen().catch(() => {})
 })
 
-// ---- The AI. It is off whenever this screen opens, and while it is off on every screen, nothing of it runs on the robot.
-// The robot switches it off too, on every screen.
-const ENDED = {
-  walk: 'AI off, the robot may be walking. Tap AI again when it stands.',
-  record: 'AI off during a recording. Tap AI again after it.',
-  away: 'AI off after a break. Tap AI to start it again.',
-}
-const aiButton = button('AI', () => (aiWatches() ? endAi() : setAi(true)))
+// ---- The AI. It is off whenever this screen opens, and only its button switches it on and off. While it is off on every
+// screen, nothing of it runs on the robot.
+const aiButton = button('AI', () => {
+  const on = !aiWatches()
+  setAi(on)
+  if (!on) void leave('ai')
+})
 aiButton.setAttribute('aria-label', 'AI detection and decision')
-function endAi(why) {
-  setAi(false, ENDED[why])
-  void leave('ai')
-}
-function setAi(on, why) {
-  if (on) openAi(state.live.ai, () => tiles.size > 0, endAi)
-  else closeAi(why)
-  Object.assign(tap, { after: no, isNew: on })
+function setAi(on) {
+  if (on) openAi(state.live.ai, () => tiles.size > 0)
+  else closeAi()
   aiButton.setAttribute('aria-pressed', String(on))
   dialog.classList.toggle('ai-on', on)
 }

@@ -304,7 +304,6 @@ export function createRouteRunner({
   // Nobody saw it walk: a stop got no answer, and until the robot answers it may be walking. Field then only asks.
   let unseen = false
   let looking = false
-  let stoodAt = -Infinity // when the robot last said that it stands
   // Until then, Field also stops a late point of its own
   let lookUntil = 0
   // Until then, somebody only wants to know whether the robot walks
@@ -713,11 +712,6 @@ export function createRouteRunner({
       return 'Paused while Field makes a map. The picture comes back after that.'
     return ''
   }
-  // For the AI, which doesn't start without this. The robot has to have said it itself, just now. `walks` asks it.
-  const stands = () =>
-    practice || !nav?.queryNavState || performance.now() - stoodAt < 1.75 * stopAgainMs
-  // Also for the AI. During a recording without a route somebody drives, and Field can't see that.
-  const isRecording = () => active() || !!saving
 
   // Returns true when the robot reports the point as reached. Any other end of a leg says nothing about where the
   // robot is going, so Field stops it and the run ends.
@@ -998,7 +992,6 @@ export function createRouteRunner({
           : 'unknown'
     if (onRoute() || practice) return task
     if (task === 'still') {
-      stoodAt = performance.now()
       stray = false
       if (late) late.stopped = false
     }
@@ -1655,8 +1648,6 @@ export function createRouteRunner({
     startRoute,
     startManual: (options) => recordRun(null, options),
     walks,
-    stands,
-    isRecording,
     continueRun,
     mark,
     describeMark,

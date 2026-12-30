@@ -291,7 +291,6 @@ export function serveField({
                   anyway: query.get('anyway') === '1',
                   controls: controls(),
                   watch,
-                  tapped: query.get('tapped') === '1',
                   gone: gone.signal,
                   ...who,
                   guest: !practice && !!device.viewer,
