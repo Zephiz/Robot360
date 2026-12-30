@@ -149,7 +149,7 @@ test('the picture and the boxes belong together, and every screen gets them from
     boxes: [{ box: PERSON.box, name: 'person', more: 'no helmet', level: 'now' }],
   })
   assert.ok(age >= 190 && age < 400, String(age))
-  assert.deepEqual(says.front.warnings, SEEN.warnings)
+  assert.deepEqual(says.front.warnings, [{ ...SEEN.warnings[0], near: true }])
   assert.deepEqual([says.front.why, says.front.decision.text], ['', 'Wait'])
   assert.ok((await front(['front'], n)).n > n)
   // Another screen without the AI gets the same picture, and hears nothing of what the AI says
@@ -428,6 +428,25 @@ test("a wrong clock of the program doesn't hide its words for long", async (t) =
   assert.equal(ai.asked.length, 2)
 })
 
+test('a connection that was slow from its first word on says nothing about now', async (t) => {
+  // Headers and frames all come 2.6 s after they were sent
+  const answer = (req, res) => setTimeout(() => res.flushHeaders(), 2600)
+  const { ai, front } = await views(t, { answer, lateMs: 600, idleMs: 5000 })
+  void front()
+  await until(() => ai.open.size)
+  const now = async () => (await front()).ai.front
+  await delay(2650)
+  ai.say({}, 'ai')
+  await until(async () => (await now()).why === 'No new picture.')
+  const why = new Set()
+  for (const end = performance.now() + 400; performance.now() < end;) why.add((await now()).why)
+  assert.deepEqual([...why], ['No new picture.'])
+  // Field tries again after a while, and the way is short then
+  ai.answer = (req, res) => res.flushHeaders()
+  await until(async () => (await now()).why === '')
+  assert.equal(ai.asked.length, 2)
+})
+
 test('a row does not jump while the pictures are nearly too old', async (t) => {
   const { ai, front } = await views(t)
   void front()
@@ -448,15 +467,49 @@ test('a row does not jump while the pictures are nearly too old', async (t) => {
   let i = 0
   const swings = () => i++ % 10 || ai.say({ age_ms: i % 20 < 10 ? 1650 : 1250 }, 'ai')
   assert.deepEqual(await shown(1800, swings), ['', 'No new picture.'])
-  // It comes back once the pictures were new for a second, and a camera that can't see is told at once
-  ai.say({}, 'ai')
+  // It comes back once the pictures were new for a second. A warning, or a camera that can't see, is told at once.
+  ai.say({ warnings: [] }, 'ai')
   const at = performance.now()
+  await until(async () => (await now()).age < 1500)
+  ai.say({}, 'ai')
+  await until(async () => (await now()).warnings.length, 300)
   await until(async () => (await now()).why === '')
   assert.ok(performance.now() - at > 900)
   ai.say({ age_ms: 1650 }, 'ai')
   await until(async () => (await now()).why === 'No new picture.')
   ai.say({ age_ms: null, why: 'The picture is dark', boxes: [] })
   await until(async () => (await now()).why === 'The picture is dark', 500)
+})
+
+test('no decision but "Wait" comes from before somebody was close, on any screen', async (t) => {
+  const { ai, live } = await views(t, { idleMs: 5000 })
+  const both = async () => {
+    const { ai: says } = await live.next('lidar', 0, { watch: ['front', 'rear'] })
+    return [says.front.decision?.text, says.rear.decision?.text]
+  }
+  const go = (age_ms) =>
+    ai.say({ warnings: [], decision: { text: 'Go on', sure: 0.7, age_ms } }, 'ai')
+  await both()
+  await until(() => ai.open.size === 2)
+  // Nobody knows what was there before Field asked
+  go(5000)
+  await delay(300)
+  assert.deepEqual(await both(), [undefined, undefined])
+  go(20)
+  await until(async () => String(await both()) === 'Go on,Go on')
+  // Close in one camera counts for both, also for a yellow warning that no screen has heard of
+  const [front] = ai.open
+  ai.hush()
+  const warnings = [{ level: 'look', title: 'Person close on the left' }]
+  front.write(frame({ ...SEEN, ...ai.clock(), warnings, decision: null }))
+  await delay(300)
+  go(700)
+  await delay(200)
+  assert.deepEqual(await both(), [undefined, undefined])
+  ai.say({ warnings: [], decision: { text: 'Wait', sure: 0.7, age_ms: 9000 } }, 'ai')
+  await until(async () => String(await both()) === 'Wait,Wait')
+  go(20)
+  await until(async () => String(await both()) === 'Go on,Go on')
 })
 
 test('only what the screen knows is passed on', () => {
@@ -502,6 +555,10 @@ test('the AI lets go of a camera for a recording and while the robot walks', asy
   assert.match((await front()).ai.front.why, /^Robot may be walking/)
   await delay(200)
   assert.equal(ai.asked.length, 1)
+  // The walk comes first, because the screen switches the AI off for it
+  recorded = 1
+  assert.match((await front()).ai.front.why, /^Robot may be walking/)
+  recorded = 0
   busy = false
   await until(async () => (await front()) && ai.open.size)
   // The Wizard records, and nobody has said yes to a live picture
@@ -550,6 +607,6 @@ test('what the AI says travels with every live answer, in any language', async (
   await until(async () => (said = (await ask('view=lidar&ai=front,rear')).ai).front.warnings.length)
   assert.deepEqual(Object.keys(said), ['front'])
   assert.deepEqual(said.front.warnings, [
-    { level: 'now', title: 'Orang dekat · 有人 "靠近"X: 1', more: '' },
+    { level: 'now', title: 'Orang dekat · 有人 "靠近"X: 1', more: '', near: true },
   ])
 })

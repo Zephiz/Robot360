@@ -115,15 +115,18 @@ program.listen(0, '127.0.0.1')
 await once(program, 'listening')
 const address = '127.0.0.1:' + program.address().port
 
-const camera = (name) =>
-  source(
+let walks = false // the robot, as far as Field knows
+const camera = (name) => ({
+  ...source(
     (put, ended) => {
       const picture = { about: {}, data: PICTURES[name], type: 'image/jpeg' }
       const timer = setInterval(put, 200, picture)
       return () => (clearInterval(timer), ended())
     },
     { idleMs: 1000 },
-  )
+  ),
+  walks: () => walks,
+})
 const store = { read: () => null, write: () => {} }
 const field = createField({ connect: practiceDriver, practice: true, store })
 const nav = practiceNavClient({ speedMps: 0.2, tickMs: 60 })
@@ -415,6 +418,13 @@ try {
       (old) => document.querySelector('.live-view[data-view=front]').dataset.n !== old,
       shownAt,
     )
+    // Also when a stop has just made every question wait
+    await turned(true)
+    await says_('front', 'Person close in front')
+    await page.evaluate(() => dispatchEvent(new Event('robot360-stop')))
+    await delay(300)
+    await turned(false)
+    await quietProgram()
     for (const again of ['reload', 'Done']) {
       await turned(true)
       await says_('front', 'Person close in front')
@@ -446,6 +456,53 @@ try {
       await quietProgram()
     }
     await turned(true)
+    await view('front').locator('.live-boxes i').first().waitFor()
+
+    // Tapped while the robot walks, it waits. The next walk switches it off, and it stays off when the robot stands.
+    const button = () => ai.getAttribute('aria-pressed')
+    const ended = page.getByText('AI off: the robot walked. Tap AI to start it again.')
+    const stripAt = await place(page, SCREEN)
+    walks = true
+    await ended.first().waitFor()
+    assert.equal(await button(), 'false')
+    assert.deepEqual(await place(page, SCREEN), stripAt)
+    assert.ok(
+      await page
+        .locator('.ai-ended')
+        .evaluate(
+          (e) => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.parentElement.clientHeight,
+        ),
+    )
+    await snap('walked')
+    await quietProgram()
+    await turned(true)
+    await says_('front', 'Not checking. Robot may be walking.')
+    await delay(600)
+    assert.deepEqual([await button(), asked], ['true', 0])
+    walks = false
+    await says_('front', 'Person close in front')
+    await delay(3200)
+    walks = true
+    await ended.first().waitFor()
+    walks = false
+    await delay(1500)
+    assert.deepEqual([await button(), asked], ['false', 0])
+    // With all three previews, nothing lies on a button
+    await turned(true)
+    await page.getByRole('button', { name: 'Rear camera' }).click()
+    await view('rear').and(page.locator('[data-n]')).waitFor()
+    const covered = await page.evaluate(() =>
+      [...document.querySelectorAll('#live button')]
+        .filter((b) => b.checkVisibility())
+        .filter((b) => {
+          const { x, y, width: w, height: h } = b.getBoundingClientRect()
+          return !b.contains(document.elementFromPoint(x + w / 2, y + h / 2))
+        })
+        .map((b) => b.textContent),
+    )
+    assert.deepEqual(covered, [])
+    await snap('three')
+    await page.getByRole('button', { name: 'Rear camera' }).click()
     await view('front').locator('.live-boxes i').first().waitFor()
 
     // The front camera fills the screen, and the rear one can still warn
@@ -517,6 +574,16 @@ try {
     await says_('front', 'Not checking. Camera is recorded.')
     await says_('rear', 'Person close behind')
     if (width === 390) await snap('asks')
+    // In full screen, the AI and the way back can still be tapped, also on the lowest phone
+    if (width === 667) await page.setViewportSize({ width, height: 331 })
+    await view('front')
+      .locator('.live-full')
+      .evaluate((b) => b.click())
+    for (const name of ['AI detection and decision', 'Smaller', 'Show anyway'])
+      await view('front').getByRole('button', { name }).click({ trial: true })
+    await snap('asks-full')
+    await view('front').getByRole('button', { name: 'Smaller' }).click()
+    if (width === 667) await page.setViewportSize({ width, height })
     // The recording ends, and so does the question
     wizard = 0
     says = ALL

@@ -6,10 +6,12 @@ import { byId, el } from './panel-view.js'
 const strip = byId('liveAi')
 const spoken = byId('liveAiSay')
 const decision = strip.querySelector('.ai-decision')
+const ended = strip.querySelector('.ai-ended')
 const NAMES = { front: 'Front', rear: 'Rear' }
 const OLD_MS = 3000 // like a picture that is late
 const WAITED_MS = 2000 // a shorter gap in the answers is not read out
 const LINGER_MS = 2000 // a warning that comes and goes with every picture stays readable
+const SETTLE_MS = 3000 // Field needs this long to find out whether the robot walks
 const AGAIN_MS = 10000 // the same warning is read out again only when it was gone for this long
 const SIGNS = {
   now: ['M10 1.5 19.3 18H.7z', 'M10 7v5.4M10 14.2v2'],
@@ -91,14 +93,19 @@ function placeNames(view, frame) {
 // ---- The rows
 let cameras = []
 let timer = 0
-let nearAt = -Infinity // when somebody or something was last close
 let watching = () => true
+let onWalk = () => {}
+let began = 0 // when the AI first got its turn after it was switched on
 const rows = new Map()
 
-export function openAi(names, isWatching) {
+// `walked` is called once a walk of the robot has ended the AI. It would load again in every pause of a walk, so it
+// stays off until somebody wants it again.
+export function openAi(names, isWatching, walked) {
   closeAi()
   cameras = names
   watching = isWatching
+  onWalk = walked
+  began = 0
   strip.hidden = !cameras.length
   if (!cameras.length) return
   for (const name of cameras) {
@@ -116,18 +123,20 @@ export function openAi(names, isWatching) {
       ...{ on: performance.now(), toldOff: -Infinity }, // when it last checked, and when it was read out that it doesn't
     })
   }
-  nearAt = -Infinity
   strip.prepend(...[...rows.values()].map((r) => r.row))
   timer = setInterval(paintAi, 250)
   paintAi()
 }
-export function closeAi() {
+// `why` stays there when it wasn't somebody at this screen who ended it
+export function closeAi(why = '') {
   clearInterval(timer)
   for (const { row } of rows.values()) row.remove()
   rows.clear()
   cameras = []
-  strip.hidden = true
-  spoken.textContent = ''
+  strip.hidden = !why
+  ended.hidden = !why
+  decision.hidden = !!why
+  ended.textContent = spoken.textContent = why
 }
 // A phone's clock can stand still while it sleeps. What was said before that is not about now.
 document.addEventListener('visibilitychange', () => {
@@ -138,14 +147,14 @@ document.addEventListener('visibilitychange', () => {
 // The cameras that the AI watches for this screen
 export const aiWatches = () => cameras.join()
 
-// Beside a warning like this, and for a while after it, the only decision that makes sense is to wait. A yellow one can
-// also say that somebody is close.
-const isNear = ({ title, level }) => level === 'now' || /\bclos/i.test(title)
-
 // Comes with every answer for a preview. `age` says how old the picture is that it is about, `ago` how old the words
 // are, and `late` how much longer than usual the answer was on its way. The page leaves the line free for `rest`.
 export function hearAi(says, late, rest) {
   const now = performance.now()
+  const why = Object.values(says).map((about) => about.why)
+  if (rows.size && why.some((text) => /\bwalking\b/.test(text))) {
+    if (began && now - began > SETTLE_MS) return onWalk()
+  } else if (why.some((text) => !/\brecorded\b/.test(text))) began ||= now
   for (const [name, r] of rows) {
     const about = says[name]
     const said = now - late - (about?.ago || 0)
@@ -153,8 +162,7 @@ export function hearAi(says, late, rest) {
     if (!about || said < r.said) continue
     Object.assign(r, { says: about, said, rest, at: now - late - (about.age || 0) })
     r.asked = about.decision ? now - late - about.decision.age : 0
-    for (const { title, level } of about.warnings) r.kept.set(title, { title, level, last: now })
-    if (about.warnings.some(isNear)) nearAt = Math.max(nearAt, said)
+    for (const w of about.warnings) r.kept.set(w.title, { ...w, last: now })
   }
   if (rows.size) paintAi()
 }
@@ -184,7 +192,7 @@ export function paintAi() {
     // Loading the AI can take a minute. That is no fault.
     const starts = /\bstarting\b/.test(why)
     const kind = first ? first.level : starts ? 'starts' : why ? 'off' : 'checking'
-    near ||= all.some(isNear)
+    near ||= all.some((w) => w.near)
     blind ||= !!why
     const [mark, , text, count] = r.row.children
     if (r.row.className !== 'ai-row ' + kind) {
@@ -220,8 +228,9 @@ export function paintAi() {
   if (news.length) spoken.append(el('span', news.join(' ') + ' '))
   while (spoken.childElementCount > 5) spoken.firstChild.remove()
   const { text, sure } = newest?.says.decision || {}
-  // Any other decision needs all cameras, nobody close, and a question from after somebody was
-  const isShown = text === 'Wait' || (text && !near && !blind && newest.asked > nearAt)
+  // Beside somebody who is close, and while a camera isn't checked, the only decision that makes sense is to wait. The
+  // robot has left out a decision from before somebody was close.
+  const isShown = text === 'Wait' || (text && !near && !blind)
   write(
     decision.lastElementChild,
     isShown

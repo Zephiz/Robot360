@@ -9,6 +9,7 @@ const FRESH_MS = 1200 // after an old picture it has to be newer than this for B
 const BACK_MS = 1000
 const OLD_DECISION_MS = 20000
 const SILENT_MS = 3000 // no word for this long means that the program is gone
+const PROMISED_MS = 1000 // it answers a new connection within this time
 const LATE_MS = 10000 // frames that all came too late for this long mean that the program's clock can't be right
 const LET_GO_MS = 500 // it needs this long to let go of a camera
 const AGAIN_MS = 30000 // after nonsense, Field leaves the program alone for this long
@@ -50,7 +51,9 @@ export function readAbout({ age_ms: age, why, boxes, warnings, decision }) {
         title: words(w?.title, 120),
         more: words(w?.more, 120),
       }))
-      .filter((w) => w.level && w.title),
+      .filter((w) => w.level && w.title)
+      // A yellow one can also say that somebody is close
+      .map((w) => ({ ...w, near: w.level === 'now' || /\bclos/i.test(w.title) })),
     decision:
       answer && isPart(sure) && isAge(decided) ? { text: answer, sure, age: decided } : null,
   }
@@ -87,6 +90,7 @@ export function aiCamera(
     letGoMs = LET_GO_MS,
     againMs = AGAIN_MS,
     lateMs = LATE_MS,
+    near = { at: -Infinity }, // when somebody or something was last close, in one of the cameras
     ...options
   } = {},
 ) {
@@ -102,12 +106,17 @@ export function aiCamera(
     let again
     // The smallest difference between the program's clock and this one belongs to a frame that didn't wait on its way.
     // Two clocks run slightly apart, so it rises a little.
-    const clock = { least: Infinity, at: 0, good: performance.now() }
+    const asked = performance.now()
+    // Nobody looked before that
+    near.at = asked
+    const clock = { least: Infinity, at: 0, good: asked }
+    // A way that was long from the first frame on shows only in how late the answer itself came
+    let way = 0
     function waited(sent, now) {
-      if (!isAge(sent)) return 0
+      if (!isAge(sent)) return way
       clock.least = Math.min(now - sent, clock.least + (now - clock.at) / 1000)
       clock.at = now
-      return now - sent - clock.least
+      return now - sent - clock.least + way
     }
     const request = http.get(url, { agent: false })
     const end = (why = '', wait) => {
@@ -137,10 +146,12 @@ export function aiCamera(
           throw new Error('This is no picture.')
       }
       said = { ...rest, at, sent }
+      if (rest.warnings.some((w) => w.near)) near.at = Math.max(near.at, sent)
       if (data.length && age < Infinity) put({ about: { boxes }, data, type: 'image/jpeg', at })
     }, MOST_PICTURE)
     request.once('response', (answer) => {
       if (answer.statusCode !== 200) return end(GONE)
+      way = Math.max(0, performance.now() - asked - PROMISED_MS)
       answer.on('error', () => {})
       answer.on('data', (d) => {
         if (closed) return
@@ -184,11 +195,17 @@ export function aiCamera(
       const age = Math.round(now - (why ? sent : at))
       if (age > (slow && !why ? FRESH_MS : OLD_MS)) [slow, slowAt] = [true, now]
       else if (why || now - slowAt > BACK_MS) slow = false
-      if (slow) return { why: 'No new picture.', ...nothing }
+      if (slow && (why || age > OLD_MS)) return { why: 'No new picture.', ...nothing }
       const decided = decision && Math.round(decision.age + now - sent)
+      // Only "Wait" makes sense for a question from before somebody was close
+      const counts =
+        decision &&
+        decided < OLD_DECISION_MS &&
+        (decision.text === 'Wait' || now - decided > near.at)
       return {
-        ...{ why, warnings, age, ago: Math.round(now - sent) },
-        decision: decision && decided < OLD_DECISION_MS ? { ...decision, age: decided } : null,
+        // The row waits until the pictures come steadily again. A warning doesn't.
+        ...{ why: slow ? 'No new picture.' : why, warnings, age, ago: Math.round(now - sent) },
+        decision: counts ? { ...decision, age: decided } : null,
       }
     },
   }

@@ -19,16 +19,19 @@ const tiles = new Map()
 // window drops its requests and asks for no picture for a moment.
 const QUIET_MS = 2000
 const windows = new BroadcastChannel('robot360-stop')
-let room = new AbortController()
+let previews = new AbortController()
+let others = new AbortController()
 let quietUntil = 0
 // Every preview asks anew
 function dropRequests() {
-  room.abort()
-  room = new AbortController()
+  previews.abort()
+  previews = new AbortController()
 }
 function makeRoom() {
   quietUntil = performance.now() + QUIET_MS
   dropRequests()
+  others.abort()
+  others = new AbortController()
 }
 addEventListener('robot360-stop', () => {
   makeRoom()
@@ -62,15 +65,16 @@ function delayed(way) {
 }
 
 // Asks, and reads the answer to its end. It gives up after `limit`, when `stop` aborts and when all requests are dropped.
-async function get(path, stop, limit, read) {
-  for (let left; (left = quietUntil - performance.now()) > 0;) await wait(left, stop)
+async function get(path, stop, limit, read, { signal: dropped } = others) {
   const abort = new AbortController()
   const end = () => abort.abort()
-  const timer = setTimeout(end, limit)
-  const { signal: dropped } = room
   const signals = [stop, dropped]
   for (const s of signals) s.addEventListener('abort', end)
   if (signals.some((s) => s.aborted)) end()
+  // One that still waits is dropped too. It could ask for something that nobody wants any more.
+  for (let left; !abort.signal.aborted && (left = quietUntil - performance.now()) > 0;)
+    await wait(left, abort.signal)
+  const timer = setTimeout(end, limit)
   try {
     const began = performance.now()
     const answer = await fetch(path, { cache: 'no-store', signal: abort.signal })
@@ -82,8 +86,8 @@ async function get(path, stop, limit, read) {
     for (const s of signals) s.removeEventListener('abort', end)
   }
 }
-const ask = (params, stop, { limit = 12000, rest = 0 } = {}) =>
-  get('/live?' + new URLSearchParams(params), stop, limit, async (r, waited) => {
+const ask = (params, stop, { limit = 12000, rest = 0, of = previews } = {}) => {
+  const read = async (r, waited) => {
     if (r.status === 401) throw Object.assign(Error('Sign in again to go on.'), { signedOut: true })
     const about = JSON.parse(r.headers.get('X-Live'))
     // What the robot's computer didn't need itself was the way
@@ -100,7 +104,9 @@ const ask = (params, stop, { limit = 12000, rest = 0 } = {}) =>
     if (answer.ai) hearAi(answer.ai, way(answer.held), rest)
     if (!r.ok) throw Object.assign(Error(answer.error), { answered: true })
     return answer
-  })
+  }
+  return get('/live?' + new URLSearchParams(params), stop, limit, read, of)
+}
 
 // The robot can be wrong about its place without a word in its live positions. Its navigation tells, and both have to
 // say the same place.
@@ -360,7 +366,8 @@ function lidar(tile, stop) {
           tell('Loading the saved map…')
           const { about, data, waiting } = await ask(
             { view: 'map', map: activeMap },
-            ...[stop, { limit: 130000 }],
+            // Preparing it can take a while, so only a stop drops it
+            ...[stop, { limit: 130000, of: others }],
           )
           if (wanted !== own) return
           if (!about) tell(waiting)
@@ -423,14 +430,21 @@ document.addEventListener('fullscreenchange', () => {
 })
 
 // ---- The AI. It is off whenever this screen opens, and while it is off on every screen, nothing of it runs on the robot.
-const aiButton = button('AI', () => {
-  const watched = aiWatches()
-  setAi(!watched)
-  if (watched) leave([], watched)
-})
+const aiButton = button('AI', () => (aiWatches() ? endAi() : setAi(true)))
 aiButton.setAttribute('aria-label', 'AI detection and decision')
-function setAi(on) {
-  openAi(on ? state.live.ai : [], () => tiles.size > 0)
+function endAi(why) {
+  const watched = aiWatches()
+  setAi(false, why)
+  leave([], watched)
+}
+function setAi(on, why) {
+  if (on)
+    openAi(
+      state.live.ai,
+      () => tiles.size > 0,
+      () => endAi('AI off: the robot walked. Tap AI to start it again.'),
+    )
+  else closeAi(why)
   aiButton.setAttribute('aria-pressed', String(on))
   dialog.classList.toggle('ai-on', on)
   // So that it begins at once

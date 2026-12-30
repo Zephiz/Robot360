@@ -355,10 +355,15 @@ try {
   })
   const COUNTS = { siteA: 1234, siteB: 2345 }
   let readable = true
+  let reading = false
+  let dropped = 0
   const maps = liveViews({
-    sources: { lidar: own },
-    map: async (name) => {
+    sources: { lidar: own, front: camera('front') },
+    map: async (name, gone) => {
+      reading = true
       if (name === 'siteB') await delay(800)
+      reading = false
+      if (gone.aborted) dropped++
       if (!readable) return { waiting: 'The robot is still preparing another map. Trying again.' }
       const data = deflateSync(Buffer.alloc(COUNTS[name] * 6))
       return { about: { points: COUNTS[name], unit: 0.01, grid: 0.1, middle: [x, y, 0] }, data }
@@ -402,8 +407,14 @@ try {
     await page.getByText('still preparing another map').waitFor()
     await delay(400)
     assert.equal(await isDrawn(COUNTS.siteA), false)
+    // A preview that opens or closes meanwhile doesn't make the robot begin again
+    await page.getByRole('button', { name: 'Front camera' }).click()
+    await page.locator('.live-view[data-view=front][data-n]').waitFor()
     readable = true
+    await until(() => reading, 'The second map was not asked for')
+    await page.getByRole('button', { name: 'Front camera' }).click()
     await until(() => isDrawn(COUNTS.siteB), 'The second map was not drawn')
+    assert.equal(dropped, 0)
     // The robot is somewhere else according to its navigation
     place = [x + 50, y, 8.5]
     await page.getByText('does not know where it is on this map').waitFor()

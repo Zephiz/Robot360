@@ -152,7 +152,7 @@ export function source(
   const timer = setInterval(() => {
     const kept = [...waiting.values()].some((w) => !w.looks)
     if (!kept && performance.now() - asked > idleMs) end?.()
-    else if (!stopped()) start()
+    else if (!stopped() && (kept || !bye)) start()
   }, 250)
   timer.unref()
   const keep = () => {
@@ -551,16 +551,18 @@ export function liveViews({ sources, map, ai, wizard = wizardRecords, steadyMs =
   const allowed = {} // the recording of the Wizard that somebody said yes to, for each camera
   const taken = {} // until when a recording that starts has each camera for itself
   const eyes = {}
+  const near = { at: -Infinity } // what one camera of the AI sees counts for the decision in both
   const screens = {} // how many open requests want the AI to watch each camera
   for (const name of ai ? ['front', 'rear'].filter((n) => sources[n]) : []) {
     // Nobody has measured yet what a second reader of the camera does to a recording or to a robot that walks
     const { recorded, walks } = sources[name]
     const blocked = () => {
-      if (recorded?.() || wizard(name) || performance.now() < taken[name])
-        return 'Camera is recorded.'
-      return walks?.() ? 'Robot may be walking.' : ''
+      // First, because a walk switches the AI off on every screen
+      if (walks?.()) return 'Robot may be walking.'
+      const taking = recorded?.() || wizard(name) || performance.now() < taken[name]
+      return taking ? 'Camera is recorded.' : ''
     }
-    eyes[name] = ai(name, { blocked })
+    eyes[name] = ai(name, { blocked, near })
     screens[name] = 0
   }
   // The next picture of a camera. While the AI watches it, its picture is the one that everybody gets, because its boxes

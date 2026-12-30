@@ -97,6 +97,7 @@
   opacity: 0.35;
 }
 .live-top {
+  z-index: 1;
   position: absolute;
   top: 8px;
   right: 8px;
@@ -160,8 +161,12 @@
     gap: 4px;
     padding: 4px 8px;
   }
-  .live-message:has(button:not([hidden])) ~ .live-top {
+  .live-view:not(.full) > .live-message:has(button:not([hidden])) ~ .live-top {
     visibility: hidden;
+  }
+  /* In full screen, the way back and the AI button stay above them */
+  .full > .live-message {
+    padding-top: 56px;
   }
   .live-message:has(button:not([hidden])) .live-note {
     padding: 2px 8px;
@@ -185,6 +190,20 @@
 }
 .live-tools i {
   width: 6px;
+}
+/* All in one line on the smallest phone, and nothing but the picture and Full screen where there is no room for them */
+@container (max-width: 330px) {
+  #live .live-tools button {
+    padding: 0 9px;
+  }
+  .live-tools i {
+    width: 0;
+  }
+}
+@container (max-height: 110px) {
+  .live-tools {
+    display: none;
+  }
 }
 .live-empty {
   align-self: center;
