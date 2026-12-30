@@ -718,21 +718,23 @@ test('a recording that ends after an open stop does not make Field cancel again 
   await until(() => !now().stray, 'the robot to confirm')
 })
 
-test('an open stop from before ends when a new route sends its point', async (t) => {
+test('an open stop from before is over when a new route has sent its points', async (t) => {
   const e = env(t, { points: line })
   const runner = e.open({ stopAgainMs: 60000 })
   const now = () => runner.statusSnapshot()
   const { robot, end } = stubborn(e)
   t.after(end)
+  // The robot's navigation doesn't say what it does, so nothing else ends the open stop
+  e.nav.queryNavState = async () => {
+    throw Error('No response')
+  }
   await assert.rejects(runner.stopRoute(), (error) => error.open)
   assert.equal(now().stray, true)
   robot.stands = true
+  robot.answer = { ok: true }
   await runner.startRoute(e.route.id, { ...yes, acceptOffRoute: true, acceptUnconfirmed: true })
-  await until(() => robot.numbers.length, 'the point to go out')
-  assert.equal(now().stray, false)
-  await runner.stopRoute()
   await runner.settled()
-  assert.equal(now().stray, false)
+  assert.deepEqual([now().run.status, now().stray], ['completed', false])
 })
 
 test('a stop without a run stays open until the robot has no task', async (t) => {

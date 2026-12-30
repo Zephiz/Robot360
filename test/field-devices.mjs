@@ -584,6 +584,16 @@ try {
   await watcher.snap('open-stop-wide')
   await watcher.page.evaluate(() => scrollTo(0, 200))
   assert.equal(Math.round((await placeOf()).top), 82)
+  // No answer to a stop says the same and more, so one message lies there and not two
+  const silent = watcher.page.locator('.content > .stop-waiting')
+  await watcher.offline(true)
+  await watcher.stop('header').tap()
+  await silent.waitFor()
+  assert.equal(await here.isVisible(), false)
+  await watcher.snap('open-stop-silent')
+  await watcher.offline(false)
+  await silent.waitFor({ state: 'hidden' })
+  await here.waitFor()
   await watcher.page.setViewportSize({ width: 390, height: 844 })
   // Without a connection, the last thing known is that it may be walking
   for (const { page, offline, snap } of [phone, watcher]) {
@@ -683,6 +693,16 @@ try {
   for (const note of notStopped) assert.ok(await note.isVisible())
   await watcher.snap('unconfirmed-map')
   await phone.snap('unconfirmed-sign-in')
+  // With the keyboard open on a phone held sideways, the message leaves the code field free
+  await phone.page.setViewportSize({ width: 844, height: 190 })
+  const pairing = phone.page.locator('#code')
+  await pairing.focus()
+  await pairing.evaluate((input) => scrollBy(0, input.getBoundingClientRect().top - 90))
+  const { x: left, y: over, height: tall } = await pairing.boundingBox()
+  const under = (at) => document.elementFromPoint(...at)?.id
+  assert.equal(await phone.page.evaluate(under, [left + 20, over + tall / 2]), 'code')
+  await phone.snap('unconfirmed-sign-in-keyboard')
+  await phone.page.setViewportSize({ width: 390, height: 844 })
   Object.assign(nav, { queryPose, cancelTask, issuePoint })
   for (const note of notStopped) await note.waitFor({ state: 'hidden' })
   await watcher.tap('Done')

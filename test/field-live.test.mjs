@@ -65,7 +65,7 @@ test('a live source starts for the first screen, serves all of them and ends aft
 })
 
 test('a live source ends soon after the last screen was closed, and later after a slow one', async (t) => {
-  const { s, seen } = handmade({ idleMs: 6000, waitMs: 5000 })
+  const { s, seen } = handmade({ idleMs: 9000, waitMs: 5000 })
   t.after(() => s.close())
   const [first, last] = [new AbortController(), new AbortController()]
   const waits = [first, last].map(({ signal }) => s.next(0, { gone: signal }))
