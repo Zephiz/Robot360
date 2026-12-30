@@ -47,7 +47,8 @@ const RESEND_MS = 4000
 const SOFT_MS = 5000
 const stopWaiting = (text) => {
   for (const box of document.querySelectorAll('.stop-waiting')) {
-    box.firstElementChild.textContent = text
+    // The same words again would be read out again
+    if (box.firstElementChild.textContent !== text) box.firstElementChild.textContent = text
     box.hidden = !text
   }
 }
@@ -55,19 +56,26 @@ let sending = null
 // Sends a stop again and again until the robot answers, also after this screen is closed or the connection was away.
 // `onSilence` runs once when no answer has come. A late Soft E-stop could drop the robot while someone drives it, so
 // after a few seconds it goes on as a normal stop. Returns null when a newer stop took over.
-export async function sendStop(op, { mayWalk = true, onSilence } = {}) {
+export async function sendStop(op, { mayWalk = () => true, onSilence } = {}) {
   const own = (sending = {})
   // The time of day can jump while the stop waits, and the other clock can stand still while the phone sleeps. Too
   // small an age only stops the robot. Too small a time for the Soft E-stop could drop it, so that takes the longer one.
   const began = performance.now()
   const beganAt = Date.now()
   const age = () => Math.round(performance.now() - began)
-  const silence = setTimeout(() => {
+  let telling
+  const tell = () => {
     if (sending !== own) return
     stopWaiting(
       'No answer yet. The robot may not have received the stop. Field keeps sending it.' +
-        (mayWalk ? ' To stop the robot now, use the controller or the physical E-stop.' : ''),
+        (mayWalk() ? ' To stop the robot now, use the controller or the physical E-stop.' : ''),
     )
+  }
+  const silence = setTimeout(() => {
+    if (sending !== own) return
+    tell()
+    // Field can learn meanwhile that the robot walks
+    telling = setInterval(tell, 500)
     onSilence?.()
   }, 3000)
   try {
@@ -87,6 +95,7 @@ export async function sendStop(op, { mayWalk = true, onSilence } = {}) {
     }
   } finally {
     clearTimeout(silence)
+    clearInterval(telling)
     if (sending === own) {
       sending = null
       stopWaiting('')

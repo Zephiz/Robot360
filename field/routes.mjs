@@ -308,7 +308,8 @@ export function createRouteRunner({
   let lookUntil = 0
   // Until then, somebody only wants to know whether the robot walks
   let watchUntil = 0
-  // A point that got no answer before its connection was given up. The robot can still take it later.
+  // A point that got no answer before its connection was given up. The robot can still take it later. `stopped` is set
+  // while a stop that somebody tapped after it is still open.
   let late = null
   // The screen's permission to start one route, see ready()
   let pass = null
@@ -644,6 +645,7 @@ export function createRouteRunner({
     const records = new Set([...(asking?.records || []), run])
     asking = null
     stray = unseen = false
+    if (late) late.stopped = false
     for (const record of records) {
       if (!record.unconfirmed) continue
       const lies = record.unconfirmed === MAY_LIE_DOWN ? LIES_DOWN : ''
@@ -985,14 +987,18 @@ export function createRouteRunner({
           ? 'still'
           : 'unknown'
     if (onRoute() || practice) return task
-    if (task === 'still') stray = false
+    if (task === 'still') {
+      stray = false
+      if (late) late.stopped = false
+    }
     if (task !== 'unknown') unseen = false
     if (task === 'moving') {
       onlySeen = onlyLook && (!stray || onlySeen)
       stray = true
       if (onlyLook) return task
       // The run ended and the robot stood, but it has taken the point after all
-      if (late?.record === run && late.point === state.point && !asking) warn(STILL_WALKING, 0)
+      const own = late && late.point === state.point && (late.record === run || late.stopped)
+      if (own && !asking) warn(STILL_WALKING, 0)
       void lookOut()
     }
     return task
@@ -1438,6 +1444,7 @@ export function createRouteRunner({
 
   // Every device goes on offering Stop until the robot says that it has no task. Field only asks, it repeats nothing.
   function stillOpen(text) {
+    if (late) late.stopped = true
     unseen ||= !stray
     stray = true
     onlySeen = false

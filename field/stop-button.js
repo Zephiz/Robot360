@@ -60,7 +60,10 @@ async function stop() {
   draw()
   try {
     // Without an answer the button works again, so the operator can go on tapping it
-    const info = await sendStop('stop', { mayWalk: what !== 'recording', onSilence: free })
+    const info = await sendStop('stop', {
+      mayWalk: () => what !== 'recording',
+      onSilence: free,
+    })
     if (info && !info.active) {
       const open = info.run?.unconfirmed || info.stray || info.stopped === false
       what = open ? 'robot' : ''

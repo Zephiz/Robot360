@@ -611,11 +611,12 @@ try {
   await open.first().waitFor({ state: 'hidden' })
 
   // An old refusal never takes the place of the warning that the robot may be walking
-  await phone.page.route('**/routes', (request) =>
-    request.request().postDataJSON()?.op === 'stop'
-      ? request.fulfill({ status: 409, json: { error: 'Only the device in control can.' } })
-      : request.fallback(),
-  )
+  let answers = true
+  await phone.page.route('**/routes', (request) => {
+    if (request.request().postDataJSON()?.op !== 'stop') return request.fallback()
+    if (answers)
+      return request.fulfill({ status: 409, json: { error: 'Only the device in control can.' } })
+  })
   let offers = 'recording'
   await phone.page.route('**/status', async (request) => {
     const answer = await request.fetch()
@@ -634,6 +635,18 @@ try {
     await old.waitFor({ state: 'hidden' })
     assert.equal(await refused('#panel').isVisible(), !!next)
   }
+  // A stop of a recording without an answer names the controller as soon as the robot may be walking
+  offers = 'recording'
+  answers = false
+  await phone.stop().filter({ hasText: 'Stop recording' }).waitFor()
+  await phone.stop().tap()
+  const unanswered = phone.page.locator('#panel .stop-waiting').getByText('No answer yet.')
+  await unanswered.waitFor()
+  assert.doesNotMatch(await unanswered.textContent(), /controller/)
+  offers = 'all'
+  await unanswered.getByText('use the controller or the physical E-stop').waitFor()
+  answers = true
+  await unanswered.waitFor({ state: 'hidden' })
   await phone.page.unroute('**/status')
   await leave()
   await phone.tap('Unpair')
